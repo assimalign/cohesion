@@ -257,6 +257,7 @@ $script:CohesionReleaseLibrary = @(
     'resources/Database/Assimalign.Cohesion.Database.Sql.Language'
     'resources/Database/Assimalign.Cohesion.Database.Sql.Protocol'
     'resources/Database/Assimalign.Cohesion.Database.Sql.Schema'
+    'resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations'
     'resources/Database/Assimalign.Cohesion.Database.Storage'
     'resources/Database/Assimalign.Cohesion.Database.Tcp'
     'resources/Database/Assimalign.Cohesion.Database.Testing'

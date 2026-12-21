@@ -203,7 +203,7 @@ internal sealed partial class SqlPlanExecutor
                 case SqlCorrelatedSubqueryPlan correlated:
                     return await ExecuteSubqueriesAsync(correlated.Input, correlated.Queries, statement, cancellationToken).ConfigureAwait(false);
                 case SqlInsertSelectPlan insertSelect:
-                    _definitions.EnsureIndexPredicatesResolved(insertSelect.Table, cancellationToken);
+                    _definitions.EnsurePredicatesResolved(insertSelect.Table, cancellationToken);
                     return await ExecuteInsertSelectAsync(insertSelect, statement, cancellationToken).ConfigureAwait(false);
                 case SqlGroupPlan group:
                     return await ExecuteGroupAsync(group, statement, cancellationToken, (SqlGroupPlan)plan).ConfigureAwait(false);
@@ -226,16 +226,16 @@ internal sealed partial class SqlPlanExecutor
                         ? ExecutePipelinedJoinAsync(join, statement, cancellationToken).AsTask()
                         : ExecuteJoinAsync(join, statement, cancellationToken)).ConfigureAwait(false);
                 case SqlInsertPlan insert:
-                    _definitions.EnsureIndexPredicatesResolved(insert.Table, cancellationToken);
+                    _definitions.EnsurePredicatesResolved(insert.Table, cancellationToken);
                     return await ExecuteInsertAsync(insert, statement, cancellationToken).ConfigureAwait(false);
                 case SqlUpdatePlan update:
-                    _definitions.EnsureIndexPredicatesResolved(update.Table, cancellationToken);
+                    _definitions.EnsurePredicatesResolved(update.Table, cancellationToken);
                     return await ExecuteUpdateAsync(update, statement, cancellationToken).ConfigureAwait(false);
                 case SqlDeletePlan delete:
-                    _definitions.EnsureIndexPredicatesResolved(delete.Table, cancellationToken);
+                    _definitions.EnsurePredicatesResolved(delete.Table, cancellationToken, checkConstraints: false);
                     return await ExecuteDeleteAsync(delete, statement, cancellationToken).ConfigureAwait(false);
                 case SqlMergePlan merge:
-                    _definitions.EnsureIndexPredicatesResolved(merge.Table, cancellationToken);
+                    _definitions.EnsurePredicatesResolved(merge.Table, cancellationToken);
                     return await ExecuteMergeAsync(merge, statement, cancellationToken).ConfigureAwait(false);
                 case SqlSequencePlan sequence:
                     return await ExecuteSequenceDdlAsync(sequence, statement, cancellationToken).ConfigureAwait(false);
@@ -1280,10 +1280,10 @@ internal sealed partial class SqlPlanExecutor
 
         foreach (var metadata in metadataList)
         {
-            if (metadata.Analyzer is not null)
+            if (metadata.Posting is not null)
             {
                 if (!_indexManager.TryGetPosting(table.ObjectId, metadata.Name, out var posting))
-                { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.TextIndexUnavailable); }
+                { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.PostingIndexUnavailable); }
                 result.Add(new SqlLiveIndex(metadata, posting, _definitions.Get(table).GetKey(metadata.ColumnNames).Ordinals));
                 continue;
             }
@@ -1429,7 +1429,7 @@ internal sealed partial class SqlPlanExecutor
     {
         foreach (var liveIndex in indexes)
         {
-            if (liveIndex.Metadata.Analyzer is not null) { continue; }
+            if (liveIndex.Metadata.Posting is not null) { continue; }
             if (!MatchesIndex(table, liveIndex.Metadata, values, cancellationToken: cancellationToken)) { continue; }
             if (liveIndex.Metadata.IsUnique && !PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values))
             {
@@ -1445,7 +1445,7 @@ internal sealed partial class SqlPlanExecutor
     {
         foreach (var liveIndex in indexes)
         {
-            if (liveIndex.Metadata.Analyzer is not null) { continue; }
+            if (liveIndex.Metadata.Posting is not null) { continue; }
             if (!MatchesIndex(table, liveIndex.Metadata, values, cancellationToken: cancellationToken)) { continue; }
             var key = BuildIndexKey(table, liveIndex.KeyOrdinals, values, liveIndex.Metadata.KeyOrders);
             if (liveIndex.Metadata.IsUnique && !PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values)) { hashes.Add(key.Hash()); }
@@ -1505,7 +1505,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (liveIndex.Handle is PostingIndex posting)
             {
-                await ChangePostingsAsync(statement, liveIndex, posting, values, entryReference, insert: true, cancellationToken).ConfigureAwait(false);
+                await ChangePostingsAsync(table, statement, liveIndex, posting, values, entryReference, insert: true, cancellationToken).ConfigureAwait(false);
                 continue;
             }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
@@ -1561,7 +1561,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (liveIndex.Handle is PostingIndex posting)
             {
-                await ChangePostingsAsync(statement, liveIndex, posting, values, entryReference, insert: false, cancellationToken).ConfigureAwait(false);
+                await ChangePostingsAsync(table, statement, liveIndex, posting, values, entryReference, insert: false, cancellationToken).ConfigureAwait(false);
                 continue;
             }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
@@ -1880,7 +1880,7 @@ internal sealed partial class SqlPlanExecutor
         {
             try
             {
-                if (index.Analyzer is not null || _indexManager.TryGetIndex(index.TableObjectId, index.Name, out _))
+                if (index.Posting is not null || _indexManager.TryGetIndex(index.TableObjectId, index.Name, out _))
                 {
                     await _indexManager.DropIndexAsync(statement.Transaction, index.TableObjectId, index.Name, cancellationToken).ConfigureAwait(false);
                 }
@@ -1921,11 +1921,9 @@ internal sealed partial class SqlPlanExecutor
     }
 
     /// <summary>
-    /// Creates a secondary index: a DDL-blocking build under the table's
-    /// Exclusive lock (in-flight writers finish first; new ones wait), inside a
-    /// gated, <b>durably committed</b> bracket — the self-committing DDL posture,
-    /// because the catalog commits the description and registration together
-    /// and must never describe a tree whose pages a crash could revert. The
+    /// Builds a secondary index in bounded brackets under the table's Exclusive
+    /// lock. The data journal must cover the complete tree before the independent
+    /// catalog commit publishes the description and registration together. The
     /// build walks every stored version — visible or not — and inserts entries
     /// carrying the version's original stamps, so snapshots older than the index
     /// read exactly what the equivalent row scan shows them. Uniqueness is
@@ -1968,7 +1966,7 @@ internal sealed partial class SqlPlanExecutor
             statement.ProvisioningSchema, predicate: plan.PartialIndex?.Predicate,
             predicateColumns: plan.PartialIndex?.PredicateColumns, predicateFunctionCalls: plan.PartialIndex?.PredicateFunctionCalls, keyOrders: plan.KeyOrders)
         {
-            Analyzer = plan.Analyzer,
+            Posting = plan.Posting,
             IncludedColumns = plan.IncludedColumns,
         };
         if (metadata.Predicate is not null) { _definitions.GetIndexPredicate(plan.Table, metadata, cancellationToken); }
@@ -1989,7 +1987,7 @@ internal sealed partial class SqlPlanExecutor
                 () => registered = true, cancellationToken, metadata).ConfigureAwait(false);
             // Metadata + registrations persist in ONE catalog self-commit: a crash
             // cannot leave a described index without a tree registration (or the
-            // reverse). A crash before this write leaves only orphaned tree pages.
+            // reverse). The abandonment intent covers a crash before this write.
             var registrations = PublishedRegistrations([metadata]);
             IndexBuildBoundary?.Invoke("publication-before", 0, _storage.JournalLength);
             await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.CreateIndexAsync(
@@ -2119,6 +2117,8 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
+        if (access is SqlSpatialPath spatial)
+        { return SpatialRows(table, spatial, statement, cancellationToken); }
         if (access is SqlFullTextPath text)
         { return SearchRows(table, text, statement, cancellationToken); }
         if (access is SqlCoveredIndexPath covered)

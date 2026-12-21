@@ -17,6 +17,10 @@ and migration planning. The area root retains model-independent compiled-schema 
 ownership, and provisioning contracts. Build-time Database SDK tasks reference the schema
 package directly and do not load the SQL engine or its model storage and TCP server dependencies.
 
+The public inventory also includes `Assimalign.Cohesion.Database.Sql.Schema.Migrations`.
+This feature library references the engine and the portable schema package. SDK build tasks
+continue to reference only the portable schema and SQL language projects in this family.
+
 Every shipped inventory member is also listed in the Database CI matrix and the installer
 release inventory. Validate assembly closure and package contents by packing this runtime
 project after inventory changes. Model schema extraction changes delivery only; host

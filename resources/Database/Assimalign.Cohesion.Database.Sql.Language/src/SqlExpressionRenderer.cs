@@ -111,7 +111,12 @@ public static partial class SqlExpressionRenderer
         ArgumentNullException.ThrowIfNull(query);
         return "CREATE " + (query.IsUnique ? "UNIQUE " : "") + "INDEX " +
             (query.IfNotExists ? "IF NOT EXISTS " : "") + Identifier(query.IndexName) +
-            " ON " + SequenceName(query.Table) + (query.FullTextConfig is null ? "" : " USING FULLTEXT") +
+            " ON " + SequenceName(query.Table) + (query.Method switch
+            {
+                SqlIndexMethod.FullText => " USING FULLTEXT",
+                SqlIndexMethod.Spatial => " USING SPATIAL",
+                _ => "",
+            }) +
             " (" + string.Join(", ", query.Columns.Select((column, i) => Identifier(column) + (query.KeyOrders[i] switch
             {
                 SqlIndexKeyOrder.AscendingNullsLast => " NULLS LAST",
@@ -119,7 +124,8 @@ public static partial class SqlExpressionRenderer
                 SqlIndexKeyOrder.DescendingNullsFirst => " DESC NULLS FIRST",
                 _ => "",
             }))) + ")" +
-            (query.FullTextConfig is null ? "" : " WITH (config = '" + query.FullTextConfig.Replace("'", "''", StringComparison.Ordinal) + "')") +
+            (query.Method == SqlIndexMethod.FullText ? " WITH (config = '" + query.FullTextConfig!.Replace("'", "''", StringComparison.Ordinal) + "')" :
+                query.SpatialExtent is { } box ? FormattableString.Invariant($" WITH (xmin = {box.XMin:R}, ymin = {box.YMin:R}, xmax = {box.XMax:R}, ymax = {box.YMax:R})") : "") +
             (query.IncludedColumns.Count == 0 ? "" : " INCLUDE (" + string.Join(", ", query.IncludedColumns.Select(Identifier)) + ")") +
             (query.Predicate is null ? "" : " WHERE " + Render(query.Predicate));
     }

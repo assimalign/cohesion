@@ -16,8 +16,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlSchemaProvisioner
 {
-    internal const long JointCopyCheckpointBytes = 16L * 1024 * 1024;
-    internal long JointCopyCheckpointThreshold { get; private set; } = JointCopyCheckpointBytes;
+    internal long JointCopyCheckpointThreshold { get; private set; } = SqlCopyBudget.CopyCheckpointBytes;
     private long _jointMinimumPages;
     private long _jointReserveBase;
     private long _jointReclamationLimit;
@@ -255,7 +254,7 @@ internal sealed partial class SqlSchemaProvisioner
                 long subtotal = replacement + journal;
                 return subtotal + DivideUp(subtotal, 4) + JointSpacePublicationBytes + JointSpaceDiscardBytes;
             }
-            JointCopyCheckpointThreshold = JointCopyCheckpointBytes;
+            JointCopyCheckpointThreshold = SqlCopyBudget.CopyCheckpointBytes;
             long preferred = _database.Engine.EngineOptions.CheckpointJournalSize;
             long availableNow = _database.Engine.GetAvailableMigrationBytes(_database.Name);
             // A whole budget available now also permits newly added space. Otherwise
@@ -265,7 +264,7 @@ internal sealed partial class SqlSchemaProvisioner
             // Kept heaps need only tree copies. Buy fewer forced flushes with the
             // engine's journal budget when admission can afford it; a small volume
             // retains the bounded 16 MiB route instead of refusing this optimization.
-            if (plan.Tables.All(item => item.KeepsOwner || item.Previous is null) && preferred > JointCopyCheckpointBytes &&
+            if (plan.Tables.All(item => item.KeepsOwner || item.Previous is null) && preferred > SqlCopyBudget.CopyCheckpointBytes &&
                 JointSpaceFloor(intent) + Need(preferred) <= availableAtBoundary && Need(preferred) <= availableNow)
             { JointCopyCheckpointThreshold = preferred; }
             // F separately pays for saving kind 9. V pays for publication and E
@@ -281,44 +280,6 @@ internal sealed partial class SqlSchemaProvisioner
             CheckJointSpace(JointSpaceNeed, availableAtBoundary);
             if (availableBeforeIntent is not null) { CheckJointSpace(JointSpaceNeed - intentBytes); }
         }
-    }
-
-    internal static long JointBracketBytes(long touches, long allocations)
-        => checked(allocations * Page.Size + touches * 2 * (Page.Size + 46) + 152);
-
-    internal static int JointTreeGrowth(int inserts, int entryBytes)
-    {
-        int capacity = (SlottedPage.BodySize - 32) / entryBytes;
-        int children = Math.Max(3, (capacity - 1) / 2);
-        int growth = 1; // An already full root can split on the first insert.
-        // A grown root has one separator. Growing it again consumes its remaining
-        // separator slots, then at least `children` new separators per level.
-        for (int events = inserts; events >= capacity - 1; events = (events - (capacity - 1)) / children) { growth++; }
-        return growth;
-    }
-
-    internal static int JointTreeHeight(global::Assimalign.Cohesion.Database.Storage.Storage storage, long root, ulong owner, out int rootFree)
-    {
-        rootFree = 0;
-        for (int height = 1; height <= 64; height++)
-        {
-            if (root <= 0 || root >= storage.PageManager.PageCount)
-            { throw new StorageCorruptionException((PageId)root, ErrorMessages.JointIndexShapeInvalid); }
-            using var handle = storage.PageManager.GetPage((PageId)root);
-            var body = handle.Page.AsBodySpan();
-            if (handle.Page.Type != PageType.Index || handle.Page.OwnerId != owner ||
-                BinaryPrimitives.ReadUInt16LittleEndian(body) != 0x5442 || body[2] != BTreeIndexManager.FormatVersion || body[3] is not (1 or 2))
-            { throw new StorageCorruptionException(handle.Id, ErrorMessages.JointIndexShapeInvalid); }
-            if (height == 1)
-            {
-                rootFree = BinaryPrimitives.ReadUInt16LittleEndian(body[6..]) - 32 - 2 * BinaryPrimitives.ReadUInt16LittleEndian(body[4..]);
-                if (rootFree < 0 || rootFree > body.Length - 32)
-                { throw new StorageCorruptionException(handle.Id, ErrorMessages.JointIndexShapeInvalid); }
-            }
-            if (body[3] == 1) { return height; }
-            root = BinaryPrimitives.ReadInt64LittleEndian(body[24..]);
-        }
-        throw new StorageCorruptionException((PageId)root, ErrorMessages.JointIndexShapeInvalid);
     }
 
     private static long DivideUp(long value, long divisor) => checked(value / divisor + (value % divisor == 0 ? 0 : 1));
@@ -346,7 +307,7 @@ internal sealed partial class SqlSchemaProvisioner
                 plan.Tables.Sum(table => table.Indexes.Count(index => !table.KeepsOwner ||
                     !SqlPlanExecutor.SameJointIndex(index, _catalog.GetIndexes(table.Previous!.ObjectId)))),
                 retiredHeaps.Count + retiredTrees);
-            long overshoot = JointBracketBytes(SqlTableReclamation.BatchSize, 0);
+            long overshoot = SqlCopyBudget.BracketBytes(SqlTableReclamation.BatchSize, 0);
             long threshold = _database.Engine.EngineOptions.CheckpointJournalSize;
             _jointReclamationLimit = threshold == 0 ? long.MaxValue : threshold + overshoot;
             long dirtyPools = allocatesPages && _database.Engine.SparseDataGrowth(_database.Name)

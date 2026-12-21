@@ -1,3 +1,5 @@
+using System;
+
 namespace Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 /// <summary>
@@ -43,29 +45,47 @@ internal static class SqlUnsupportedVocabulary
     ];
 
     /// <summary>Whether a name is a recognized function that does not execute.</summary>
-    internal static bool IsFunction(string name) => System.Array.Exists(Words, word =>
-        word.Position is SqlWordPosition.Function or SqlWordPosition.NiladicFunction or SqlWordPosition.WindowFunction &&
-        string.Equals(word.Spelling, name, System.StringComparison.OrdinalIgnoreCase));
+    internal static bool IsFunction(string name)
+    {
+        foreach (var word in Words)
+        {
+            if (word.Position is SqlWordPosition.Function or SqlWordPosition.NiladicFunction or SqlWordPosition.WindowFunction &&
+                name.Equals(word.Spelling, StringComparison.OrdinalIgnoreCase))
+            { return true; }
+        }
+        return false;
+    }
 
     /// <summary>Whether a name is a window function awaiting execution.</summary>
-    internal static bool IsWindowFunction(string name) => System.Array.Exists(Words, word =>
-        word.Position == SqlWordPosition.WindowFunction &&
-        string.Equals(word.Spelling, name, System.StringComparison.OrdinalIgnoreCase));
+    internal static bool IsWindowFunction(ReadOnlySpan<char> name)
+    {
+        foreach (var word in Words)
+        {
+            if (word.Position == SqlWordPosition.WindowFunction &&
+                name.Equals(word.Spelling, StringComparison.OrdinalIgnoreCase))
+            { return true; }
+        }
+        return false;
+    }
 
     /// <summary>Whether a name has the ISO niladic datetime spelling.</summary>
-    internal static bool IsNiladicFunction(string name) => name.ToUpperInvariant() is
-        "CURRENT_DATE" or "CURRENT_TIME" or "CURRENT_TIMESTAMP" or "LOCALTIME" or "LOCALTIMESTAMP";
+    internal static bool IsNiladicFunction(string name) =>
+        name.Equals("CURRENT_DATE", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("CURRENT_TIME", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("CURRENT_TIMESTAMP", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("LOCALTIME", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("LOCALTIMESTAMP", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Finds the clause a <see cref="SqlWordPosition.Clause"/> keyword names.</summary>
     /// <param name="keyword">The keyword as written.</param>
     /// <param name="clause">The clause name, when the keyword is a clause entry.</param>
     /// <returns><see langword="true"/> when the keyword is a clause entry.</returns>
-    internal static bool TryGetClause(string keyword, out string clause)
+    internal static bool TryGetClause(ReadOnlySpan<char> keyword, out string clause)
     {
         foreach (var word in Words)
         {
             if (word.Position == SqlWordPosition.Clause &&
-                string.Equals(word.Spelling, keyword, System.StringComparison.OrdinalIgnoreCase))
+                keyword.Equals(word.Spelling, StringComparison.OrdinalIgnoreCase))
             {
                 clause = word.Construct;
                 return true;

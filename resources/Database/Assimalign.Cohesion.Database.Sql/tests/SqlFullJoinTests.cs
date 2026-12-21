@@ -126,7 +126,10 @@ public sealed class SqlFullJoinTests
         await ExecAsync(session, "CREATE TABLE a(id INT NOT NULL); CREATE TABLE b(id BIGINT NOT NULL); CREATE TABLE c(id DECIMAL NOT NULL); INSERT INTO a VALUES(1); INSERT INTO b VALUES(2); INSERT INTO c VALUES(2),(3);");
 
         // Act / Assert
-        Check(await RowsAsync(session, "SELECT id,a.id,b.id,c.id FROM " + from + " ORDER BY id"), [[1m, 1, null, null], [2m, null, 2L, 2m], [3m, null, null, 3m]]);
+        string ordered = "SELECT id,a.id,b.id,c.id FROM " + from + " ORDER BY ";
+        var ambiguous = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session, ordered + "id NULLS LAST"));
+        ambiguous.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01019");
+        Check(await RowsAsync(session, ordered + "1 NULLS LAST"), [[1m, 1, null, null], [2m, null, 2L, 2m], [3m, null, null, 3m]]);
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
         Check(await RowsAsync(session, "SELECT id FROM (" + from + ") q ORDER BY id"), [[1m], [2m], [3m]]);
         await ExecAsync(session, "DELETE FROM a;");
@@ -212,6 +215,7 @@ public sealed class SqlFullJoinTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("full-budget", new() { StatementMemoryBudget = right == "b" ? 1024 : 8400 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecAsync(session, "CREATE TABLE a(id INT); CREATE TABLE b(id INT); CREATE TABLE c(id INT); INSERT INTO c VALUES(1);");

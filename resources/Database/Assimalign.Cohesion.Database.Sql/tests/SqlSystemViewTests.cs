@@ -9,7 +9,6 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -21,6 +20,101 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// <summary>Exercises the virtual catalog relations through ordinary SQL sessions.</summary>
 public sealed class SqlSystemViewTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sql] - System views: each projected column matches its declaration")]
+    public async Task ExecuteAsync_EachSystemViewColumn_ShouldMatchItsDeclaration()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("app", token);
+        await using var session = await database.CreateSessionAsync(token);
+
+        foreach (var view in SqlSystemViews.Relations)
+        {
+            foreach (var column in view.Columns)
+            {
+                // Act
+                string query = $"SELECT {SqlObjectIdentity.Quote(column.Name)} FROM {view.Schema}.{view.Name}";
+                await using var result = (await session.ExecuteAsync(query, cancellationToken: token))
+                    .ShouldBeAssignableTo<DatabaseResultSet>();
+
+                // Assert
+                var header = result.Columns.ShouldHaveSingleItem();
+                header.IsNullable.ShouldBe(column.IsNullable, query);
+                header.Name.ShouldBe(column.Name, query);
+                header.Type.ShouldBe(column.Type.Type, query);
+                header.MaxLength.ShouldBe(column.Type.MaxLength, query);
+            }
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - System views: every non-nullable column has a value in every row")]
+    public async Task ExecuteAsync_SystemViewRows_ShouldRespectHeaderNullability()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("app", token);
+        await using var session = await database.CreateSessionAsync(token);
+        await CreateConstrainedTablesAsync(session);
+        await session.ExecuteAsync("CREATE TABLE items (tags INT[])", cancellationToken: token);
+        await session.ExecuteAsync("CREATE VIEW item_tags AS SELECT tags FROM items", cancellationToken: token);
+        await session.ExecuteAsync("CREATE SEQUENCE item_ids", cancellationToken: token);
+        await session.ExecuteAsync("CREATE TYPE mood AS ENUM ('blue', 'red')", cancellationToken: token);
+        await session.ExecuteAsync("CREATE DOMAIN positive AS INT CHECK (VALUE > 0)", cancellationToken: token);
+
+        foreach (var view in SqlSystemViews.Relations)
+        {
+            // Act
+            string query = $"SELECT * FROM {view.Schema}.{view.Name}";
+            await using var result = (await session.ExecuteAsync(query, cancellationToken: token))
+                .ShouldBeAssignableTo<DatabaseResultSet>();
+
+            // Assert
+            result.Columns.Select(c => c.IsNullable).ShouldBe(view.Columns.Select(c => c.IsNullable), query);
+            int count = 0;
+            await foreach (var row in result.GetRowsAsync(token))
+            {
+                count++;
+                foreach (var column in result.Columns)
+                {
+                    if (!column.IsNullable)
+                    {
+                        row.GetValue(column.Ordinal).ShouldNotBeNull($"{view.Schema}.{view.Name}.{column.Name}");
+                    }
+                }
+            }
+            count.ShouldBeGreaterThan(0, query);
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - System views: set operations preserve nullability from either operand and computed projections")]
+    [InlineData("UNION ALL")]
+    [InlineData("INTERSECT")]
+    [InlineData("EXCEPT")]
+    public async Task ExecuteAsync_SystemViewSetOperands_ShouldUseProjectionNullability(string operation)
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("app", token);
+        await using var session = await database.CreateSessionAsync(token);
+        string query = $"""
+            SELECT COLUMN_NAME, COLUMN_DEFAULT, COLUMN_NAME AS source_name,
+                   UPPER(COLUMN_DEFAULT) AS normalized, CAST(COLUMN_NAME AS TEXT) AS label
+            FROM INFORMATION_SCHEMA.COLUMNS
+            {operation}
+            SELECT INDEX_NAME, INDEX_NAME, PREDICATE, INDEX_NAME, INDEX_NAME FROM COHESION_SCHEMA.INDEXES
+            """;
+
+        // Act
+        await using var result = (await session.ExecuteAsync(query, cancellationToken: token))
+            .ShouldBeAssignableTo<DatabaseResultSet>();
+
+        // Assert
+        result.Columns.Select(c => c.IsNullable).ShouldBe([false, true, true, true, true]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - System views: type aliases cover every built-in spelling")]
     public async Task ExecuteAsync_TypesView_ShouldListEachParserSpellingOnceAsync()
     {
@@ -74,20 +168,19 @@ public sealed class SqlSystemViewTests
         }
     }
 
-    /// <summary>Ad-hoc and compiled objects share the ISO surface and retain their ownership separately.</summary>
+    /// <summary>Ad-hoc and script-owned objects share the ISO surface and retain their ownership separately.</summary>
     /// <returns>The asynchronous test operation.</returns>
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - System views: Ad-hoc and compiled objects retain distinct ownership")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - System views: Ad-hoc and script-owned objects retain distinct ownership")]
     public async Task TablesAndOwnership_ShouldIncludeAdhocAndCompiledObjects()
     {
         // Arrange
-        await using var engine = CreateEngine();
-        var database = await engine.CreateDatabaseAsync("app");
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", false,
-            [], [new CompiledSchemaTable("managed", "Tests.Managed",
-                [new("id", DatabaseType.Int32, false), new("label", DatabaseType.String, true)],
-                new CompiledSchemaKey("pk_managed", ["id"]),
-                [new CompiledSchemaIndex("ix_managed_label", ["label"])], [])], []);
-        await database.ApplySchemaAsync(schema);
+        await using var engine = await SqlDatabaseEngine.CreateBuilder("system-views")
+            .AddDatabase("app", builder => builder.Script("create", """
+                CREATE TABLE managed (id INT NOT NULL, label TEXT, CONSTRAINT pk_managed PRIMARY KEY (id));
+                CREATE INDEX ix_managed_label ON managed(label);
+                """))
+            .BuildAsync();
+        var database = await engine.OpenDatabaseAsync("app");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE adhoc (id INT PRIMARY KEY, label VARCHAR(20))");
         await session.ExecuteAsync("CREATE INDEX ix_adhoc_label ON adhoc(label)");

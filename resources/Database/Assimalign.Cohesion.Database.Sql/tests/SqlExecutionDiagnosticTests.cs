@@ -48,7 +48,7 @@ public sealed class SqlExecutionDiagnosticTests
     public void Convert_InvalidFunctionArguments_ShouldReportDatatypeMismatch()
     {
         // Arrange
-        var function = new SqlSumFunction(average: false);
+        var function = new SqlSumFunction(average: false, SqlType.Numeric);
         var text = SqlValue.FromString("text");
         var accumulator = function.CreateAccumulator(default);
 
@@ -84,10 +84,13 @@ public sealed class SqlExecutionDiagnosticTests
     public void DeclaredScript_TransactionControl_ShouldReportScriptRefusal()
     {
         // Act
-        var failure = Should.Throw<DatabaseException>(() => new SqlDeclaredScript("init", "BEGIN;", new SqlQueryParserOptions()));
+        var failure = Should.Throw<SqlScriptException>(() => new SqlDeclaredScript("init", "BEGIN;", new SqlQueryParserOptions()));
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03203");
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CS03203");
+        diagnostic.Location.ShouldBe(DiagnosticLocation.Absolute);
+        diagnostic.Start.ShouldBe(0);
         failure.Message.ShouldStartWith("CS03203:", Case.Sensitive);
     }
 
@@ -197,12 +200,12 @@ public sealed class SqlExecutionDiagnosticTests
     [Theory(DisplayName = "Cohesion Test [Sql] - Persisted failures: damaged definitions and default wrappers retain codes and statement spans (#1653)")]
     [InlineData(false, "qty >", "CS06058")]
     [InlineData(true, "qty >", "CS06058")]
-    [InlineData(false, "'bad'", "CS02022")]
-    [InlineData(true, "'bad'", "CS02022")]
-    [InlineData(false, "1 IS TRUE", "CS02003")]
-    [InlineData(true, "1 IS TRUE", "CS02003")]
-    [InlineData(false, "'a' COLLATE \"nope\"", "CS06058")]
-    [InlineData(true, "'a' COLLATE \"nope\"", "CS06058")]
+    [InlineData(false, "'bad'", "CS01111")]
+    [InlineData(true, "'bad'", "CS01111")]
+    [InlineData(false, "1 IS TRUE", "CS01111")]
+    [InlineData(true, "1 IS TRUE", "CS01111")]
+    [InlineData(false, "'a' COLLATE \"nope\"", "CS01111")]
+    [InlineData(true, "'a' COLLATE \"nope\"", "CS01111")]
     public async Task ExecuteAsync_PersistedFailure_ShouldKeepCarrier(bool wire, string literal, string code)
     {
         // Arrange: use the engine's existing test grant to publish a definition SQL DDL refuses.

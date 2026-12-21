@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
@@ -56,7 +55,7 @@ public sealed partial class SqlDefinedFunctionTests
         });
 
         // Act
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
+        var failure = await Should.ThrowAsync<SqlScriptException>(async () =>
         {
             await using var engine = await reopen.BuildAsync(CancellationToken.None);
         });
@@ -118,7 +117,7 @@ public sealed partial class SqlDefinedFunctionTests
     {
         // Arrange
         const string sql = "CREATE TABLE script_rows(id INT, CONSTRAINT uq UNIQUE(id)); ALTER TABLE script_rows DROP CONSTRAINT uq";
-        var storage = new CrashCaptureSqlStorageStrategy();
+        var storage = await SeedScriptStorageAsync();
 
         // Act
         await using (var engine = await ScriptBuilder(storage, sql: sql).BuildAsync(CancellationToken.None))
@@ -142,7 +141,7 @@ public sealed partial class SqlDefinedFunctionTests
     {
         // Arrange
         string sql = $"DROP TABLE IF EXISTS {schema}.absent; CREATE TABLE script_rows(id INT); DROP INDEX IF EXISTS absent ON script_rows";
-        var storage = new CrashCaptureSqlStorageStrategy();
+        var storage = await SeedScriptStorageAsync();
 
         // Act
         await using (var engine = await ScriptBuilder(storage, sql: sql).BuildAsync(CancellationToken.None))
@@ -167,7 +166,7 @@ public sealed partial class SqlDefinedFunctionTests
         // Arrange
         const string sql = "CREATE DOMAIN a AS INT; CREATE DOMAIN b AS INT; " +
             "CREATE FUNCTION project(p a) RETURNS INT RETURN p; DROP FUNCTION project(b); DROP DOMAIN a; DROP DOMAIN b";
-        var storage = new CrashCaptureSqlStorageStrategy();
+        var storage = await SeedScriptStorageAsync();
         await using (var engine = await ScriptBuilder(storage, sql: sql).BuildAsync(CancellationToken.None))
         {
             var database = await engine.OpenDatabaseAsync("functions", CancellationToken.None);
@@ -190,7 +189,7 @@ public sealed partial class SqlDefinedFunctionTests
     {
         // Arrange
         const string sql = "CREATE FUNCTION project(p a) RETURNS INT RETURN p; DROP FUNCTION project(b)";
-        var storage = new CrashCaptureSqlStorageStrategy();
+        var storage = await SeedScriptStorageAsync();
         var seed = ScriptBuilder(storage, sql: sql);
         seed.Types.Add(SqlType.CreateDomain("a", SqlType.Integer)).Add(SqlType.CreateDomain("b", SqlType.Integer));
         await using (var engine = await seed.BuildAsync(CancellationToken.None))

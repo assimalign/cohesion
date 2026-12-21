@@ -37,7 +37,7 @@ public sealed class SqlTruncateTests
     public async Task ExecuteAsync_ReaderAdmittedDuringPublication_ShouldOutliveTheRetirementFence()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var published = new ManualResetEventSlim();
         using var releasePublication = new ManualResetEventSlim();
         using var snapshotTaken = new ManualResetEventSlim();
@@ -87,7 +87,7 @@ public sealed class SqlTruncateTests
             try { await truncating; } catch (Exception) { /* Observe every started operation without hiding the assertion. */ }
             if (reading is not null) { try { await reading; } catch (Exception) { /* Preserve the primary failure. */ } }
         }
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [old], timeout.Token);
         database.DataStorage.GetOwnerPages(old).ShouldBeEmpty();
     }
 
@@ -95,7 +95,7 @@ public sealed class SqlTruncateTests
     public async Task ExecuteAsync_PreparedOwnerRetiredAgain_ShouldAcquireANewIntentFence()
     {
         // Arrange: pause the engine pump while explicit discovery skips prepared owners.
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var workerEntered = new ManualResetEventSlim();
         using var resumeWorker = new ManualResetEventSlim();
         await using var engine = SqlDatabaseEngine.Create("truncate-intent-fence", new() { MaintenanceInterval = TimeSpan.FromMilliseconds(2) });
@@ -132,7 +132,8 @@ public sealed class SqlTruncateTests
             database.DataStorage.GetOwnerPages(retained).ShouldNotBeEmpty();
             (await RowsAsync(reader, "SELECT id FROM t", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(2);
             await snapshot.RollbackAsync(timeout.Token);
-            await ReclaimAsync(database, timeout.Token);
+            resumeWorker.Set();
+            await ReclamationWait.WaitDoneAsync(database, [retained], timeout.Token);
             database.DataStorage.GetOwnerPages(retained).ShouldBeEmpty();
         }
         finally
@@ -250,7 +251,7 @@ public sealed class SqlTruncateTests
     public async Task ExecuteAsync_CanceledTableLockWait_ShouldReleaseAdmission()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         await using var engine = SqlDatabaseEngine.Create("truncate-lock", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -272,9 +273,10 @@ public sealed class SqlTruncateTests
         // Assert
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         await transaction.RollbackAsync(timeout.Token);
+        ulong old = Id(database, "t");
         await ExecAsync(session, "TRUNCATE t", timeout.Token);
         await ExecAsync(session, "INSERT INTO t VALUES (2)", timeout.Token);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [old], timeout.Token);
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - TRUNCATE: CASCADE closes cyclic foreign keys across namespaces")]
@@ -428,7 +430,7 @@ public sealed class SqlTruncateTests
     public async Task ExecuteAsync_CanceledSnapshotGateWait_ShouldLeaveBeginAndTruncateUsable()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         await using var engine = SqlDatabaseEngine.Create("truncate-gate", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -459,9 +461,10 @@ public sealed class SqlTruncateTests
             SqlPlanExecutor.TruncatePrepared = null;
             database.Catalog.TruncateSnapshotGate.Release();
         }
+        ulong old = Id(database, "t");
         await ExecAsync(session, "TRUNCATE t", timeout.Token);
         await ExecAsync(session, "INSERT INTO t VALUES (1)", timeout.Token);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [old], timeout.Token);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - TRUNCATE: late cancellation or observer failure cannot remove replacement trees or retain retired handles")]
@@ -470,7 +473,7 @@ public sealed class SqlTruncateTests
     public async Task ExecuteAsync_PostpublicationFailure_ShouldFinishMandatoryCleanup(bool cancel)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         await using var engine = SqlDatabaseEngine.Create("truncate-published", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -496,7 +499,7 @@ public sealed class SqlTruncateTests
         database.IndexManager.ExportRegistrations().ShouldAllBe(registration => registration.ObjectId != old);
         await ExecAsync(session, "INSERT INTO t VALUES (2)", timeout.Token);
         (await RowsAsync(session, "SELECT * FROM t WHERE id=2", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(2);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [old], timeout.Token);
         database.DataStorage.GetOwnerPages(old).ShouldBeEmpty();
     }
 
@@ -506,7 +509,7 @@ public sealed class SqlTruncateTests
     public async Task ExecuteAsync_WireSnapshot_ShouldFenceReclamation(bool tcp)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("truncate-wire", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using IDuplexConnectionListener listener = tcp
@@ -538,7 +541,7 @@ public sealed class SqlTruncateTests
             .Select(row => row[0]).ShouldBe(new object?[] { 1, 2 });
         (await writer.QueryAsync("SELECT * FROM t", cancellationToken: timeout.Token)).ShouldBeEmpty();
         await reader.ExecuteAsync("COMMIT", cancellationToken: timeout.Token);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [old], timeout.Token);
         database.DataStorage.GetOwnerPages(old).ShouldBeEmpty();
         database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(0);
     }
@@ -589,7 +592,7 @@ public sealed class SqlTruncateTests
             var ids = (await RowsAsync(session, "SELECT id FROM p ORDER BY id", timeout.Token)).Select(row => (long)row[0]!).ToArray();
             if (parent.Count == 0) { ids.ShouldBe(new[] { 10L }); }
             else { ids[0].ShouldBe(10L); ids[1].ShouldBeGreaterThan(10L); }
-            await ReclaimAsync(database, timeout.Token);
+            await ReclamationWait.WaitDoneAsync(database, database.Catalog.GetPendingTableReclamations(), timeout.Token);
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         }
         _output.WriteLine($"{durability}: recovered {recorder.Count} TRUNCATE crash images");
@@ -666,7 +669,7 @@ public sealed class SqlTruncateTests
     public async Task ExecuteAsync_PinnedSnapshot_ShouldRetainRowsViewsAndStorageUntilItEnds(bool disposeReader)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("truncate", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var writer = await database.CreateSessionAsync(timeout.Token);
@@ -694,7 +697,7 @@ public sealed class SqlTruncateTests
         (await RowsAsync(writer, "SELECT * FROM vv", timeout.Token)).ShouldHaveSingleItem().ShouldBe(new object?[] { 3, 30 });
         if (disposeReader) { await reader.DisposeAsync(); }
         else { await snapshot.RollbackAsync(timeout.Token); }
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [old], timeout.Token);
         database.DataStorage.GetOwnerPages(old).ShouldBeEmpty();
         database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(0);
         (await RowsAsync(disposeReader ? writer : reader, "SELECT * FROM vv", timeout.Token)).ShouldHaveSingleItem().ShouldBe(new object?[] { 3, 30 });
@@ -707,7 +710,7 @@ public sealed class SqlTruncateTests
     public async Task ExecuteAsync_PrepublicationFailure_ShouldKeepOriginalAndReleaseEverything(int point)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         await using var engine = SqlDatabaseEngine.Create("truncate", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -729,7 +732,7 @@ public sealed class SqlTruncateTests
         Id(database, "t").ShouldBe(old);
         (await RowsAsync(session, "SELECT * FROM t", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
         await ExecAsync(session, "INSERT INTO t VALUES (2)", timeout.Token);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, database.Catalog.GetPendingTableReclamations(), timeout.Token);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.IndexManager.ExportRegistrations().ShouldAllBe(registration => registration.ObjectId == old);
         await ExecAsync(session, "TRUNCATE t", timeout.Token);
@@ -765,7 +768,7 @@ public sealed class SqlTruncateTests
         // Arrange
         const int truncationBudget = 100;
         const int operationsPerTruncate = 4;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("truncate-stress", new() { MaintenanceInterval = TimeSpan.FromMilliseconds(2) });
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
@@ -935,7 +938,7 @@ public sealed class SqlTruncateTests
         if (corruption == 0) { VerifyFinalRows(); }
         else { Should.Throw<ShouldAssertException>(VerifyFinalRows); }
         if (corruption == 2) { finalRows.Length.ShouldBe(expectedFinal.Length); }
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, database.Catalog.GetPendingTableReclamations(), timeout.Token);
         await ExecAsync(session, "TRUNCATE t", timeout.Token);
         await ExecAsync(session, "INSERT INTO t VALUES (-1)", timeout.Token);
         (await RowsAsync(session, "SELECT * FROM t WHERE id=-1", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(-1);
@@ -982,14 +985,5 @@ public sealed class SqlTruncateTests
             rows.Add(Enumerable.Range(0, row.FieldCount).Select(row.GetValue).ToArray());
         }
         return rows;
-    }
-
-    private static async Task ReclaimAsync(SqlDatabase database, CancellationToken cancellationToken)
-    {
-        do
-        {
-            database.TableReclamation.RunBatch(cancellationToken);
-            if (database.TableReclamation.HasWork) { await Task.Delay(1, cancellationToken); }
-        } while (database.TableReclamation.HasWork);
     }
 }

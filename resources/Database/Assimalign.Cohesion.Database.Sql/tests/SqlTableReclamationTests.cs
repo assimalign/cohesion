@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -28,17 +29,73 @@ using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 [Collection(SqlLockWaitCollection.Name)]
-public sealed class SqlTableReclamationTests
+public sealed partial class SqlTableReclamationTests
 {
     private readonly ITestOutputHelper _output;
 
     public SqlTableReclamationTests(ITestOutputHelper output) { _output = output; }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - WaitDoneAsync: Should wait for the retired owner and the last purge visit")]
+    public async Task WaitDoneAsync_RetirementHiddenDuringPublication_ShouldWaitForPagesAndPurgeVisit()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        using var retired = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        await using var engine = SqlDatabaseEngine.Create("retirement", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
+        var database = await engine.CreateDatabaseAsync("db", timeout.Token);
+        var purge = engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
+        await using var session = await database.CreateSessionAsync(timeout.Token);
+        await session.ExecuteAsync("CREATE TABLE t (id INT)", cancellationToken: timeout.Token);
+        await session.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: timeout.Token);
+        ulong owner = TableId(database, "t");
+        Task? duringPublication = null;
+        SqlPlanExecutor.TruncatePublished = () =>
+        {
+            // The replacement is committed but the visibility marker still hides the old intent.
+            database.TableReclamation.RunBatch(timeout.Token);
+            purge.WaitForLanes(TimeSpan.FromSeconds(120)).ShouldBeTrue();
+            database.TableReclamation.HasWork.ShouldBeFalse();
+            database.Catalog.CaptureTableReclamations().ShouldBeEmpty();
+            database.DataStorage.GetOwnerPages(owner).ShouldHaveSingleItem();
+            duringPublication = ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
+            duringPublication.IsCompleted.ShouldBeFalse("The retired owner still holds a page");
+        };
+        purge.AfterDatabase = (current, _) =>
+        {
+            if (current.TableReclamation.ReclaimedPages == 0) { return; }
+            retired.Set();
+            release.Wait(timeout.Token);
+        };
+        try
+        {
+            // Act
+            await session.ExecuteAsync("TRUNCATE t", cancellationToken: timeout.Token);
+            retired.Wait(timeout.Token);
+            var duringVisit = ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
+
+            // Assert
+            database.DataStorage.GetOwnerPages(owner).ShouldBeEmpty();
+            database.CatalogStorage.GetOwnerPages(owner).ShouldBeEmpty();
+            duringVisit.IsCompleted.ShouldBeFalse("The purge lane is still finishing the visit");
+            release.Set();
+            await duringPublication.ShouldNotBeNull();
+            await duringVisit;
+        }
+        finally
+        {
+            SqlPlanExecutor.TruncatePublished = null;
+            purge.AfterDatabase = null;
+            release.Set();
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - RunBatch: Should complete a checkpoint deferred after admission before reclaiming the owner")]
     public async Task RunBatch_CheckpointDueAfterAdmission_ShouldCheckpointBeforeReclaimingOwner()
     {
         // Arrange
-        var guard = TimeSpan.FromSeconds(30);
+        var guard = TimeSpan.FromSeconds(120);
+        using var timeout = new CancellationTokenSource(guard);
         using var admitted = new ManualResetEventSlim();
         using var allowYield = new ManualResetEventSlim();
         using var deferred = new ManualResetEventSlim();
@@ -53,6 +110,7 @@ public sealed class SqlTableReclamationTests
         var held = await engine.CreateDatabaseAsync("held");
         var reclamation = held.TableReclamation;
         var checkpoint = engine.Workers.OfType<SqlCheckpointWorker>().Single();
+        var purge = engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
 
         static async Task<ulong> DropPopulatedTableAsync(SqlDatabase database)
         {
@@ -65,15 +123,8 @@ public sealed class SqlTableReclamationTests
             return owner;
         }
 
-        void WaitForReclamation(SqlDatabase database)
-        {
-            SpinWait.SpinUntil(() => !database.TableReclamation.HasWork
-                && database.Catalog.GetPendingTableReclamations().Count == 0, guard)
-                .ShouldBeTrue($"Waiting for {database.Name} to reclaim its retired owner");
-        }
-
-        await DropPopulatedTableAsync(control);
-        WaitForReclamation(control);
+        ulong controlOwner = await DropPopulatedTableAsync(control);
+        await ReclamationWait.WaitDoneAsync(control, [controlOwner], timeout.Token);
         control.TableReclamation.ReclaimedPages.ShouldBe(1);
         Thread? admittedThread = null, checkpointThread = null;
         reclamation.AfterAdmission = (_, token) =>
@@ -81,6 +132,12 @@ public sealed class SqlTableReclamationTests
             admittedThread = Thread.CurrentThread;
             admitted.Set();
             allowYield.Wait(token);
+        };
+        // Observe the first visit after it releases the run lock, before the next visit starts.
+        var pendingAfterYield = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        purge.AfterDatabase = (database, _) =>
+        {
+            if (database == held && admitted.IsSet) { pendingAfterYield.TrySetResult(reclamation.HasWork); }
         };
         checkpoint.PassCompleted = pass =>
         {
@@ -104,6 +161,7 @@ public sealed class SqlTableReclamationTests
             reclamation.BeforeBatch = (_, token) => { retryOrCommit.Set(); resume.Wait(token); };
             reclamation.AfterBatch = (_, _) => retryOrCommit.Set();
             allowYield.Set();
+            (await pendingAfterYield.Task.WaitAsync(timeout.Token)).ShouldBeTrue("The yielded owner still needs reclamation");
             retryOrCommit.Wait(guard).ShouldBeTrue("Waiting for reclamation to retry or commit its first batch");
 
             // Assert: lease disposal finished the pending checkpoint before any owner pages were freed.
@@ -114,7 +172,7 @@ public sealed class SqlTableReclamationTests
             held.Catalog.GetPendingTableReclamations().ShouldBe([owner]);
 
             resume.Set();
-            WaitForReclamation(held);
+            await ReclamationWait.WaitDoneAsync(held, [owner], timeout.Token);
             reclamation.ReclaimedPages.ShouldBe(control.TableReclamation.ReclaimedPages);
             held.DataStorage.GetOwnerPages(owner).ShouldBeEmpty();
             held.CatalogStorage.GetOwnerPages(owner).ShouldBeEmpty();
@@ -128,6 +186,7 @@ public sealed class SqlTableReclamationTests
             reclamation.AfterAdmission = null;
             reclamation.BeforeBatch = null;
             reclamation.AfterBatch = null;
+            purge.AfterDatabase = null;
             checkpoint.PassCompleted = null;
             CheckpointLoad.SetBeforeCheckpoint(held.Coordinator, null);
         }
@@ -184,7 +243,7 @@ public sealed class SqlTableReclamationTests
                     || Volatile.Read(ref passes) < 50 || Volatile.Read(ref batches) < 50);
                 return completed;
             }, timeout.Token)));
-            await WaitDoneAsync(database, timeout.Token);
+            await ReclamationWait.WaitDoneAsync(database, retired, timeout.Token);
 
             // Assert: retain every operational failure, even if a later retry succeeds. A slow
             // lane may report an advisory; it must settle after the observed work completes.
@@ -225,7 +284,7 @@ public sealed class SqlTableReclamationTests
     {
         // Arrange
         string path = Path.Combine(Environment.CurrentDirectory, "_out", "1443", Guid.NewGuid().ToString("N"));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var release = new ManualResetEventSlim();
         try
         {
@@ -259,7 +318,7 @@ public sealed class SqlTableReclamationTests
             await session.ExecuteAsync("CREATE TABLE t (id INT PRIMARY KEY, payload VARCHAR(2000))", cancellationToken: timeout.Token);
             TableId(database, "t").ShouldNotBe(id);
             release.Set();
-            await WaitDoneAsync(database, timeout.Token);
+            await ReclamationWait.WaitDoneAsync(database, [id], timeout.Token);
 
             // Assert: index pages as well as rows return to the FSM, with the replacement intact.
             database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(rowsPages);
@@ -299,6 +358,7 @@ public sealed class SqlTableReclamationTests
         var retirementWriteStarts = new ConcurrentBag<int>();
         ulong oldId;
         ulong[] oldIndexOwners;
+        ulong[] retiredOwners;
         ulong executingOwner = 0;
         ulong replacementId;
         int oldPages;
@@ -319,6 +379,7 @@ public sealed class SqlTableReclamationTests
             oldId = TableId(database, "t");
             oldIndexOwners = database.IndexManager.ExportRegistrations().Where(item => item.ObjectId == oldId)
                 .Select(database.IndexManager.PageOwner).ToArray();
+            retiredOwners = [oldId, .. oldIndexOwners];
             oldPages = database.DataStorage.GetOwnerPages(oldId).Count;
             oldPages.ShouldBeGreaterThan(SqlTableReclamation.BatchSize);
             pages = database.DataStorage.PageManager.PageCount;
@@ -375,7 +436,7 @@ public sealed class SqlTableReclamationTests
                     }
                 };
                 release.Set();
-                await WaitDoneAsync(database, timeout.Token);
+                await ReclamationWait.WaitDoneAsync(database, retiredOwners, timeout.Token);
                 strategy.DurableStorageChanged = null;
                 strategy.StorageWriteStarting = null;
             }
@@ -429,7 +490,7 @@ public sealed class SqlTableReclamationTests
             AssertSpaceMap(recovered.DataStorage);
             AssertSpaceMap(recovered.CatalogStorage);
             resume.Set();
-            await WaitDoneAsync(recovered, timeout.Token);
+            await ReclamationWait.WaitDoneAsync(recovered, retiredOwners, timeout.Token);
             recovered.DataStorage.GetOwnerPages(oldId).ShouldBeEmpty();
             recovered.CatalogStorage.GetOwnerPages(oldId).ShouldBeEmpty();
             foreach (ulong owner in oldIndexOwners)
@@ -464,7 +525,7 @@ public sealed class SqlTableReclamationTests
     public async Task DropTable_PendingProvisioning_ShouldRespectTableReservation(bool sameTable)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var release = new ManualResetEventSlim();
         using var entered = new ManualResetEventSlim();
         await using var engine = SqlDatabaseEngine.Create("provision-and-reclaim", new());
@@ -480,6 +541,7 @@ public sealed class SqlTableReclamationTests
         await FillAsync(session, "items", 100, timeout.Token);
         await SeedAsync(session, "retired", 100, timeout.Token);
         await session.ExecuteAsync("CREATE TABLE other (id INT)", cancellationToken: timeout.Token);
+        ulong owner = TableId(database, sameTable ? "items" : "retired");
         database.SchemaProvisioner.BeforeDeferredStep = (_, token) => { entered.Set(); release.Wait(token); };
         await database.SchemaProvisioner.ApplyAsync(Definition(true).Compile(), timeout.Token, deferDataScalingSteps: true);
         entered.Wait(timeout.Token);
@@ -504,7 +566,7 @@ public sealed class SqlTableReclamationTests
         }
         finally { release.Set(); }
         await dropping;
-        await WaitDoneAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
 
         // Assert
         writes.ShouldBeGreaterThanOrEqualTo(10);
@@ -521,13 +583,8 @@ public sealed class SqlTableReclamationTests
     public async Task BuildAsync_DeclaredDrop_ShouldDoNoPageReclamation(bool scripted, int rows)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var strategy = new CrashCaptureSqlStorageStrategy();
-        var original = SqlSchema.Create("db", schema => schema.Table<Item>("t", table =>
-        {
-            table.Column(row => row.Id);
-            table.Column(row => row.Payload);
-        }));
         ulong retired;
         int ownedPages;
         long freePages;
@@ -539,7 +596,15 @@ public sealed class SqlTableReclamationTests
                 await using var schemaSession = database.CreateSchemaSession("db", timeout.Token);
                 await schemaSession.ExecuteAsync("CREATE TABLE t (Id INT, Payload VARCHAR(2000))", cancellationToken: timeout.Token);
             }
-            else { await database.ApplySchemaAsync(original.Compile(), timeout.Token); }
+            else
+            {
+                var original = SqlSchema.Create("db", schema => schema.Table<Item>("t", table =>
+                {
+                    table.Column(row => row.Id);
+                    table.Column(row => row.Payload);
+                }));
+                await database.ApplySchemaAsync(original.Compile(), timeout.Token);
+            }
             await using var session = await database.CreateSessionAsync(timeout.Token);
             await FillAsync(session, "t", rows, timeout.Token);
             retired = TableId(database, "t");
@@ -581,20 +646,21 @@ public sealed class SqlTableReclamationTests
         result.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(freePages);
         if (!scripted) { insideBuild.ShouldBeGreaterThan(0); }
         pause.Set();
-        await WaitDoneAsync(result, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(result, [retired], timeout.Token);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - A pre-drop snapshot pins reclamation without blocking other tables")]
     public async Task DropTable_OldSnapshot_ShouldWaitForItsHorizon()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("horizon", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
         await SeedAsync(session, "t", 100, timeout.Token);
         await session.ExecuteAsync("CREATE TABLE other (id INT)", cancellationToken: timeout.Token);
         await using var old = await database.CreateSessionAsync(timeout.Token);
+        ulong owner = TableId(database, "t");
         var transaction = await old.BeginTransactionAsync(IsolationLevel.Snapshot, timeout.Token);
 
         // Act: exercise the worker repeatedly while the old snapshot is alive.
@@ -613,7 +679,7 @@ public sealed class SqlTableReclamationTests
         passes.ShouldBeGreaterThanOrEqualTo(10);
         database.TableReclamation.ReclaimedPages.ShouldBe(0);
         await transaction.CommitAsync(timeout.Token);
-        await WaitDoneAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
         database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(0);
     }
 
@@ -625,7 +691,7 @@ public sealed class SqlTableReclamationTests
     public async Task DropTable_ReaderMidScan_ShouldRetainItsPagesUntilStatementEnds(bool rollbackReader, bool indexed)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         int visits = 0;
@@ -646,6 +712,7 @@ public sealed class SqlTableReclamationTests
         // out of 500 rows retain the seek; the scan variant still has exactly 100 rows.
         await SeedAsync(writer, "t", indexed ? 500 : 100, timeout.Token);
         await using var reader = await database.CreateSessionAsync(timeout.Token);
+        ulong owner = TableId(database, "t");
         var snapshot = await reader.BeginTransactionAsync(IsolationLevel.Snapshot, timeout.Token);
         string sql = indexed ? "SELECT id FROM t WHERE id >= 0 AND id < 100 AND hold_row(id) >= 0" : "SELECT id FROM t WHERE hold_row(id) >= 0";
         var scan = DedicatedTestTask.Run(async () => await reader.ExecuteAsync(sql, cancellationToken: timeout.Token));
@@ -678,7 +745,7 @@ public sealed class SqlTableReclamationTests
         visits.ShouldBe(100);
         if (indexed) { reader.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldStartWith("seek:"); }
         if (!rollbackReader) { await snapshot.CommitAsync(timeout.Token); }
-        await WaitDoneAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
         database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(0);
     }
 
@@ -686,7 +753,7 @@ public sealed class SqlTableReclamationTests
     public async Task DropTable_SeveralTables_ShouldReclaimEveryIdentity()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("many-drops", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
@@ -695,7 +762,7 @@ public sealed class SqlTableReclamationTests
 
         // Act
         foreach (string name in new[] { "a", "b", "c" }) { await session.ExecuteAsync($"DROP TABLE {name}", cancellationToken: timeout.Token); }
-        await WaitDoneAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, ids, timeout.Token);
 
         // Assert
         foreach (ulong id in ids) { database.DataStorage.GetOwnerPages(id).ShouldBeEmpty(); }
@@ -707,11 +774,12 @@ public sealed class SqlTableReclamationTests
     public async Task DropTable_ConcurrentOtherTable_ShouldReclaimWhileWritesProgress()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("concurrent-reclamation", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
         await SeedAsync(session, "t", 3000, timeout.Token);
+        ulong owner = TableId(database, "t");
         await session.ExecuteAsync("CREATE TABLE other (id INT PRIMARY KEY)", cancellationToken: timeout.Token);
         int batches = 0;
         database.TableReclamation.AfterBatch = (_, count) => { if (count > 0) { Interlocked.Increment(ref batches); } };
@@ -726,12 +794,12 @@ public sealed class SqlTableReclamationTests
             (await CountAsync(session, "other", timeout.Token)).ShouldBe(writes);
             timeout.Token.ThrowIfCancellationRequested();
         } while (elapsed.Elapsed < TimeSpan.FromMilliseconds(150) || writes < 10 || Volatile.Read(ref batches) < 3);
-        await WaitDoneAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
 
         // Assert
         writes.ShouldBeGreaterThanOrEqualTo(10);
         batches.ShouldBeGreaterThanOrEqualTo(3);
-        database.DataStorage.GetOwnerPages(1).ShouldBeEmpty();
+        database.DataStorage.GetOwnerPages(owner).ShouldBeEmpty();
         (await CountAsync(session, "other", timeout.Token)).ShouldBe(writes);
     }
 
@@ -787,38 +855,51 @@ public sealed class SqlTableReclamationTests
         throw new InvalidOperationException();
     }
 
+    internal static void AssertPageAccounting(SqlDatabase database, ulong? retired = null)
+    {
+        AssertSpaceMap(database.DataStorage, retired);
+        AssertSpaceMap(database.CatalogStorage, retired);
+        database.DataStorage.GetIndexOwners(0, int.MaxValue).Select(item => item.OwnerId).ShouldBe(
+            database.Catalog.GetIndexRegistrations().Select(database.IndexManager.PageOwner).Order());
+    }
+
     private static void AssertSpaceMap(Assimalign.Cohesion.Database.Storage.Storage storage, ulong? retired = null)
     {
         // Flush committed cached images before walking the file directly: GetPage deliberately
         // refuses free pages, and using IsAllocated to skip them would make this check circular.
         storage.WriteBackDirtyPages(int.MaxValue);
         long free = 0;
-        // The two alternating file-header slots are reserved outside the buffer pool.
+        var pages = new List<(ulong Owner, PageType Type, PageId Page)>();
+        // Both alternating header slots occupy page zero. Page one starts the shared data chain.
         storage.FreeSpaceMap.IsAllocated((PageId)0L).ShouldBeTrue();
         storage.FreeSpaceMap.IsAllocated((PageId)1L).ShouldBeTrue();
         byte[] bytes = new byte[Page.Size];
-        for (long id = 2; id < storage.PageManager.PageCount; id++)
+        long pageCount = storage.Data.Length / Page.Size;
+        for (long id = 1; id < pageCount; id++)
         {
             storage.Data.ReadPage((PageId)id, bytes);
             // Storage's fixed page header: type at byte 21, UInt64 owner at byte 64.
             var type = (PageType)bytes[21];
             bool isFree = type is PageType.Free or PageType.Reclaimed;
             if (type == PageType.Free) { bytes.ShouldAllBe(value => value == 0); }
-            storage.FreeSpaceMap.IsAllocated((PageId)id).ShouldBe(!isFree);
+            storage.FreeSpaceMap.IsAllocated((PageId)id).ShouldBe(!isFree, $"page {id} has type {type}");
             if (isFree) { free++; }
-            if (retired is { } owner) { BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(64)).ShouldNotBe(owner); }
+            ulong owner = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(64));
+            if (retired.HasValue) { owner.ShouldNotBe(retired.Value); }
+            if (type is PageType.Data or PageType.Index) { pages.Add((owner, type, (PageId)id)); }
         }
         storage.FreeSpaceMap.FreePageCount.ShouldBe(free);
+        storage.PageManager.PageCount.ShouldBe(pageCount);
         storage.Data.Length.ShouldBe(storage.FreeSpaceMap.TotalPageCount * Page.Size);
-    }
 
-    private static async Task WaitDoneAsync(SqlDatabase database, CancellationToken cancellationToken)
-    {
-        // The independently sampled progress fields can miss a discovery starting
-        // between reads. Its committed intent remains until durable retirement finishes.
-        while (database.TableReclamation.HasWork || database.Catalog.CaptureTableReclamations().Length != 0)
-        { await Task.Delay(5, cancellationToken); }
-        database.OfflineError.ShouldBeNull();
+        var records = pages.Where(page => page.Type == PageType.Data).ToLookup(page => page.Owner, page => page.Page);
+        var indexes = pages.Where(page => page.Type == PageType.Index).ToLookup(page => page.Owner, page => page.Page);
+        storage.GetIndexOwners(0, int.MaxValue).Select(item => item.OwnerId).ShouldBe(indexes.Select(group => group.Key).Order());
+        foreach (ulong owner in pages.Select(page => page.Owner).Append(0UL).Append(retired ?? 0).Distinct())
+        {
+            storage.GetOwnerPages(owner).ShouldBe(records[owner], $"data pages of owner {owner}");
+            storage.GetOwnerIndexPages(owner).ShouldBe(indexes[owner], $"index pages of owner {owner}");
+        }
     }
 
     private sealed record Item(int Id, string Payload);

@@ -112,6 +112,43 @@ public class SqlSchemaStatementRendererTests
         Should.NotThrow(() => SqlQueryRequest.FromSql(sql));
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - Compiled key columns are required and keep their canonical defaults")]
+    public void Render_CompiledColumns_ShouldKeepKeysNullabilityAndDefaults()
+    {
+        // Arrange
+        var id = new CompiledSchemaColumn("id", DatabaseType.Int32, true, DefaultLiteral: "(+1)");
+        var code = new CompiledSchemaColumn("code", DatabaseType.String, true, DefaultLiteral: "NULL");
+        var single = new CompiledSchemaTable("items", "Row", [id, code], new("pk", ["ID"]), [], []);
+        var composite = new CompiledSchemaTable("items", "Row", [id, code], new("pk", ["id", "code"]), [], []);
+
+        // Act
+        string create = SqlSchemaStatementRenderer.CreateTable(single);
+        string combined = SqlSchemaStatementRenderer.CreateTable(composite);
+        string add = SqlSchemaStatementRenderer.AddColumn("items", id with { IsNullable = false });
+
+        // Assert
+        create.ShouldBe("CREATE TABLE IF NOT EXISTS dbo.items (id INT PRIMARY KEY NOT NULL DEFAULT 1, code TEXT NULL DEFAULT NULL);");
+        combined.ShouldBe("CREATE TABLE IF NOT EXISTS dbo.items (id INT NOT NULL DEFAULT 1, code TEXT NOT NULL DEFAULT NULL, PRIMARY KEY (id, code));");
+        add.ShouldBe("ALTER TABLE dbo.items ADD COLUMN id INT NOT NULL DEFAULT 1;");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - SQL column alterations render identity and generated expressions")]
+    [InlineData("ALTER TABLE dbo.items ALTER id ADD GENERATED ALWAYS AS IDENTITY",
+        "ALTER TABLE dbo.items ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY")]
+    [InlineData("ALTER TABLE dbo.items ADD g INT GENERATED ALWAYS AS (n+1) STORED NOT NULL",
+        "ALTER TABLE dbo.items ADD COLUMN g INT GENERATED ALWAYS AS (n + 1) STORED NOT NULL")]
+    public void Render_SqlColumnAlteration_ShouldKeepGeneration(string sql, string expected)
+    {
+        // Arrange
+        var alter = SqlQueryRequest.FromSql(sql).Statement.SqlExpression.ShouldBeOfType<SqlAlterTableExpression>();
+
+        // Act
+        string text = SqlExpressionRenderer.Render(alter);
+
+        // Assert
+        text.ShouldBe(expected);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - Schema statements: table, column, and index operations are stable")]
     public void Render_SupportedOperations_ShouldProduceExecutableText()
     {

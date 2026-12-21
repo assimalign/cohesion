@@ -123,7 +123,9 @@ public sealed class SqlTableBuilder<TRow>
         SetDefault(name, literal, nameof(value));
     }
 
-    /// <summary>Declares a column's SQL DEFAULT from a raw SQL literal.</summary>
+    /// <summary>
+    /// Declares a column's SQL DEFAULT from a raw SQL literal.
+    /// </summary>
     /// <param name="selector">Selects a direct row member stored in the column.</param>
     /// <param name="sqlLiteral">
     /// The SQL literal as written, including quotes for a string (for example <c>'pending'</c>,
@@ -135,8 +137,9 @@ public sealed class SqlTableBuilder<TRow>
     /// empty or white space; or the column already declares another default literal.
     /// </exception>
     /// <remarks>
-    /// The column is declared if it has not been mentioned yet. This package keeps the text in the
-    /// compiled document and hash without parsing SQL. The SQL engine validates it as exactly one
+    /// The column is declared if it has not been mentioned yet. Compilation preserves the text in the
+    /// document and hash and checks that a typed SQL literal matches the column's storage type.
+    /// The SQL engine validates the text as exactly one
     /// supported literal before it touches a file. SQL <c>NULL</c> is permitted
     /// and has the same database behavior as an absent default.
     /// </remarks>
@@ -201,7 +204,7 @@ public sealed class SqlTableBuilder<TRow>
     /// <exception cref="ArgumentException"><paramref name="name"/> or <paramref name="sql"/> is empty or white space.</exception>
     /// <remarks>
     /// <para>
-    /// This package does not parse SQL: the text is kept as written, in the compiled schema's document
+    /// The CHECK predicate is kept as written in the compiled schema's document
     /// and hash (a <see cref="CompiledSchemaConstraintKind.Check"/> constraint), and the SQL engine
     /// that applies the schema parses it. Pass constant strings, so the <c>Sdk.Database</c> build task
     /// can read the declaration without running the program.

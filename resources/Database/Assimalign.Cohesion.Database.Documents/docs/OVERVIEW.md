@@ -132,7 +132,7 @@ await session.ExecuteAsync("CREATE INDEX by_total ON orders (total)");
 var result = await session.ExecuteAsync("SELECT o.customer.name FROM orders o WHERE o.total >= 40");
 ```
 
-`AddDocuments(name, engine => ...)` captures engine construction on the root
+`AddDocumentsEngine(name, engine => ...)` captures engine construction on the root
 `IDatabaseApplicationBuilder` and returns that application builder. During Build,
 the callback configures the sealed `DocumentDatabaseEngineBuilder`: its `Options` (copied at
 build), the databases it declares (`AddDatabase(name)`: opened or created by the build, never

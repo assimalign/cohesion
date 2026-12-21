@@ -79,7 +79,8 @@ public sealed partial class SqlCatalog
 
     private const int tableExtensionVersion = 10;
     private const int indexExtensionVersion = 4;
-    private const int postingExtensionVersion = 5;
+    private const int fullTextExtensionVersion = 5;
+    private const int spatialExtensionVersion = 6;
 
     private static readonly Encoding _strictUtf8 = new UTF8Encoding(
         encoderShouldEmitUTF8Identifier: false,
@@ -97,6 +98,7 @@ public sealed partial class SqlCatalog
     private readonly object _sync = new();
     private ulong _nextObjectId = 1;
     private ulong _ddlGeneration;
+    private long _pendingReservationLsn;
     private SqlCatalogSnapshot? _snapshot;
     private int _recordSpaceFormatVersion;
     private Collation _defaultCollation = Collation.Binary;
@@ -345,6 +347,7 @@ public sealed partial class SqlCatalog
             lock (_sync)
             {
                 ThrowIfOffline();
+                if (_pendingReservationLsn != 0) { ConfirmReservation(); }
                 return _ddlGeneration;
             }
         }
@@ -973,7 +976,7 @@ public sealed partial class SqlCatalog
             foreach (string column in index.Dependencies)
             {
                 var field = table.FindColumn(column);
-                if (field is not null && SqlSpatialModifier.IsSpatial(field.Type.Type) &&
+                if (index.Spatial is null && field is not null && SqlSpatialModifier.IsSpatial(field.Type.Type) &&
                     index.ColumnNames.Contains(column, StringComparer.OrdinalIgnoreCase))
                 {
                     throw new SqlCatalogException("CS05057", ErrorMessages.SpatialComparison);
@@ -1603,7 +1606,8 @@ public sealed partial class SqlCatalog
         bool reservationOnly = false,
         string? actualObject = null,
         bool createsObject = false,
-        IReadOnlyList<string>? parameterTypes = null)
+        IReadOnlyList<string>? parameterTypes = null,
+        bool awaitDurability = true)
     {
         if (_ddlGeneration == ulong.MaxValue)
         {
@@ -1625,7 +1629,8 @@ public sealed partial class SqlCatalog
         {
             script = StageScript(transaction, CreateScriptReceipt(publication, generation, actualObject!, createsObject, reservationOnly, parameterTypes));
         }
-        transaction.Commit();
+        transaction.Commit(awaitDurability);
+        _pendingReservationLsn = awaitDurability ? 0 : _storage.WriteAheadJournal.LastLsn;
         if (script is not null)
         {
             _scripts[script.Value.Name] = script;
@@ -2133,14 +2138,27 @@ public sealed partial class SqlCatalog
         }
 
         AppendOwnership(ref writer, index.Owner, index.OwningSchema);
-        writer.AppendInt32(index.Analyzer is not null ? postingExtensionVersion : indexExtensionVersion).AppendBoolean(index.IsPrimaryKey);
+        writer.AppendInt32(index.Posting switch
+        {
+            SqlCatalogSpatial => spatialExtensionVersion,
+            SqlCatalogAnalyzer => fullTextExtensionVersion,
+            _ => indexExtensionVersion,
+        }).AppendBoolean(index.IsPrimaryKey);
         AppendOptionalString(ref writer, index.Predicate);
         writer.AppendInt32(index.PredicateColumns.Count);
         foreach (string column in index.PredicateColumns) { writer.AppendString(column, Collation.Binary); }
         writer.AppendInt32(index.PredicateFunctionCalls.Count);
         foreach (string call in index.PredicateFunctionCalls) { writer.AppendString(call, Collation.Binary); }
         foreach (var order in index.KeyOrders) { writer.AppendInt8((sbyte)order); }
-        if (index.Analyzer is { } descriptor)
+        if (index.Spatial is { } spatial)
+        {
+            writer.AppendBoolean(spatial.Extent.HasValue);
+            if (spatial.Extent is { } box)
+            {
+                writer.AppendFloat64(box.XMin).AppendFloat64(box.YMin).AppendFloat64(box.XMax).AppendFloat64(box.YMax);
+            }
+        }
+        else if (index.Analyzer is { } descriptor)
         {
             writer.AppendString(descriptor.Name, Collation.Binary).AppendInt32(descriptor.Version).AppendBoolean(descriptor.FoldAccents);
         }
@@ -2167,7 +2185,7 @@ public sealed partial class SqlCatalog
 
         var (owner, owningSchema) = ReadOwnership(ref reader);
         int version = reader.ReadInt32();
-        if (version is not (indexExtensionVersion or postingExtensionVersion))
+        if (version is not (indexExtensionVersion or fullTextExtensionVersion or spatialExtensionVersion))
         {
             throw new SqlCatalogException("CS06060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeIndexSqlCatalog, version));
         }
@@ -2181,11 +2199,22 @@ public sealed partial class SqlCatalog
         for (int i = 0; i < calls; i++) { functionCalls.Add(reader.ReadString(out _)); }
         var keyOrders = new SqlCatalogIndexKeyOrder[columnCount];
         for (int i = 0; i < columnCount; i++) { keyOrders[i] = (SqlCatalogIndexKeyOrder)reader.ReadInt8(); }
-        SqlCatalogAnalyzer? analyzer = null;
+        SqlPostingOptions? posting = null;
         string[] includedColumns = [];
-        if (version == postingExtensionVersion)
+        if (version == spatialExtensionVersion)
         {
-            analyzer = new SqlCatalogAnalyzer(reader.ReadString(out _), reader.ReadInt32(), reader.ReadBoolean());
+            (double XMin, double YMin, double XMax, double YMax)? extent = reader.ReadBoolean()
+                ? (reader.ReadFloat64(), reader.ReadFloat64(), reader.ReadFloat64(), reader.ReadFloat64()) : null;
+            if (isUnique || predicate is not null || columnCount != 1 || keyOrders[0] != 0 ||
+                extent is { } box && (!double.IsFinite(box.XMin) || !double.IsFinite(box.YMin) ||
+                    !double.IsFinite(box.XMax) || !double.IsFinite(box.YMax) || box.XMin >= box.XMax || box.YMin >= box.YMax))
+            { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
+            posting = new SqlCatalogSpatial(extent);
+        }
+        else if (version == fullTextExtensionVersion)
+        {
+            var analyzer = new SqlCatalogAnalyzer(reader.ReadString(out _), reader.ReadInt32(), reader.ReadBoolean());
+            posting = analyzer;
             if (isUnique || predicate is not null || columnCount is < 1 or > 32 || analyzer.FoldAccents ||
                 columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != columnCount || keyOrders.Any(order => order != 0))
             { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
@@ -2207,7 +2236,7 @@ public sealed partial class SqlCatalog
         try
         {
             return new SqlCatalogIndex(tableObjectId, name, columns, isUnique, owner, owningSchema, isPrimaryKey,
-                predicate, predicateColumns, functionCalls, keyOrders) { IncludedColumns = includedColumns, Analyzer = analyzer };
+                predicate, predicateColumns, functionCalls, keyOrders) { IncludedColumns = includedColumns, Posting = posting };
         }
         catch (SqlCatalogException failure) when (failure.Diagnostics.Any(diagnostic => diagnostic.Code == "CS03086"))
         {
@@ -2351,6 +2380,28 @@ public sealed partial class SqlCatalog
         return ReserveTableCoreAsync(schema, name, columns, primaryKeyColumns, constraints, owner, owningSchema, cancellationToken, publication);
     }
 
+    // Only the executor can guarantee a following owner reservation or publication.
+    // Public reservations, script receipts and CTAS abandonment intents stand alone.
+    internal ValueTask<SqlCatalogTable> ReserveStatementTableAsync(string schema, string name,
+        IReadOnlyList<SqlCatalogColumn> columns, IReadOnlyList<string>? primaryKeyColumns,
+        IReadOnlyList<SqlCatalogConstraint> constraints, string? owningSchema,
+        SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+        => ReserveTableCoreAsync(schema, name, columns, primaryKeyColumns, constraints,
+            owningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, owningSchema,
+            cancellationToken, publication, awaitDurability: publication is not null);
+
+    // A failed statement still consumes its identity. A reader of the public durable
+    // generation must also wait if it gets here before the next catalog commit.
+    internal void ConfirmReservation()
+    {
+        lock (_sync)
+        {
+            if (_pendingReservationLsn == 0 || _storage.IsOffline) { return; }
+            _storage.ConfirmDdlCommit(_pendingReservationLsn);
+            _pendingReservationLsn = 0;
+        }
+    }
+
     private ValueTask<SqlCatalogTable> ReserveTableCoreAsync(
         string schema,
         string name,
@@ -2361,7 +2412,8 @@ public sealed partial class SqlCatalog
         string? owningSchema,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication,
-        bool prepareOwner = false)
+        bool prepareOwner = false,
+        bool awaitDurability = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -2379,15 +2431,14 @@ public sealed partial class SqlCatalog
             ValidateColumns(schema, name, columns, primaryKeyColumns);
             var table = new SqlCatalogTable(_nextObjectId, schema, name, columns, primaryKeyColumns, owner, owningSchema, constraints);
             ValidateConstraints(table);
-            // Persist the identity before physical trees are created. A crash can
-            // leave unused trees, but can never reuse their identity for a table.
             // Refuse an unstorable definition before reserving an owner or evaluating CTAS.
             _ = EncodeTable(table);
             using var checkpointAdmission10 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)table.ObjectId));
             var intent = prepareOwner ? _storage.InsertRow(transaction, table.ObjectId,
                 SqlReclamationRecord.Encode(table.ObjectId, schema, name)) : ((PageId PageId, int SlotIndex)?)null;
-            CommitCatalogChange(transaction, checked(_nextObjectId + 1), publication, reservationOnly: true, actualObject: SqlObjectIdentity.Table(schema, name));
+            CommitCatalogChange(transaction, checked(_nextObjectId + 1), publication, reservationOnly: true,
+                actualObject: SqlObjectIdentity.Table(schema, name), awaitDurability: awaitDurability);
             if (intent is { } location)
             {
                 _pendingReclamations.Add(table.ObjectId, new SqlReclamationIntent(location.PageId, location.SlotIndex));

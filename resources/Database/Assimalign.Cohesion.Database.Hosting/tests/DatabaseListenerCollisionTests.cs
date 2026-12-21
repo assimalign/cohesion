@@ -27,12 +27,12 @@ public sealed class DatabaseListenerCollisionTests
         int port = ((IPEndPoint)first.EndPoint).Port;
         var endpoint = new Uri($"tcp://127.0.0.1:{port}");
         var builder = DatabaseApplication.CreateBuilder();
-        builder.AddSql("orders", sql =>
+        builder.AddSqlEngine("orders", sql =>
         {
             sql.AddServer(options => options.Listener = first);
             if (!twoEngines) { sql.AddServer(options => options.Listen(endpoint)); }
         });
-        if (twoEngines) { builder.AddSql("audit", sql => sql.AddServer(options => options.Listen(endpoint))); }
+        if (twoEngines) { builder.AddSqlEngine("audit", sql => sql.AddServer(options => options.Listen(endpoint))); }
         await using DatabaseApplication application = builder.Build();
 
         // Act

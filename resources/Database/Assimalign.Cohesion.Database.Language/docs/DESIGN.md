@@ -13,8 +13,8 @@ synchronization context. Faults and cancellation propagate to the parse caller r
 discarded. With no registered analyzers, Parse returns before creating an analyzer context,
 CTS, timer or task list and ignores AnalyzerTimeout, including zero. After a timeout, a continuation
 observes a late aggregate fault so it cannot become an unobserved task exception.
-`QueryStatement.AddDiagnostic` rejects null before adding to its concurrent bag;
-diagnostic enumeration retains severity and source-end ordering. The mutable analyzer list and
+The non-virtual `QueryStatement.AddDiagnostic` rejects null before adding to its concurrent bag.
+Diagnostic enumeration retains severity and source-end ordering. The mutable analyzer list and
 non-virtual entry points are described by the #1264 audit below. `QueryAnalyzerContext` is a
 sealed leaf constructed internally by the parser; its existing read-only `Statement` member and
 analyzer behavior are unchanged. The parser owns analyzer orchestration; model grammar remains in protected cores.
@@ -29,6 +29,11 @@ configured lexer. Protected abstract ParseCore also receives the borrowed source
 Each model retains and stamps its root source text inside ParseCore, before analyzers run;
 SQL now matches OQL and GQL, including empty and diagnostic-only statements. No completion
 hook is needed on the public base.
+
+`QueryExpression` stores the optional source location and text behind non-virtual getters.
+Construction fixes the location. If the constructor receives null text, the parser can supply
+it once through the protected `SetText` method. Any non-null text, including an empty string,
+counts as the assignment. A second assignment throws `InvalidOperationException`.
 
 Serialization is a constructor policy, defaulting to false to retain SQL and application
 parser behavior. OQL and GQL opt in, moving their existing gate into the base and keeping

@@ -28,8 +28,9 @@ predicates and the latter can order rows.
 
 SQL uses the shared non-virtual QueryParser.Parse template. The model supplies protected
 grammar core; the base constructs the profile lexer and runs analyzers.
-SQL retains source before grammar work and stamps the root text before returning from ParseCore,
-including empty and diagnostic-only expressions. Analyzers now read that text, matching OQL
+SQL checks the cost of a source copy before grammar work. If the copy exceeds the parse
+limit, the refusal carries empty text. Otherwise ParseCore stamps the retained text on
+the root, including empty and diagnostic-only expressions. Analyzers read that text, matching OQL
 and GQL; SQL keeps its existing caller-managed threading policy.
 The [Language audit](../../Assimalign.Cohesion.Database.Language/docs/DESIGN.md#parser-and-analyzer-type-shape-audit-1264)
 records the constructor, options and analyzer decisions. Grammar, diagnostics and conformance
@@ -44,8 +45,7 @@ after WITH. Subqueries, CTE definitions and query consumers such as INSERT start
 in a nested context. A parenthesized query can become a set operand after its
 tail has parsed, so constructing a set operation also checks both operands.
 
-`SqlSelectExpression.Locking` shares the optional payload used by named
-windows and DISTINCT ON. Ordinary SELECT nodes keep their allocation size.
+`SqlSelectExpression.Locking` holds the optional lock clause.
 The renderer emits the strength after pagination, the OF names in source order
 and any explicit wait policy. These are contextual SELECT forms. They reserve
 no new keywords and leave the declared-clause count unchanged. The parser rejects
@@ -127,14 +127,20 @@ directions and zero retained sort rows (see DIALECT). NULL placement is ignored 
 keys proven non-NULL by declarations, equality prefixes, mandatory local NULL rejection or a
 proven partial predicate. Strict comparison NULL rejection shares SQ-P2's rule, including
 parameter operands; OR/NOT and outer NULL extension provide no proof. The live corpus also
-covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 49 and compiled schema v13 fence the
+covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 50 and compiled schema v13 fence the
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
 ### Text search syntax
 
 FULLTEXT and config are read by spelling in CREATE INDEX after USING and WITH.
-An absent FullTextConfig denotes a conventional index. An omitted config on
+SqlCreateIndexExpression.Method selects SqlIndexMethod.BTree, FullText or
+Spatial. FullTextConfig holds only the text configuration. SpatialExtent is
+a nullable SqlSpatialExtent with four double ordinates. The parser recognizes
+SPATIAL and the four option names contextually, requires a single unordered key
+and validates the complete box. The renderer writes explicit bounds in canonical
+order with invariant round-trip numbers. Omitted bounds stay absent until SQL
+resolves the base type, domain and declared SRID. An omitted config on
 a full-text index becomes english, so a rendered definition is self-contained.
 The type parser accepts TSVECTOR and TSQUERY as expression cast targets and
 rewrites typed literals to the same cast node. Declaration types stay closed.
@@ -151,7 +157,7 @@ The binder selects string or array concatenation, or disjunction for two
 full-text queries. The renderer needs only the spelling and precedence.
 No search word becomes reserved.
 
-The current record-space format is 49. Sql persists index predicates independently
+The current record-space format is 50. Sql persists index predicates independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -211,8 +217,7 @@ CS05085 failures and mixed DELETE/UPDATE actions cannot silently choose differen
 
 SqlWindowExpression holds a function and either OVER name or an inline SqlWindowSpecification.
 SqlNamedWindow retains declaration order and a specification's inherited name. The SELECT
-node stores named definitions in an optional payload over its existing grouping-list reference,
-so ordinary SELECT nodes keep their allocation size. The profile advertises eight ranking and
+node exposes named definitions through `Windows`. The profile advertises eight ranking and
 navigation functions plus FIRST_VALUE/LAST_VALUE/NTH_VALUE, OVER, PARTITION, WINDOW,
 ROWS, RANGE, GROUPS and EXCLUDE, plus navigation/value-function NULL treatment. SqlWindowFrame and SqlWindowFrameBound retain explicit boundary
 kinds and offset expressions, participating in depth, canonical rendering and binding.
@@ -287,7 +292,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 49's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 50's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -517,8 +522,7 @@ diagnostic identities and format 26 are unchanged.
 
 `SqlSelectExpression.IsDistinct` covers both DISTINCT forms. `DistinctOn` exposes the key
 expressions in source order and is empty for plain DISTINCT, explicit ALL and default SELECT.
-The internal constructor and read-only key list preserve this relationship. Keys share the
-optional grouping/window storage so ordinary queries keep their allocation size.
+The internal constructor and read-only key list preserve this relationship.
 `SqlQueryParser` reads the quantifier at the start of each SELECT body, before TOP.
 `SqlExpressionRenderer` writes the key list for DISTINCT ON and omits the default ALL,
 including in stored view definitions. Binding, group selection and pagination are described
@@ -914,6 +918,14 @@ and function tables and the implemented clauses. The engine catalog also binds
 scalar functions that use ordinary identifier-call syntax. Recognized clauses outside that set produce the shared
 `CK00001` model-specific diagnostic; `CS00002` remains the unknown-command diagnostic.
 
+Syntax nodes cache expression depth and nesting, so changing a child list would
+invalidate the checks that protect recursive walks. Each node accepts only a finished
+`SqlSyntaxList<T>` and exposes it as `IReadOnlyList<T>`. The parser builds up to four
+items inline and copies them into an exact-sized private array. Longer lists take
+ownership of the builder's growing array and expose only its populated prefix, saving
+a final copy. Finishing resets the builder. Empty lists share one instance per element
+type, and an absent optional list keeps its null value.
+
 ## Why-this-not-that decisions
 
 CREATE/DROP SCHEMA (#1030) have dedicated immutable expression leaves and clause gates;
@@ -1056,6 +1068,9 @@ common-typed merged expressions and modifier clearing for USING. Qualified SELEC
   `SqlTypeModifiers`; `SqlTypeNames.TryResolve` refuses invalid modifiers and defaults an
   explicit decimal precision to scale zero. SQL, Sql.Schema and Sdk.Database compile the same
   source through `CohesionSharedSource`, with no new public seam or assembly-access grant.
+  The Semantics folder of the Types module also supplies built-in resolution, domain-name and
+  automatic cast rules, the persisted expression walk and classification of literals and sequence
+  references. The engine binds its table function registry and reports sequence diagnostics locally.
   A name outside the table is not this package's error (phase E3):
   an engine's type catalog may register it as a domain, so a CAST target that is not
   a built-in name parses with no resolved type and no diagnostic when it has no
@@ -1290,6 +1305,27 @@ output (the rule is in [DIALECT.md](DIALECT.md#persisted-definitions-are-canonic
   overflow. The text of a tree within the ceiling parses under every limit at least
   as deep as the tree, the limit of the parser that built it included.
 
+## Parse memory limit
+
+`SqlQueryParser` captures the positive `ParseMemoryLimit` in bytes (default 64 MiB)
+and starts a fresh allowance for each statement. The estimate models retained x64
+storage. It includes the UTF-16 source copy, a fixed root cost and token-based costs
+for nodes, locations and strings. Expression and row lists charge growth in published
+array capacity and any wrappers around their items, such as an ORDER BY key.
+Short lists charge an exact array. Nested queries and SQL/JSON rewrites also
+charge the query roots they create.
+
+Lookahead borrows tokens. The parser accounts for any unread suffix before the
+deferred checks run. The clause scan compares slices of the source and creates a
+location only when it finds a diagnostic. It charges its own collections, including
+the peak capacity of one stack holding two flags per open parenthesis.
+
+A charge past the remaining allowance unwinds the grammar immediately. The caller
+receives `CS05114` at the crossing token and no partial syntax tree. A nesting
+refusal limits the deferred scans to the prefix before the crossing token, so
+parentheses in the abandoned suffix cannot grow the stack. See the
+[statement sizes and engine options](DIALECT.md#parse-memory-limit).
+
 ## Expression nesting limit (#1151)
 
 Recursive descent recurses once per level of the text, and every consumer walks
@@ -1319,10 +1355,11 @@ checks stay as PostgreSQL's backstop. The parser reports nesting past the limit 
   canonical text change shape, and would let the top-down depth count, which charges
   the nested chain's node while its terms parse, disagree with the final tree.
 - **A chain costs its own terms, however it is grouped.** A chain that absorbs the
-  parenthesized chain opening it takes over that chain's operand list
-  (`SqlLogicalExpression.DetachOperands`) and appends to it, and it tracks its
-  deepest operand as it adds each term, so building the node never rescans the list
-  (the internal constructor takes the operand depth). The absorbed node is dropped.
+  parenthesized chain opening it extends the operand prefix through
+  `SqlLogicalExpression.ExtendOperands`. A long prefix can lend its spare array
+  slots to one continuation. The opening node keeps its fixed count. The parser
+  tracks the deepest operand as it adds each term and passes that depth to the
+  constructor, so building the node never rescans the list.
   The first n-ary pass copied the list at every merge and recomputed the depth over
   it, so `((X AND t) AND t) ... AND t` cost the length of `X` once per pair of
   parentheses: a 1.45 MB statement under the 4096 ceiling parsed in 17 s and
@@ -1445,8 +1482,8 @@ For RETURNS SETOF and RETURNS TABLE, the block encloses a single SELECT terminat
 before END. `SqlCreateFunctionExpression.ReturnsSet` distinguishes this query from
 a scalar subquery in RETURN. Both use `SqlSubqueryExpression` for the body, sharing
 depth accounting, source locations and rendering. ReturnType holds the element type for
-SETOF. A TABLE result stores named `SqlFunctionParameter` entries in the same slot,
-exposed through ReturnColumns. The capability scan treats a parsed query body as a query.
+SETOF. A TABLE result exposes named `SqlFunctionParameter` entries through
+`ReturnColumns`. The capability scan treats a parsed query body as a query.
 A CHECK or DEFAULT still rejects a subquery at its original SELECT token.
 
 LANGUAGE, SQL, SETOF, ORDINALITY and ATOMIC remain contextual to preserve identifier
@@ -1601,7 +1638,7 @@ missing/wrong-container results, JSON null and SQL NULL remain distinct. The dia
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
 source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
 path access preserve the selected canonical spelling. JSON keeps the input text.
-SQL format 49 stores JSONB comparison keys in structural order. Scalar JSONB roots
+SQL format 50 stores JSONB comparison keys in structural order. Scalar JSONB roots
 return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The binder carries
@@ -1805,8 +1842,8 @@ instance fields, runtime operations, error identities, data formats and protocol
 not change. SDK and Studio source are outside this rule's scope.
 
 The concrete SqlQueryExpression base supplies the inherited view for its derived query
-expressions. Its projection uses nonvirtual CommandType; Text is omitted because an application
-subclass can override that getter. Scalar-expression views expose existing syntax data without
+expressions. The view shows only CommandType. Text and Location are non-virtual getters
+inherited from QueryExpression. Scalar-expression views expose existing syntax data without
 walking depth or diagnostics enumerations. Parser inspection does not advance lexers or initialize
 a language profile through its protected getter.
 

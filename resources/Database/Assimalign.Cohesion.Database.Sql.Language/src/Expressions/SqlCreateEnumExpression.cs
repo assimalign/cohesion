@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -9,11 +10,13 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </summary>
 public sealed class SqlCreateEnumExpression : SqlQueryExpression
 {
-    internal SqlCreateEnumExpression(string name, List<string> labels, Location location)
+    private readonly SqlSyntaxList<string> _labels;
+
+    internal SqlCreateEnumExpression(string name, SqlSyntaxList<string> labels, Location location)
         : base(SqlQueryCommandType.Create, null, location)
     {
         Name = name;
-        Labels = labels.AsReadOnly();
+        _labels = labels;
     }
 
     /// <summary>
@@ -24,5 +27,5 @@ public sealed class SqlCreateEnumExpression : SqlQueryExpression
     /// <summary>
     /// Gets the labels in declaration order.
     /// </summary>
-    public IReadOnlyList<string> Labels { get; }
+    public IReadOnlyList<string> Labels => _labels;
 }

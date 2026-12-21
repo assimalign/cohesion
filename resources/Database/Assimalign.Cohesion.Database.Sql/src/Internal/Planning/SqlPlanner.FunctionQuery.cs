@@ -67,7 +67,7 @@ internal sealed partial class SqlPlanner
         return (canonical, calls, dependencies);
     }
 
-    private static IEnumerable<SqlFunctionCallExpression> FunctionNodes(SqlQueryBodyExpression query)
+    internal static IEnumerable<SqlFunctionCallExpression> FunctionNodes(SqlQueryBodyExpression query)
         => SqlViewQuery.Nodes(query).OfType<SqlFunctionCallExpression>()
             .Where(call => !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) && !IsGrouping(call));
 

@@ -92,12 +92,13 @@ internal sealed partial class SqlPlanExecutor
             HasSequenceProjection(plan.Projections) && plan.OrderBy.Count > 0) { return false; }
         foreach (var key in plan.Keys)
         { if (!key.Collation.IsFixed || HasRetentionSubquery(key.Value)) { return false; } }
-        // Every deferred transition must be incapable of a value-dependent error. The root
+        // Bound deferred exact sums against Decimal overflow. The root
         // partition files coexist until input ends: even one byte per row is a conservative
         // upper bound on a spilled group's cardinality. The quota is physical, including CRC
         // pages and record framing. COUNT's cardinality cannot overflow Int64 either.
         long rows = owner.Database.Engine.StatementTempSpaceQuota;
         decimal maximum = decimal.MaxValue / Math.Max(1, rows);
+        bool floating = false;
         foreach (var aggregate in plan.Aggregates)
         {
             bool fixedBoolean = SqlStandardLibrary.Contains(aggregate.Function) && aggregate.Function.Name is "BOOL_AND" or "BOOL_OR" or "EVERY";
@@ -105,11 +106,15 @@ internal sealed partial class SqlPlanExecutor
                 aggregate.Call.Quantifier == Language.SqlSetQuantifier.Distinct || aggregate.OrderBy.Count != 0 ||
                 !aggregate.Collation.IsFixed || HasRetentionSubquery(aggregate.Filter) ||
                 aggregate.Arguments.Any(HasRetentionSubquery)) { return false; }
-            if (aggregate.Function is SqlSumFunction &&
+            if (aggregate.Function is SqlSumFunction { IsFloating: false } &&
                 (!TryHashNumericBound(aggregate.Arguments[0], plan, out decimal bound) || bound > maximum)) { return false; }
-            if (aggregate.Function is SqlExtremumFunction && !HasFixedHashArgumentFamily(aggregate.Arguments[0], plan)) { return false; }
+            floating |= aggregate.Function is SqlSumFunction { IsFloating: true };
+            if (aggregate.Function is SqlExtremumFunction or SqlSumFunction { IsFloating: true } &&
+                !HasFixedHashArgumentFamily(aggregate.Arguments[0], plan)) { return false; }
         }
-        return true;
+        // The row codec preserves IEEE inputs and outputs. Replay adds each group's
+        // inputs in scan order. A finite overflow there must not skip past volatile calls.
+        return !floating || InspectGroupInput(plan) && !RetentionInputIsVolatile(plan.Input);
 
         static bool HasFixedHashArgumentFamily(SqlBoundExpression argument, SqlGroupPlan group)
         {

@@ -3,17 +3,25 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 /// <summary>
 /// Represents a parsed INSERT statement.
 /// </summary>
 public sealed class SqlInsertExpression : SqlQueryExpression
 {
+    private SqlSyntaxList<SqlCommonTableExpression> _commonTables = [];
+    private readonly SqlSyntaxList<SqlSelectColumn>? _returning;
+    private readonly SqlSyntaxList<string>? _columns;
+    private readonly SqlSyntaxList<SqlSyntaxList<SqlExpression>>? _values;
+
     /// <summary>Gets the explicit identity assignment policy.</summary>
     public SqlIdentityOverride Overriding { get; internal set; }
 
     /// <summary>Gets the statement's WITH definitions, in declaration order.</summary>
-    public IReadOnlyList<SqlCommonTableExpression> CommonTables { get; internal set; } = [];
+    public IReadOnlyList<SqlCommonTableExpression> CommonTables => _commonTables;
+
+    internal void SetCommonTables(SqlSyntaxList<SqlCommonTableExpression> definitions) => _commonTables = definitions;
 
     /// <summary>
     /// Initializes a new <see cref="SqlInsertExpression"/>.
@@ -29,21 +37,21 @@ public sealed class SqlInsertExpression : SqlQueryExpression
     /// <param name="onConflict">The unique-key conflict action, if specified.</param>
     internal SqlInsertExpression(
         SqlTableReference table,
-        IReadOnlyList<string>? columns,
-        IReadOnlyList<IReadOnlyList<SqlExpression>>? values,
+        SqlSyntaxList<string>? columns,
+        SqlSyntaxList<SqlSyntaxList<SqlExpression>>? values,
         SqlQueryBodyExpression? selectSource,
         bool isDefaultValues,
         string? text,
         Location? location,
-        IReadOnlyList<SqlSelectColumn>? returning = null,
+        SqlSyntaxList<SqlSelectColumn>? returning = null,
         SqlOnConflictClause? onConflict = null)
         : base(SqlQueryCommandType.Insert, text, location)
     {
         Table = table;
-        Returning = returning;
+        _returning = returning;
         OnConflict = onConflict;
-        Columns = columns;
-        Values = values;
+        _columns = columns;
+        _values = values;
         SelectSource = selectSource;
         IsDefaultValues = isDefaultValues;
     }
@@ -54,7 +62,7 @@ public sealed class SqlInsertExpression : SqlQueryExpression
     public SqlTableReference Table { get; }
 
     /// <summary>Gets the written-row projection, or null when RETURNING is absent.</summary>
-    public IReadOnlyList<SqlSelectColumn>? Returning { get; }
+    public IReadOnlyList<SqlSelectColumn>? Returning => _returning;
 
     /// <summary>Gets the unique-key conflict action, or null for an ordinary INSERT.</summary>
     public SqlOnConflictClause? OnConflict { get; }
@@ -62,12 +70,12 @@ public sealed class SqlInsertExpression : SqlQueryExpression
     /// <summary>
     /// Gets the column list, if specified.
     /// </summary>
-    public IReadOnlyList<string>? Columns { get; }
+    public IReadOnlyList<string>? Columns => _columns;
 
     /// <summary>
     /// Gets the VALUES rows. Each inner list represents one row of values.
     /// </summary>
-    public IReadOnlyList<IReadOnlyList<SqlExpression>>? Values { get; }
+    public IReadOnlyList<IReadOnlyList<SqlExpression>>? Values => _values;
 
     /// <summary>
     /// Gets the SELECT source for INSERT...SELECT, if applicable.

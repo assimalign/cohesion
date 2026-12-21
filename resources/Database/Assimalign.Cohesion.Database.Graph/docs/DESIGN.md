@@ -760,14 +760,16 @@ buffer, so an oversized declaration does not first allocate its encoded bytes. O
 definitions and graph-type variants share one object slot, keeping property/index records from
 growing for the new variants. Allocation measurement children pin DOTNET_TieredCompilation=0
 to keep background tiering from shifting INSERT measurements by 144 bytes during injected controls.
-Ordinary INSERT/SET/DELETE minima are 38,368/65,720/49,400 bytes per statement.
-Typed-label minima are 39,712/67,048/49,400 bytes. Each ceiling allows exactly 128 bytes
-above the measured minimum. The regression controls inject 129 bytes or 1 KiB.
-The untyped MATCH (a:U) REMOVE a:Extra allocation guard uses its base minimum of 63,288 bytes
+With packed undo, ordinary INSERT/SET/DELETE minima are 38,336/65,640/49,368 bytes per statement.
+Typed-label minima are 39,680/66,968/49,368 bytes. Exact index minima are
+42,048/71,136/53,072 bytes, or 43,552/72,672/53,912 with an unrelated text index.
+Each ceiling allows exactly 128 bytes above the measured minimum. The regression
+controls inject 129 bytes or 1 KiB. Closed-type INSERT and SET use exact equality
+at 38,984 and 66,312 bytes. The untyped MATCH (a:U) REMOVE a:Extra guard uses 62,880 bytes
 plus the same 128 bytes, with injected 129-byte and 1-KiB regression controls.
 Typed, indexed and untyped label-removal measurement children reserve and verify a no-GC window so pool trimming cannot
 discard a single minimum sample; production execution retains its normal GC policy.
-The INSERT/SET/DELETE fresh-process minima agree on win-arm64 and win-x64; typed writes have their
+The packed-undo minima were measured on win-arm64. Typed writes have their
 own allocation guard and injected control. Child measurement processes use the testhost's
 runtime root and assert the matching architecture, including under --arch x64.
 
@@ -776,7 +778,7 @@ second session holds the writer lock with a SET. Each of 500 measured INSERTs mu
 incomplete before the holder commits and affect one entity after it resumes. The synchronous
 counter is thread-local. The suspended measurement uses the precise process-wide allocation
 counter across the wait and subtracts the holder's synchronous commit work on the calling
-thread. The observed minima are 38,368 and 40,896 bytes respectively, each with 128 bytes
+thread. The observed minima are 38,336 and 40,864 bytes respectively, each with 128 bytes
 of headroom.
 
 Publication reserves 512 bytes for the singleton type route and
@@ -1047,6 +1049,11 @@ valid row requests to GraphSchema; invalid hand-built combinations and path requ
 existing CG05001 admission refusal. Schema commands normalize parameter-map keys through the
 same contract as SHOW, although the grammar takes no parameter operands. Ordinary queries
 retain the existing planner/executor path and operation layout.
+
+For index creation the session checks the target and options against `GqlSchemaCommand.Method`.
+GraphSchema maps that method to the corresponding `GraphIndexKind` when it writes the catalog.
+For DROP INDEX it resolves the stored kind by name. The catalog and storage layers remain
+independent of the language enum.
 
 GraphSchema shares private index/constraint cores between typed and text callers. WriteAsync
 admits one statement, refuses an explicit transaction with CG04025 before taking the writer
@@ -1723,8 +1730,11 @@ Graph validates the finished ON CREATE row before publication.
 
 ### Failed statements in explicit transactions (#1188)
 
-A statement that fails inside an explicit transaction aborts the whole transaction. Graph writes
-can span separate physical brackets. The owner retained this full-abort rule with named savepoints
+A failed statement aborts the whole explicit transaction. This includes a write
+that would exceed the 64 MiB undo ledger limit. Graph reports CG05020 with the
+charged byte count and advises committing in smaller transactions. An auto-commit
+failure leaves no writes. Only a live undo marker needs directory before-images.
+Graph writes can span separate physical brackets. The owner retained this full-abort rule with named savepoints
 (#1726, 2026-10-25): ROLLBACK TO does not recover ordinary failed statements. The session
 continues to follow the existing Neo4j-style failure contract:
 
@@ -3474,7 +3484,7 @@ it. Successful open/create/drop, absence or engine disposal clears that failure 
 OpenDatabases retains offline open instances and excludes closing ones.
 
 Names are single path components, directory lookup is case insensitive, and enumeration includes
-persisted databases not yet open in memory. Root-builder `AddGraph` captures a deferred
+persisted databases not yet open in memory. Root-builder `AddGraphEngine` captures a deferred
 engine factory without Hosting dependencies. Engine packages ship in the App.Database framework;
 Graph.Client ships separately as a NuGet-only package, with all solution, CI and release-inventory
 entries. Model security policies, replication and compiled-schema provisioning remain out of scope. The graph server uses the shared authenticator rather than adding
@@ -3872,7 +3882,7 @@ sequenceDiagram
 ## Phase 29: deferred hosting composition
 
 The owner-approved [Database hosting composition](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md)
-is implemented as `AddGraph(name, engine => ...)` on
+is implemented as `AddGraphEngine(name, engine => ...)` on
 `IDatabaseApplicationBuilder`. This replaces `AddGraphDatabase`. The engine name is the
 verb's first argument (owner decision 52 of 2026-10-09): the verb reserves it through the root
 seam's named `AddEngine(name, factory)`, so a duplicate fails at the call, and the builder
@@ -3973,7 +3983,7 @@ The `Open` factories construct the sealed `GraphCatalog` and `GraphStore`.
   owns the whole end state machine, the admission of statements (the model's former operation
   counter) and the abort; the server base owns the lifecycle. The model supplies its vocabulary:
   `CG04007`, `CG06012`, the kernel calls and the translation of the kernel's exceptions. It
-  keeps its per-statement rule (#1188): a failed statement aborts the explicit transaction through
+  keeps its per-statement rule (#1188) except for undo limit refusals. Other failures abort through
   the base's `AbortAsync`, and a statement holds the session from its start to its end.
 - **What changed for a caller** (plan `6.4): a closed session fails every operation with "The
   session is closed." (was "The graph session is closed."); BEGIN refuses a closed session, then
@@ -4825,13 +4835,13 @@ complete codes plus structured physical context and byte-identical files.
 ## Explicit transaction text (#1540, D5)
 
 START TRANSACTION, COMMIT and ROLLBACK are standalone ISO statements on Execute, using the
-existing session transaction objects. BEGIN [TRANSACTION] is a standalone alias of START TRANSACTION
-(#1725, owner decision 2026-10-25); both use Snapshot. Savepoints, transaction options,
+existing session transaction objects. BEGIN [TRANSACTION] is an alias for START TRANSACTION.
+Both start a Snapshot transaction. Execute also accepts [named savepoints](#named-savepoint-integration-1726-xt-4). Transaction options,
 statement composition and EXPLAIN of transaction controls remain outside this profile.
-WORK, TRAN, access modes, isolation levels and deferrability retain CG00002 before a transaction
+After BEGIN, WORK, TRAN, access modes, isolation levels and deferrability retain CG00002 before a transaction
 starts. GraphBeginAliasTests pins both aliases' Snapshot isolation and commit/rollback behavior;
 the wire corpus covers both aliases over InMemory and TCP.
-A failed statement aborts the transaction; subsequent work is refused with CG04007 until
+Except for the undo limit, statement failure aborts the transaction and refuses work with CG04007 until
 ROLLBACK. Failed COMMIT rolls back and reports failure, never silently commits. Duplicate START
 uses CG04022 and aborts the existing transaction; COMMIT/ROLLBACK without an open transaction
 uses CG04023. ExecutePaths refuses controls with CG05001 before any control takes effect.
@@ -4842,7 +4852,8 @@ An idle open wire transaction holds the database writer lock once it has acquire
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
 short: an idle writer blocks other writers.
 
-The parser exposes GqlQueryExpression.TransactionCommand (GqlTransactionCommand None/Start/Commit/Rollback).
+The [GQL parser](../../Assimalign.Cohesion.Database.Graph.Language/docs/DESIGN.md#explicit-transaction-text-1540-d5)
+records the command and any savepoint name on the query expression.
 The server owns the connection's existing transaction, following Neo4j's
 community/bolt/src/main/java/org/neo4j/bolt/protocol/common/fsm/transition/ready/CreateTransactionStateTransition.java:63-81
 (local Neo4j clone). No code is copied, and no transaction wire message is added.
@@ -5112,8 +5123,8 @@ Indexed-write allocation children warm and measure in a verified GC-free window,
 
 ## Service registration verb (2026-11-23)
 
-`builder.Services.AddGraph(string name, Action<GraphDatabaseEngineBuilder> configure)` is the same registration as
-`builder.AddGraph(name, configure)`, projected onto `IServiceProviderBuilder` as a component
+`builder.Services.AddGraphEngine(string name, Action<GraphDatabaseEngineBuilder> configure)` is the same registration as
+`builder.AddGraphEngine(name, configure)`, projected onto `IServiceProviderBuilder` as a component
 integration (`src/Properties/ComponentIntegrations.cs`, `component-integration.md`), the way Web
 feature packages register on `builder.Services`. The package takes no DI reference: it compiles
 Core's `ComponentIntegration` shared-source module, and the generator emits the verb in every

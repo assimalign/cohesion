@@ -110,8 +110,9 @@ public sealed class SqlFullTextDurabilityTests
 
         await using var reopened = SqlDatabaseEngine.Create("brackets", new() { StorageStrategy = image.ShouldNotBeNull() });
         var recovered = await reopened.OpenDatabaseAsync("db", CancellationToken.None);
-        await DrainAsync(recovered);
         bool published = stage == "publication-after";
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        await ReclamationWait.WaitDoneAsync(recovered, published ? [] : [owner], guard.Token);
         (recovered.DataStorage.GetOwnerIndexPageCount(owner) > 0).ShouldBe(published);
         await using var reader = await recovered.CreateSessionAsync(CancellationToken.None);
         (await RowsAsync(reader, search)).Count.ShouldBe(140);
@@ -134,18 +135,9 @@ public sealed class SqlFullTextDurabilityTests
         ulong owner = database.IndexManager.PageOwner(registration);
         database.DataStorage.GetOwnerIndexPageCount(owner).ShouldBeGreaterThan(2);
         await ExecuteAsync(session, drop);
-        await DrainAsync(database);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        await ReclamationWait.WaitDoneAsync(database, drop == "DROP TABLE t" ? [registration.ObjectId, owner] : [owner], guard.Token);
         database.DataStorage.GetOwnerIndexPageCount(owner).ShouldBe(0);
-    }
-
-    private static async Task DrainAsync(SqlDatabase database)
-    {
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        while (database.TableReclamation.HasWork)
-        {
-            database.TableReclamation.RunBatch(guard.Token);
-            await Task.Yield();
-        }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - A stored analyzer version mismatch refuses open without file changes")]

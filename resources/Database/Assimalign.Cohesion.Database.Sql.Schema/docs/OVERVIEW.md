@@ -20,6 +20,12 @@ SQL engine consume it; the Database area root holds no schema type.
 A retained `SqlSchema` keeps its compiled result, so reusing it in subsequent engine builds also
 reuses the computed document and hash.
 
+The [script migration add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
+uses `SqlSchemaMigrationPlanner.PlanForScript`. It preserves the physical order of surviving
+columns and appends additions. A change of declaration order alone updates the recorded
+document. Use explicit SELECT and INSERT column lists because a fresh database and one
+upgraded to the same declaration can have different physical orders.
+
 Compiled tables, indexes, and constraints are schema-owned. The SQL catalog
 persists that ownership and the engine protects those objects from session DDL.
 

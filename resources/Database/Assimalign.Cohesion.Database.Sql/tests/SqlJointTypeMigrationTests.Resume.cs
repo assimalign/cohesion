@@ -52,7 +52,7 @@ public sealed partial class SqlJointTypeMigrationTests
             database.Catalog.AbandonJointTreeOwners([owner]);
             await database.Coordinator.RollbackAsync(transaction, CancellationToken.None);
         }
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
     }
@@ -177,7 +177,7 @@ public sealed partial class SqlJointTypeMigrationTests
         await using var resumed = await resumedBuilder.BuildAsync(guard.Token);
         var current = await resumed.OpenDatabaseAsync("typed", guard.Token);
         await WaitDoneAsync(current, guard.Token);
-        await DrainReclamationAsync(current, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(current, guard.Token);
 
         // Assert.
         var trace = recorder.Events.Where(e => e.EventId is 13 or 14).ToArray();
@@ -235,7 +235,8 @@ public sealed partial class SqlJointTypeMigrationTests
         await using (var engine = await Builder(storage).BuildAsync(guard.Token))
         {
             var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-            await database.ApplySchemaAsync(OwnerDeclaration(false), guard.Token);
+            await ExecuteOwnedDdlAsync(database, guard.Token,
+                "CREATE TABLE rewrite (v INT NOT NULL)", "CREATE TABLE items (v INT, w INT)");
             var old = Table(database);
             await using var writer = await database.CreateSessionAsync(guard.Token);
             await writer.ExecuteAsync("INSERT INTO items VALUES(7,8)", cancellationToken: guard.Token);

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -160,15 +161,23 @@ internal sealed partial class SqlExpressionEvaluator
         return bound;
     }
 
-    /// <summary>The declared character/binary length of a projected expression, if fixed.</summary>
+    /// <summary>
+    /// The declared character/binary length of a projected expression, if fixed.
+    /// </summary>
     /// <param name="expression">The projected expression.</param>
+    /// <param name="type">The resolved projection type.</param>
     /// <param name="element">The scalar element type when the expression returns an array.</param>
     /// <returns>The declared length, or null when no single modifier describes the result.</returns>
-    internal int? MaximumLengthOf(SqlExpression expression, out DatabaseType? element)
+    internal int? MaximumLengthOf(SqlExpression expression, DatabaseType type, out DatabaseType? element)
     {
-        var info = OutputTypeInfo(expression);
-        element = info is null ? AlternativeArrayElement(expression)?.Type : info.ElementType?.Type;
-        return info?.MaxLength;
+        if (type == DatabaseType.Array)
+        {
+            var item = ElementOf(expression);
+            element = item?.Type;
+            return item?.MaxLength;
+        }
+        element = null;
+        return OutputTypeInfo(expression)?.MaxLength;
     }
 
     /// <summary>Retains declared type facets through scalar slots, casts and function outputs.</summary>
@@ -287,6 +296,42 @@ internal sealed partial class SqlExpressionEvaluator
         }
     }
 
+    // Standalone integer literals are delivered as Int64. Preserve that representation
+    // through value-preserving operators and polymorphic outputs. Overload selection
+    // and every common-type expression use the ordinary scalar rules.
+    internal DatabaseType ProjectionType(SqlExpression expression)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (IsBoundValue(expression)) { return StaticTypeOf(expression); }
+        switch (expression)
+        {
+            case SqlLiteralExpression { LiteralType: SqlLiteralType.Integer }:
+                return DatabaseType.Int64;
+            case SqlCollateExpression collate:
+                return ProjectionType(collate.Operand);
+            case SqlUnaryExpression { Operator: SqlUnaryOperator.Plus } plus:
+                return ProjectionType(plus.Operand);
+            case SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase):
+                return ProjectionType(call.Arguments[0]);
+            case SqlFunctionCallExpression call when !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName)
+                && !SqlStandardLibrary.IsGrouping(call.FunctionName) && !SqlSequenceExecution.IsFunction(call.FunctionName):
+                return ProjectedCallType(call);
+            default:
+                return StaticTypeOf(expression);
+        }
+    }
+
+    private DatabaseType ProjectedCallType(SqlFunctionCallExpression call)
+    {
+        var types = new DatabaseType[call.Arguments.Count];
+        for (int index = 0; index < types.Length; index++) { types[index] = ProjectionType(call.Arguments[index]); }
+        SqlFunction? function;
+        try { function = ResolveFunction(call); }
+        catch (SqlEvaluationException) { function = null; }
+        return function is not null ? SqlFunctionResolver.ResultType(function, types)
+            : types.Length > 0 ? types[0] : DatabaseType.Null;
+    }
+
     private static DatabaseType AlternativeType(DatabaseType first, DatabaseType next)
         => SqlTemporalArithmetic.IsCalendar(first) && SqlTemporalArithmetic.IsCalendar(next) ? SqlTemporalArithmetic.CommonCalendarType(first, next)
             : first is DatabaseType.Character or DatabaseType.String && next is DatabaseType.Character or DatabaseType.String && first != next
@@ -324,13 +369,7 @@ internal sealed partial class SqlExpressionEvaluator
                     SqlLiteralType.Float => DatabaseType.Decimal,
                     SqlLiteralType.String => DatabaseType.String,
                     SqlLiteralType.Boolean => DatabaseType.Boolean,
-                    SqlLiteralType.Date => DatabaseType.Date,
-                    SqlLiteralType.Time => DatabaseType.Time,
-                    SqlLiteralType.Timestamp => DatabaseType.DateTime,
-                    SqlLiteralType.TimestampWithTimeZone => DatabaseType.DateTimeOffset,
-                    SqlLiteralType.Interval => DatabaseType.TimeSpan,
-                    SqlLiteralType.Binary => DatabaseType.Binary,
-                    _ => DatabaseType.Null,
+                    _ => SqlTypedLiteral.StorageType(literal.LiteralType) ?? DatabaseType.Null,
                 };
             case SqlColumnReferenceExpression column:
                 try
@@ -453,6 +492,10 @@ internal sealed partial class SqlExpressionEvaluator
         return typed.Function is null || (scalarOnly && typed.Function.Kind != SqlFunctionKind.Scalar) ? DatabaseType.Null : typed.Type;
     }
 
+    // Result rules such as ROUND can produce a concrete type even when an inner
+    // application call has no element type. Cache both facts in the same scope.
+    private readonly record struct TypedCall(SqlFunction? Function, DatabaseType Type, bool HasUnresolvedResult);
+
     /// <summary>
     /// Resolves a call and types its result in one pass over its arguments: each argument is typed
     /// at most once, whether the overload's choice, its polymorphic result, or both need the types.
@@ -464,7 +507,7 @@ internal sealed partial class SqlExpressionEvaluator
     /// <param name="call">The call; not <c>COALESCE</c>.</param>
     /// <returns>The overload and its result type; a null overload and <see cref="DatabaseType.Null"/> when the call does not resolve.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private (SqlFunction? Function, DatabaseType Type) TypeCall(SqlFunctionCallExpression call)
+    private TypedCall TypeCall(SqlFunctionCallExpression call)
     {
         if (TryGetTypedCall(call, out var typed))
         {
@@ -486,19 +529,20 @@ internal sealed partial class SqlExpressionEvaluator
                 }
 
                 var function = ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, needed ? types : default, this));
-                if (!function.ReturnType.IsPseudo)
+                if (function.ReturnType.IsPseudo && !needed)
                 {
-                    typed = (function, function.ReturnType.Storage.Type);
+                    TypeArguments(arguments, types, overloads);
                 }
-                else
+                var type = SqlFunctionResolver.ResultType(function, types);
+                bool unresolved = type == DatabaseType.Null && function.HasPolymorphicResult;
+                if (_functions.Catalog.HasPolymorphicResults)
                 {
-                    if (!needed)
+                    for (int index = 0; !unresolved && index < arguments.Count; index++)
                     {
-                        TypeArguments(arguments, types, overloads);
+                        unresolved = HasUnresolvedResult(arguments[index]);
                     }
-
-                    typed = (function, SqlFunctionResolver.ResultType(function, types));
                 }
+                typed = new TypedCall(function, type, unresolved);
             }
             catch (SqlEvaluationException)
             {
@@ -550,6 +594,7 @@ internal sealed partial class SqlExpressionEvaluator
             {
                 if (overload.AcceptsCount(arguments.Count) && overload.ParameterAt(index) == SqlType.Double)
                 {
+                    if (HasUnresolvedResult(arguments[index])) { throw UnresolvedAlternative(arguments[index]); }
                     ValidateAlternativeSource(arguments[index], DatabaseType.Null, jsonPosition: false, this);
                     break;
                 }
@@ -610,7 +655,7 @@ internal sealed partial class SqlExpressionEvaluator
     /// Reads what this scope remembered about a call. The memory is cleared when the planner adds a
     /// subquery slot, the one input of a static type that changes while a scope plans.
     /// </summary>
-    private bool TryGetTypedCall(SqlFunctionCallExpression call, out (SqlFunction? Function, DatabaseType Type) typed)
+    private bool TryGetTypedCall(SqlFunctionCallExpression call, out TypedCall typed)
     {
         if (_typing?.Calls is { } calls && _typing.IsCurrent(_subquerySlots?.Count ?? 0))
         {
@@ -627,7 +672,7 @@ internal sealed partial class SqlExpressionEvaluator
     /// only columns, constants and parameters allocates nothing for it; the shared execution scope
     /// remembers nothing.
     /// </summary>
-    private void RememberTypedCall(SqlFunctionCallExpression call, (SqlFunction? Function, DatabaseType Type) typed)
+    private void RememberTypedCall(SqlFunctionCallExpression call, TypedCall typed)
     {
         if (ReferenceEquals(this, _rowEvaluator))
         {
@@ -678,7 +723,7 @@ internal sealed partial class SqlExpressionEvaluator
         /// <summary>
         /// Gets the call types cached in this scope, or null before the first call is remembered.
         /// </summary>
-        internal Dictionary<SqlFunctionCallExpression, (SqlFunction? Function, DatabaseType Type)>? Calls { get; private set; }
+        internal Dictionary<SqlFunctionCallExpression, TypedCall>? Calls { get; private set; }
 
         /// <summary>Whether the remembered calls were typed with the scope's current subquery slots; forgets them otherwise.</summary>
         /// <param name="subquerySlots">The scope's number of subquery slots now.</param>
@@ -696,11 +741,11 @@ internal sealed partial class SqlExpressionEvaluator
         }
 
         /// <summary>Remembers one typed call.</summary>
-        internal void Remember(SqlFunctionCallExpression call, (SqlFunction? Function, DatabaseType Type) typed, int subquerySlots)
+        internal void Remember(SqlFunctionCallExpression call, TypedCall typed, int subquerySlots)
         {
             if (Calls is null)
             {
-                Calls = new Dictionary<SqlFunctionCallExpression, (SqlFunction?, DatabaseType)>(ReferenceEqualityComparer.Instance);
+                Calls = new Dictionary<SqlFunctionCallExpression, TypedCall>(ReferenceEqualityComparer.Instance);
                 _subquerySlots = subquerySlots;
             }
             else

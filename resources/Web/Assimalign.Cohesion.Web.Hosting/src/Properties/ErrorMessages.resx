@@ -117,6 +117,9 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
+  <data name="ApplicationAlreadyBuilt" xml:space="preserve">
+    <value>The application has already been built.</value>
+  </data>
   <data name="ApplicationFeatureDisposable" xml:space="preserve">
     <value>The application feature &apos;{0}&apos; ({1}) is disposable. The host stamps the same feature instance onto every exchange, and an exchange disposes the disposable features it carries when it ends, so this instance would be disposed after its first request. Keep disposable per-request state in a feature that middleware installs on each exchange.</value>
   </data>
@@ -136,7 +139,7 @@
     <value>The web application server factory returned null.</value>
   </data>
   <data name="ApplicationServiceFactoryResultNull" xml:space="preserve">
-    <value>The web application service factory returned null.</value>
+    <value>A lifecycle service registration produced null.</value>
   </data>
   <data name="ApplicationTeardownFailed" xml:space="preserve">
     <value>One or more application teardown operations failed.</value>
@@ -146,6 +149,9 @@
   </data>
   <data name="ConcurrentConnectionCountInvalid" xml:space="preserve">
     <value>The maximum concurrent connection count must be greater than zero.</value>
+  </data>
+  <data name="ConcurrentLifecycleUnsupported" xml:space="preserve">
+    <value>Web application servers require serial host lifecycle execution so they start in registration order and stop in reverse order.</value>
   </data>
   <data name="ConfiguredBooleanInvalid" xml:space="preserve">
     <value>The configured value at &apos;{0}&apos; (&apos;{1}&apos;) is not a valid boolean.</value>
@@ -200,6 +206,12 @@
   </data>
   <data name="Http3QuicRequired" xml:space="preserve">
     <value>The HTTP endpoint &apos;{0}&apos; declares &apos;Protocol&apos; Http3, which requires QUIC (Windows, Linux, or macOS).</value>
+  </data>
+  <data name="MiddlewareRegistrationClosed" xml:space="preserve">
+    <value>Middleware cannot be added because the web pipeline has already been built.</value>
+  </data>
+  <data name="PipelineAlreadyBuilt" xml:space="preserve">
+    <value>The web host is already built.</value>
   </data>
   <data name="Pkcs12PrivateKeyRequired" xml:space="preserve">
     <value>The PKCS#12 file contains no certificate with a private key.</value>

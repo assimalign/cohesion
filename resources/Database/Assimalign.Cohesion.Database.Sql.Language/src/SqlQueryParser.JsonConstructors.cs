@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
@@ -9,23 +8,29 @@ public sealed partial class SqlQueryParser
 {
     private SqlExpression ParseJsonConstructor(ref TokenLexer lexer, string name, int start)
     {
+        // The call and its JSON options are retained even by an empty constructor.
+        Charge(24 + 40, lexer.Current.Position, CurrentTokenEnd(ref lexer));
         Advance(ref lexer);
         bool isObject = name is "JSON_OBJECT" or "JSON_OBJECTAGG";
         bool aggregate = name is "JSON_OBJECTAGG" or "JSON_ARRAYAGG";
-        var arguments = new List<SqlExpression>();
-        var ordering = new List<SqlOrderByColumn>();
+        var arguments = new SqlSyntaxList<SqlExpression>.Builder();
+        var ordering = new SqlSyntaxList<SqlOrderByColumn>.Builder();
         SqlQueryBodyExpression? query = null;
-        if (name == "JSON_ARRAY" && (IsKeyword(ref lexer, "SELECT") || IsKeyword(ref lexer, "WITH")))
+        if (name == "JSON_ARRAY" && (IsKeyword(ref lexer, "SELECT") || IsKeyword(ref lexer, "WITH") || IsKeyword(ref lexer, "VALUES")))
         {
-            query = ParseSubquery(ref lexer, scalar: true);
-            RefuseJsonConstructorFormat(ref lexer);
-        }
-        else if (name == "JSON_ARRAY" && IsKeyword(ref lexer, "VALUES"))
-        {
-            var rows = ParseValuesRows(ref lexer);
-            var relation = new SqlValuesReference(rows, false, "json_array_values", []);
-            query = new SqlSelectExpression([new(new SqlStarExpression(null), null)], [new(relation, [])],
-                null, [], null, [], null, null, false, null, Location.Create(1, 1, start, _lastTokenEnd));
+            // The rewrite below adds an outer SELECT with its projection and
+            // source lists, a derived table and a one-argument aggregate.
+            Charge(576, lexer.Current.Position, CurrentTokenEnd(ref lexer));
+            if (IsKeyword(ref lexer, "VALUES"))
+            {
+                // VALUES also synthesizes the inner SELECT in place of ParseSubquery.
+                Charge(256, lexer.Current.Position, CurrentTokenEnd(ref lexer));
+                var rows = ParseValuesRows(ref lexer);
+                var relation = new SqlValuesReference(rows, false, "json_array_values", []);
+                query = new SqlSelectExpression([new(new SqlStarExpression(null), null)], [new(relation, [])],
+                    null, [], null, [], null, null, false, null, Location.Create(1, 1, start, _lastTokenEnd));
+            }
+            else { query = ParseSubquery(ref lexer, scalar: true); }
             RefuseJsonConstructorFormat(ref lexer);
         }
         else if (aggregate || lexer.Current.Type != TokenType.RightParen && !IsWord(ref lexer, "RETURNING"))
@@ -34,17 +39,19 @@ public sealed partial class SqlQueryParser
             {
                 if (isObject)
                 {
+                    ChargeListEntry(ref lexer, arguments.Count);
                     arguments.Add(ParseOperand(ref lexer, OperandRule.Expression));
                     if (lexer.Current.Type == TokenType.Colon || IsWord(ref lexer, "VALUE")) { Advance(ref lexer); }
                     else { AddExpectedDiagnostic(ref lexer, "VALUE or ':' after the JSON object key"); }
                 }
+                ChargeListEntry(ref lexer, arguments.Count);
                 arguments.Add(ParseOperand(ref lexer, OperandRule.Expression));
                 RefuseJsonConstructorFormat(ref lexer);
                 if (aggregate || lexer.Current.Type != TokenType.Comma) { break; }
                 Advance(ref lexer);
             } while (!IsAtEnd(ref lexer));
             if (name == "JSON_ARRAYAGG" && IsKeyword(ref lexer, "ORDER"))
-            { ParseAggregateOrdering(ref lexer, ordering); }
+            { ParseAggregateOrdering(ref lexer, ref ordering); }
         }
 
         bool? absent = null;
@@ -93,7 +100,7 @@ public sealed partial class SqlQueryParser
             return Nest(ref lexer, new SqlSubqueryExpression(select, location));
         }
 
-        var call = new SqlFunctionCallExpression(name, arguments.AsReadOnly(), location, orderBy: ordering,
+        var call = new SqlFunctionCallExpression(name, arguments.Build(), location, orderBy: ordering.Build(),
             jsonConstructor: options);
         if (aggregate)
         {

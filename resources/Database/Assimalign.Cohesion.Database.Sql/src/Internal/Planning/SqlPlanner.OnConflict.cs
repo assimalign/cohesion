@@ -39,8 +39,6 @@ internal sealed partial class SqlPlanner
         }
         var indexes = _catalog.GetIndexes(table.ObjectId);
         var arbiters = new List<SqlCatalogIndex>();
-        string target = clause.TargetKind == SqlOnConflictTargetKind.Constraint
-            ? clause.ConstraintName! : "(" + string.Join(", ", clause.Columns) + ")";
         if (clause.TargetKind == SqlOnConflictTargetKind.None)
         {
             if (clause.Action == SqlOnConflictAction.DoUpdate) { throw Invalid(ErrorMessages.UpsertTargetRequired); }
@@ -61,8 +59,7 @@ internal sealed partial class SqlPlanner
             var columns = new HashSet<string>(clause.Columns, StringComparer.OrdinalIgnoreCase);
             foreach (string column in columns)
             {
-                if (!table.Columns.Any(candidate => string.Equals(candidate.Name, column, StringComparison.OrdinalIgnoreCase)))
-                { throw Invalid(ErrorMessages.UpsertIndexMissing); }
+                if (table.FindColumn(column) is null) { throw Invalid(ErrorMessages.UpsertIndexMissing); }
             }
             if (inference is null)
             {
@@ -75,7 +72,7 @@ internal sealed partial class SqlPlanner
                 {
                     if (!index.IsUnique || !columns.SetEquals(index.ColumnNames)) { continue; }
                     if (index.Predicate is null) { arbiters.Add(index); }
-                    else if (ProvePartialIndex(table, index, [inference], out _) is { } proof)
+                    else if (ProvePartialIndex(table, index, [inference], out _, arbiter: true) is { } proof)
                     {
                         arbiters.Add(index);
                         (proofs ??= []).Add((index, proof));
@@ -86,8 +83,15 @@ internal sealed partial class SqlPlanner
         }
 
         var source = new SqlRelationSource(table);
-        var evaluator = new SqlExpressionEvaluator(table.Columns.Concat(table.Columns).ToArray(), _parameters,
-            [new(source, insert.Table, 0), new(source, clause.Excluded, table.Columns.Count)],
+        // The target and EXCLUDED expose the same columns in adjacent slots.
+        int width = table.Columns.Count;
+        var scopeColumns = new SqlCatalogColumn[2 * width];
+        for (int i = 0; i < width; i++)
+        {
+            scopeColumns[i] = scopeColumns[i + width] = table.Columns[i];
+        }
+        var evaluator = new SqlExpressionEvaluator(scopeColumns, _parameters,
+            [new(source, insert.Table, 0), new(source, clause.Excluded, width)],
             defaultCollation: _catalog.DefaultCollation, functions: _functions, cancellationToken: _cancellationToken,
             foldConstants: false);
         var assignments = new List<(int Ordinal, SqlBoundExpression Value)>();
@@ -115,8 +119,13 @@ internal sealed partial class SqlPlanner
         return new(arbiters, indexes.Where(index => index.IsUnique).ToArray(), clause.Action == SqlOnConflictAction.DoUpdate, assignments,
             clause.Where is null ? null : evaluator.BindPredicate(clause.Where));
 
-        SqlPlanningException Invalid(string reason) => new("CS03035",
-            string.Format(CultureInfo.CurrentCulture, ErrorMessages.UpsertArbiterInvalid, target, table.Schema, table.Name, reason), insert.Location);
+        SqlPlanningException Invalid(string reason)
+        {
+            string target = clause.TargetKind == SqlOnConflictTargetKind.Constraint
+                ? clause.ConstraintName! : "(" + string.Join(", ", clause.Columns) + ")";
+            return new("CS03035", string.Format(CultureInfo.CurrentCulture, ErrorMessages.UpsertArbiterInvalid,
+                target, table.Schema, table.Name, reason), insert.Location);
+        }
 
         void Validate(SqlExpression expression, string? predicateClause = null)
         {

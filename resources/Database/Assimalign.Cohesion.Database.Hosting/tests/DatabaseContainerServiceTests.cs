@@ -54,16 +54,16 @@ public sealed class DatabaseContainerServiceTests
         failure.Message.ShouldContain("singleton", Case.Sensitive);
     }
 
-    [Theory(DisplayName = displayPrefix + "A duplicate AddService factory product is disposed only by the application")]
+    [Theory(DisplayName = displayPrefix + "A duplicate lifecycle factory product is disposed once")]
     [InlineData(true)]
     [InlineData(false)]
-    public void Build_WithAddServiceFactoryAlias_ShouldRefuseWithoutDoubleDisposal(bool containerFactory)
+    public void Build_WithLifecycleFactoryAlias_ShouldRefuseWithoutDoubleDisposal(bool secondIsFactory)
     {
         // Arrange
         var service = new DisposableHostService();
         var builder = DatabaseApplication.CreateBuilder();
-        builder.AddService(_ => service);
-        if (containerFactory)
+        builder.Services.AddSingleton<IHostService>(_ => service);
+        if (secondIsFactory)
         {
             builder.Services.AddSingleton<IHostService>(_ => service);
         }
@@ -131,10 +131,10 @@ public sealed class DatabaseContainerServiceTests
             context.Services.GetRequiredService<DisposalRecorder>();
             return engine;
         });
-        builder.AddService(_ => new DisposableHostService(events, "add-first"));
-        builder.AddService(_ => new DisposableHostService(events, "add-second"));
-        builder.Services.AddSingleton<IHostService>(_ => new DisposableHostService(events, "container-first"));
-        builder.Services.AddSingleton<IHostService>(_ => new DisposableHostService(events, "container-second")
+        builder.Services.AddSingleton<IHostService>(_ => new DisposableHostService(events, "first"));
+        builder.Services.AddSingleton<IHostService>(_ => new DisposableHostService(events, "second"));
+        builder.Services.AddSingleton<IHostService>(_ => new DisposableHostService(events, "third"));
+        builder.Services.AddSingleton<IHostService>(_ => new DisposableHostService(events, "fourth")
         {
             OnDispose = () => Should.Throw<ObjectDisposedException>(() => reopen.ShouldNotBeNull().StartAsync()),
         });
@@ -148,37 +148,35 @@ public sealed class DatabaseContainerServiceTests
 
         // Assert
         events.ShouldBe([
-            "add-first:start", "add-second:start", "container-first:start", "container-second:start", "server:start",
-            "server:stop", "container-second:stop", "container-first:stop", "add-second:stop", "add-first:stop",
-            "container-second:dispose", "container-first:dispose", "add-second:dispose", "add-first:dispose",
+            "first:start", "second:start", "third:start", "fourth:start", "server:start",
+            "server:stop", "fourth:stop", "third:stop", "second:stop", "first:stop",
+            "fourth:dispose", "third:dispose", "second:dispose", "first:dispose",
             "engine:dispose", "provider:dispose"]);
     }
 
     [Fact(DisplayName = displayPrefix + "Build invokes factories once after the engines and starts services in registration order")]
     public async Task Build_WithContainerServices_ShouldInvokeFactoriesOnceAndStartInRegistrationOrder()
     {
-        // Arrange: container registrations and AddService calls interleave, as Web's do; one order rules both.
+        // Arrange
         var events = new List<string>();
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var builder = DatabaseApplication.CreateBuilder();
         DatabaseApplicationContext? context = null;
-        int factoryCalls = 0;
         builder.Services.AddSingleton<IHostService>(services =>
         {
-            factoryCalls++;
             var resolved = services.GetRequiredService<DatabaseApplicationContext>();
             resolved.Engines.ShouldHaveSingleItem().Name.ShouldBe("sql");
             resolved.Servers.Count.ShouldBe(2);
-            events.Add("container:create");
-            return new RecordingService(events, "container-first");
+            events.Add("first:create");
+            return new RecordingService(events, "first");
         });
-        builder.AddService(applicationContext =>
+        builder.Services.AddSingleton<IHostService>(services =>
         {
-            context = applicationContext;
-            events.Add("add:create");
-            return new RecordingService(events, "add-first");
+            context = services.GetRequiredService<DatabaseApplicationContext>();
+            events.Add("second:create");
+            return new RecordingService(events, "second");
         });
-        builder.Services.AddSingleton<IHostService>(new RecordingService(events, "container-second"));
+        builder.Services.AddSingleton<IHostService>(new RecordingService(events, "third"));
         builder.AddEngine("sql", _ =>
         {
             var engine = new RecordingEngine("sql");
@@ -187,7 +185,7 @@ public sealed class DatabaseContainerServiceTests
             events.Add("engine:create");
             return engine;
         });
-        builder.AddService(new RecordingService(events, "add-second"));
+        builder.Services.AddSingleton<IHostService>(new RecordingService(events, "fourth"));
 
         // Act
         await using DatabaseApplication application = builder.Build();
@@ -196,13 +194,12 @@ public sealed class DatabaseContainerServiceTests
         await ((IHost)application).StopAsync(guard.Token);
 
         // Assert
-        factoryCalls.ShouldBe(1);
         context.ShouldBeSameAs(application.Context);
         events.ShouldBe([
-            "engine:create", "container:create", "add:create",
-            "container-first:start", "add-first:start", "container-second:start", "add-second:start",
+            "engine:create", "first:create", "second:create",
+            "first:start", "second:start", "third:start", "fourth:start",
             "server-first:start", "server-second:start", "server-second:stop", "server-first:stop",
-            "add-second:stop", "container-second:stop", "add-first:stop", "container-first:stop"]);
+            "fourth:stop", "third:stop", "second:stop", "first:stop"]);
     }
 
     [Theory(DisplayName = displayPrefix + "Factory products are disposed once and instances remain borrowed")]
@@ -231,23 +228,14 @@ public sealed class DatabaseContainerServiceTests
         service.DisposeCount.ShouldBe(factory ? 1 : 0);
     }
 
-    [Theory(DisplayName = displayPrefix + "Duplicate lifecycle objects fail Build")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Build_WithDuplicateContainerService_ShouldRefuse(bool alsoAddService)
+    [Fact(DisplayName = displayPrefix + "Duplicate lifecycle instances fail Build and remain caller-owned")]
+    public void Build_WithDuplicateContainerService_ShouldRefuse()
     {
         // Arrange
         var service = new DisposableHostService();
         var builder = DatabaseApplication.CreateBuilder();
         builder.Services.AddSingleton<IHostService>(service);
-        if (alsoAddService)
-        {
-            builder.AddService(service);
-        }
-        else
-        {
-            builder.Services.AddSingleton<IHostService>(service);
-        }
+        builder.Services.AddSingleton<IHostService>(service);
 
         // Act
         var failure = Should.Throw<InvalidOperationException>(() => builder.Build());
@@ -289,7 +277,7 @@ public sealed class DatabaseContainerServiceTests
         var containerService = new DisposableHostService();
         var builder = DatabaseApplication.CreateBuilder();
         builder.AddEngine("recording-engine", _ => engine);
-        builder.AddService(_ => owned);
+        builder.Services.AddSingleton<IHostService>(_ => owned);
         builder.Services.AddSingleton<IHostService>(_ => containerService);
         builder.Services.AddSingleton<IHostService>(_ => throw construction);
 

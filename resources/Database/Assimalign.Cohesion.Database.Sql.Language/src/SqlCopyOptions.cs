@@ -1,14 +1,18 @@
-using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Diagnostics;
+
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 /// <summary>The resolved options of a text or CSV COPY TO export. Encoding is always UTF-8.</summary>
 public sealed class SqlCopyOptions
 {
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<string> _forceQuote;
+
     internal SqlCopyOptions(bool csv, char delimiter, string nullString, bool header, char quote, char escape,
-        bool forceQuoteAll, IReadOnlyList<string> forceQuote)
+        bool forceQuoteAll, SqlSyntaxList<string> forceQuote)
     {
         IsCsv = csv;
         Delimiter = delimiter;
@@ -17,7 +21,7 @@ public sealed class SqlCopyOptions
         Quote = quote;
         Escape = escape;
         ForceQuoteAll = forceQuoteAll;
-        ForceQuote = Array.AsReadOnly(forceQuote.ToArray());
+        _forceQuote = forceQuote;
     }
 
     /// <summary>Gets whether CSV is selected; false selects text.</summary>
@@ -35,5 +39,5 @@ public sealed class SqlCopyOptions
     /// <summary>Gets whether every non-NULL CSV field is quoted.</summary>
     public bool ForceQuoteAll { get; }
     /// <summary>Gets the selected output columns whose non-NULL CSV fields are always quoted.</summary>
-    public IReadOnlyList<string> ForceQuote { get; }
+    public IReadOnlyList<string> ForceQuote => _forceQuote;
 }

@@ -298,6 +298,12 @@ public sealed partial class SqlJointTypeMigrationTests
         return storage.CaptureDurableImages();
     }
 
+    private static async Task ExecuteOwnedDdlAsync(SqlDatabase database, CancellationToken token, params string[] statements)
+    {
+        await using var session = database.CreateSchemaSession("typed", token);
+        foreach (string sql in statements) { await session.ExecuteAsync(sql, cancellationToken: token); }
+    }
+
     private static SqlCatalogTable Table(SqlDatabase database)
     {
         database.Catalog.TryGetTable("dbo", "items", out var table).ShouldBeTrue();

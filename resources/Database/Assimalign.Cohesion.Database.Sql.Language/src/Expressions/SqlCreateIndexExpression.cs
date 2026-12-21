@@ -3,13 +3,17 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 /// <summary>
-/// Represents a parsed CREATE INDEX statement:
-/// <c>CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON table (column [ASC | DESC] [NULLS FIRST | LAST] [, ...]) [INCLUDE (column [, ...])] [WHERE predicate]</c>.
+/// Represents a B-tree, full-text or spatial CREATE INDEX statement.
 /// </summary>
 public sealed class SqlCreateIndexExpression : SqlQueryExpression
 {
+    private readonly SqlSyntaxList<string> _columns;
+    private readonly SqlSyntaxList<string> _includedColumns;
+    private readonly SqlSyntaxList<SqlIndexKeyOrder> _keyOrders;
+
     /// <summary>
     /// Initializes a new <see cref="SqlCreateIndexExpression"/>.
     /// </summary>
@@ -26,9 +30,9 @@ public sealed class SqlCreateIndexExpression : SqlQueryExpression
     internal SqlCreateIndexExpression(
         string indexName,
         SqlTableReference table,
-        IReadOnlyList<string> columns,
-        IReadOnlyList<SqlIndexKeyOrder> keyOrders,
-        IReadOnlyList<string> includedColumns,
+        SqlSyntaxList<string> columns,
+        SqlSyntaxList<SqlIndexKeyOrder> keyOrders,
+        SqlSyntaxList<string> includedColumns,
         bool isUnique,
         bool ifNotExists,
         SqlExpression? predicate,
@@ -38,9 +42,9 @@ public sealed class SqlCreateIndexExpression : SqlQueryExpression
     {
         IndexName = indexName;
         Table = table;
-        Columns = columns;
-        KeyOrders = keyOrders;
-        IncludedColumns = includedColumns;
+        _columns = columns;
+        _keyOrders = keyOrders;
+        _includedColumns = includedColumns;
         IsUnique = isUnique;
         IfNotExists = ifNotExists;
         Predicate = predicate;
@@ -59,13 +63,13 @@ public sealed class SqlCreateIndexExpression : SqlQueryExpression
     /// <summary>
     /// Gets the ordered key column names.
     /// </summary>
-    public IReadOnlyList<string> Columns { get; }
+    public IReadOnlyList<string> Columns => _columns;
 
     /// <summary>Gets the non-key columns stored in each leaf entry, in declaration order.</summary>
-    public IReadOnlyList<string> IncludedColumns { get; }
+    public IReadOnlyList<string> IncludedColumns => _includedColumns;
 
     /// <summary>Gets the effective order of each key column.</summary>
-    public IReadOnlyList<SqlIndexKeyOrder> KeyOrders { get; }
+    public IReadOnlyList<SqlIndexKeyOrder> KeyOrders => _keyOrders;
 
     /// <summary>
     /// Gets whether the index enforces key uniqueness.
@@ -81,7 +85,17 @@ public sealed class SqlCreateIndexExpression : SqlQueryExpression
     public SqlExpression? Predicate { get; }
 
     /// <summary>
-    /// Gets the FULLTEXT configuration, including its default, or null for an ordinary index.
+    /// Gets the index access method. An omitted USING clause selects a B-tree.
+    /// </summary>
+    public SqlIndexMethod Method { get; internal init; }
+
+    /// <summary>
+    /// Gets the explicit planar bounds, or null when WITH was omitted.
+    /// </summary>
+    public SqlSpatialExtent? SpatialExtent { get; internal init; }
+
+    /// <summary>
+    /// Gets the FULLTEXT configuration, including its default, or null for other methods.
     /// </summary>
     public string? FullTextConfig { get; internal init; }
 }

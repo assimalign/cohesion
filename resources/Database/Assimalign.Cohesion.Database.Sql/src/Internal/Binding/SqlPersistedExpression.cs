@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -49,14 +50,6 @@ internal static class SqlPersistedExpression
     /// text always reloads, so such a definition was not written by this engine's DDL.
     /// </summary>
     internal static readonly string DamagedCatalogHint = ErrorMessages.DamagedCatalogHint;
-
-    /// <summary>
-    /// What a persisted definition whose function call has arguments its function does not
-    /// accept means, and what to do about it (#1189). Such a call never had a value: an engine
-    /// build that did not match calls against their signatures stored it, and a backup holds the
-    /// same definition, so restoring one does not help.
-    /// </summary>
-    internal static readonly string UncheckedCallHint = ErrorMessages.UncheckedCallHint;
 
     // The parser's code for text within the nesting limits that the calling thread has too
     // little stack left to parse (#1151): the same text parses on a larger stack.
@@ -165,26 +158,21 @@ internal static class SqlPersistedExpression
     /// </exception>
     internal static string LoadDefaultValue(string text, string subject)
     {
-        return Load(text, subject) switch
+        var expression = Load(text, subject);
+        if (SqlPersistedExpressionRules.LiteralOperand(expression) is { LiteralType: not SqlLiteralType.Null } literal)
         {
-            SqlLiteralExpression { LiteralType: not SqlLiteralType.Null } literal => literal.Value,
-            SqlUnaryExpression { Operator: SqlUnaryOperator.Negate,
-                Operand: SqlLiteralExpression { LiteralType: SqlLiteralType.Integer or SqlLiteralType.Float } numeric }
-                => "-" + numeric.Value,
-            _ => throw new SqlExecutionException(SqlExecutionException.DamagedDefinitionCode,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultLoadNotLiteral, subject, text, DamagedCatalogHint)),
-        };
+            return expression is SqlUnaryExpression ? "-" + literal.Value : literal.Value;
+        }
+
+        throw new SqlExecutionException(SqlExecutionException.DamagedDefinitionCode,
+            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultLoadNotLiteral, subject, text, DamagedCatalogHint));
     }
 
     /// <summary>Whether a DEFAULT is one literal, optionally preceded by one numeric minus.</summary>
     /// <param name="expression">The parsed default.</param>
     /// <returns>Whether the expression is a supported literal default.</returns>
     internal static bool IsDefaultLiteral(SqlExpression expression)
-        => expression is SqlLiteralExpression or SqlUnaryExpression
-        {
-            Operator: SqlUnaryOperator.Negate,
-            Operand: SqlLiteralExpression { LiteralType: SqlLiteralType.Integer or SqlLiteralType.Float },
-        };
+        => SqlPersistedExpressionRules.IsDefaultLiteral(expression);
 
     /// <summary>
     /// Binds a loaded expression to the row shape it is evaluated over: every column and
@@ -201,7 +189,7 @@ internal static class SqlPersistedExpression
     /// own statement with the evaluator's coded error, as for any other expression. A call's
     /// argument count is not such a rule: a call no signature of its function accepts has no
     /// value on any row (one used to evaluate to NULL, #1189), so it fails the bind with
-    /// <c>CS01006</c>, and through it the open.
+    /// <c>CS01006</c>, which a stored definition defers until use.
     /// </remarks>
     /// <param name="expression">The loaded expression.</param>
     /// <param name="evaluator">The evaluator over the row shape the expression binds to.</param>

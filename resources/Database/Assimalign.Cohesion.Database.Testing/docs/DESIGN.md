@@ -71,8 +71,8 @@ time and writes `cohesion/database/sample.schema.json` with its hash.
 
 ## Phase 29 Database composition migration
 
-Database programs now capture `AddSql(name, sql => ...)` intent (B1 replaced the
-phase-29 `AddSql((context, engine) => ...)` shape), register the server through that engine
+Database programs now capture `AddSqlEngine(name, sql => ...)` intent (B1 replaced the
+phase-29 `AddSqlEngine((context, engine) => ...)` shape), register the server through that engine
 builder's deferred `AddServer`, and declare the databases the engine provisions on the same
 builder. One application Build
 constructs and owns the engine and nested server, with every declared database

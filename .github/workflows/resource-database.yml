@@ -140,6 +140,7 @@ jobs:
             'Assimalign.Cohesion.Database.Sql.Language',
             'Assimalign.Cohesion.Database.Sql.Protocol',
             'Assimalign.Cohesion.Database.Sql.Schema',
+            'Assimalign.Cohesion.Database.Sql.Schema.Migrations',
             'Assimalign.Cohesion.Database.Storage',
             'Assimalign.Cohesion.Database.Tcp',
             'Assimalign.Cohesion.Database.Testing',

@@ -285,6 +285,7 @@ public sealed partial class SqlAggregateExecutionTests
         // Arrange: 100 retained input rows cost 18400 B. The 4096 B case
         // refuses during input; 22496 B leaves the original 4096 B for state.
         await using var engine = SqlDatabaseEngine.Create("group-memory", new() { StatementMemoryBudget = budget });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("memory");
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(session, "CREATE TABLE t(a INT,v INT,label TEXT);");
@@ -311,6 +312,7 @@ public sealed partial class SqlAggregateExecutionTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("group-empty-memory", new() { StatementMemoryBudget = 4096 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("empty_state");
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
 

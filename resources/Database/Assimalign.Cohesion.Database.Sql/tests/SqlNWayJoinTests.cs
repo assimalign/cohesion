@@ -111,7 +111,10 @@ public sealed class SqlNWayJoinTests
         Check(rows, [["Ada", 1, "L", "R"], ["Grace", 2, "unmatched", null]]);
         result.Columns[1].IsNullable.ShouldBeFalse();
         result.Columns[3].IsNullable.ShouldBeTrue();
-        Check(await RowsAsync(session, "SELECT id, l.id, r.id, name, l.name, r.name FROM l LEFT JOIN r USING (id, name) ORDER BY id;"),
+        const string ordered = "SELECT id, l.id, r.id, name, l.name, r.name FROM l LEFT JOIN r USING (id, name) ORDER BY ";
+        var ambiguous = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session, ordered + "id NULLS LAST"));
+        ambiguous.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01019");
+        Check(await RowsAsync(session, ordered + "1 NULLS LAST"),
             [[1, 1, 1, "Ada", "Ada", "ADA"], [2, 2, null, "Grace", "Grace", null]]);
         Check(await RowsAsync(session, "SELECT id FROM l LEFT JOIN r USING (id) JOIN l again USING (id) ORDER BY id;"), [[1], [2]]);
     }

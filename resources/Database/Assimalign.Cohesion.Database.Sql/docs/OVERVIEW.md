@@ -19,16 +19,21 @@ Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1
 Typed declarations of deferrable foreign keys are not available yet.
 
 Default nullable indexes can remove sorts in both directions. When key orders are
-omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 49 stores the ordered
+omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 50 stores the ordered
 columns of an INCLUDE index. A single-table SELECT whose filter, projection and ordering are
 covered can read the versioned index alone. EXPLAIN ANALYZE reports the entries read and base
 rows fetched on IndexOnlyScan.
 
-CREATE INDEX supports USING FULLTEXT on character columns. Format 49 stores
+CREATE INDEX supports USING FULLTEXT on character columns. Format 50 stores
 posting roots and versioned analyzer descriptions. A matching to_tsvector
 expression can use the index for @@ and descending rank queries with LIMIT.
 See the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#full-text-search)
 for configurations, operators and limits.
+
+CREATE INDEX supports USING SPATIAL on geometry with a declared SRID and
+on geography. SQL format 50 stores the method and effective planar bounds.
+See [spatial indexes](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#spatial-indexes)
+for the supported predicates and exact evaluation rules.
 
 Partial indexes use proven local predicates for seeks, ranges, subset scans, joins and joined DML.
 Conservative implication also supports ON CONFLICT target-WHERE inference; EXPLAIN reports the
@@ -203,11 +208,17 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
 - **SQL definitions and declared scripts (E4)** — database-local SQL functions use the same
   bound expression evaluator and scalar ABI as registered functions. SQL domains share type
   resolution and write enforcement with registered domains. Canonical definitions, dependencies,
-  ownership, script receipts and table reclamation intents persist in the catalog (format 40). A builder's named scripts run
-  inline after its typed schema, in declaration order, and resume at committed statement
-  boundaries after a crash. Checksums prohibit edits to an applied name; Verify checks receipts;
-  an unchanged script-set hash and catalog generation skip reconciliation in constant time.
-  See DESIGN.md, "SQL-defined functions, domains and declared scripts (E4)".
+  ownership, script receipts and table reclamation intents persist in the catalog (format 50).
+  Declare fixed SQL with `database.Script(name, sql)` or compute scripts from database state
+  with `database.Scripts(supply)`. Build calls each supplier after opening the database and
+  before applying the typed schema or running any script. Use the borrowed session for reads
+  only. The engine closes it when the callback finishes. The receipt list includes earlier
+  builds' scripts in ordinal name order. An incomplete receipt can have zero committed statements.
+  Each returned list runs at the supplier's position among static scripts. Build checks the
+  expanded declaration before execution. Apply runs scripts inline after the typed schema.
+  Returning the same name and body resumes after the committed prefix. Verify invokes suppliers
+  and checks completed receipts without running scripts. Only static declarations use the
+  constant-time script-set marker. See [Supplying scripts during the engine build](DESIGN.md#supplying-scripts-during-the-engine-build).
 - **Typed rows** — rows encode with the shared self-describing tuple codec,
   prefixed by the owning table's object id (tables share one record space and
   scans filter by it).
@@ -248,13 +259,13 @@ await session.ExecuteAsync(SqlQueryRequest.FromSql(
 
 ### Registering on a database application
 
-`AddSql` captures engine intent through the area root's dependency-free builder
+`AddSqlEngine` captures engine intent through the area root's dependency-free builder
 contract, under the engine name it reserves at the call. The application builds and owns
 the engine; its declared databases are provisioned while it is built, and its optional
 server belongs to it. The callback and nested factories execute during Build:
 
 ```csharp
-builder.AddSql("orders", sql =>
+builder.AddSqlEngine("orders", sql =>
 {
     sql.Options.RootPath = dataDirectory;
     sql.Options.Durability = StorageCommitDurability.Grouped;

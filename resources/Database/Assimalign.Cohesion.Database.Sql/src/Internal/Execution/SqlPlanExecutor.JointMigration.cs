@@ -368,7 +368,7 @@ internal sealed partial class SqlPlanExecutor
             // release after a durable reservation. Only admission refusal proves that
             // these prospective descriptions reserved nothing and may be removed.
             int beforeReservation = prepared.Count;
-            await WithCatalogMigrationAdmissionAsync(() => _catalog.ReserveStorageReplacement(previous, null, (table, id) =>
+            await WithCatalogCheckpointAdmissionAsync(() => _catalog.ReserveStorageReplacement(previous, null, (table, id) =>
             {
                 var shape = changed.First(item => item.Previous!.ObjectId == table.ObjectId).Shape;
                 var replacement = WithOwner(shape, id);
@@ -379,7 +379,7 @@ internal sealed partial class SqlPlanExecutor
             foreach (var item in plan.Tables.Where(table => table.Previous is null))
             {
                 int beforeNewReservation = prepared.Count;
-                await WithCatalogMigrationAdmissionAsync(() =>
+                await WithCatalogCheckpointAdmissionAsync(() =>
                     _catalog.ReserveStorageReplacement([WithOwner(item.Shape, 0)], null,
                         (_, id) =>
                         {
@@ -397,7 +397,7 @@ internal sealed partial class SqlPlanExecutor
             var rootOwners = new Dictionary<SqlCatalogIndex, ulong>();
             foreach (var index in roots)
             {
-                ulong owner = await WithCatalogMigrationAdmissionAsync(() =>
+                ulong owner = await WithCatalogCheckpointAdmissionAsync(() =>
                     _catalog.ReserveIndexTreeOwner(index.TableObjectId, cancellationToken), statement, cancellationToken).ConfigureAwait(false);
                 rootOwners.Add(index, owner);
                 reservedTrees.Add(owner);
@@ -412,7 +412,7 @@ internal sealed partial class SqlPlanExecutor
             statement.ObserveCopyJournalStart(_storage.JournalLength);
             statement.CheckCopySpace(roots.Length);
             long journalStart = 0;
-            await WithMigrationAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async _ =>
+            await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async _ =>
             {
                 statement.ObserveCopyJournalStart(_storage.JournalLength - 38);
                 statement.CheckCopySpace(roots.Length);
@@ -421,7 +421,7 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var index in roots)
                 {
                     var definition = new IndexDefinition(index.Name, index.Kind, index.IsUnique);
-                    if (index.Analyzer is not null)
+                    if (index.Posting is not null)
                     {
                         await _indexManager.CreatePostingAsync(statement.Transaction, index.TableObjectId, rootOwners[index],
                             definition, false, cancellationToken).ConfigureAwait(false);
@@ -442,7 +442,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 foreach (var index in item.Indexes.Where(index => !SameJointIndex(index, _catalog.GetIndexes(item.Previous!.ObjectId))))
                 {
-                    ulong owner = await WithCatalogMigrationAdmissionAsync(() =>
+                    ulong owner = await WithCatalogCheckpointAdmissionAsync(() =>
                         _catalog.ReserveJointTreeOwner(item.Shape, cancellationToken), statement, cancellationToken).ConfigureAwait(false);
                     reservedTrees.Add(owner);
                     stage("BeforeTreeBuild");
@@ -493,7 +493,7 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
             stage("Validated");
-            await WithMigrationAdmissionAsync(PublishAsync, true, statement, cancellationToken).ConfigureAwait(false);
+            await WithCheckpointAdmissionAsync(PublishAsync, true, statement, cancellationToken).ConfigureAwait(false);
             stage("Published");
 
             async ValueTask<bool> PublishAsync()
@@ -672,7 +672,18 @@ internal sealed partial class SqlPlanExecutor
 
     private static bool SameJointIndex(SqlCatalogIndex index, SqlCatalogIndex old)
         => old.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase) && old.IsUnique == index.IsUnique &&
-            old.Analyzer == index.Analyzer && old.IsPrimaryKey == index.IsPrimaryKey && old.Predicate == index.Predicate && old.KeyOrders.SequenceEqual(index.KeyOrders) &&
+            old.Posting == index.Posting && old.IsPrimaryKey == index.IsPrimaryKey && old.Predicate == index.Predicate && old.KeyOrders.SequenceEqual(index.KeyOrders) &&
             old.ColumnNames.SequenceEqual(index.ColumnNames, StringComparer.OrdinalIgnoreCase) &&
             old.IncludedColumns.SequenceEqual(index.IncludedColumns, StringComparer.OrdinalIgnoreCase);
+
+    private async ValueTask CheckMigrationAdmissionAsync(SqlStatementContext statement, CancellationToken token)
+    {
+        if (statement.CheckpointAdmission is null) { return; }
+        await WithCheckpointAdmissionAsync(() =>
+        {
+            using var admission = TransactionCheckpointInterlock.ForStorage(_storage)
+                .Enter("SqlMigration", cancellationToken: token, waitForAdmission: false);
+            return new ValueTask<bool>(true);
+        }, false, statement, token).ConfigureAwait(false);
+    }
 }

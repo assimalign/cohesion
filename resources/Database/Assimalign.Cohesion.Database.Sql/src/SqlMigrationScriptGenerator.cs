@@ -9,10 +9,14 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql;
 
-/// <summary>Renders portable schema migration plans into the SQL engine's DDL dialect.</summary>
+/// <summary>
+/// Renders portable schema migration plans into the SQL engine's DDL dialect.
+/// </summary>
 public static class SqlMigrationScriptGenerator
 {
-    /// <summary>Renders an ordered migration plan into parsed SQL requests.</summary>
+    /// <summary>
+    /// Renders an ordered migration plan into parsed SQL requests using only built-in casts.
+    /// </summary>
     /// <param name="plan">The portable migration plan.</param>
     /// <param name="currentSchema">
     /// The source compiled schema, when available. It supplies compensation metadata for
@@ -20,12 +24,15 @@ public static class SqlMigrationScriptGenerator
     /// </param>
     /// <returns>The deterministic SQL migration script.</returns>
     /// <exception cref="SqlSchemaMigrationException">
-    /// A plan operation cannot be represented by the SQL engine's current DDL dialect.
+    /// A plan operation cannot be rendered or a column type change lacks a built-in assignment path.
     /// </exception>
     public static SqlMigrationScript Generate(
         SqlSchemaMigrationPlan plan,
         SqlCompiledSchema? currentSchema = null)
-        => GenerateCore(plan, currentSchema);
+        => GenerateCore(plan, currentSchema, SqlMigrationLowering.CanAssign);
+
+    internal static SqlMigrationScript GenerateForJointPublication(SqlSchemaMigrationPlan plan, SqlCompiledSchema? currentSchema)
+        => GenerateCore(plan, currentSchema, canAssign: null);
 
     internal static SqlMigrationScript RenderTableDropIndexes(SqlMigrationScript script, SqlJointMigrationPlan plan)
     {
@@ -45,7 +52,8 @@ public static class SqlMigrationScriptGenerator
         return new SqlMigrationScript(script.Plan, steps);
     }
 
-    private static SqlMigrationScript GenerateCore(SqlSchemaMigrationPlan plan, SqlCompiledSchema? currentSchema)
+    private static SqlMigrationScript GenerateCore(SqlSchemaMigrationPlan plan, SqlCompiledSchema? currentSchema,
+        Func<DatabaseTypeInfo, DatabaseTypeInfo, bool>? canAssign)
     {
         ArgumentNullException.ThrowIfNull(plan);
         if (currentSchema is not null &&
@@ -71,7 +79,7 @@ public static class SqlMigrationScriptGenerator
             {
                 SqlMigrationLowering.RenderAlterColumns(operation,
                     (lowered, statement, rollback) => steps.Add(new SqlMigrationScriptStep(lowered, statement, rollback)),
-                    SqlMigrationDefaultLiteral.CanonicalDefault);
+                    SqlMigrationDefaultLiteral.CanonicalDefault, canAssign);
             }
             else { steps.Add(Render(operation, currentSchema)); }
         }

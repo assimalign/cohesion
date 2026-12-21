@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -16,7 +15,7 @@ public sealed partial class SqlQueryParser
 
         bool isDistinct = IsKeyword(ref lexer, "DISTINCT");
         bool explicitAll = IsKeyword(ref lexer, "ALL");
-        IReadOnlyList<SqlExpression>? distinctOn = null;
+        SqlSyntaxList<SqlExpression>? distinctOn = null;
         if (isDistinct || explicitAll)
         {
             Advance(ref lexer);
@@ -59,7 +58,7 @@ public sealed partial class SqlQueryParser
         var columns = missingTarget || copySource && lexer.Current.Type == TokenType.RightParen ? [] : ParseSelectColumns(ref lexer);
 
         // FROM
-        IReadOnlyList<SqlFromItem> from = [];
+        SqlSyntaxList<SqlFromItem> from = [];
         if (!IsAtEnd(ref lexer) && IsKeyword(ref lexer, "FROM"))
         {
             Advance(ref lexer);
@@ -75,7 +74,7 @@ public sealed partial class SqlQueryParser
         }
 
         // GROUP BY
-        var groupBy = new List<SqlExpression>();
+        var groupBy = new SqlSyntaxList<SqlExpression>.Builder();
         bool groupByDistinct = false;
         if (!IsAtEnd(ref lexer) && IsKeyword(ref lexer, "GROUP"))
         {
@@ -103,6 +102,7 @@ public sealed partial class SqlQueryParser
                     break;
                 }
 
+                ChargeListEntry(ref lexer, groupBy.Count);
                 groupBy.Add(ParseGroupingExpression(ref lexer));
                 if (IsAtEnd(ref lexer) || lexer.Current.Type != TokenType.Comma)
                 {
@@ -134,7 +134,7 @@ public sealed partial class SqlQueryParser
         // The semicolon is tracked by TrackToken when we advance
 
         return new SqlSelectExpression(
-            columns, from, where, groupBy, having, [],
+            columns, from, where, groupBy.Build(), having, [],
             limit, null, isDistinct, null,
             Location.Create(1, 1, pos, _lastTokenEnd), limitSyntaxKind, groupByDistinct, windows, distinctOn);
     }
@@ -182,7 +182,7 @@ public sealed partial class SqlQueryParser
             IsIdentifierOrKeyword(ref lexer) && (!IsStatementBoundaryKeyword(ref lexer) || IsKeyword(ref lexer, "ON"));
     }
 
-    private IReadOnlyList<SqlExpression> ParseDistinctOn(ref TokenLexer lexer)
+    private SqlSyntaxList<SqlExpression> ParseDistinctOn(ref TokenLexer lexer)
     {
         Advance(ref lexer); // ON
         int start = lexer.Current.Position;
@@ -190,22 +190,23 @@ public sealed partial class SqlQueryParser
         if (!TryEnterParenthesis(ref lexer, start)) { return []; }
         try
         {
-            var keys = new List<SqlExpression>();
+            var keys = new SqlSyntaxList<SqlExpression>.Builder();
             do
             {
+                ChargeListEntry(ref lexer, keys.Count);
                 keys.Add(ParseExpression(ref lexer));
                 if (lexer.Current.Type != TokenType.Comma) { break; }
                 Advance(ref lexer);
             } while (true);
             Expect(ref lexer, TokenType.RightParen, ErrorMessages.DistinctOnClosingParenthesis);
-            return keys.AsReadOnly();
+            return keys.Build();
         }
         finally { _parenthesisDepth--; }
     }
 
-    private IReadOnlyList<SqlFromItem> ParseFromItems(ref TokenLexer lexer, bool dmlSource = false)
+    private SqlSyntaxList<SqlFromItem> ParseFromItems(ref TokenLexer lexer, bool dmlSource = false)
     {
-        var items = new List<SqlFromItem>();
+        var items = new SqlSyntaxList<SqlFromItem>.Builder();
         do
         {
             var relation = ParseRelationReference(ref lexer, dmlSource);
@@ -213,11 +214,12 @@ public sealed partial class SqlQueryParser
             if (IsAtEnd(ref lexer) || lexer.Current.Type != TokenType.Comma) { break; }
             Advance(ref lexer);
         } while (true);
-        if (dmlSource) { RejectNaturalDmlSources(items); }
-        return items;
+        var sources = items.Build();
+        if (dmlSource) { RejectNaturalDmlSources(sources); }
+        return sources;
     }
 
-    private void RejectNaturalDmlSources(IReadOnlyList<SqlFromItem> sources)
+    private void RejectNaturalDmlSources(SqlSyntaxList<SqlFromItem> sources)
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         foreach (var item in sources)
@@ -293,13 +295,13 @@ public sealed partial class SqlQueryParser
         RejectPagingSuffix(ref lexer, "TOP");
     }
 
-    private List<SqlSelectColumn> ParseSelectColumns(ref TokenLexer lexer, bool qualifiedStar = true)
+    private SqlSyntaxList<SqlSelectColumn> ParseSelectColumns(ref TokenLexer lexer, bool qualifiedStar = true)
     {
-        var columns = new List<SqlSelectColumn>();
+        var columns = new SqlSyntaxList<SqlSelectColumn>.Builder();
 
         if (IsAtEnd(ref lexer))
         {
-            return columns;
+            return columns.Build();
         }
 
         columns.Add(ParseSingleSelectColumn(ref lexer, qualifiedStar));
@@ -327,14 +329,10 @@ public sealed partial class SqlQueryParser
                 _lastTokenEnd = _sourceText.Length;
                 break;
             }
-            if (columns.Capacity == columns.Count)
-            {
-                columns.Capacity = System.Math.Min(SqlTargetListLimits.MaximumTargets, columns.Capacity * 2);
-            }
-            columns.Add(ParseSingleSelectColumn(ref lexer, qualifiedStar));
+            columns.Add(ParseSingleSelectColumn(ref lexer, qualifiedStar), SqlTargetListLimits.MaximumTargets);
         }
 
-        return columns;
+        return columns.Build();
     }
 
     private SqlSelectColumn ParseSingleSelectColumn(ref TokenLexer lexer, bool qualifiedStar)
@@ -366,9 +364,9 @@ public sealed partial class SqlQueryParser
         return new SqlSelectColumn(expr, expr is SqlStarExpression or SqlQualifiedStarExpression ? null : alias);
     }
 
-    private List<SqlJoinClause> ParseJoinClauses(ref TokenLexer lexer, bool dmlSource, bool mergeSource = false)
+    private SqlSyntaxList<SqlJoinClause> ParseJoinClauses(ref TokenLexer lexer, bool dmlSource, bool mergeSource = false)
     {
-        var joins = new List<SqlJoinClause>();
+        var joins = new SqlSyntaxList<SqlJoinClause>.Builder();
 
         while (!IsAtEnd(ref lexer))
         {
@@ -430,7 +428,7 @@ public sealed partial class SqlQueryParser
                 }
             }
 
-            var usingColumns = new List<string>();
+            var usingColumns = new SqlSyntaxList<string>.Builder();
             bool hasUsing = IsKeyword(ref lexer, "USING");
             if (hasUsing)
             {
@@ -482,11 +480,11 @@ public sealed partial class SqlQueryParser
 
             int end = IsAtEnd(ref lexer) ? _sourceText.Length : lexer.Current.Position;
             while (end > joinEnd && char.IsWhiteSpace(_sourceText[end - 1])) { end--; }
-            joins.Add(new SqlJoinClause(joinType.Value, table, condition, usingColumns, natural,
+            joins.Add(new SqlJoinClause(joinType.Value, table, condition, usingColumns.Build(), natural,
                 Location.Create(1, 1, joinStart, end), Location.Create(1, 1, joinStart, joinEnd)));
         }
 
-        return joins;
+        return joins.Build();
     }
 
     private SqlRelationReference ParseRelationReference(ref TokenLexer lexer, bool dmlSource)
@@ -567,7 +565,7 @@ public sealed partial class SqlQueryParser
         }
         else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseRelationReferenceVoid3); }
 
-        var columns = new List<string>();
+        var columns = new SqlSyntaxList<string>.Builder();
         if (lexer.Current.Type == TokenType.LeftParen)
         {
             Advance(ref lexer);
@@ -586,7 +584,7 @@ public sealed partial class SqlQueryParser
             if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
             else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.QueryParserParseRelationReferenceVoid5); }
         }
-        return new SqlDerivedTableReference(query, alias, columns.AsReadOnly(), lateral);
+        return new SqlDerivedTableReference(query, alias, columns.Build(), lateral);
     }
 
     private void SkipLateralInput(ref TokenLexer lexer)
@@ -637,17 +635,7 @@ public sealed partial class SqlQueryParser
     }
 
     private void AddUnsupportedSurfaceDiagnostic(int start, int end, string message)
-    {
-        _parseDiagnostics.Add(new Diagnostic
-        {
-            Code = "CK00001",
-            Message = message,
-            Start = start,
-            End = end,
-            Severity = DiagnosticSeverity.Error,
-            Location = DiagnosticLocation.Absolute,
-        });
-    }
+        => AddSyntaxDiagnostic(start, end, message, "CK00001");
 
     private SqlJoinType? TryParseJoinType(ref TokenLexer lexer)
     {
@@ -732,8 +720,10 @@ public sealed partial class SqlQueryParser
         }
     }
 
-    private SqlOrderByColumn ParseOrderByColumn(ref TokenLexer lexer, bool aggregateInput = false, bool locateDistinctOnKey = false)
+    private SqlOrderByColumn ParseOrderByColumn(ref TokenLexer lexer, int count, bool aggregateInput = false, bool locateDistinctOnKey = false)
     {
+        // SqlOrderByColumn wraps the expression in query, aggregate and window ordering.
+        ChargeListEntry(ref lexer, count, itemBytes: 32);
         var first = lexer;
         var expr = aggregateInput ? ParseOperand(ref lexer, OperandRule.Expression) : ParseExpression(ref lexer);
         if (locateDistinctOnKey && expr is SqlCollateExpression collate)

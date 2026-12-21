@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -42,10 +41,10 @@ public sealed partial class SqlQueryParser
         {
             bool update = IsKeyword(ref lexer, "UPDATE");
             Advance(ref lexer);
-            IReadOnlyList<string> tables = [];
+            SqlSyntaxList<string> tables = [];
             if (IsWord(ref lexer, "OF"))
             {
-                var names = new List<string>();
+                var names = new SqlSyntaxList<string>.Builder();
                 do
                 {
                     Advance(ref lexer);
@@ -57,7 +56,7 @@ public sealed partial class SqlQueryParser
                     names.Add(CurrentIdentifierText(ref lexer));
                     Advance(ref lexer);
                 } while (lexer.Current.Type == TokenType.Comma);
-                tables = names.AsReadOnly();
+                tables = names.Build();
             }
 
             SqlLockWaitPolicy policy = SqlLockWaitPolicy.Wait;
@@ -107,6 +106,7 @@ public sealed partial class SqlQueryParser
                 var probe = new SqlQueryParser(new SqlQueryParserOptions { ExpressionNestingLimit = _nestingLimit })
                 {
                     _sourceText = _sourceText,
+                    _remainingMemory = _remainingMemory,
                 };
                 if (IsKeyword(ref query, "WITH")) { probe.ParseWith(ref query); }
                 else { probe.ParseQueryExpression(ref query); }

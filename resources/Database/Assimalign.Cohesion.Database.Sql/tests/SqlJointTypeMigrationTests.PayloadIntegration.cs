@@ -55,7 +55,7 @@ public sealed partial class SqlJointTypeMigrationTests
         var visited = new HashSet<long>();
         long root = manager.ExportRegistrations().Single().RootPageId;
         var measured = CountPayloadPages(database.SchemaProvisioner, root, owner, CancellationToken.None, visited);
-        int height = SqlSchemaProvisioner.JointTreeHeight(database.DataStorage, root, owner, out int free);
+        int height = SqlCopyBudget.TreeHeight(database.DataStorage, root, owner, out int free);
         // Assert
         flagged.ShouldBe(entries); measured.Pages.ShouldBe(pages.Count); visited.SetEquals(pages).ShouldBeTrue();
         measured.Bytes.ShouldBe(leafBytes); measured.Height.ShouldBe(entries == 3 ? 1 : 2);

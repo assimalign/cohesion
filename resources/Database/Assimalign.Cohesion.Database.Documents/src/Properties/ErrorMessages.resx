@@ -183,6 +183,7 @@
   <data name="DocumentStorageReadContentFailure" xml:space="preserve"><value>Document content length must be positive and fit in a memory buffer.</value></data>
   <data name="DocumentStorageReadContentFailure2" xml:space="preserve"><value>Stored document is outside the JSON format: {0}</value></data>
   <data name="DocumentStorageValidateJson" xml:space="preserve"><value>Duplicate document property '{0}'.</value></data>
+  <data name="DocumentUnicodeInvalid" xml:space="preserve"><value>Document strings and property names must contain valid Unicode.</value></data>
   <data name="DocumentStorageValidateJson2" xml:space="preserve"><value>Document numbers must be exactly representable as System.Decimal without rounding or underflow.</value></data>
   <data name="StorageTombstoneContentAsyncFailure" xml:space="preserve"><value>Document chain ends before its catalog length.</value></data>
   <data name="CatalogCodecDecodeDocumentCatalog" xml:space="preserve"><value>Catalog names cannot be null.</value></data>
@@ -301,4 +302,5 @@
   <data name="GeoQueryInvalid" xml:space="preserve"><value>Expected a valid WGS84 GeoJSON geometry and, for GEO_WITHIN_DISTANCE, a finite nonnegative distance in metres.</value></data>
   <data name="PlanarShape" xml:space="preserve"><value>Expected finite [x, y] coordinate pairs, a nonnegative finite circle radius or a simple polygon with at least three vertices.</value></data>
   <data name="VectorString" xml:space="preserve"><value>Supply a numeric array. Base64 string vectors are unsupported.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
 </root>

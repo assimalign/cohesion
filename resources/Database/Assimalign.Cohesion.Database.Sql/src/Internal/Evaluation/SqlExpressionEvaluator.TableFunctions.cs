@@ -76,6 +76,7 @@ internal sealed partial class SqlExpressionEvaluator
             throw new SqlPlanningException("CK00001", string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.TableFunctionRequired, call.FunctionName), call.Location);
         }
+        if (function.BindingFailure is { } failure) { failure.Raise(); }
         if (function.Unresolved is { } reason)
         { throw new SqlPlanningException(SqlEvaluationException.UnregisteredFunctionCode, reason, call.Location); }
         if (function.Query is null)

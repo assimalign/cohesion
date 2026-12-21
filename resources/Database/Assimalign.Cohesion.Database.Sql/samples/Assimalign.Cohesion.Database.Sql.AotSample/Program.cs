@@ -15,6 +15,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
@@ -140,7 +141,7 @@ internal static class Program
         "LEFT JOIN customers c ON b.Id = c.Id AND c.Id = 1 ORDER BY a.Id";
 
     private const string fullGroup = "SELECT Id, COUNT(*) FROM customers a FULL JOIN (SELECT CAST(3 AS BIGINT) AS Id) b USING(Id) GROUP BY Id ORDER BY Id";
-    private const string fullJoin = "SELECT Id, a.Id, b.Id FROM customers a FULL JOIN (SELECT CAST(3 AS BIGINT) AS Id) b USING(Id) ORDER BY Id";
+    private const string fullJoin = "SELECT Id, a.Id, b.Id FROM customers a FULL JOIN (SELECT CAST(3 AS BIGINT) AS Id) b USING(Id) ORDER BY 1";
     private const string rightJoin = "SELECT a.Id, b.Id FROM customers a RIGHT OUTER JOIN customers b ON a.Id = b.Id AND a.Id = 1 ORDER BY b.Id";
     private const string crossJoin = "SELECT COUNT(*) FROM customers a, customers b CROSS JOIN customers c";
     private static readonly string _largeJoin = "SELECT r0.Id,r11.Id FROM " +
@@ -161,6 +162,34 @@ internal static class Program
     private static int _passed;
     private static int _failed;
 
+    private static async Task RunSchemaScriptsAsync()
+    {
+        var schema = SqlSchema.Create("store", s => s.Table<Customer>("customers", table => table.Key(row => row.Id)));
+        var builder = SqlDatabaseEngine.CreateBuilder("aot-migrations");
+        await using var engine = await SqlSchemaExtensions.AddDatabase(builder, schema).BuildAsync();
+        var database = await engine.OpenDatabaseAsync("store");
+        await using var session = await database.CreateSessionAsync();
+        Check("schema script applied", await RowsAsync(session, "SELECT digest FROM dbo.__cohesion_schema WHERE part = 0"),
+            [[schema.Compile().Hash]]);
+    }
+
+    private static async Task RunScriptsAsync()
+    {
+        await using var engine = await SqlDatabaseEngine.CreateBuilder("aot-scripts")
+            .AddDatabase("scripts", database => database
+                .Script("create", "CREATE TABLE items (id INT)")
+                .Scripts(static async (session, receipts, token) =>
+                {
+                    Check("supplier sees no earlier receipts", receipts.Count, 0);
+                    Check("supplier can read", await RowsAsync(session, "SELECT 1", token), [[1L]]);
+                    return [new SqlScript("insert", "INSERT INTO items VALUES (42)")];
+                }))
+            .BuildAsync();
+        var database = await engine.OpenDatabaseAsync("scripts");
+        await using var session = await database.CreateSessionAsync();
+        Check("supplied script follows static script", await RowsAsync(session, "SELECT id FROM items"), [[42]]);
+    }
+
     private static async Task<int> Main()
     {
         Console.WriteLine($"aot={!RuntimeFeature.IsDynamicCodeSupported} os={Environment.OSVersion.VersionString}");
@@ -174,6 +203,8 @@ internal static class Program
             }
 
             await listener.DisposeAsync();
+            await RunScriptsAsync();
+            await RunSchemaScriptsAsync();
             await RunJointMigrationAsync();
             await RunTempSpaceAsync();
             await RunSpilledOrderAsync();

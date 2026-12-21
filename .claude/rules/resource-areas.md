@@ -200,12 +200,13 @@ this way. Web is the reference implementation (`resources/Web/Assimalign.Cohesio
   reflection-free. The hosting module takes a public `CohesionProjectReference` to
   `Assimalign.Cohesion.DependencyInjection` (the App kernel already carries it; no framework
   member-list change).
-- **Every composition input is a registration; there is no parallel private registry.**
-  `AddService(IHostService)` is `Services.AddSingleton<IHostService>(service)`;
-  `AddService(Func<<Area>ApplicationContext, IHostService>)` is a factory registration closed over
-  the context. The module's own endpoints and data-plane services register `IHostService`, and
-  collaborators they share (repositories, stores, key providers) are singletons their factories
-  resolve. Web registers its default HTTP policies as `IHttpExchangeInterceptor` singleton
+- **Every composition input is a registration.** Keep the container as the sole registry.
+  Web and Database register lifecycle services through `builder.Services.AddSingleton<IHostService>(...)`
+  (owner decision 2026-12-18). Lifecycle factories can resolve the application context from
+  the provider. Other areas retain the concrete `AddService` overloads until they follow.
+  The module's own endpoints and data-plane services register `IHostService`. Their factories
+  resolve shared collaborators (repositories, stores, key providers) as singletons.
+  Web registers its default HTTP policies as `IHttpExchangeInterceptor` singleton
   instances before application registrations and resolves that aggregate once in the default server
   factory, before listener
   callbacks; custom servers own their listeners. DI holds the
@@ -215,10 +216,10 @@ this way. Web is the reference implementation (`resources/Web/Assimalign.Cohesio
   implemented explicitly and does one thing: translate the root's dependency-free shape into a
   singleton registration. A value becomes an instance registration; a
   `Func<I<Area>ApplicationContext, T>` becomes a factory registration invoked once with the area
-  context. Factories receive the context, **never `IServiceProvider`** — that is what keeps the
+  context. Root verb factories receive the context, **never `IServiceProvider`**. This keeps the
   container out of the libraries that call these verbs. A public concrete counterpart that returns
-  the concrete builder (for chaining with `AddService`) is allowed; the explicit member forwards to
-  it. Registration-time duplicate checks read `Services.Container`, never a second collection.
+  the concrete builder for chaining is allowed. The explicit member forwards to it.
+  Registration-time duplicate checks read `Services.Container`, never a second collection.
   Precedents: `IWebApplicationBuilder.AddFeature/AddServer` → `IHttpFeature`/`IWebApplicationServer`;
   `ISchedulerApplicationBuilder.AddJob/AddScheduleProvider` → `IScheduleJob`/`IScheduleProvider`.
   `AddFeature` is Web's raw feature path; the Web feature packages' own registration verbs are
@@ -240,6 +241,9 @@ this way. Web is the reference implementation (`resources/Web/Assimalign.Cohesio
   `Build` (last). An area with more than one phase gives each phase its own service type — Web runs
   `IHostService` (application services) before `IWebApplicationServer` (servers) — so no
   registration-order hack is needed across phases.
+- **`Build` closes every builder surface.** Close service registration, configuration provider
+  registration (build the manager), logging and area-specific builder state. A later change
+  throws `InvalidOperationException`. Configuration values remain readable.
 - **Resolve once, at the composition boundary.** `Build` makes the container read-only
   (`ServiceContainer.MakeReadOnly()`; a later registration throws instead of silently missing the
   provider), creates the provider exactly once, validates and resolves every aggregate it consumes
@@ -256,15 +260,14 @@ this way. Web is the reference implementation (`resources/Web/Assimalign.Cohesio
 - **Database follows it since 2026-11-23.** An engine is a `DatabaseEngineRegistration` singleton
   instance (area root; name plus a borrowed engine or a factory over `IDatabaseApplicationContext`),
   so a model package registers one without a container: its `extension(IDatabaseApplicationBuilder)`
-  verb through the root shim, and its `builder.Services.Add<Model>(name, configure)` component
+  verb through the root shim, and its `builder.Services.Add<Model>Engine(name, configure)` component
   integration directly (`Factory` template, because the name is required). The name check reads
   `Services.Container` at the builder's verbs and again at `Build`, before any engine factory runs
   (owner decision 52 of 2026-10-09). `Build` turns each registration into a `DatabaseEngine`
   registration, resolves the engines in registration order (each factory sees the engines before
   it), then the `IHostService` aggregate; the provider's continue-and-aggregate, reverse-creation
-  disposal disposes services before engines. `AddService` registrations start in registration
-  order with the container's, as Web's do. Until then the module kept explicit engine and service
-  registries, waiting on that provider disposal behavior.
+  disposal releases services before engines. Lifecycle services start in registration order,
+  as Web's do.
 
 ## `Add` configures, `Use` places (owner decision, 2026-10-28)
 
@@ -344,12 +347,12 @@ feature's configuration on the registration verb.
   registration verbs there and made every `IHttpFeature` registration a singleton that
   `Web.Hosting` enforces at `Build`; `IWebApplicationBuilder.AddFeature` stays the raw path);
   `IDatabaseApplicationBuilder` (Database root) + `DatabaseApplication.CreateBuilder(args)`
-  (`Database.Hosting`) + `AddSql` (`Database.Sql`, an `extension(IDatabaseApplicationBuilder)`
+  (`Database.Hosting`) + `AddSqlEngine` (`Database.Sql`, an `extension(IDatabaseApplicationBuilder)`
   member with nested engine server factories). The root application exposes `Context`, `StartAsync`,
-  and `StopAsync`; its builder exposes area verbs and `Build()`. Background-work
-  registration (`AddService`) is a concrete-builder verb in `<Area>.Hosting`, absent
-  from the root contract; no area-owned service abstraction is introduced. This pattern
-  is expected to be the same in every area (O34).
+  and `StopAsync`. Its builder exposes area verbs and `Build()`. Background work stays off
+  the root contract and uses `IHostService` (O34). Web and Database register it through `builder.Services`
+  (owner decision 2026-12-18). Other areas keep `AddService` on their concrete builders
+  until they follow.
   In every area, `CreateBuilder` returns the public concrete builder, and its `Build()`
   returns the public concrete `Host<TContext>` application (Web, Database, and all 16 fillers).
 - `Assimalign.Cohesion.<Area>.Hosting` — the runtime module, referencing the area root, its own hosting

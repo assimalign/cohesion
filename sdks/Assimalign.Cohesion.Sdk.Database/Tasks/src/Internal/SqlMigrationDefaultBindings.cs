@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 using ModelErrorMessages = Assimalign.Cohesion.Sdk.Database.Tasks.ErrorMessages;
 
@@ -16,11 +17,13 @@ internal static class SqlMigrationDefaultBindings
     internal static Exception InvalidDefinition(string text, string? problem)
         => SqlMigrationLowering.InvalidDefinition("CS03059", string.Format(CultureInfo.CurrentCulture, ModelErrorMessages.ExpressionDeclarationInvalid, text, problem));
     internal static Exception LiteralRequired() => SqlMigrationLowering.InvalidDefinition("CS03105", ModelErrorMessages.ProvisionerCanonicalDefaultDatabase);
-    internal static Exception SequenceUnsupported(SqlExpression expression)
+    internal static void RefusePersistedNode(SqlExpression expression)
     {
-        return SqlMigrationLowering.InvalidDefinition("CS03074", ModelErrorMessages.SequencePersistedUnsupported, location: expression.Location);
+        if (SqlPersistedExpressionRules.IsSequenceReference(expression))
+        {
+            throw SqlMigrationLowering.InvalidDefinition("CS03074", ModelErrorMessages.SequencePersistedUnsupported, location: expression.Location);
+        }
     }
-    internal static void ObserveNode(SqlExpression expression) => _ = expression;
     internal static string CanonicalizeLiteral(SqlExpression expression)
     {
         string text;

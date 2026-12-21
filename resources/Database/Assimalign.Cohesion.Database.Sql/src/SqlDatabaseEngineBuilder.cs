@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
 
 namespace Assimalign.Cohesion.Database.Sql;
@@ -18,7 +17,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// <para>
 /// <b>The engine level</b> of the three composition levels (B1 of the engine extensibility design,
 /// owner decision 52 of 2026-10-09). The engine name is written once, as the first argument of
-/// <see cref="SqlDatabaseEngine.CreateBuilder(string)"/> or the <c>AddSql</c> verb. The engine's
+/// <see cref="SqlDatabaseEngine.CreateBuilder(string)"/> or the <c>AddSqlEngine</c> verb. The engine's
 /// settings are <see cref="Options"/>, values only, which <see cref="BuildAsync"/> copies, so a
 /// later change cannot reach the running engine. The builder holds no container, configuration
 /// binding or <see cref="IServiceProvider"/>.
@@ -59,7 +58,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// </para>
 /// <para>
 /// <b>Shape (concrete-types plan, D5, phase 4, #1260).</b> Sealed, with an internal constructor:
-/// <see cref="SqlDatabaseEngine.CreateBuilder(string)"/> and the <c>AddSql</c> composition verb
+/// <see cref="SqlDatabaseEngine.CreateBuilder(string)"/> and the <c>AddSqlEngine</c> composition verb
 /// create it. It replaces the former <c>ISqlDatabaseEngineBuilder</c> interface, which the
 /// 2026-10-02 ruling had kept "meant to be implemented elsewhere"; the owner's 2026-10-04 decision
 /// (D5) reversed that ruling, its 2026-10-03 narrowing and #1232. The fourteen properties that
@@ -87,7 +86,7 @@ public sealed class SqlDatabaseEngineBuilder
     }
 
     /// <summary>
-    /// Gets the engine name: the first argument of <c>AddSql</c> or
+    /// Gets the engine name: the first argument of <c>AddSqlEngine</c> or
     /// <see cref="SqlDatabaseEngine.CreateBuilder(string)"/>, written once (owner decision 52 of
     /// 2026-10-09).
     /// </summary>
@@ -280,6 +279,7 @@ public sealed class SqlDatabaseEngineBuilder
     /// <exception cref="ArgumentException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="SqlSchemaMigrationException">See <see cref="BuildAsync"/>.</exception>
+    /// <exception cref="SqlScriptException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="AggregateException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="DatabaseException">The Unix engine root cannot be tightened automatically (<c>CK06007</c>).</exception>
     public SqlDatabaseEngine Build(CancellationToken cancellationToken = default)
@@ -306,6 +306,9 @@ public sealed class SqlDatabaseEngineBuilder
     /// CHECK that does not bind to the function catalog included), or its provisioning failed after
     /// the engine was created (<c>CS03102</c> to <c>CS03105</c>, or <c>CS01009</c> for a stored
     /// CHECK that calls a function the engine does not register); the engine was disposed.
+    /// </exception>
+    /// <exception cref="SqlScriptException">
+    /// A declared script failed validation or a script statement failed during inline provisioning.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled; a created engine was disposed.</exception>
     /// <exception cref="AggregateException">The failure, together with a failure to dispose what it rejected.</exception>
@@ -335,7 +338,7 @@ public sealed class SqlDatabaseEngineBuilder
 
         // Phase 3: every declaration's CHECKs and column types bound to the frozen catalogs; a
         // refusal touches no file.
-        var parserOptions = new SqlQueryParserOptions { ExpressionNestingLimit = options.ExpressionNestingLimit };
+        var parserOptions = options.CreateParserOptions();
         var declarations = new SqlDeclaredDatabase[_databases.Count];
         for (int index = 0; index < declarations.Length; index++)
         {
@@ -378,7 +381,7 @@ public sealed class SqlDatabaseEngineBuilder
 
     /// <summary>
     /// Disposes the engine a completed build returned, when the composition that consumed it
-    /// failed afterwards (the <c>AddSql</c> verb's compensation).
+    /// failed afterwards (the <c>AddSqlEngine</c> verb's compensation).
     /// </summary>
     /// <param name="failure">The failure that abandoned the engine.</param>
     internal void Abort(Exception failure) => _state.Abort(failure);

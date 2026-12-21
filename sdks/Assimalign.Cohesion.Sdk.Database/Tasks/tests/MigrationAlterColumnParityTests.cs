@@ -14,6 +14,7 @@ using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Sdk.Database.Tasks;
 using Assimalign.Cohesion.Testing;
@@ -24,6 +25,121 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 [Collection(nameof(MigrationAlterColumnParityTests))]
 public sealed class MigrationAlterColumnParityTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Missing and explicit-only assignment casts refuse both migration files")]
+    public void Execute_NoBuiltInAssignment_ShouldMatchEngineRefusal()
+    {
+        foreach (var item in MigrationAlterColumnCases.AssignmentRefusals())
+        {
+            // Arrange
+            using var directory = new TemporaryDirectory();
+            var log = new RecordingBuildEngine();
+            var current = MigrationAlterColumnCases.Schema(item.Previous);
+            var desired = MigrationAlterColumnCases.Schema(item.Desired);
+            var task = CreateTask(directory, log, current, desired);
+            var plan = SqlSchemaMigrationPlanner.Plan(current, desired);
+            var expected = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(plan, current));
+
+            // Act
+            bool created = task.Execute();
+            var refusal = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationLowering.RenderAlterColumns(
+                plan.Operations.Single(), static (_, _, _) => { }, SqlMigrationDefaultLiteral.CanonicalDefault, SqlMigrationLowering.CanAssign));
+
+            // Assert
+            created.ShouldBeFalse(item.Name);
+            refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02064");
+            var error = log.Errors.ShouldHaveSingleItem();
+            error.Code.ShouldBe("COHDBSDK206");
+            error.Message.ShouldBe(expected.Message);
+            error.Message.ShouldBe(refusal.Message);
+            error.Message.ShouldNotBeNull().ShouldContain($"column 'Value' from {item.From} to {item.To}", Case.Sensitive);
+            Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Integer widening writes the BIGINT statement")]
+    public void Execute_IntegerWidening_ShouldEmitBigInt()
+    {
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        var current = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true));
+        var desired = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int64, true));
+        var task = CreateTask(directory, new RecordingBuildEngine(), current, desired);
+
+        // Act
+        bool created = task.Execute();
+
+        // Assert
+        created.ShouldBeTrue();
+        Statements(task).ShouldBe(["ALTER TABLE dbo.Orders ALTER COLUMN Value TYPE BIGINT;"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - The shared rule checks array elements and allows array output to TEXT")]
+    public void CanAssign_ArrayStorage_ShouldCheckElementsAndTextOutput()
+    {
+        // Arrange
+        var flags = new DatabaseTypeInfo(DatabaseType.Array, elementType: new(DatabaseType.Boolean));
+        var dates = new DatabaseTypeInfo(DatabaseType.Array, elementType: new(DatabaseType.Date));
+
+        // Act
+        bool toDates = SqlMigrationLowering.CanAssign(flags, dates);
+        bool toText = SqlMigrationLowering.CanAssign(flags, new(DatabaseType.String));
+
+        // Assert
+        toDates.ShouldBeFalse();
+        toText.ShouldBeTrue();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - An array baseline fails schema validation before migration rendering")]
+    public void Execute_ArrayBaseline_ShouldRefuseUnsupportedStorage()
+    {
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingBuildEngine();
+        var current = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Boolean, true));
+        var desired = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.String, true));
+        var task = CreateTask(directory, log, current, desired);
+        File.WriteAllText(directory.File("migrations/orders/0001_initial.schema.json"), current.CanonicalDocument.Replace(
+            $"\"type\":{(int)DatabaseType.Boolean},", $"\"type\":{(int)DatabaseType.Array},", StringComparison.Ordinal));
+
+        // Act
+        bool created = task.Execute();
+
+        // Assert
+        created.ShouldBeFalse();
+        var error = log.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("COHDBSDK206");
+        error.Message.ShouldNotBeNull().ShouldContain("Database type 'Array' is not a supported stored value type.", Case.Sensitive);
+        Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - ALTER DEFAULT: incompatible typed defaults fail before either output is written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Execute_DateDefaultOnInteger_ShouldRefuseBeforeWritingMigration(bool baseline)
+    {
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        var engine = new RecordingBuildEngine();
+        var plain = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true));
+        var defaulted = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true, DefaultLiteral: "7"));
+        var task = CreateTask(directory, engine, baseline ? defaulted : plain, baseline ? plain : defaulted);
+        string path = directory.File(baseline ? "migrations/orders/0001_initial.schema.json" : "schemas/orders.schema.json");
+        File.WriteAllText(path, defaulted.CanonicalDocument.Replace(
+            "\"defaultLiteral\":\"7\"", "\"defaultLiteral\":\"DATE '2026-01-02'\"", StringComparison.Ordinal));
+
+        // Act
+        bool created = task.Execute();
+
+        // Assert
+        created.ShouldBeFalse();
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("COHDBSDK206");
+        string message = error.Message.ShouldNotBeNull();
+        message.ShouldContain("tables.Orders.columns.Value.defaultLiteral", Case.Sensitive);
+        message.ShouldContain("DATE '2026-01-02'", Case.Sensitive);
+        Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - ALTER payloads: invalid raw type metadata cannot enter a validated declaration")]
     public void Schema_InvalidTypeMetadata_ShouldRefuseBeforePlanning()
     {

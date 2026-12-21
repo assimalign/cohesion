@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="SchemaAlreadyDeclared" xml:space="preserve"><value>Database '{0}' already has a schema declaration.</value></data>
+  <data name="SchemaNameMismatch" xml:space="preserve"><value>Schema '{0}' cannot be declared for database '{1}'.</value></data>
+  <data name="SchemaFailure" xml:space="preserve"><value>SQL engine '{0}', database '{1}', schema {2} to {3}. {4}</value></data>
+  <data name="SchemaDrift" xml:space="preserve"><value>Verify requires a matching applied record in dbo.__cohesion_schema.</value></data>
+  <data name="SchemaRecordTooLarge" xml:space="preserve"><value>The canonical document for '{0}' has {1} UTF-8 bytes. The limit is {2} bytes.</value></data>
+  <data name="SchemaHistoryInvalid" xml:space="preserve"><value>Invalid dbo.__cohesion_schema revision {0}. Check its parts, canonical document, digest and matching script receipt.</value></data>
+  <data name="SchemaReceiptInvalid" xml:space="preserve"><value>Script receipt '{0}' does not identify an unambiguous transition in dbo.__cohesion_schema.</value></data>
+  <data name="SchemaPending" xml:space="preserve"><value>Script '{0}' is interrupted at source revision {1} ({2} to {3}). Finish it in Apply mode with the original declaration.</value></data>
+  <data name="SchemaReserved" xml:space="preserve"><value>Table 'dbo.__cohesion_schema' is reserved for applied schema documents.</value></data>
+  <data name="SchemaCollision" xml:space="preserve"><value>Cannot {0} '{1}'. A database object or registered type already uses that name.</value></data>
+  <data name="SchemaReceiptTooLarge" xml:space="preserve"><value>Script '{0}' with {1} statements requires up to {2} receipt bytes. Catalog format 50 can hold only {3} bytes in its single script receipt record. No statement ran.</value></data>
+  <data name="SchemaScriptTooLarge" xml:space="preserve"><value>The generated SQL for '{0}' exceeds the supported script length.</value></data>
+  <data name="DomainStorageMismatch" xml:space="preserve"><value>Column '{0}.{1}' declares native domain '{2}' with storage {3}, incompatible with {4}.</value></data>
+</root>

@@ -92,7 +92,7 @@ public sealed partial class DatabaseHostingEventSourceTests
                 await session.ExecuteAsync("INSERT INTO items (Id) VALUES (1), (2), (3)", cancellationToken: timeout.Token);
             }
             var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions { ReopenOfflineDatabases = false });
-            builder.AddSql("sql", sql =>
+            builder.AddSqlEngine("sql", sql =>
             {
                 sql.Options.RootPath = path;
                 sql.Functions.Add(SqlScalarFunction.Create<int, bool>("health_probe", value =>

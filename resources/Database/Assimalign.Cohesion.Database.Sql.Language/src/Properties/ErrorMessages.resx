@@ -194,6 +194,9 @@
   <data name="NaturalCrossJoin" xml:space="preserve">
     <value>NATURAL CROSS JOIN is not valid join syntax.</value>
   </data>
+  <data name="ParseMemoryLimit" xml:space="preserve">
+    <value>Estimated SQL parse memory exceeds the limit of {0} bytes.</value>
+  </data>
   <data name="TargetListLimit" xml:space="preserve">
     <value>A target list can have at most {0} entries; this expansion reaches {1} entries.</value>
   </data>
@@ -236,4 +239,13 @@
   <data name="FullTextIndexOptions" xml:space="preserve"><value>FULLTEXT accepts only unordered columns and an optional configuration.</value></data>
   <data name="TextExpressionOnly" xml:space="preserve"><value>TSVECTOR and TSQUERY are expression values only.</value></data>
   <data name="SpatialModifierInvalid" xml:space="preserve"><value>Expected a spatial subtype and an optional nonnegative integer SRID. Geography accepts only 0 or 4326.</value></data>
+  <data name="SpatialIndexOptions" xml:space="preserve"><value>USING SPATIAL requires one unordered column without UNIQUE, INCLUDE or WHERE.</value></data>
+  <data name="SpatialExtentOptions" xml:space="preserve"><value>Specify xmin, ymin, xmax and ymax once each as finite numbers with xmin &lt; xmax and ymin &lt; ymax.</value></data>
+  <data name="SyntaxListReadOnly" xml:space="preserve"><value>SQL syntax lists are read-only.</value></data>
+  <data name="TypeRulesValidateDomainNameArgument" xml:space="preserve"><value>Domain name '{0}' is not an identifier: it must start with an ASCII letter or an underscore.</value></data>
+  <data name="TypeRulesValidateDomainNameArgument2" xml:space="preserve"><value>Domain name '{0}' is not an identifier: it may hold only ASCII letters, digits and underscores.</value></data>
+  <data name="RulesValidateSqlDomainNameArgument" xml:space="preserve"><value>'{0}' is a SQL keyword and cannot name a domain.</value></data>
+  <data name="RulesValidateSqlDomainNameArgument2" xml:space="preserve"><value>'{0}' is reserved by the SQL dialect and cannot name a domain.</value></data>
+  <data name="RulesValidateSqlDomainNameArgument3" xml:space="preserve"><value>'{0}' is a pseudo-type's name and cannot name a domain.</value></data>
+  <data name="RulesValidateSqlDomainNameArgument4" xml:space="preserve"><value>'{0}' is a built-in SQL type name and cannot name a domain.</value></data>
 </root>

@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Documents;
 /// </summary>
 /// <remarks>
 /// The options carry no engine name (B3 of the engine extensibility design): the engine is named
-/// once, by the first argument of <c>AddDocuments(name, …)</c>, <see cref="DocumentDatabaseEngine.CreateBuilder(string)"/>
+/// once, by the first argument of <c>AddDocumentsEngine(name, …)</c>, <see cref="DocumentDatabaseEngine.CreateBuilder(string)"/>
 /// or <see cref="DocumentDatabaseEngine.Create(string, DocumentDatabaseEngineOptions)"/> (owner decision 52 of
 /// 2026-10-09).
 /// </remarks>
@@ -22,6 +22,9 @@ namespace Assimalign.Cohesion.Database.Documents;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.DocumentDatabaseEngineOptions.DebugView))]
 public sealed class DocumentDatabaseEngineOptions
 {
+    // Test override. Production uses the shared transaction limit.
+    internal int? UndoLedgerLimit { get; set; }
+
     /// <summary>
     /// Gets or sets the maximum retained statement memory for SELECT sources, groups, results and aggregates, compound distinct keys, right-side multiset keys and counters, sort buffers, output, and RETURNING rows.
     /// Defaults to 64 MiB and must be positive. Charges include row storage, scalar values,
@@ -223,6 +226,7 @@ public sealed class DocumentDatabaseEngineOptions
         PageWriteBackInterval = PageWriteBackInterval,
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
+        UndoLedgerLimit = UndoLedgerLimit,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         TimeProvider = TimeProvider,
         RootPath = RootPath,

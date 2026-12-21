@@ -2,6 +2,35 @@
 
 Compiled columns and domains with vector storage fail validation with `UnsupportedType`.
 
+## Planning a forward-only script
+
+`SqlSchemaMigrationPlanner.PlanForScript` uses the same document diff, safety classifications
+and destructive opt-in as `Plan`. It ignores changes to surviving column positions. The
+[SQL schema migrations add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md)
+records a new hash even for an empty operation list. Physical column positions determine
+`SELECT *` and `INSERT` without a column list. Specify the columns explicitly to keep fresh
+and upgraded installations equivalent. The joint path and SDK export still use `Plan`.
+
+The optional statement receiver keeps the source and desired hashes and ordered operations
+available as a normal migration plan. The renderer validates the entire plan before invoking
+the receiver. One ALTER operation can lower to several statements. The renderer preserves
+named primary keys, emits CREATE and DROP DOMAIN, and can add a key to a table without one.
+Dropping or replacing a key, redefining a domain under its own name, principals and grants
+fail before emission. Required additions need a non-null literal default.
+
+The scheduler discovers foreign keys whose columns change type or whose parent unique index
+will be replaced. It suspends and rebuilds them even if the declaration is unchanged. A stable
+topological order prefers new domains, tables, nullable additions and independent checks.
+Prerequisite removals precede type changes, required additions and replacements. Dependent
+indexes, checks, keys and references follow their prerequisites. Other constraint and index
+removals precede column and table drops. Unused domains drop last. Edges between successive
+additions preserve their relative declaration order even when their nullability differs.
+
+Identifier and type rendering, assignment admission, ALTER COLUMN sequencing, and scalar
+validation use shared source. This assembly never opens a database. Record assembly and
+receipt reconciliation belong to the add-on. Only the SQL engine binds statements to
+live objects and validates existing rows.
+
 ## TYPE migration safety (#1447, SQ-A3)
 
 Same-name domain changes compare their effective storage facets on every referring column.
@@ -10,7 +39,7 @@ REAL to DOUBLE and same-type facets preserving the entire source range can be Sa
 length, precision or scale, rounding and every unproven conversion require destructive opt-in.
 Domain conversions remain conservative, including schema-declared domains: the engine can retain
 application casts that this assembly cannot inspect. Metadata-only changes keep their existing policy.
-The planner retains its destructive opt-in refusal. Runtime Build additionally classifies
+The planner retains its destructive opt-in refusal. The joint engine path additionally classifies
 applied-schema history: an earlier FirstAppliedGeneration identifies a rollback, while a later
 one identifies a roll-forward under new-schema opt-in rules. A rollback holds with CS03405 on
 non-Safe steps, dropped-table/column re-creation or existing-data validation (including unique indexes). A rollback can rebuild a dropped non-unique, non-partial index whose keys are provably at most 1,024 B; that build is budgeted and can fail with CS03402.
@@ -33,7 +62,7 @@ artifact through the existing gate, without conversion or compatibility code. Li
 SDK migration tests cover zero-operation plans for primary keys, unique indexes and all four
 explicit key orders after the metadata has been rendered and stored.
 The existing single-member typed Index builder remains unconditional and ascending; compiled
-metadata expresses composite/directed indexes. No parser or engine reference is added here.
+metadata expresses composite/directed indexes.
 
 
 ## Partial index metadata (#1630, SQ-P1)
@@ -41,14 +70,14 @@ metadata expresses composite/directed indexes. No parser or engine reference is 
 Format v10 introduced the optional CompiledSchemaIndex.Predicate SQL fragment. Null means
 an unconditional index. Predicate text participates in canonical JSON, schema identity and
 migration equality. The engine parses, validates and canonicalizes it before any schema
-application step and renders it safely in migration SQL. This thin assembly retains the
-fragment as authored, like CHECK declarations; it adds no SQL parser or engine reference.
+application step and renders it safely in migration SQL. The schema retains the fragment
+as authored, like CHECK declarations.
 The existing single-member typed Index builder remains unconditional; constructing compiled
 metadata can declare a partial index. Runtime and SDK reject v9 and every earlier document.
 
 When an existing column changes storage type, length, precision, scale or declared SQL type,
-the planner drops partial indexes before ALTER and adds them afterward. This parser-free assembly
-conservatively rebuilds all partial indexes on that table because predicate fragments carry no
+the planner drops partial indexes before ALTER and adds them afterward. It conservatively
+rebuilds all partial indexes on that table because predicate fragments carry no
 column dependency vector here. Nullability/default-only changes do not trigger that rebuild.
 The runtime retains its existing migration-rendering limits for storage/domain/scale rewrites.
 
@@ -96,12 +125,13 @@ are refused without normalization or compatibility readers. Runtime and SDK rend
 CHAR(n) and retain the author-provided CustomType name when present.
 
 This package owns SQL schema declarations, immutable compiled relational shapes,
-canonical JSON, validation, and migration planning. Feature A3 of
-[DATABASE_MVP_FEATURES.md](../../../../docs/programs/DATABASE_MVP_FEATURES.md)
-moves that vocabulary out of the model-agnostic Database area root.
+canonical JSON, validation, and migration planning. The [area root](../../../../docs/resources/Database/DESIGN.md#32-the-kernel)
+keeps only the contracts shared across models.
 
-The package directly references only `Assimalign.Cohesion.Database` and
-`Assimalign.Cohesion.Database.Types`. The SDK's build task can compile a schema
+The package directly references `Assimalign.Cohesion.Database`,
+`Assimalign.Cohesion.Database.Types` and `Assimalign.Cohesion.Database.Sql.Language`.
+The language package supplies the SQL parser for DEFAULT validation.
+The SDK's build task can compile a schema
 through this seam without taking a dependency on the SQL engine, SQL storage,
 Connections.Tcp, or Hosting. The area's root independently composes its generic
 child roots; this package does not invert that direction.
@@ -215,17 +245,23 @@ invariant text: DateOnly `yyyy-MM-dd`, TimeOnly `HH:mm:ss.fffffff`, DateTime
 `yyyy-MM-ddTHH:mm:ss.fffffff`, DateTimeOffset the same with `zzz`, and TimeSpan signed total
 seconds followed by `seconds` (#1422). Decimal tick arithmetic preserves the full TimeSpan range
 and every 100 ns tick, so these typed defaults use the same PostgreSQL input grammar as CAST and
-plain-string INTERVAL assignment; no shared parser dependency or visibility grant is needed.
+plain-string INTERVAL assignment.
 DateTime keeps wall-clock ticks without its CLR kind, matching SQL TIMESTAMP semantics;
 DateTimeOffset keeps its written offset. Guid uses the lowercase `D` form. Binary values use
 quoted `\x` followed by uppercase hexadecimal bytes, which the SQL DEFAULT binder decodes.
 These formats do not depend on the current culture or local time zone.
 
-`table.DefaultSql(selector, sqlLiteral)` is the explicit raw-SQL escape hatch; the old raw
-`Default(selector, string)` overload is removed with no shim. The raw text is kept as written
-in `CompiledSchemaColumn.DefaultLiteral`. This package requires nonblank text; the SQL engine
-validates exactly one supported literal and its column bounds before touching any file.
-Expressions and function calls remain unsupported. Custom CLR domain structs have no implicit
+`table.DefaultSql(selector, sqlLiteral)` keeps the nonblank SQL text as written in
+`CompiledSchemaColumn.DefaultLiteral`. On construction and deserialization, the validator
+applies the engine's storage rule to a single DATE, TIME, TIMESTAMP, TIMESTAMP WITH TIME ZONE,
+INTERVAL or binary (`X'…'`) literal. Its type must match the column's storage type, including
+the underlying storage of a declared custom type. A mismatch reports `UnsupportedExpression`
+at the column's `defaultLiteral` path. The validator and SQL planner share the mapping in
+`Sql.Language/shared/Types/SqlTypedLiteral.cs`. The engine retains all other checks, including
+syntax, the single-literal requirement, conversion and column bounds, before touching any file.
+Compiled `DefaultSql` accepts literal defaults only. SQL expression defaults, identity and
+generated expressions belong to SQL DDL.
+Custom CLR domain structs have no implicit
 value conversion; declare their defaults through `DefaultSql`. Both verbs compose with
 `Column(selector, sqlType)`, a domain, a key and an index without changing column order.
 Repeating the same rendered literal is harmless; two different literals fail at the second call.
@@ -290,8 +326,8 @@ constraint whose `Expression.CanonicalText` is the text exactly as written and w
 v2 record already carried compiled checks; E3 later moved the format to `v3`, above). A CHECK's name shares the table's constraint
 and index name space, as in the SQL catalog: a name another constraint, the primary key
 (`PK_<table>`) or an index (`IX_<table>_<member>`) already has is `DuplicateDeclaration`.
-This package does not parse SQL, so it neither validates the predicate nor knows which
-functions exist: the SQL engine's build parses the text as exactly one expression and binds
+The schema package leaves CHECK predicates to the SQL engine. Its build parses the text
+as exactly one expression and binds
 it to its frozen function catalog and the table's declared columns before it touches any
 file, refusing an unknown column or function, a call no overload accepts, or a function that
 is not `IMMUTABLE` (`CS03101`). The arguments are meant to be constant strings, so the
@@ -371,8 +407,8 @@ See Database.Sql's E4 section for recovery and the inline-execution/SDK owner-re
 
 The builders and compiled-schema validator link Sql.Language/shared/Types/SqlTypeModifiers through
 CohesionSharedSource, as does Sdk.Database. The helper owns the built-in mapping, modifier ranges
-and argument splitter; it is stateless, internal and reflection-free. No Language assembly
-reference or public bridge is needed. Column(selector, sqlType) refuses an invalid modifier
+and argument splitter. It is stateless, internal and reflection-free.
+Column(selector, sqlType) refuses an invalid modifier
 immediately with SqlSchemaValidationException, UnsupportedType, naming table.column.
 SqlTypeBuilder.Decimal uses the same exception and names the domain (the CLR type's simple name).
 Its previous ArgumentOutOfRangeException becomes the schema's existing coded error category.
@@ -425,33 +461,50 @@ complete diagnostics of its `DatabaseException` cause, including source spans. T
 can add application context. Planner policy refusals carry CS03105 and incompatible plan
 payloads or source hashes carry CS03106.
 
-## Shared ALTER COLUMN lowering (#1756)
+## Shared migration lowering
 
-Database.Sql compiles `shared/MigrationLowering` and Sql.Language's shared Types module;
-Sdk.Database.Tasks also compiles the shared Defaults module. Sql.Schema itself remains
-parser-free: the lowering uses its consumers' existing Sql.Language reference. Stateless helpers
-own ALTER COLUMN phase order, rewrite classification, declared type/identifier text and portable
-payload/type refusals. DEFAULT admission shares scalar-carrier, literal-only and persisted-sequence
-checks, with the normal declaration nesting limit and the higher ceiling for its grouping guard.
-The engine binding preserves its diagnostic carriers and literal tree round trip. The SDK binding
-raises `DatabaseException` with SQL diagnostics and checks a render fixed point after ceiling
-reparsing. It preserves engine message text. Both consumers parse forward and rollback step text at the ceiling.
-The SDK uses the shared source without an engine reference. The guard checks every
-schema shared module for static classes, const fields, expression-bodied static properties,
-locks, events, constructors and module initializers, plus explicit consumer opt-ins.
+Database.Sql.Schema, Database.Sql and Sdk.Database.Tasks compile `shared/MigrationLowering` and Sql.Language's
+shared Types module. Its Semantics folder holds built-in resolution, domain-name and cast
+rules, the persisted expression walk and the literal and sequence predicates.
+Sql.Schema and Sdk.Database.Tasks also compile the shared Defaults
+module for typed literal rendering. The SDK has no engine reference. Each consumer binds
+the diagnostic resources in its own assembly.
+
+`SqlMigrationLowering` owns ALTER COLUMN phase order, rewrite classification, identifier
+and type text, and the column definition used by the engine for CREATE TABLE, ADD COLUMN
+and full ALTER COLUMN statements. The type resolver checks member storage and normalizes
+built-in modifiers. Portable scripts validate domain names and use the declared metadata.
+The engine supplies a live catalog lookup for domain identity, bounds and catalog errors.
+Domain registration and portable scripts use the same rules for native names.
+
+The validator and both ALTER writers use Sql.Language's scalar expression reader.
+`SqlMigrationDefaultLiteral` checks the declaration at the normal nesting limit and its
+parenthesized form at the higher ceiling. It checks for sequence operations before requiring
+a single literal, optionally negated for numbers. The persisted-node walk and literal test
+also serve engine binding and planning. The engine verifies a literal tree round trip.
+The SDK raises `DatabaseException` with SQL diagnostics and verifies a render fixed point
+after reparsing. Both consumers parse forward and rollback step text at the ceiling.
+The shared-source guard checks module statelessness and explicit consumer opt-ins.
 
 Physical rewrites remove an existing default, emit TYPE without reverse compensation, restore
 the declared default and change nullability last. Compatible facets keep the full-definition
-statement; a separate default change follows it. Defaults compare canonical literals, preserving
-absent/NULL equivalence. Domains render declared names and effective metadata; only an engine
-validates registrations, casts and stored values. The golden corpus pins forward/compensation SQL
-and refusals, plus non-ALTER DDL using the shared type/identifier renderer. SDK files contain
+statement. A separate default change follows it. Defaults compare canonical literals, preserving
+absent/NULL equivalence. Domains render with their declared names and effective metadata.
+In a full ALTER COLUMN definition, forward and rollback statements double-quote a type named
+`TYPE` in any case, preserving its spelling. The other action words cannot name a type.
+
+Before emitting TYPE, both script writers check assignment using only built-in casts.
+The rule compares storage types. It uses a domain's base type and ignores changes to facets.
+It accepts identical storage and implicit or assignment casts. For two arrays it checks
+the element types. An array can also convert to TEXT or CHAR. Compiled schemas exclude arrays.
+Without an assignment path the writers report `CS02064`. They cannot supply a conversion
+expression. Joint publication checks the engine's catalog during preparation, so it can
+accept a change that requires an application cast. The engine validates stored values.
+
+The golden corpus pins forward and compensation SQL, refusals and non-ALTER DDL
+using the shared type and identifier renderer. SDK files contain
 forward statements only and explain joint typed publication in their header (#1778).
 Applied-history rollback classification remains an engine responsibility before rendering (#1779).
-Separate engine helpers remain in use for CREATE/ADD and reconciliation; removing those copies is tracked by #1861.
-Structural checks fail on any change to the compared traversal and domain-name bodies, and compare
-the traversal helpers' full parameter lists, including defaults. DEFAULT-reader and type-resolution
-checks compare sampled inputs and the corpus spellings.
 
 ## Temporal default text and schema identity (#1422)
 

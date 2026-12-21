@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
@@ -33,7 +36,10 @@ public sealed class SqlDatabaseBuilder
     private SqlProvisioningMode _provisioning = SqlProvisioningMode.Apply;
     private SqlSchema? _schema;
     private bool _runMigrationsInline;
-    internal List<(string Name, string Sql)> Scripts { get; } = [];
+
+    internal const int MaximumScriptNameLength = 128;
+    internal List<SqlScript> DeclaredScripts { get; } = [];
+    internal List<SqlScriptSupplier> ScriptSuppliers { get; } = [];
 
     /// <summary>Initializes the declaration of one database of an engine builder.</summary>
     /// <param name="engine">The engine builder the database belongs to.</param>
@@ -164,23 +170,70 @@ public sealed class SqlDatabaseBuilder
         return this;
     }
 
-    /// <summary>Declares a forward-only script, executed in declaration order after the typed schema.</summary>
+    /// <summary>
+    /// Declares a forward-only script, executed in declaration order after the typed schema.
+    /// </summary>
     /// <param name="name">A stable, case-sensitive name, at most 128 characters.</param>
     /// <param name="sql">The exact SQL body whose UTF-8 SHA-256 is persisted.</param>
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentException">The name or SQL is blank, or the name is duplicated or too long.</exception>
     /// <exception cref="InvalidOperationException">The engine builder's build has begun.</exception>
-    /// <remarks>Scripts run inline. Each statement and its receipt commit together; an interrupted script resumes after its committed prefix. Changing a recorded body is refused with CS03201.</remarks>
+    /// <remarks>
+    /// Scripts run inline during the engine build, interleaved with the results of <see cref="Scripts"/>
+    /// in registration order. Each statement commits with its receipt.
+    /// An interrupted script resumes after its committed prefix. A build that refuses a script
+    /// throws <see cref="SqlScriptException"/>, including <c>CS03201</c> for a changed body.
+    /// </remarks>
     public SqlDatabaseBuilder Script(string name, string sql)
     {
         _engine.EnsureMutable();
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        if (name.Length > 128 || Scripts.Exists(script => script.Name == name))
+        if (name.Length > MaximumScriptNameLength || DeclaredScripts.Exists(script => script.Name == name))
         {
             throw new ArgumentException(ErrorMessages.SqlDatabaseBuilderScriptArgument, nameof(name));
         }
-        Scripts.Add((name, sql));
+        DeclaredScripts.Add(new SqlScript(name, sql));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a callback that supplies zero or more named scripts after the database opens.
+    /// </summary>
+    /// <param name="supply">
+    /// Receives a borrowed session, a snapshot of all recorded scripts for this database in
+    /// ordinal name order, and the build cancellation token. Returns the scripts in execution order.
+    /// </param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="supply"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The engine builder's build has begun.</exception>
+    /// <remarks>
+    /// <para>
+    /// Suppliers run once each in registration order, before the build applies the typed schema or
+    /// executes any script for this database. Each receives a fresh ordinary session. Use it only
+    /// for reads, finish all operations before returning and do not retain it. This is a caller
+    /// obligation. The engine disposes the session when the callback finishes.
+    /// </para>
+    /// <para>
+    /// The snapshot includes static and supplied scripts from earlier builds, even names omitted
+    /// this time. An incomplete receipt can represent zero committed statements. Return the same
+    /// name and exact body to resume after the committed prefix. Omitting it leaves the receipt alone.
+    /// </para>
+    /// <para>
+    /// Results occupy this call's position among <see cref="Script"/> and other suppliers. The
+    /// build checks the entire expanded declaration before running any script. Names must be
+    /// unique across all results and static scripts. A null list or invalid entry fails the build
+    /// with <see cref="SqlScriptException"/>. Verify also invokes suppliers and requires matching
+    /// complete receipts without executing scripts. Supplier exceptions propagate to the builder.
+    /// Cancellation stops further work and preserves already committed statements.
+    /// </para>
+    /// </remarks>
+    public SqlDatabaseBuilder Scripts(
+        Func<SqlDatabaseSession, IReadOnlyList<SqlScriptReceipt>, CancellationToken, ValueTask<IReadOnlyList<SqlScript>>> supply)
+    {
+        _engine.EnsureMutable();
+        ArgumentNullException.ThrowIfNull(supply);
+        ScriptSuppliers.Add(new SqlScriptSupplier(DeclaredScripts.Count, supply));
         return this;
     }
 

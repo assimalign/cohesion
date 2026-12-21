@@ -1,7 +1,7 @@
-using System.Collections.Generic;
 using System.Globalization;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -38,6 +38,8 @@ public sealed partial class SqlQueryParser
 
         int start = lexer.Current.Position;
         int end = CurrentTokenEnd(ref lexer);
+        // A function in FROM retains a table reference around the call.
+        Charge(64, start, end);
         bool quoted = lexer.Current.Type == TokenType.QuotedIdentifier;
         string name = ParseSourceName(ref lexer);
         if (rowsFrom && name.ToUpperInvariant() is "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE")
@@ -60,7 +62,7 @@ public sealed partial class SqlQueryParser
             return new SqlTableReference("?", null, null);
         }
 
-        IReadOnlyList<SqlFunctionParameter> definitions = [];
+        SqlSyntaxList<SqlFunctionParameter> definitions = [];
         if (rowsFrom)
         {
             if (IsKeyword(ref lexer, "AS"))
@@ -84,7 +86,7 @@ public sealed partial class SqlQueryParser
         }
 
         string? alias = ParseSourceAlias(ref lexer, allowAnonymousList: true, out bool anonymousList);
-        IReadOnlyList<string> columns = [];
+        SqlSyntaxList<string> columns = [];
         if ((alias is not null || anonymousList) && lexer.Current.Type == TokenType.LeftParen)
         {
             if (anonymousList || StartsResultColumns(lexer))
@@ -112,13 +114,14 @@ public sealed partial class SqlQueryParser
             alias is not null && lexer.Current.Type == TokenType.LeftParen ? ParseSourceColumns(ref lexer) : []);
     }
 
-    private IReadOnlyList<IReadOnlyList<SqlExpression>> ParseValuesRows(ref TokenLexer lexer)
+    private SqlSyntaxList<SqlSyntaxList<SqlExpression>> ParseValuesRows(ref TokenLexer lexer)
     {
-        var rows = new List<IReadOnlyList<SqlExpression>>();
+        var rows = new SqlSyntaxList<SqlSyntaxList<SqlExpression>>.Builder();
         do
         {
             Advance(ref lexer); // VALUES or comma
             int start = lexer.Current.Position;
+            ChargeListEntry(ref lexer, rows.Count);
             var row = ParseSingleValueRow(ref lexer);
             if (rows.Count > 0 && row.Count != rows[0].Count)
             {
@@ -131,9 +134,9 @@ public sealed partial class SqlQueryParser
                     AddSyntaxDiagnostic(position.Start, position.End, ErrorMessages.SqlQueryParserParsePrimaryVoid);
                 }
             }
-            rows.Add(row.AsReadOnly());
+            rows.Add(row);
         } while (lexer.Current.Type == TokenType.Comma);
-        return rows.AsReadOnly();
+        return rows.Build();
     }
 
     private string? ParseSourceAlias(ref TokenLexer lexer, bool allowAnonymousList, out bool anonymousList)
@@ -158,9 +161,9 @@ public sealed partial class SqlQueryParser
         return quoted ? name : name.ToLowerInvariant();
     }
 
-    private IReadOnlyList<string> ParseSourceColumns(ref TokenLexer lexer)
+    private SqlSyntaxList<string> ParseSourceColumns(ref TokenLexer lexer)
     {
-        var names = new List<string>();
+        var names = new SqlSyntaxList<string>.Builder();
         do
         {
             Advance(ref lexer);
@@ -172,17 +175,17 @@ public sealed partial class SqlQueryParser
             names.Add(ParseSourceName(ref lexer));
         } while (lexer.Current.Type == TokenType.Comma);
         SkipToClosingParenthesis(ref lexer);
-        return names.AsReadOnly();
+        return names.Build();
     }
 
     private static bool StartsResultColumns(TokenLexer lexer) =>
         AdvancePastComments(ref lexer) && IsNameToken(ref lexer) &&
         AdvancePastComments(ref lexer) && IsIdentifierOrKeyword(ref lexer);
 
-    private IReadOnlyList<SqlFunctionParameter> ParseResultColumns(ref TokenLexer lexer)
+    private SqlSyntaxList<SqlFunctionParameter> ParseResultColumns(ref TokenLexer lexer)
     {
         if (!Expect(ref lexer, TokenType.LeftParen, _errorResultColumnsOpeningExpected)) { return []; }
-        var columns = new List<SqlFunctionParameter>();
+        var columns = new SqlSyntaxList<SqlFunctionParameter>.Builder();
         while (true)
         {
             if (!IsNameToken(ref lexer))
@@ -197,6 +200,6 @@ public sealed partial class SqlQueryParser
             Advance(ref lexer);
         }
         SkipToClosingParenthesis(ref lexer);
-        return columns.AsReadOnly();
+        return columns.Build();
     }
 }

@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
@@ -33,8 +33,8 @@ internal enum SqlValueSpillMode : byte
 /// </para>
 /// <para>
 /// The database binds every table when it opens (<see cref="BindCatalog"/>), so a persisted
-/// definition that does not load fails the open, naming its table and constraint or column, and
-/// never a later write. Each DDL binds the version it publishes before the statement completes.
+/// definition with malformed text fails the open. A parsed definition that cannot bind raises
+/// its failure on use. Each DDL binds the version it publishes before it completes.
 /// A version that reaches a statement unbound, such as a table a test created through the
 /// catalog directly, is bound on first use.
 /// </para>
@@ -257,17 +257,21 @@ internal sealed class SqlBoundTableCache
                 var predicate = SqlPartialIndexPredicate.Bind(table, index, _catalog.DefaultCollation, state.Functions, token);
                 return predicate;
             })).Get(cancellationToken);
-        if (bound is SqlBoundFailure) { Volatile.Write(ref state.HasUnresolvedIndexPredicates, true); }
+        if (bound is SqlBoundFailure) { Volatile.Write(ref state.HasUnresolvedPredicates, true); }
         return bound;
     }
 
-    internal void EnsureIndexPredicatesResolved(SqlCatalogTable table, CancellationToken cancellationToken)
+    internal void EnsurePredicatesResolved(SqlCatalogTable table, CancellationToken cancellationToken, bool checkConstraints = true)
     {
         // The normal path stays a flag read. An unresolved generation must still leave
         // tables without partial indexes out of validation, including after unrelated DDL.
         var state = Volatile.Read(ref _state);
-        if (!Volatile.Read(ref state.HasUnresolvedIndexPredicates)) { return; }
-        if (!_catalog.GetIndexes(table.ObjectId).Any(static index => index.Predicate is not null)) { return; }
+        if (!Volatile.Read(ref state.HasUnresolvedPredicates)) { return; }
+        if (checkConstraints && table.Constraints.Count != 0)
+        {
+            state.Get(table, cancellationToken).RequireBoundChecks();
+        }
+        if (!_catalog.ContainsPartialIndex(table.ObjectId)) { return; }
         if (GetValidation(cancellationToken).IndexPredicates is { } predicates && predicates.TryGetValue(table, out var unresolved))
         { unresolved.Raise(); }
     }
@@ -366,7 +370,7 @@ internal sealed class SqlBoundTableCache
         catch (InsufficientExecutionStackException exception)
         {
             // Only the open knows that a larger stack is the remedy (#1151).
-            string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogStackInsufficient, exception.Message);
+            string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogStackInsufficient, exception.Message);
             throw new DatabaseException(message, [new Diagnostic
             {
                 Code = SqlEvaluationException.StatementTooComplexCode,
@@ -378,16 +382,17 @@ internal sealed class SqlBoundTableCache
 
     private Validation ValidateCatalog(CacheState state, CancellationToken cancellationToken, SqlJointMigrationPlan? preparation = null)
     {
-        SqlUnresolvedDefinition? definition = null;
+        SqlStoredDefinitionFailure? definition = null;
         SqlUnresolvedDomain? unresolvedDomain = null;
+        bool failedCheck = false;
         Dictionary<SqlCatalogTable, SqlBoundFailure>? unresolvedIndexes = null;
         foreach (var function in state.Functions.Catalog.OfType<SqlExpressionFunction>())
         {
-            if (function.Unresolved is { } reason) { definition ??= new SqlUnresolvedDefinition("SQL function '" + function.Name + "'", function.Name, reason); }
+            definition ??= function.BindingFailure;
         }
         foreach (var type in state.Functions.Types)
         {
-            if (type.Check is SqlExpressionFunction { Unresolved: { } reason }) { definition ??= new SqlUnresolvedDefinition("SQL domain '" + type.Name + "'", type.Name, reason); }
+            if (type.Check is SqlExpressionFunction check) { definition ??= check.BindingFailure; }
         }
         // A reserved joint job keeps its old definitions published. Build checks the
         // complete target plus untouched objects; sessions still bind the live catalog.
@@ -399,25 +404,23 @@ internal sealed class SqlBoundTableCache
         foreach (var table in tables)
         {
             var bound = state.Get(table, cancellationToken);
-            foreach (var column in table.Columns)
+            // Use the binding that writes will evaluate. Replaying only the call lookup
+            // would miss result mismatches and could throw again on a missing RETURNING type.
+            foreach (var value in bound.DefaultValues)
             {
-                if (column.DefaultLiteral is not { } text) { continue; }
-                var expression = SqlPersistedExpression.Load(text, "DEFAULT");
-                if (SqlSequenceDefault.IsCandidate(expression))
-                {
-                    SqlSequenceDefault.ValidateIdentity(expression, column.DefaultFunctionCalls);
-                    continue;
-                }
-                var scope = new SqlExpressionEvaluator([], null, defaultCollation: _catalog.DefaultCollation, functions: state.Functions);
-                SqlDefinitionBinder.PinCalls(expression, scope, column.DefaultFunctionCalls);
-                if (SqlDefinitionBinder.HasUnavailableCall(expression, scope))
-                {
-                    definition ??= new SqlUnresolvedDefinition("DEFAULT of '" + table.Name + "." + column.Name + "'", text, "which this engine does not register");
-                }
+                definition ??= value as SqlStoredDefinitionFailure;
+            }
+            if (bound.Generated is { } generated)
+            {
+                foreach (var item in generated) { definition ??= item.Value as SqlStoredDefinitionFailure; }
             }
             foreach (var check in bound.Checks)
             {
-                definition ??= check.Unresolved;
+                if (check.Bound is SqlStoredDefinitionFailure failure)
+                {
+                    definition ??= failure;
+                    failedCheck = true;
+                }
             }
             foreach (var index in preparation?.Tables.FirstOrDefault(item => ReferenceEquals(item.Shape, table))?.Indexes
                 ?? _catalog.GetIndexes(table.ObjectId))
@@ -425,7 +428,7 @@ internal sealed class SqlBoundTableCache
                 if (index.Predicate is not null && GetIndexPredicate(table, index, cancellationToken) is SqlBoundFailure failure)
                 {
                     (unresolvedIndexes ??= new())[table] = failure;
-                    definition ??= new SqlUnresolvedDefinition(index.Name, index.Predicate, ErrorMessages.PartialPredicateUnavailable);
+                    definition ??= failure as SqlStoredDefinitionFailure;
                 }
             }
             foreach (var domain in bound.Domains)
@@ -434,11 +437,11 @@ internal sealed class SqlBoundTableCache
             }
         }
 
-        if (preparation is null) { Volatile.Write(ref state.HasUnresolvedIndexPredicates, unresolvedIndexes is not null); }
+        if (preparation is null) { Volatile.Write(ref state.HasUnresolvedPredicates, failedCheck || unresolvedIndexes is not null); }
         return new Validation(definition, unresolvedDomain, unresolvedIndexes);
     }
 
-    internal (SqlUnresolvedDefinition? Definition, SqlUnresolvedDomain? Domain) FindUnresolvedPreparation(
+    internal (SqlStoredDefinitionFailure? Definition, SqlUnresolvedDomain? Domain) FindUnresolvedPreparation(
         SqlJointMigrationPlan preparation, CancellationToken cancellationToken)
     {
         var validation = ValidateCatalog(GetState(cancellationToken), cancellationToken, preparation);
@@ -481,7 +484,7 @@ internal sealed class SqlBoundTableCache
                 continue;
             }
 
-            string subject = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CheckConstraintSubject, constraint.Name, tableName);
+            string subject = string.Format(CultureInfo.CurrentCulture, ErrorMessages.CheckConstraintSubject, constraint.Name, tableName);
             var predicate = SqlPersistedExpression.Load(constraint.CheckExpression!, subject);
             try
             {
@@ -506,13 +509,13 @@ internal sealed class SqlBoundTableCache
             if (column.Generation is not null)
             {
                 (generated ??= []).Add(SqlPlanExecutor.BindGeneration(table, ordinal, _catalog.DefaultCollation,
-                    functions, cancellationToken, out _));
+                    functions, cancellationToken, out _, deferBindingFailure: true));
             }
             if (column.DefaultLiteral is not null)
             {
                 // Converted to the column's type once, here: no decoded row and no INSERT converts it again.
-                defaults[ordinal] = declaredDefaults?[ordinal] ?? SqlPlanExecutor.BindDefaultExpression(column,
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnDefaultSubject, column.Name, tableName), functions, _catalog.DefaultCollation, cancellationToken);
+                defaults[ordinal] = declaredDefaults?[ordinal] ?? SqlPlanExecutor.BindStoredDefault(table, column,
+                    functions, _catalog.DefaultCollation, cancellationToken);
             }
 
             if (column.MissingValueLiteral is { } text)
@@ -526,13 +529,13 @@ internal sealed class SqlBoundTableCache
                 var frozen = new SqlCatalogColumn(column.Name, storageType, true, text, column.Collation) { Enum = column.Enum, Spatial = column.Spatial };
                 if (!SqlPersistedExpression.IsDefaultLiteral(SqlPersistedExpression.Load(text, "Missing value")))
                 {
-                    throw new SqlExecutionException(SqlExecutionException.DamagedDefinitionCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MissingValueNotLiteral, column.Name));
+                    throw new SqlExecutionException(SqlExecutionException.DamagedDefinitionCode, string.Format(CultureInfo.CurrentCulture, ErrorMessages.MissingValueNotLiteral, column.Name));
                 }
                 // A successfully converted identical literal already has its frozen
                 // storage value. Preserve the shared immutable constant in that case.
                 missing[ordinal] = string.Equals(text, column.DefaultLiteral, StringComparison.Ordinal) && defaults[ordinal] is SqlBoundConstant constant
                     ? constant : SqlPlanExecutor.BindDefaultExpression(frozen,
-                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnMissingValueSubject, column.Name, tableName), functions, _catalog.DefaultCollation, cancellationToken);
+                        string.Format(CultureInfo.CurrentCulture, ErrorMessages.ColumnMissingValueSubject, column.Name, tableName), functions, _catalog.DefaultCollation, cancellationToken);
             }
             if (column.DomainName is not null)
             {
@@ -562,7 +565,7 @@ internal sealed class SqlBoundTableCache
                 || domain.Storage.MaxLength != column.Type.MaxLength
                 || domain.Storage.Precision != column.Type.Precision
                 || domain.Storage.Scale != column.Type.Scale
-                ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RegisteredDomainStorageMismatch, domain.BaseType!.Name, SqlType.ForStorage(column.Type).Name)
+                ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.RegisteredDomainStorageMismatch, domain.BaseType!.Name, SqlType.ForStorage(column.Type).Name)
                 : null;
         if (reason is not null)
         {
@@ -599,161 +602,32 @@ internal sealed class SqlBoundTableCache
     internal SqlUnresolvedDomain? FindUnresolvedDomain(CancellationToken cancellationToken = default)
         => GetValidation(cancellationToken).Domain;
 
-    /// <summary>
-    /// Binds one persisted CHECK: its tree when every call resolves, or an unresolved binding that
-    /// fails each write with <c>CS01009</c> (owner decision 65) when a call names a function the
-    /// engine's catalog does not resolve, or an application function whose registered result no
-    /// longer fits where the predicate uses it (a BOOLEAN predicate, a comparison, an arithmetic
-    /// operand). Anything else that does not bind is a damaged catalog.
-    /// </summary>
-    /// <exception cref="DatabaseException">The predicate does not bind and no call explains it.</exception>
-    /// <exception cref="InsufficientExecutionStackException">The thread has too little stack left to walk the predicate.</exception>
-    private SqlBoundCheck BindCheck(SqlCatalogTable table, SqlCatalogConstraint constraint, SqlExpression predicate, string subject, SqlFunctionEnvironment functions, CancellationToken cancellationToken)
+    private SqlBoundCheck BindCheck(SqlCatalogTable table, SqlCatalogConstraint constraint, SqlExpression predicate,
+        string subject, SqlFunctionEnvironment functions, CancellationToken cancellationToken)
     {
-        DatabaseException failure;
+        var scope = new SqlExpressionEvaluator(table.Columns, null, defaultCollation: _catalog.DefaultCollation,
+            functions: functions, cancellationToken: cancellationToken);
+        SqlBoundExpression bound;
         try
         {
-            // Binding, not the DDL's acceptance rules: see SqlPersistedExpression.Bind. The bound
-            // tree is what every write to this version evaluates, so a write resolves no column,
-            // function or collation of the predicate again.
-            var bound = SqlPlanExecutor.BindPersistedCheck(predicate, table, _catalog.DefaultCollation, functions, constraint.CheckFunctionCalls, cancellationToken);
-            return new SqlBoundCheck(constraint, predicate, ColumnOrdinals(table, predicate), bound);
+            bound = SqlPlanExecutor.BindPersistedCheck(predicate, table, scope, constraint.CheckFunctionCalls);
         }
-        catch (DatabaseException exception)
+        catch (DatabaseException failure)
         {
-            failure = exception;
+            bound = SqlStoredDefinitionFailure.Create(predicate, scope, failure, subject, "CHECK", constraint.CheckExpression!,
+                ErrorMessages.CheckRepairRequired, table: table, name: constraint.Name, required: SqlFunctionVolatility.Immutable);
         }
-
-        // A call the engine's catalog does not resolve is an application change, not damage: the
-        // predicate binds as unresolved, the table opens and its reads proceed, and each write that
-        // would evaluate the predicate fails with CS01009. Looked for only once binding failed, so
-        // a predicate that binds costs nothing more.
-        var unresolved = FindUnresolvedCall(table, predicate, subject, constraint.CheckFunctionCalls, functions);
-        if (unresolved is null && failure is SqlFunctionResultMismatchException mismatch)
-        {
-            // An application function the engine registers, with a result that no longer fits where
-            // the stored predicate uses it: its registration changed after the predicate was stored.
-            unresolved = new SqlUnresolvedDefinition(subject, Signature(table, mismatch.Call, functions),
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RegisteredResultTypeMismatch, mismatch.Returned, mismatch.Needed));
-        }
-
-        if (unresolved is not null)
-        {
-            return new SqlBoundCheck(constraint, predicate, ColumnOrdinals(table, predicate),
-                new SqlBoundFailure(() => throw SqlEvaluationException.UnregisteredFunction(unresolved)), unresolved);
-        }
-
-        if (failure is SqlEvaluationException { Code: SqlEvaluationException.FunctionSignatureMismatchCode })
-        {
-            // Not damage: DDL before #1189 did not match calls against their signatures, so a
-            // format-4 catalog can hold such a predicate, which never had a value. Format 4 is
-            // unreleased and carries no such definition forward (#1152); the open fails, coded.
-            throw new DatabaseException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlBoundTableCacheBindCheckDatabase, subject, constraint.CheckExpression, failure.Message, SqlPersistedExpression.UncheckedCallHint),
-                SqlExecutionException.WithoutLocations(failure), failure);
-        }
-
-        throw new DatabaseException(
-            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlBoundTableCacheBindCheckDatabase2, subject, constraint.CheckExpression, failure.Message, SqlPersistedExpression.DamagedCatalogHint),
-            SqlExecutionException.WithoutLocations(failure), failure);
+        // Column dependencies survive a failed binding, including for DROP COLUMN.
+        return new SqlBoundCheck(constraint, predicate, ColumnOrdinals(table, predicate), bound);
     }
 
     /// <summary>
-    /// Finds the first call of a persisted predicate, its arguments before itself, that names a
-    /// function the engine's catalog does not resolve: a name it does not register, a name it
-    /// registers as an aggregate, or a registered name none of whose overloads, or more than one,
-    /// accepts the call. An unavailable recorded signature stays unresolved even when
-    /// another overload under the same name would accept the arguments.
-    /// </summary>
-    /// <returns>The unresolved call, or null when every call resolves.</returns>
-    /// <exception cref="InsufficientExecutionStackException">The thread has too little stack left to walk the predicate.</exception>
-    private SqlUnresolvedDefinition? FindUnresolvedCall(SqlCatalogTable table, SqlExpression predicate, string subject, IReadOnlyList<string> identities, SqlFunctionEnvironment functions)
-    {
-        var scope = new SqlExpressionEvaluator(table.Columns, null, defaultCollation: _catalog.DefaultCollation, functions: functions);
-        SqlDefinitionBinder.PinCalls(predicate, scope, identities);
-        return Find(predicate);
-
-        SqlUnresolvedDefinition? Find(SqlExpression expression)
-        {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
-            foreach (var child in SqlPlanner.Children(expression))
-            {
-                if (Find(child) is { } found)
-                {
-                    return found;
-                }
-            }
-
-            if (expression is not SqlFunctionCallExpression call || SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) ||
-                Unresolved(call) is not { } reason)
-            {
-                return null;
-            }
-
-            return new SqlUnresolvedDefinition(subject, Signature(scope, call), reason);
-        }
-
-        string? Unresolved(SqlFunctionCallExpression call)
-        {
-            if (!functions.Catalog.TryGetOverloads(call.FunctionName, out var overloads))
-            {
-                return ErrorMessages.RegistrationMissingReason;
-            }
-            if (overloads[0].Kind != SqlFunctionKind.Scalar)
-            {
-                return ErrorMessages.RegisteredAsAggregateReason;
-            }
-
-            try
-            {
-                var resolved = scope.ResolveFunction(call);
-                if (resolved is null)
-                {
-                    // Resolve only to explain the missing identity; never use the replacement.
-                    var diagnostic = new SqlExpressionEvaluator(table.Columns, null, defaultCollation: _catalog.DefaultCollation, functions: functions);
-                    _ = diagnostic.ResolveFunction(call);
-                    return string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RecordedFunctionIdentityMissing, SqlDefinitionBinder.DescribeIdentity(scope.RecordedIdentity(call)!));
-                }
-                return resolved.Volatility != SqlFunctionVolatility.Immutable
-                    ? ErrorMessages.ImmutableRegistrationMissing
-                    : resolved is SqlExpressionFunction { Unresolved: { } reason } ? reason : null;
-            }
-            catch (SqlEvaluationException exception) when (exception.Code == SqlEvaluationException.AmbiguousFunctionCallCode)
-            {
-                return string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.OverloadSelectionAmbiguousReason, exception.Message);
-            }
-            catch (SqlEvaluationException exception) when (exception.Code == SqlEvaluationException.FunctionSignatureMismatchCode)
-            {
-                return string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.NoAcceptedOverloadReason, exception.Message);
-            }
-        }
-    }
-
-    /// <summary>A call as a persisted definition makes it, its arguments typed over the table: <c>slugify(TEXT)</c>.</summary>
-    private string Signature(SqlCatalogTable table, SqlFunctionCallExpression call, SqlFunctionEnvironment functions)
-        => Signature(new SqlExpressionEvaluator(table.Columns, null, defaultCollation: _catalog.DefaultCollation, functions: functions), call);
-
-    private static string Signature(SqlExpressionEvaluator scope, SqlFunctionCallExpression call)
-    {
-        var signature = new StringBuilder(call.FunctionName).Append('(');
-        for (int index = 0; index < call.Arguments.Count; index++)
-        {
-            signature.Append(index == 0 ? string.Empty : ", ").Append(call.Arguments[index] is SqlStarExpression
-                ? "*"
-                : SqlType.NameOf(scope.StaticTypeOf(call.Arguments[index])));
-        }
-
-        return signature.Append(')').ToString();
-    }
-
-    /// <summary>
-    /// Finds the first persisted definition of the database, in catalog order, that calls a function
-    /// the engine does not resolve: what an engine build verifies for a database it declares
+    /// Finds the first persisted definition that failed to bind for a database the engine declares
     /// (provisioning step 6, owner decision 65), binding every table version it has not bound yet.
     /// </summary>
     /// <returns>The first unresolved definition, or null when every definition binds.</returns>
     /// <exception cref="DatabaseException">A persisted definition of a table does not load.</exception>
-    internal SqlUnresolvedDefinition? FindUnresolved(CancellationToken cancellationToken = default)
+    internal SqlStoredDefinitionFailure? FindUnresolved(CancellationToken cancellationToken = default)
         => GetValidation(cancellationToken).Definition;
 
     internal static int[] ColumnOrdinals(SqlCatalogTable table, SqlExpression predicate)
@@ -788,7 +662,7 @@ internal sealed class SqlBoundTableCache
         }
     }
 
-    private sealed record Validation(SqlUnresolvedDefinition? Definition, SqlUnresolvedDomain? Domain,
+    private sealed record Validation(SqlStoredDefinitionFailure? Definition, SqlUnresolvedDomain? Domain,
         IReadOnlyDictionary<SqlCatalogTable, SqlBoundFailure>? IndexPredicates);
 
     private sealed record JsonWriteUsage(ulong Generation, bool Used);
@@ -835,7 +709,7 @@ internal sealed class SqlBoundTableCache
         internal readonly SqlValueSpillMode ValueSpillMode;
         internal ulong ValidatedGeneration;
         internal SqlBindingEntry<Validation>? Validation;
-        internal bool HasUnresolvedIndexPredicates;
+        internal bool HasUnresolvedPredicates;
         internal JsonWriteUsage? JsonWrites;
 
         internal CacheState(SqlBoundTableCache owner, SqlFunctionEnvironment functions)
@@ -848,9 +722,9 @@ internal sealed class SqlBoundTableCache
                 HasQueryFunctions = functions.Catalog.OfType<SqlExpressionFunction>().Any(function => function.Query is not null);
                 StatementBindings = new SqlBoundTableCache(owner, this);
             }
-            // A new environment has no validated predicate bindings yet. Keep the DML
-            // guard armed until validation proves this generation has no unresolved index.
-            HasUnresolvedIndexPredicates = owner._catalog.Tables.Any(table =>
+            // A refresh inherits any failures until validation of the new environment.
+            // Index predicates also need protection before their first binding.
+            HasUnresolvedPredicates = owner._state?.HasUnresolvedPredicates == true || owner._catalog.Tables.Any(table =>
                 owner._catalog.GetIndexes(table.ObjectId).Any(static index => index.Predicate is not null));
         }
 

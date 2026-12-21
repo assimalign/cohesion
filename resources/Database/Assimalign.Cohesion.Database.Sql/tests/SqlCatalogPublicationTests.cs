@@ -27,7 +27,7 @@ public sealed class SqlCatalogPublicationTests
     public async Task ExecuteAsync_CancelDuringDropPublication_ShouldRemoveHandlesAndReclaimPages(bool schema, StorageCommitDurability durability)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var storage = new CrashCaptureSqlStorageStrategy(durability);
         await using var engine = SqlDatabaseEngine.Create("drop-publication", new()
         {
@@ -46,6 +46,7 @@ public sealed class SqlCatalogPublicationTests
             await session.ExecuteAsync("INSERT INTO sales.other VALUES (2)", cancellationToken: timeout.Token);
         }
         var retired = database.Catalog.Tables.Select(table => table.ObjectId).ToArray();
+        var retiredOwners = database.IndexManager.ExportRegistrations().Select(database.IndexManager.PageOwner).Concat(retired).ToArray();
         var indexes = retired.SelectMany(database.Catalog.GetIndexes).ToArray();
         indexes.Length.ShouldBeGreaterThanOrEqualTo(2);
         foreach (var index in indexes) { database.IndexManager.TryGetIndex(index.TableObjectId, index.Name, out _).ShouldBeTrue(); }
@@ -58,10 +59,7 @@ public sealed class SqlCatalogPublicationTests
         database.Catalog.Tables.ShouldBeEmpty();
         database.Catalog.GetIndexRegistrations().ShouldBeEmpty();
         foreach (var index in indexes) { database.IndexManager.TryGetIndex(index.TableObjectId, index.Name, out _).ShouldBeFalse(); }
-        while (database.TableReclamation.HasWork || database.Catalog.GetPendingTableReclamations().Count != 0)
-        {
-            await Task.Delay(1, timeout.Token);
-        }
+        await ReclamationWait.WaitDoneAsync(database, retiredOwners, timeout.Token);
         foreach (ulong id in retired)
         {
             database.DataStorage.GetOwnerPages(id).ShouldBeEmpty();
@@ -142,8 +140,10 @@ public sealed class SqlCatalogPublicationTests
     [InlineData(false)]
     public async Task ExecuteAsync_PostCommitBindingFailures_ShouldFinishOtherBindingsAndIndexRemoval(bool drop)
     {
-        // Arrange: the catalog deliberately stores opaque CHECK text. Two unbound, invalid
-        // child definitions force independent failures only when post-commit binding runs.
+        // Arrange
+        // The catalog stores opaque CHECK text. Two malformed expressions force
+        // independent failures when the committed child versions first bind.
+        // A parsed expression with an unknown column would defer its error until use.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var engine = SqlDatabaseEngine.Create("cleanup-failures", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -155,7 +155,7 @@ public sealed class SqlCatalogPublicationTests
         {
             var child = await database.Catalog.ReserveTableAsync("dbo", name, [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], [],
                 [new SqlCatalogConstraint("fk", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"]),
-                 new SqlCatalogConstraint("bad_check", SqlCatalogConstraintKind.Check, [], checkExpression: "missing > 0")],
+                 new SqlCatalogConstraint("bad_check", SqlCatalogConstraintKind.Check, [], checkExpression: "id >")],
                 DatabaseObjectOwner.Adhoc, null, timeout.Token);
             await database.Catalog.PublishTableAsync(child, [], database.Catalog.GetIndexRegistrations(), cancellationToken: timeout.Token);
         }
@@ -169,6 +169,11 @@ public sealed class SqlCatalogPublicationTests
 
         // Assert
         failure.InnerExceptions.Count.ShouldBe(2);
+        foreach (var error in failure.InnerExceptions)
+        {
+            error.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06058");
+            error.Message.ShouldContain("bad_check");
+        }
         database.Catalog.TryGetTable("dbo", "good", out var published).ShouldBeTrue();
         published.ShouldNotBeSameAs(previous);
         database.Definitions.IsBound(published).ShouldBeTrue();

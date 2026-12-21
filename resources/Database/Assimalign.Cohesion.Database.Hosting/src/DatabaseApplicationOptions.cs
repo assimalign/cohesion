@@ -1,19 +1,18 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 
 using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Database.Hosting;
 
-/// <summary>Host settings, host policy only (timeouts and the reopen policy), copied at application Build.</summary>
+/// <summary>
+/// Configures the host timeouts and database reopen policy copied at application build time.
+/// </summary>
 /// <remarks>
 /// Sequential start/stop is required. Mutating these settings after Build cannot change the
-/// application. The borrowed <c>Engines</c>, <c>Servers</c> and <c>Services</c> lists were deleted
-/// (owner decision 54 of 2026-10-09): engines and services register on the builder
-/// (<see cref="DatabaseApplicationBuilder.AddEngine(DatabaseEngine)"/>,
-/// <see cref="DatabaseApplicationBuilder.AddService(IHostService)"/>), and servers on their
-/// engine's builder.
+/// application. Register engines with <see cref="DatabaseApplicationBuilder.AddEngine(DatabaseEngine)"/>,
+/// lifecycle services with <c>builder.Services.AddSingleton&lt;IHostService&gt;(...)</c> and
+/// servers on their engine's builder.
 /// </remarks>
 public sealed class DatabaseApplicationOptions : HostOptions<DatabaseApplicationContext>
 {

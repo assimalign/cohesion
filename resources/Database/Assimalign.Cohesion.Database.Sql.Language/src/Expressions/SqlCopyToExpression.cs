@@ -1,22 +1,23 @@
-using System;
 using System.Collections.Generic;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 /// <summary>A table or query export to the caller's standard output stream.</summary>
 public sealed class SqlCopyToExpression : SqlQueryExpression
 {
+    private readonly SqlSyntaxList<string> _columns;
+
     private readonly object _source;
 
-    internal SqlCopyToExpression(SqlTableReference? table, IReadOnlyList<string> columns, SqlCopyOptions options,
+    internal SqlCopyToExpression(SqlTableReference? table, SqlSyntaxList<string> columns, SqlCopyOptions options,
         Location? location, SqlQueryBodyExpression? query = null)
         : base(SqlQueryCommandType.CopyTo, null, location)
     {
         _source = (object?)table ?? query!;
-        Columns = Array.AsReadOnly(columns.ToArray());
+        _columns = columns;
         Options = options;
     }
 
@@ -27,7 +28,7 @@ public sealed class SqlCopyToExpression : SqlQueryExpression
     public SqlQueryBodyExpression? Query => _source as SqlQueryBodyExpression;
 
     /// <summary>Gets the ordered column list; empty selects every live column.</summary>
-    public IReadOnlyList<string> Columns { get; }
+    public IReadOnlyList<string> Columns => _columns;
 
     /// <summary>Gets the validated export options, including defaults.</summary>
     public SqlCopyOptions Options { get; }

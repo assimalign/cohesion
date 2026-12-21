@@ -47,4 +47,9 @@ internal static class SqlProvisioningCodes
 
     /// <summary>A startup script statement was refused.</summary>
     internal const string ScriptStatementRefused = "CS03204";
+
+    /// <summary>
+    /// A supplier returned an invalid list, name or body, or a name already declared.
+    /// </summary>
+    internal const string InvalidScriptDeclaration = "CS03206";
 }

@@ -63,13 +63,13 @@ the source boundary while the existing public construction and execution APIs re
   it inside its model package (`SqlDatabaseServer` in `Database.Sql`).
 - **Application composition seam** — `IDatabaseApplicationBuilder` / `IDatabaseApplication` /
   `IDatabaseApplicationContext`: model packages register deferred engines against this root seam
-  (e.g. `Database.Sql`'s `AddSql("orders-sql", sql => ...)` with its declared databases and nested
+  (e.g. `Database.Sql`'s `AddSqlEngine("orders-sql", sql => ...)` with its declared databases and nested
   server factories) without knowing the hosting implementation. Every owned engine is registered by
   name (`AddEngine(name, factory)`), so the hosting layer refuses a duplicate name before any
   factory runs. The seam names the root bases (`AddEngine(DatabaseEngine)`,
   `Engines`, `Servers`, `GetEngine(name)`), and the static extension `GetEngine<TEngine>(name)`
-  returns a model's engine typed. Composition roots register background work through the concrete
-  `DatabaseApplicationBuilder.AddService` in `Database.Hosting`; the root contracts expose no
+  returns a model's engine typed. Composition roots register background work through
+  `builder.Services.AddSingleton<IHostService>(...)` in `Database.Hosting`. The root contracts expose no
   hosting-library types. `Database.Hosting` implements the seam
   (`DatabaseApplication.CreateBuilder(args)`) so services start before servers and stop after
   them in reverse order.

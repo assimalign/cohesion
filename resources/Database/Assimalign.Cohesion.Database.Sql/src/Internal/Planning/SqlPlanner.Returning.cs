@@ -100,17 +100,18 @@ internal sealed partial class SqlPlanner
                 EnsureTargetCapacity(projections, 1, column.Expression.Location);
                 ValidateExpression(column.Expression, evaluator, _subqueryTypes);
                 var value = evaluator.Bind(column.Expression, out SqlBoundCollation collation, out var candidate);
+                var type = evaluator.ProjectionType(column.Expression);
                 projections.Add(new SqlProjection(
                     column.Alias ?? (column.Expression is SqlColumnReferenceExpression outerColumn
-                        ? outerColumn.ColumnName : $"column{projections.Count + 1}"), null, column.Expression,
-                    GroupExpressionType(column.Expression, columns, evaluator)) { Value = value, Collation = collation,
+                        ? outerColumn.ColumnName : $"column{projections.Count + 1}"), null, column.Expression, type) { Value = value, Collation = collation,
+                        HasUnresolvedResult = evaluator.HasUnresolvedResult(column.Expression),
                         HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression,
                         HasSynthesizedName = column.Alias is null && column.Expression is SqlColumnReferenceExpression inheritedName &&
                             evaluator.ColumnMetadata(inheritedName).HasSynthesizedName,
                         Metadata = CaptureProjectionMetadata(candidate,
                             UnwrapCollation(column.Expression) is SqlColumnReferenceExpression projectedColumn ? evaluator.ColumnMetadata(projectedColumn) : null,
                             column.Expression, evaluator),
-                        MaxLength = evaluator.MaximumLengthOf(column.Expression, out var elementType),
+                        MaxLength = evaluator.MaximumLengthOf(column.Expression, type, out var elementType),
                         ElementType = elementType,
                         IsNullable = column.Expression is not SqlColumnReferenceExpression nullableColumn || evaluator.ColumnMetadata(nullableColumn).IsNullable });
             }

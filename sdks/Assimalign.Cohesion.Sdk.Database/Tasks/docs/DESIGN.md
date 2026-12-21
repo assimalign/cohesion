@@ -1,18 +1,18 @@
 # Database SDK Design
 
-## Directed index migrations and compiled v12 (#1631, SQ-K1; #1787, SQ-K4)
+## Directed index migrations and compiled v13 (#1631, SQ-K1; #1787, SQ-K4)
 
 CompiledSchemaIndex.KeyOrders reaches migration SQL for initial indexes and drop/add replacements,
 including partial indexes. The writer emits DESC, ASC's NULLS LAST and DESC's NULLS FIRST;
 it omits ASC and each direction's default NULL placement (ASC NULLS FIRST, DESC NULLS LAST).
-Runtime and SDK render identical SQL. Zero-filled and omitted key vectors share the ascending
-default. A rendered v12 schema plans no operations against the resulting catalog, including
+Runtime and SDK render the same key order clauses. Zero-filled and omitted key vectors share the ascending
+default. A rendered v13 schema plans no operations against the resulting catalog, including
 primary keys, UNIQUE indexes, plain/DESC defaults and explicit FIRST/LAST overrides.
 Key-order changes participate in the shared migration planner's equality test. SDK artifacts and
-baselines use v12 and reject v11 and earlier documents before writing a migration or creating
+baselines use v13 and reject v12 and earlier documents before writing a migration or creating
 its directory. All input and SQL-fragment validation finishes before directory creation; malformed
 DEFAULT and predicate tests assert that no output directory exists. Compilation uses the shared
-CurrentFormat, so regenerated artifacts use v12. The source
+CurrentFormat, so regenerated artifacts use v13. The source
 extractor's existing single-member Index declaration stays ascending; directed composite keys
 are expressed by the shared compiled metadata. No project reference or public seam is added.
 
@@ -84,17 +84,21 @@ The SDK accepts one declaration per database through either anchor below.
 | `SqlDatabaseBuilder.Schema(Action<SqlSchemaBuilder> declare)` | The constant first argument of the `SqlDatabaseEngineBuilder.AddDatabase(name, configure)` whose callback parameter receives the call. |
 | `SqlSchema.Create(name, configure)` or `SqlSchema.Compile(name, configure)` | Its constant `name`. A `SqlSchema` value reaches an engine through `AddDatabase(SqlSchema)` or `database.Schema(SqlSchema)`, neither of which is a second anchor. |
 
-The runtime's `database.Schema(declare)` is `SqlSchema.Create(<database name>, declare)`, so both
-anchors compile to the document the engine's build provisions and records.
+The extractor resolves both the engine instance members and the extension blocks in
+`Assimalign.Cohesion.Database.Sql.Schema.Migrations.SqlSchemaExtensions`. For a block member
+Roslyn supplies the receiver type through the extension parameter. For an explicit static call
+such as `SqlSchemaExtensions.Schema(database, declare)`, the first method parameter carries
+the receiver. In both cases the receiver must be the database parameter of the enclosing
+`AddDatabase` callback. Passing an existing schema value to either builder uses its original
+factory as the single declaration, even when the factory call is nested in the registration.
 
-The extractor recognizes the declaration DSL by metadata name: the two anchors, then calls on the
-sealed `SqlSchemaBuilder`, `SqlTableBuilder<TRow>` (``SqlTableBuilder`1``), `SqlTypeBuilder` and
-`SqlPrincipalBuilder` (`CSharpSchemaExtractor.cs`). Those strings change in the same commit as the
-types they name: a stale one compiles and then rejects every schema at build time. The task
-project references `Database.Sql.Schema` and `Database.Sql.Language`, so `SqlDatabaseBuilder` and
-`SqlDatabaseEngineBuilder` are names it matches in the consumer's compilation, never symbols it
-links against. The test project compiles its consumer sources against the real `Database.Sql`
-assembly, so renaming either builder fails the SDK tests in the same change.
+`CSharpSchemaExtractor` checks the declaring assembly and type of each registration, then
+reads calls on `SqlSchemaBuilder`, `SqlTableBuilder<TRow>`, `SqlTypeBuilder` and
+`SqlPrincipalBuilder` from the consumer's compilation. The task references
+`Database.Sql.Schema` and `Database.Sql.Language`. The engine and migrations assemblies
+are consumer metadata. Tests use both assemblies and additionally bind the real extension
+metadata against a minimal builder surface to exercise block syntax while the instance
+members take precedence.
 
 The C# function, trigger and extension declarations, their extraction and the expression
 canonicalizer that turned their lambdas into canonical C# text are gone (owner decision 57 of
@@ -236,7 +240,7 @@ The outputs are:
 | `CohesionDatabaseSchema` items | Set by `CohesionDatabaseCompileSchema` | One per database the manifest lists (its schema document, full path), with `DatabaseName` and `HashPath` metadata, for downstream targets. |
 | `Schemas` task output | `CompileDatabaseSchemaTask` | One item per database, named for it, with `Hash`, `SchemaPath` and `HashPath` metadata. |
 
-The document format is `cohesion/database-schema/v12`, shared with the runtime compiler and the
+The document format is `cohesion/database-schema/v13`, shared with the runtime compiler and the
 migration baseline writer. B2 introduced `defaultLiteral` in v4; #1438 advanced to v5 because
 decimal scale normalization changes a raw v4 NUMERIC(p) document's identity. #1437 advanced
 to v6 for Character identity, and #1108 to v7 for NCHAR normalization. #1422 advances to v8:
@@ -293,7 +297,9 @@ engine. SDK tests compare scripts for the same plans directly with `SqlMigration
 
 The writer and SqlMigrationScriptGenerator compile Sql.Schema's stateless
 `shared/MigrationLowering` module. It owns ALTER COLUMN statement text, phase order, rewrite
-classification and payload/type refusals. The writer's other statements keep their own type,
+classification and payload/type refusals. Sql.Language's shared Types module supplies built-in
+resolution, domain-name and cast rules, the persisted expression walk and the literal and
+sequence predicates. The writer's other statements keep their own type,
 identifier and DEFAULT helpers: one file can spell a type two ways or refuse a bad DEFAULT
 with two reasons. Converging CREATE TABLE and ADD COLUMN rendering with the engine, including
 their DEFAULT guard limits and keyword quoting, and sharing index rendering are tracked by #1860.
@@ -314,12 +320,14 @@ DEFAULT-only SET/DROP changes retain the planner's destructive-change opt-in req
 Physical rewrites drop an old default before TYPE, set the target default next and change
 nullability last. Compatible facets keep the engine's full-definition ALTER. Files carry forward
 statements only, with no compensation text; the rollback text is validated but never written.
-Domain columns name the declared domain; registrations, conversions, stored values, default
-bounds and typed-literal DEFAULT kind remain engine validation. Typed joint publication and applying
-the file refuse a typed-literal DEFAULT on another storage type (CS05013) or a type change without an
-assignment cast (CS02064); both per-step writers emit these statements. Mirroring those refusals in
-the SDK would make it stricter than the engine's per-step generator. Moving them earlier, for both
-writers, is tracked by #1863 and #1864. ALTER TABLE metadata and constraints keep their existing refusals.
+Domain columns name the declared domain. The engine validates domain registrations, stored
+values and default bounds. ALTER TABLE metadata and constraints keep their existing refusals.
+
+The SDK writer and `SqlMigrationScriptGenerator.Generate` check for a built-in assignment
+path before emitting TYPE. They cannot supply a conversion expression. An explicit cast
+alone is insufficient. If the check fails, the lowering reports `CS02064` and the task
+reports `COHDBSDK206` without writing either file. Both writers refuse a change that needs
+an application cast. Joint publication can use that cast from the engine's catalog.
 
 Typed schema application publishes jointly, including empty, inline and DEFAULT-only plans (#1778).
 Every generated migration has a header explaining that the SQL file applies per statement.
@@ -351,7 +359,7 @@ and manifest defaults, the manifest as the model target's output and the artifac
 it, the migration target's parameters, and the fallback diagnostic for unknown/case-mismatched
 selectors. Task tests cover static/runtime canonical JSON and hash parity for both anchors, one
 artifact per database and the manifest, removal of an undeclared database's artifacts while a
-foreign `*.schema.json` stays, the hosted `AddSql` shape, the unanalyzable-name and file-name
+foreign `*.schema.json` stays, the hosted `AddSqlEngine` shape, the unanalyzable-name and file-name
 refusals, duplicate and missing declarations, the principal refusal, domain and column-type parity and refusals
 (`COHDBSDK108`), invalid C# schema diagnostics, per-database SQL migration numbering, the
 one-database default and dialect output, and the KeyValuePair compilation and migration errors.
@@ -365,17 +373,24 @@ dependency closure.
 
 ## E4 script artifact decision
 
+The runtime schema add-on calls `PlanForScript`. SDK export continues to use `Plan` and its
+existing SQL writer, including column-order comparisons, domain annotations and unsupported
+operation checks. A column inserted mid-declaration appends on a migrated runtime database.
+Use explicit SELECT and INSERT column lists in application SQL. The runtime history table
+and receipt identities have no place in the generated SQL file.
+
 Declared scripts are outside the SDK's typed schema artifact. They require runtime statement
 receipts and checksummed history that generated SQL alone cannot establish. The extractor emits
-COHDBSDK110 for SqlDatabaseBuilder.Script, preventing incomplete artifacts: migration files that
-carried a script without its receipt would leave a Verify-mode application unable to start, and a
-later Apply run would execute the script a second time. Typed runtime/SDK document and hash parity
+COHDBSDK110 for both `SqlDatabaseBuilder.Script` and `SqlDatabaseBuilder.Scripts`.
+It never invokes a supplier. A migration file carrying a script without its receipt would
+leave a Verify-mode application unable to start, and a later Apply run would execute the
+script a second time. Typed runtime/SDK document and hash parity
 remain unchanged; this decision requires no schema-document format bump. The owner kept the refusal
 (decision 82, 2026-10-15).
 
 **Scripts with SDK migrations, today.** Declare the scripts in a separate small executable that does
 not set `CohesionDatabaseProject`: it declares the same database with the same typed schema plus its
-`Script(...)` calls, and runs once in Apply mode during deployment. The application keeps the SDK
+`Script(...)` or `Scripts(...)` calls, and runs once in Apply mode during deployment. The application keeps the SDK
 pipeline and the typed schema only, and starts in Verify mode. Verify checks receipts only for the
 scripts the application itself declares, and typed reconciliation tracks script-created objects, so
 the migrator's tables, functions, domains and data serve the application without drift. The SQL
@@ -421,7 +436,7 @@ and SDK extraction therefore retain identical ArgumentException text and the `va
 without a resource lookup on successful rendering. SQL explanatory message fragments also use
 resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
 for language syntax and `CS03101` for unsupported principal declarations. Schema format remains
-`cohesion/database-schema/v12`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
+`cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
 
 
 The shared Types module also binds modifier-refusal templates to each consumer's own generated

@@ -26,7 +26,8 @@ public sealed partial class SqlJointTypeMigrationTests
         builder.Options.CheckpointInterval = TimeSpan.FromDays(1);
         await using var engine = await builder.BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(WideCheckpointDeclaration(false), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token,
+            "CREATE TABLE items (Value INT NOT NULL, Payload VARCHAR(4000) NOT NULL)");
         SeedRaw(database, [1, new string('x', 4000)], 1024);
         await WithPausedMaintenanceAsync(engine, guard.Token, async () =>
         {

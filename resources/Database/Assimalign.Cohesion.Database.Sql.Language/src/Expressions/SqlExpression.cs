@@ -46,9 +46,9 @@ public abstract class SqlExpression : QueryExpression
         int depth = 0;
         if (expressions is not null)
         {
-            foreach (var expression in expressions)
+            for (int index = 0; index < expressions.Count; index++)
             {
-                depth = Math.Max(depth, expression.Depth);
+                depth = Math.Max(depth, expressions[index].Depth);
             }
         }
 

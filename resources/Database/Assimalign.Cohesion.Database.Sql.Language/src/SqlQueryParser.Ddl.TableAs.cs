@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -8,7 +7,7 @@ public sealed partial class SqlQueryParser
 {
     private SqlCreateTableAsExpression ParseCreateTableAs(ref TokenLexer lexer, SqlTableReference table, bool ifNotExists, int pos)
     {
-        var names = new List<string>();
+        var names = new SqlSyntaxList<string>.Builder();
         if (lexer.Current.Type == TokenType.LeftParen)
         {
             Advance(ref lexer);
@@ -43,7 +42,7 @@ public sealed partial class SqlQueryParser
             if (IsWord(ref lexer, "DATA")) { Advance(ref lexer); }
             else { AddExpectedDiagnostic(ref lexer, "DATA after WITH [NO]"); }
         }
-        return new SqlCreateTableAsExpression(table, names.AsReadOnly(), query, ifNotExists, withData,
+        return new SqlCreateTableAsExpression(table, names.Build(), query, ifNotExists, withData,
             Location.Create(1, 1, pos, _lastTokenEnd));
     }
 }

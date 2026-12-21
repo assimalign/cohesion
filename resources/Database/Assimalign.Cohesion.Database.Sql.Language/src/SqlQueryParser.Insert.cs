@@ -1,9 +1,9 @@
 using System;
-using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 public sealed partial class SqlQueryParser
 {
@@ -16,7 +16,7 @@ public sealed partial class SqlQueryParser
         if (IsWord(ref lexer, "OR"))
         {
             var scan = lexer;
-            Advance(ref scan);
+            AdvancePastComments(ref scan);
             if (IsWord(ref scan, "IGNORE") || scan.Current.Type == TokenType.Function &&
                 scan.Current.Value.Equals("REPLACE", System.StringComparison.OrdinalIgnoreCase))
             {
@@ -37,7 +37,7 @@ public sealed partial class SqlQueryParser
         var table = ParseRequiredTableReference(ref lexer, insertTarget: true);
 
         // Optional column list: (col1, col2, ...)
-        IReadOnlyList<string>? columns = null;
+        SqlSyntaxList<string>? columns = null;
         if (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.LeftParen && !StartsQuery(lexer, queryExpected: true))
         {
             // A query source may start with SELECT through nested query parentheses.
@@ -53,7 +53,7 @@ public sealed partial class SqlQueryParser
         var overriding = ParseIdentityOverride(ref lexer);
 
         // VALUES, DEFAULT VALUES or SELECT
-        List<IReadOnlyList<SqlExpression>>? values = null;
+        SqlSyntaxList<SqlSyntaxList<SqlExpression>>? values = null;
         SqlQueryBodyExpression? selectSource = null;
         bool isDefaultValues = false;
 
@@ -91,7 +91,7 @@ public sealed partial class SqlQueryParser
     {
         if (!IsWord(ref lexer, "ON")) { return null; }
         var scan = lexer;
-        Advance(ref scan);
+        AdvancePastComments(ref scan);
         if (IsWord(ref scan, "DUPLICATE"))
         {
             RequireSkippedConstruct(lexer.Current.Position, scan.Current.Position + scan.Current.Value.Length,
@@ -105,19 +105,19 @@ public sealed partial class SqlQueryParser
         Advance(ref lexer);
         RequireSkippedConstruct(start, _lastTokenEnd, SqlClauses.OnConflict);
         var kind = SqlOnConflictTargetKind.None;
-        IReadOnlyList<string> columns = [];
+        SqlSyntaxList<string> columns = [];
         string? constraint = null;
         if (lexer.Current.Type == TokenType.LeftParen)
         {
             kind = SqlOnConflictTargetKind.Columns;
             // Inference accepts plain names only. Recognize the complete excluded form once.
             scan = lexer;
-            Advance(ref scan);
+            AdvancePastComments(ref scan);
             while (IsNameToken(ref scan))
             {
-                Advance(ref scan);
+                AdvancePastComments(ref scan);
                 if (scan.Current.Type != TokenType.Comma) { break; }
-                Advance(ref scan);
+                AdvancePastComments(ref scan);
             }
             if (scan.Current.Type is not (TokenType.RightParen or TokenType.Comma or TokenType.Semicolon) && !IsAtEnd(ref scan))
             {
@@ -156,7 +156,7 @@ public sealed partial class SqlQueryParser
             return null;
         }
         if (!ExpectKeyword(ref lexer, "UPDATE", "NOTHING or UPDATE after ON CONFLICT DO")) { return null; }
-        var assignments = new List<SqlAssignment>();
+        var assignments = new SqlSyntaxList<SqlAssignment>.Builder();
         if (ExpectKeyword(ref lexer, "SET", "SET after ON CONFLICT DO UPDATE"))
         {
             assignments.Add(ParseAssignment(ref lexer));
@@ -164,16 +164,16 @@ public sealed partial class SqlQueryParser
         }
         SqlExpression? where = null;
         if (IsKeyword(ref lexer, "WHERE")) { Advance(ref lexer); where = ParseExpression(ref lexer); }
-        return new(kind, columns, constraint, SqlOnConflictAction.DoUpdate, assignments, where, targetWhere);
+        return new(kind, columns, constraint, SqlOnConflictAction.DoUpdate, assignments.Build(), where, targetWhere);
     }
 
     /// <summary>
     /// Parses <c>(column [, column]*)</c>. Every element must name a column:
     /// <c>(id, name,, age)</c> and <c>()</c> used to parse with the empty element dropped.
     /// </summary>
-    private List<string> ParseInsertColumnList(ref TokenLexer lexer)
+    private SqlSyntaxList<string> ParseInsertColumnList(ref TokenLexer lexer)
     {
-        var columns = new List<string>();
+        var columns = new SqlSyntaxList<string>.Builder();
         Advance(ref lexer); // consume (
 
         while (true)
@@ -194,35 +194,35 @@ public sealed partial class SqlQueryParser
         }
 
         SkipToClosingParenthesis(ref lexer);
-        return columns;
+        return columns.Build();
     }
 
-    private List<IReadOnlyList<SqlExpression>> ParseValuesList(ref TokenLexer lexer)
+    private SqlSyntaxList<SqlSyntaxList<SqlExpression>> ParseValuesList(ref TokenLexer lexer)
     {
-        var rows = new List<IReadOnlyList<SqlExpression>>();
+        var rows = new SqlSyntaxList<SqlSyntaxList<SqlExpression>>.Builder();
 
-        rows.Add(ParseSingleValueRow(ref lexer, SubqueryContext.InsertValue));
-
-        while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
+        while (true)
         {
-            Advance(ref lexer);
+            ChargeListEntry(ref lexer, rows.Count);
             rows.Add(ParseSingleValueRow(ref lexer, SubqueryContext.InsertValue));
+            if (lexer.Current.Type != TokenType.Comma) { break; }
+            Advance(ref lexer);
         }
 
-        return rows;
+        return rows.Build();
     }
 
     /// <summary>
     /// Parses <c>(value [, value]*)</c>. The parentheses and at least one value are
     /// required; an empty row <c>()</c> is a syntax error here rather than a binder error.
     /// </summary>
-    private List<SqlExpression> ParseSingleValueRow(ref TokenLexer lexer, SubqueryContext context = SubqueryContext.Any)
+    private SqlSyntaxList<SqlExpression> ParseSingleValueRow(ref TokenLexer lexer, SubqueryContext context = SubqueryContext.Any)
     {
-        var values = new List<SqlExpression>();
+        var values = new SqlSyntaxList<SqlExpression>.Builder();
 
         if (!Expect(ref lexer, TokenType.LeftParen, _errorValuesRowOpeningExpected))
         {
-            return values;
+            return values.Build();
         }
 
         if (lexer.Current.Type == TokenType.RightParen)
@@ -231,16 +231,17 @@ public sealed partial class SqlQueryParser
         }
         else
         {
-            values.Add(ParseDefaultableValue(ref lexer, context));
-            while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
+            while (true)
             {
-                Advance(ref lexer);
+                ChargeListEntry(ref lexer, values.Count);
                 values.Add(ParseDefaultableValue(ref lexer, context));
+                if (lexer.Current.Type != TokenType.Comma) { break; }
+                Advance(ref lexer);
             }
         }
 
         Expect(ref lexer, TokenType.RightParen, _errorValuesRowClosingExpected);
-        return values;
+        return values.Build();
     }
 
     /// <summary>

@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Database;
 /// A registration is what the application's service registrations carry for an engine. The hosting
 /// builder's <c>AddEngine</c> verbs and the root <see cref="IDatabaseApplicationBuilder"/> shims
 /// register one as a singleton instance, and so do the model packages' component integrations
-/// (<c>builder.Services.AddSql(name, ...)</c>), which compose it without a container reference.
+/// (<c>builder.Services.AddSqlEngine(name, ...)</c>), which compose it without a container reference.
 /// The name travels with the registration so the hosting layer can refuse a duplicate before any
 /// engine factory runs (owner decision 52 of 2026-10-09): a factory can open, recover and provision
 /// databases.

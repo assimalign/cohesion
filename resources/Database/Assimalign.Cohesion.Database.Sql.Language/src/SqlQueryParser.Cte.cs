@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -8,7 +7,7 @@ public sealed partial class SqlQueryParser
 {
     private SqlQueryExpression ParseWith(ref TokenLexer lexer, bool insertSource = false, bool topLevel = false, bool copySource = false)
     {
-        var definitions = new List<SqlCommonTableExpression>();
+        var definitions = new SqlSyntaxList<SqlCommonTableExpression>.Builder();
         Advance(ref lexer); // WITH
         bool recursive = IsKeyword(ref lexer, "RECURSIVE");
         int recursiveStart = lexer.Current.Position;
@@ -24,8 +23,8 @@ public sealed partial class SqlQueryParser
             }
             string name = CurrentIdentifierText(ref lexer);
             Advance(ref lexer);
-            IReadOnlyList<string> columns = lexer.Current.Type == TokenType.LeftParen
-                ? ParseInsertColumnList(ref lexer).AsReadOnly() : [];
+            SqlSyntaxList<string> columns = lexer.Current.Type == TokenType.LeftParen
+                ? ParseInsertColumnList(ref lexer) : [];
             if (!ExpectKeyword(ref lexer, "AS", "AS after the common table expression name")) { return EmptyWithQuery(); }
             if (IsWord(ref lexer, "NOT") || IsWord(ref lexer, "MATERIALIZED"))
             {
@@ -78,14 +77,14 @@ public sealed partial class SqlQueryParser
             AddExpectedDiagnostic(ref lexer, insertSource ? "SELECT after WITH" : "SELECT, INSERT, UPDATE, DELETE or MERGE after WITH");
             return EmptyWithQuery();
         }
-        var commonTables = definitions.AsReadOnly();
+        var commonTables = definitions.Build();
         switch (statement)
         {
-            case SqlQueryBodyExpression select: select.CommonTables = commonTables; break;
-            case SqlInsertExpression insert: insert.CommonTables = commonTables; break;
-            case SqlUpdateExpression update: update.CommonTables = commonTables; break;
-            case SqlDeleteExpression delete: delete.CommonTables = commonTables; break;
-            case SqlMergeExpression merge: merge.CommonTables = commonTables; break;
+            case SqlQueryBodyExpression select: select.SetCommonTables(commonTables); break;
+            case SqlInsertExpression insert: insert.SetCommonTables(commonTables); break;
+            case SqlUpdateExpression update: update.SetCommonTables(commonTables); break;
+            case SqlDeleteExpression delete: delete.SetCommonTables(commonTables); break;
+            case SqlMergeExpression merge: merge.SetCommonTables(commonTables); break;
         }
         return statement;
     }

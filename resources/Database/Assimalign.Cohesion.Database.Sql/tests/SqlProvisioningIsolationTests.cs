@@ -201,7 +201,7 @@ public sealed class SqlProvisioningIsolationTests
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Provisioning: joint discard preserves another session's committed row and index")]
     public async Task ApplySchemaAsync_WriterAndIndexBetweenSteps_ShouldPreventInterleavingWithoutDataLoss()
     {
-        // Arrange: reproduce the reviewer's exact BeforeJointPublication interleaving. A protected
+        // Arrange: pause at BeforeJointPublication. A protected
         // write times out; any unprotected committed work must survive a joint discard.
         var builder = SqlDatabaseEngine.CreateBuilder("provisioning-isolation");
         builder.Options.StorageStrategy = new CrashCaptureSqlStorageStrategy();

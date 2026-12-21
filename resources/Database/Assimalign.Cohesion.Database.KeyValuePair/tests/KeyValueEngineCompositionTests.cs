@@ -334,12 +334,12 @@ public sealed class KeyValueEngineCompositionTests
     [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Composition: a configuration that builds and then fails does not leak its engine")]
     [InlineData(true)]
     [InlineData(false)]
-    public void AddKeyValue_ConfigurationThatBuildsPrematurely_ShouldNotLeakItsEngine(bool throwAfterBuild)
+    public void AddKeyValueEngine_ConfigurationThatBuildsPrematurely_ShouldNotLeakItsEngine(bool throwAfterBuild)
     {
         // Arrange
         var builder = new RecordingApplicationBuilder();
         KeyValueDatabaseEngine? product = null;
-        builder.AddKeyValue("premature", engine =>
+        builder.AddKeyValueEngine("premature", engine =>
         {
             product = engine.Build();
             if (throwAfterBuild)
@@ -361,7 +361,7 @@ public sealed class KeyValueEngineCompositionTests
         // Act
         var direct = Should.Throw<ArgumentException>(() => KeyValueDatabaseEngine.Create(name, new KeyValueDatabaseEngineOptions()));
         var builder = Should.Throw<ArgumentException>(() => KeyValueDatabaseEngine.CreateBuilder(name));
-        var verb = Should.Throw<ArgumentException>(() => new RecordingApplicationBuilder().AddKeyValue(name, _ => { }));
+        var verb = Should.Throw<ArgumentException>(() => new RecordingApplicationBuilder().AddKeyValueEngine(name, _ => { }));
 
         // Assert: Create, the builder and the verb each take the engine name once, and refuse a
         // blank one before anything is created or registered.

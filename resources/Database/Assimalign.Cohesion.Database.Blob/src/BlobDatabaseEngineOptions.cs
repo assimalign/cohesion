@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Blob;
 /// </summary>
 /// <remarks>
 /// The options carry no engine name (B3 of the engine extensibility design): the engine is named
-/// once, by the first argument of <c>AddBlob(name, …)</c>, <see cref="BlobDatabaseEngine.CreateBuilder(string)"/>
+/// once, by the first argument of <c>AddBlobEngine(name, …)</c>, <see cref="BlobDatabaseEngine.CreateBuilder(string)"/>
 /// or <see cref="BlobDatabaseEngine.Create(string, BlobDatabaseEngineOptions)"/> (owner decision 52 of
 /// 2026-10-09).
 /// </remarks>
@@ -20,6 +20,11 @@ namespace Assimalign.Cohesion.Database.Blob;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Blob.BlobDatabaseEngineOptions.DebugView))]
 public sealed class BlobDatabaseEngineOptions
 {
+    /// <summary>
+    /// Overrides the per-transaction undo byte limit for tests.
+    /// </summary>
+    internal int? UndoLedgerLimit { get; set; }
+
     /// <summary>
     /// Gets or sets how commits reach stable storage. When unset, opening a
     /// database selects <see cref="StorageCommitDurability.Synchronous"/> for
@@ -210,6 +215,7 @@ public sealed class BlobDatabaseEngineOptions
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
+        UndoLedgerLimit = UndoLedgerLimit,
         TimeProvider = TimeProvider,
         RootPath = RootPath,
         StorageStrategy = StorageStrategy,

@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using System.Diagnostics;
+
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -7,14 +10,19 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </summary>
 public sealed class SqlTableFunctionReference : SqlRelationReference
 {
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<string> _columns;
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<SqlFunctionParameter> _definitions;
+
     internal SqlTableFunctionReference(SqlFunctionCallExpression call, bool withOrdinality, string? alias,
-        IReadOnlyList<string> columns, IReadOnlyList<SqlFunctionParameter> definitions, SqlJsonTablePath? jsonTable = null)
+        SqlSyntaxList<string> columns, SqlSyntaxList<SqlFunctionParameter> definitions, SqlJsonTablePath? jsonTable = null)
         : base(alias)
     {
         Call = call;
         WithOrdinality = withOrdinality;
-        Columns = columns;
-        Definitions = definitions;
+        _columns = columns;
+        _definitions = definitions;
         JsonTable = jsonTable;
     }
 
@@ -37,10 +45,10 @@ public sealed class SqlTableFunctionReference : SqlRelationReference
     /// <summary>
     /// Gets the optional output aliases, including an alias for ordinality if supplied.
     /// </summary>
-    public IReadOnlyList<string> Columns { get; }
+    public IReadOnlyList<string> Columns => _columns;
 
     /// <summary>
     /// Gets the names and types declared for a record result, excluding ordinality.
     /// </summary>
-    public IReadOnlyList<SqlFunctionParameter> Definitions { get; }
+    public IReadOnlyList<SqlFunctionParameter> Definitions => _definitions;
 }

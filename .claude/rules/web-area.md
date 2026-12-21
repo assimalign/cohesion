@@ -165,5 +165,6 @@ hosting-family package:
 5. **Docs** — `docs/OVERVIEW.md` + `docs/DESIGN.md` and a row in the project map in
    `resources/Web/README.md`. Public API reference belongs in `cohesion-docs`.
 
-Background-work registration (`AddService`) lives on the concrete `WebApplicationBuilder`
-in `Web.Hosting`; the root builder supplies Web verbs and `Build()` without hosting types.
+Register background work through `builder.Services.AddSingleton<IHostService>(...)` in
+`Web.Hosting` (owner decision 2026-12-18). The root builder supplies Web verbs and
+`Build()` without hosting types.

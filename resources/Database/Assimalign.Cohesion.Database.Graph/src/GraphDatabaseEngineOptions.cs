@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Graph;
 /// </summary>
 /// <remarks>
 /// The options carry no engine name (B3 of the engine extensibility design): the engine is named
-/// once, by the first argument of <c>AddGraph(name, …)</c>, <see cref="GraphDatabaseEngine.CreateBuilder(string)"/>
+/// once, by the first argument of <c>AddGraphEngine(name, …)</c>, <see cref="GraphDatabaseEngine.CreateBuilder(string)"/>
 /// or <see cref="GraphDatabaseEngine.Create(string, GraphDatabaseEngineOptions)"/> (owner decision 52 of
 /// 2026-10-09).
 /// </remarks>
@@ -20,6 +20,9 @@ namespace Assimalign.Cohesion.Database.Graph;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.GraphDatabaseEngineOptions.DebugView))]
 public sealed class GraphDatabaseEngineOptions
 {
+    // Test override. Production uses the shared transaction limit.
+    internal int? UndoLedgerLimit { get; set; }
+
     /// <summary>Gets or sets the retained execution-memory ceiling per statement; defaults to 256 MiB.</summary>
     /// <remarks>Positive. The default admits 100,000 one-property rows for SET, FOR/INSERT,
     /// entity RETURN and QueryPaths. Wider rows and retained intermediate stages use more memory.
@@ -210,6 +213,7 @@ public sealed class GraphDatabaseEngineOptions
         PageWriteBackInterval = PageWriteBackInterval,
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
+        UndoLedgerLimit = UndoLedgerLimit,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         TimeProvider = TimeProvider,
         RootPath = RootPath,

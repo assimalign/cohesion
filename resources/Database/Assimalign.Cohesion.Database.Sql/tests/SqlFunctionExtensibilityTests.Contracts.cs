@@ -16,7 +16,7 @@ using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 /// <summary>
-/// The function ABI's contract with the engine, as the E2 review pinned it: the standard library
+/// Under the function ABI (E2), the standard library
 /// cannot be shadowed and reserved names cannot be taken; a call over a grouping key or an
 /// aggregate result resolves by its type; a nest of calls that need their arguments' types plans in
 /// time linear in its depth; a result is checked against its declaration; a typed function can be
@@ -118,6 +118,26 @@ public sealed partial class SqlFunctionExtensibilityTests
         overMax.ShouldBe([["text c"]]);
         having.ShouldBe([[1L]]);
         ordered.Select(row => row[0]).ShouldBe(["c", "b", "a"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - A later ANYELEMENT argument can resolve a computed alternative")]
+    public async Task Plan_PolymorphicAlternative_ShouldUseAnyTypedElement()
+    {
+        // Arrange
+        await using var engine = await BuildAsync(functions => functions.Add(new FirstOfFunction()));
+        await using var session = await SessionAsync(engine);
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session,
+            "SELECT COALESCE(ROUND(first_of(NULL,NULL),1),2)"));
+        var rows = await RowsAsync(session, """
+            SELECT COALESCE(ROUND(first_of(NULL,1.0),1),2),
+                   COALESCE(ROUND(first_of(1.0,NULL::NUMERIC),1),2)
+            """);
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02080");
+        rows.ShouldBe([[2m, 2m]]);
     }
 
     /// <summary>

@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -27,7 +26,7 @@ public sealed partial class SqlQueryParser
             return new SqlQueryExpression(SqlQueryCommandType.Create, null, Location.Create(1, 1, pos, _lastTokenEnd));
         }
         var view = ParseUnaliasedTableReference(ref lexer);
-        var columns = new List<string>();
+        var columns = new SqlSyntaxList<string>.Builder();
         if (lexer.Current.Type == TokenType.LeftParen)
         {
             Advance(ref lexer);
@@ -54,7 +53,7 @@ public sealed partial class SqlQueryParser
         }
         else { query = ParseQueryExpression(ref lexer); }
         if (IsKeyword(ref lexer, "WITH")) { RejectIdentityConstruct(ref lexer, "WITH [LOCAL|CASCADED] CHECK OPTION"); }
-        return new SqlCreateViewExpression(view, columns.AsReadOnly(), query, replace, Location.Create(1, 1, pos, _lastTokenEnd));
+        return new SqlCreateViewExpression(view, columns.Build(), query, replace, Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
     private SqlDropViewExpression ParseDropView(ref TokenLexer lexer, int pos)

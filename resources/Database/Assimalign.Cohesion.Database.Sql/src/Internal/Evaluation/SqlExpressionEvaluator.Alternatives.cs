@@ -16,6 +16,7 @@ internal sealed partial class SqlExpressionEvaluator
     private DatabaseType AlternativeResultType(SqlExpression expression, bool alternative = false, Dictionary<SqlExpression, DatabaseType>? types = null, bool jsonPosition = false)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (alternative && !jsonPosition && HasUnresolvedResult(expression)) { throw UnresolvedAlternative(expression); }
         if (IsBoundValue(expression))
         {
             var boundType = StaticTypeOf(expression);
@@ -71,7 +72,8 @@ internal sealed partial class SqlExpressionEvaluator
         return Common(previous, type, cell);
     }
 
-    internal SqlBoundExpression BindRowValue(SqlExpression cell, DatabaseType target, out SqlCollationCandidate collation)
+    internal SqlBoundExpression BindRowValue(SqlExpression cell, DatabaseType target, out SqlCollationCandidate collation,
+        DatabaseTypeInfo? arrayElement = null)
     {
         var types = new Dictionary<SqlExpression, DatabaseType>();
         var value = BindAlternativeOperand(cell, out collation, false, types);
@@ -84,7 +86,7 @@ internal sealed partial class SqlExpressionEvaluator
             return new SqlBoundCast(value, integer.Name, integer, _functions.Types.ResolveCasts(null, integer),
                 _functions.Database, _defaultCollation, cell.Location, DatabaseType.Int64, assignment: true);
         }
-        return CoerceAlternative(cell, value, target, types);
+        return CoerceAlternative(cell, value, target, types, element: value is SqlBoundConstant { Value: string } ? arrayElement : null);
     }
 
     private static DatabaseType Common(DatabaseType first, DatabaseType next, SqlExpression syntax)
@@ -99,10 +101,50 @@ internal sealed partial class SqlExpressionEvaluator
             ErrorMessages.AlternativesMismatch, SqlType.NameOf(first), SqlType.NameOf(next)), syntax.Location);
     }
 
-    // Within an expression, transparent value wrappers and completed slots must not
-    // hide either named unresolved source. Query boundaries retain their column types.
+    // The SQL type and the presence of an unresolved application result are
+    // independent. In particular, arithmetic and built-in functions can infer a
+    // concrete result from just one operand. A slot reads its producing scope.
+    internal bool HasUnresolvedResult(SqlExpression expression)
+    {
+        if (!_functions.Catalog.HasPolymorphicResults) { return false; }
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (IsBoundValue(expression))
+        {
+            if (_projectionSources is not null && _projectionSources.TryGetValue(expression, out var output))
+            { return output.HasUnresolvedResult; }
+            if (_typing?.SlotScope is { } source) { return source.HasUnresolvedResult(expression); }
+        }
+        switch (expression)
+        {
+            case SqlColumnReferenceExpression column:
+                return ColumnMetadata(column).HasUnresolvedResult;
+            case SqlSubqueryExpression or SqlQuantifiedComparisonExpression or SqlInExpression { Subquery: not null }:
+                if (_subquerySlots is not null && _subquerySlots.TryGetValue(expression, out var slot) && slot.HasUnresolvedResult)
+                { return true; }
+                break;
+            case SqlWindowExpression window:
+                if (HasUnresolvedResult(window.Function)) { return true; }
+                break;
+            case SqlFunctionCallExpression call when !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName)
+                && !SqlStandardLibrary.IsGrouping(call.FunctionName) && !SqlSequenceExecution.IsFunction(call.FunctionName)
+                && TypeCall(call) is { Function: not null } typed:
+                if (typed.HasUnresolvedResult) { return true; }
+                if (call.Filter is null && call.OrderBy.Count == 0) { return false; }
+                break;
+            case SqlLiteralExpression or SqlParameterExpression:
+                return false;
+        }
+        foreach (var child in SqlPlanner.Children(expression))
+        {
+            if (HasUnresolvedResult(child)) { return true; }
+        }
+        return false;
+    }
+
     private void ValidateAlternativeSource(SqlExpression expression, DatabaseType type, bool jsonPosition, SqlExpressionEvaluator callScope)
     {
+        // Unsupported CLR parameters have no SQL type. Follow their transparent
+        // wrappers without changing the treatment of ordinary NULL values.
         if (type != DatabaseType.Null) { return; }
         RuntimeHelpers.EnsureSufficientExecutionStack();
         while (expression is SqlCollateExpression collate) { expression = collate.Operand; }
@@ -132,8 +174,6 @@ internal sealed partial class SqlExpressionEvaluator
             && !SqlStandardLibrary.IsEvaluatorForm(function.FunctionName)
             && callScope.TypeCall(function).Function is { ReturnType.IsPseudo: true } resolved)
         {
-            if (resolved.ResultRule == SqlResultRule.Declared && resolved is not SqlExtremumFunction)
-            { throw UnresolvedAlternative(expression); }
             // Built-ins with unknown results pass through their ANYELEMENT value;
             // native MIN/MAX additionally retain their unknown result-slot exemption.
             for (int index = 0; index < resolved.ParameterTypes.Length; index++)

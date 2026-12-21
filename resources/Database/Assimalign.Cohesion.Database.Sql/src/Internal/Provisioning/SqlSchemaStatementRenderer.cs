@@ -12,8 +12,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </summary>
 internal static class SqlSchemaStatementRenderer
 {
-    private const string defaultSchema = SqlPlanner.DefaultSchema;
-
     internal static string CreateTable(CompiledSchemaTable table)
     {
         ArgumentNullException.ThrowIfNull(table);
@@ -30,9 +28,7 @@ internal static class SqlSchemaStatementRenderer
                 builder.Append(", ");
             }
 
-            CompiledSchemaColumn column = table.Columns[index];
-            AppendColumn(builder, column, IsPrimaryKeyColumn(table.PrimaryKey, column.Name),
-                emitPrimaryKey: table.PrimaryKey?.Columns.Count == 1);
+            SqlMigrationLowering.AppendColumn(builder, table.Columns[index], SqlSchemaProvisioner.CanonicalDefault, table.PrimaryKey);
         }
 
         if (table.PrimaryKey is { Columns.Count: > 1 } primaryKey)
@@ -61,7 +57,7 @@ internal static class SqlSchemaStatementRenderer
         builder.Append("ALTER TABLE ")
                .Append(QualifiedTable(tableName))
                .Append(" ADD COLUMN ");
-        AppendColumn(builder, column, isPrimaryKey: false);
+        SqlMigrationLowering.AppendColumn(builder, column, SqlSchemaProvisioner.CanonicalDefault);
         return builder.Append(';').ToString();
     }
 
@@ -167,47 +163,8 @@ internal static class SqlSchemaStatementRenderer
     internal static string DropIndex(string tableName, string indexName)
         => $"DROP INDEX IF EXISTS {Identifier(indexName)} ON {QualifiedTable(tableName)};";
 
-    private static void AppendColumn(StringBuilder builder, CompiledSchemaColumn column, bool isPrimaryKey, bool emitPrimaryKey = true)
-    {
-        builder.Append(Identifier(column.Name))
-               .Append(' ')
-               .Append(TypeName(column));
-
-        if (isPrimaryKey && emitPrimaryKey)
-        {
-            builder.Append(" PRIMARY KEY");
-        }
-
-        builder.Append(column.IsNullable && !isPrimaryKey ? " NULL" : " NOT NULL");
-        if (column.DefaultLiteral is not null)
-        {
-            builder.Append(" DEFAULT ").Append(SqlSchemaProvisioner.CanonicalDefault(column.DefaultLiteral) ?? "NULL");
-        }
-    }
-
-    private static bool IsPrimaryKeyColumn(CompiledSchemaKey? key, string columnName)
-    {
-        if (key is null)
-        {
-            return false;
-        }
-
-        foreach (string keyColumn in key.Columns)
-        {
-            if (string.Equals(keyColumn, columnName, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static string TypeName(CompiledSchemaColumn column)
-        => SqlMigrationLowering.TypeName(column);
-
     private static string QualifiedTable(string tableName)
-        => $"{defaultSchema}.{Identifier(tableName)}";
+        => SqlMigrationLowering.QualifiedTable(tableName);
 
     private static string Identifier(string value)
         => SqlMigrationLowering.Identifier(value);

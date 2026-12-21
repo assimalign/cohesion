@@ -38,9 +38,9 @@ internal sealed class SqlDeclaredScript
         void Add(string text)
         {
             var request = SqlQueryRequest.FromSql(text, null, options);
-            if (request.Statement.SqlExpression is SqlTransactionExpression)
+            if (request.Statement.SqlExpression is SqlTransactionExpression transaction)
             {
-                throw DatabaseException.CreateEngineFailure("CS03203", ErrorMessages.SqlDeclaredScriptDatabase);
+                throw new SqlScriptException("CS03203", ErrorMessages.SqlDeclaredScriptDatabase, transaction.Location);
             }
             statements.Add(request);
         }
@@ -67,6 +67,7 @@ internal sealed class SqlDeclaredScript
         SqlDropDomainExpression domain => SqlDefinitionBinder.DomainKey(domain.Name),
         _ => string.Empty,
     };
+    internal bool IsSupplied { get; init; }
     internal string Name { get; }
     internal string ContentHash { get; }
     internal IReadOnlyList<SqlQueryRequest> Statements { get; }

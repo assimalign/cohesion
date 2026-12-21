@@ -21,6 +21,8 @@ coordinates without transforming them. Planar SRID 0 remains distinct.
 For table columns, `INFORMATION_SCHEMA.COLUMNS.DATA_TYPE` reports
 `GEOGRAPHY(POINT,4326)` for `GEOGRAPHY(POINT)`, `GEOGRAPHY(POINT,0)`
 and `GEOGRAPHY(POINT,4326)`. Bare `GEOGRAPHY` stays unmodified.
+Constrained geometry columns likewise report the declared kind and any SRID,
+including `GEOMETRY(POINT,0)`. Bare `GEOMETRY` stays unmodified.
 
 A domain such as `CREATE DOMAIN pt AS GEOMETRY(POINT,4326)` keeps both
 constraints. A SQL domain over that domain inherits them too. Assignments,
@@ -68,8 +70,11 @@ selects the PostGIS mean-radius sphere. Geography edges are minor great-circle
 arcs and rings enclose the smaller region.
 
 Spatial values have no SQL comparison or ordering. This includes `=`, `<>`,
-ordered comparisons, `DISTINCT`, `GROUP BY`, set operations including `UNION ALL`,
+ordered comparisons, `DISTINCT`, `GROUP BY`, `UNION`, `INTERSECT`, `EXCEPT`,
 `ORDER BY`, window `PARTITION BY`, `MIN`, `MAX`, B-tree keys, primary keys and unique keys.
+`UNION ALL` appends rows without comparing values. A result column keeps its subtype
+and SRID when both operands declare the same pair. Otherwise it has the plain
+spatial type. `INTERSECT ALL` and `EXCEPT ALL` still compare rows and are refused.
 A spatial window partition key fails at planning with `CS05057` even on an empty table. Order by
 a numeric measure such as `position <-> ST_Point(0,0)` instead.
 
@@ -96,8 +101,65 @@ Cohesion matches PostGIS in assigning SRID 4326 to geography with SRID 0.
 - PostGIS can implicitly convert between some argument types. Cohesion requires one family per pair and an explicit cast to change families.
 - PostGIS geography `<->` uses the sphere. Cohesion uses the same WGS84 spheroid as two-argument geography distance.
 - PostGIS computes geocentric boxes for geography. Cohesion refuses nonempty non-point geography pairs for `&&` because the shared library has no such envelope.
-- PostGIS supports spatial comparisons, grouping and indexes. Cohesion refuses spatial comparisons, grouping, set operations and B-tree keys. There is no spatial index.
+- PostGIS supports spatial comparisons and grouping. Cohesion refuses them and spatial B-tree keys.
 - PostGIS can store large shapes out of line. Cohesion limits each complete SQL row to 8092 bytes.
+
+## Spatial indexes
+
+```sql
+CREATE INDEX [IF NOT EXISTS] name ON t USING SPATIAL (col)
+    [WITH (xmin = n, ymin = n, xmax = n, ymax = n)]
+```
+
+`SPATIAL`, `xmin`, `ymin`, `xmax` and `ymax` remain identifiers. Use one
+stored GEOMETRY or GEOGRAPHY column, including a domain over either type
+(CS05111 for other types). UNIQUE, multiple keys, expressions, ASC, DESC,
+NULLS, INCLUDE, WHERE and unknown, duplicate or nonliteral options are syntax
+errors (CS00003). Specify all four finite numeric bounds in any order, with
+xmin < xmax and ymin < ymax. A partial, nonfinite or inverted box also fails
+with CS00003.
+
+GEOMETRY requires a declared SRID (CS05112). Zero counts. The closed extent
+is required except at SRID 4326, where omission means (-180 -90, 180 90).
+A shape can extend beyond the box. GEOGRAPHY uses the whole sphere at 4326
+and accepts no box. A missing required box or a box on geography gives CS05113.
+
+PostGIS uses `USING GIST` and supports operator classes. Here only
+`USING SPATIAL` selects a spatial index and there are no operator classes.
+SQL Server requires a geometry bounding box and takes none for geography.
+Cohesion allows the planar 4326 default and uses the four WITH options above.
+
+A top-level AND term in WHERE can put the indexed column
+on either side of `ST_Intersects`, `ST_Contains`, `ST_Within`, `ST_Covers`,
+`ST_DWithin` or planar `&&`. Supply a literal or parameter for the other
+shape. Geography distance accepts both values of `use_spheroid`. Candidate
+rows are checked for visibility and the complete WHERE condition is applied.
+
+For SELECT, subqueries and join inputs, a unique B-tree seek wins when
+WHERE binds every key by equality to a literal or parameter. Otherwise,
+if WHERE narrows the chosen B-tree, SQL compares its range count with the
+spatial posting count bound. An incomplete B-tree count is extended once
+before it can beat the spatial index. The smaller count wins, using the
+planner's estimate if the extension hits a resource limit. Ties keep the
+B-tree. An eligible spatial index wins over a scan or an unbounded index.
+
+EXPLAIN shows SpatialIndexScan or explains why the spatial index was
+unused. It identifies a unique seek or shows both counts when comparing
+indexes. A count marked `>=` is a lower bound.
+EXPLAIN ANALYZE also reports overflow_candidates. The exact plan handles
+mismatched SRIDs (checked again for each parameter binding), NULL, empty or
+invalid inputs, a negative or nonfinite distance, an invalid spheroid option,
+a whole-domain covering, a query that could exceed the ST_Covers collection
+budget, an unavailable snapshot or a conjunct that might otherwise hide a
+row error. Existing binding errors still apply. Geography `&&` always uses
+exact evaluation, including the unsupported non-point case. Neither
+`ORDER BY col <-> shape LIMIT k` nor `ORDER BY ST_Distance(col, shape) LIMIT k`
+uses a nearest-neighbour lookup. Both sort exact distances.
+
+`COHESION_SCHEMA.INDEXES` shows `SPATIAL` for geography or
+`SPATIAL (xmin ymin, xmax ymax)` with the effective geometry bounds in
+DIRECTION. NULL_PLACEMENT is NULL. Drop the index before dropping its column
+or removing a declared planar SRID.
 
 ## Set-operation and nested-loop spooling (#1789)
 
@@ -243,8 +305,8 @@ LIMIT/OFFSET also stops projection and sequences at the fitting boundary.
 | Row/state shape | Capacity |
 | --- | --- |
 | Scalar key + COUNT(*) | 352 B per live group; 8,000 groups exceed ten 262,144 B grants and complete with default quotas |
-| Native COUNT, SUM/AVG with a proved numeric bound, fixed-width MIN/MAX (numeric, temporal, boolean, UUID), BOOL_AND/BOOL_OR/EVERY | Spillable; fixed state stays charged. Text/CHAR and binary MIN/MAX states and inputs retain CS05067; fitting states can spool their unordered output. COUNT(x) partitions nullness only. SUM/AVG require argument magnitude times physical statement temp quota to fit Decimal, preventing delayed overflow errors |
-| Stored integer columns, declared integer calls, sequences, stored bounded NUMERIC columns/casts, numeric constants | Can establish the SUM/AVG magnitude proof; pseudo-type calls, derived/Null-typed columns, unbounded NUMERIC, floating sums and unproven compound inputs retain CS05067 |
+| Native COUNT, floating SUM/AVG, exact SUM/AVG with a proved bound, fixed-width MIN/MAX (numeric, temporal, boolean, UUID), BOOL_AND/BOOL_OR/EVERY | Spillable; fixed state stays charged. Text/CHAR and binary MIN/MAX states and inputs retain CS05067; fitting states can spool their unordered output. COUNT(x) partitions nullness only. Exact SUM/AVG require argument magnitude times physical statement temp quota to fit Decimal. Floating SUM/AVG replay typed inputs in scan order and require a fixed input family and nonvolatile input, grouping keys, arguments and filters |
+| Stored integer columns, declared integer calls, sequences, stored bounded NUMERIC columns/casts, numeric constants | Can establish the exact SUM/AVG magnitude proof. Pseudo-type calls, derived/Null-typed columns, unbounded NUMERIC and unproven compound inputs retain CS05067 |
 | Encoded row | At most min(16,384, (min(G, Int32.MaxValue) - 32,768) / 16 - 8,192) B including 24 B allowance; each phase's G is its remaining grant after active reader buffers and must admit the existing external sorter |
 | Input-order output spool | The remaining-grant record bound above, without the partition record's 16,384 B cap; wide projections remain admitted when their codec and decoded overlap fit |
 | Direct window-over-group owners | Eligible windows inherit hash-group input/output spilling (#1789). Unsupported group state retains its existing refusal |
@@ -616,7 +678,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 49 stores each key’s effective order in B-tree index extension 4.
+catalog/record-space format 50 stores each key’s effective order in B-tree index extension 4.
 Compiled schema v13 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
@@ -736,11 +798,10 @@ volatile calls fail CS05091. Unknown columns retain CS01015; non-Boolean results
 CS02003. Function overloads and column dependencies are persisted with canonical text.
 Every reachable runtime conversion must be provably immutable. Columns, literals and declared
 function results bound the possible types; CASE, COALESCE and NULLIF include every alternative,
-even untaken ones. Unknown type sets check every conversion slot. After reopening without a
-predicate function, with its registration weakened from IMMUTABLE, with an incompatible result,
-or with a reachable cast/domain check that lost its immutable contract, SELECT, catalog reads and
-DROP INDEX work. Every write to the table refuses CS01009 naming the cause, regardless of short
-circuits or empty inputs. Malformed stored expressions and dependency vectors still fail the open.
+even untaken ones. Unknown type sets check every conversion slot. A predicate that
+fails to bind at reopen excludes the index from plans. Writes that maintain the
+index fail even on empty input. TRUNCATE replaces storage without testing the
+predicate. DROP INDEX removes the write restriction.
 JSON/JSONB alternatives include their TEXT/BYTEA runtime conversion slots, including domains over
 these types. A statically JSON/JSONB operand also checks its SQL slot. Domain parameters and function
 results must retain immutable checks; function/domain DDL preserves unresolved write refusal.
@@ -806,7 +867,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 `COHESION_SCHEMA.INDEXES` exposes the canonical predicate in the nullable PREDICATE column.
 Views over this relation retain that text. Partial unique indexes are excluded from
 TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 49 and compiled-schema format is v13; earlier files and
+Current SQL record-space format is 50 and compiled-schema format is v13; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -877,7 +938,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 49 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 50 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -1028,7 +1089,8 @@ their numeric values are not a planning-time ordering restriction. Offsets accep
 integer expressions and parameters, evaluated once per window execution and shared across
 partitions; a named specification shares initialization across its functions. Empty input
 does not initialize offsets. Current-query row variables, aggregate and window functions
-are prohibited; outer-query values remain constant for each child-window execution.
+are prohibited. GROUPING in a frame offset fails with CS05081 on plain GROUP BY,
+ROLLUP, CUBE and GROUPING SETS. Outer-query values remain constant for each child-window execution.
 Offsets use the engine's signed integer domain; numeric/text assignment coercions require
 an explicit CAST. PostgreSQL uses assignment coercion at this boundary. Noninteger, NULL and
 negative offsets report CS02070 (42804), CS02071 (22004) and CS02072 (22013).
@@ -1046,7 +1108,10 @@ All catalog aggregates execute over frames, including FILTER, Boolean/statistica
 STRING_AGG, LISTAGG and application aggregates. DISTINCT inside an aggregate window is
 CK00001. Existing engine aggregate-input ORDER BY and WITHIN GROUP execute as well;
 this extends PostgreSQL, which refuses aggregate-local ORDER BY with OVER. FILTER runs
-before input expressions. Empty frames return COUNT zero and other native aggregates NULL.
+before input expressions. On grouped rows a window aggregate can take an aggregate
+result as an argument, as in `SUM(SUM(v)) OVER w`. Its FILTER cannot use an aggregate
+or GROUPING of the window's query level. Empty frames return COUNT zero and other
+native aggregates NULL.
 The result type, collation, coercions and numeric rounding are the ordinary aggregate's.
 FIRST_VALUE, LAST_VALUE and NTH_VALUE default to RESPECT NULLS and read the selected frame member;
 an empty frame or missing nth member returns NULL. NTH_VALUE's index is evaluated per
@@ -1125,17 +1190,26 @@ report CS05088. FROM FIRST/LAST has no implementation in the local PostgreSQL gr
 retains its named CK00001 refusals. Value-function NULL skipping scans the selected members;
 it does not promise the moving-aggregate complexity bound.
 
-Native SUM, COUNT, AVG, Boolean and statistical functions use inverse transitions when their
+For floating SUM and AVG, ROWS, RANGE and GROUPS frames use the ordinary aggregate
+accumulator in frame order, including when the partition spills. Identical frames reuse
+the result. A fixed frame head lets the accumulator append new inputs. A moving head
+starts a fresh reduction because subtracting a rounded term cannot recover the lost
+digits. EXCLUDE CURRENT ROW, GROUP and TIES recompute each distinct frame over its
+included intervals. With an aggregate-local ORDER BY, each distinct frame sorts
+its included inputs before reducing them. The CS05084 recomputation cap applies.
+
+Exact SUM and AVG, COUNT, Boolean and statistical functions use inverse transitions when their
 arguments and FILTER contain neither volatile functions nor subqueries. Safe MIN/MAX inputs
 use monotonic queues. A frame after exclusion is represented by at most three intervals,
-whose endpoints advance monotonically. For safe inputs, each function evaluates FILTER once
+whose endpoints advance monotonically. On the inverse and queue paths, each function evaluates FILTER once
 per visited input and evaluates its argument only when FILTER admits that input. Cached
 arguments, FILTER
 outcomes and all interval states release at the partition boundary. Exact decimal SUM/AVG and
 statistics retain scaled BigInteger sums (and squares for statistics), rounding only the result;
 small decimal terms survive cancellation of large terms. Floating statistics use exact binary sums and squares
 in units of 2^-1074, rounding the final quotient to DOUBLE; nonfinite inputs are tracked
-separately so removing them restores finite results. Native aggregate-local ordering remains ignored.
+separately so removing them restores finite results. The inverse and queue paths
+ignore aggregate-local ordering.
 
 Volatile inputs (including nextval, setval, a registered random function and application
 functions unless marked Stable or Immutable) and subquery arguments/FILTER use the restart
@@ -1143,7 +1217,7 @@ path. When the frame head
 moves, arguments and FILTER are evaluated again over the new frame, including correlated
 subplans and prepared branch predicates on a previously visited row. The existing CS05084
 recomputation cap applies. This follows PostgreSQL executor/nodeWindowAgg.c:3002-3033;
-inverse transitions and cached inputs remain enabled for safe expressions.
+only invertible functions over safe expressions use inverse transitions and cached inputs.
 
 EXPLAIN ANALYZE reports frame_visits (distinct evaluated native inputs; fallback candidate
 visits), transitions, inverse_transitions and boundary_visits. RANGE boundaries use advancing
@@ -1707,17 +1781,18 @@ A failure leaves every row unchanged.
 
 ## INSERT ... ON CONFLICT (#1118)
 
-`INSERT ... ON CONFLICT [(column [, ...]) | ON CONSTRAINT name] DO NOTHING`
+`INSERT ... ON CONFLICT [(column [, ...]) [WHERE predicate] | ON CONSTRAINT name] DO NOTHING`
 and `... DO UPDATE SET column = expression [, ...] [WHERE predicate]` execute for
 VALUES, DEFAULT VALUES and materialized query sources. RETURNING follows the conflict
 clause and returns inserted and post-update rows only. Skipped rows and false or UNKNOWN
 DO UPDATE filters contribute neither a returned row nor an affected count. The affected
 count is inserted plus updated rows.
 
-A column target infers **every unique index whose column set equals the target set**;
-column order does not matter, and duplicate inference names collapse to that set. No matching
+A column target infers every unconditional unique index with the same column set.
+Column order and duplicate names do not affect the set. A target WHERE can also infer
+[partial indexes](#partial-indexes-1630-sq-p1sq-p2). No matching
 unique index reports CS03035 naming the target and table. ON CONSTRAINT accepts any
-unique index name on this table, including a user constraint name, a generated primary-key
+unconditional unique index name on this table, including a user constraint name, a generated primary-key
 name read from INFORMATION_SCHEMA.TABLE_CONSTRAINTS, and a standalone CREATE UNIQUE INDEX
 name. The catalog reports all of them as constraints. Unknown names, CHECK and FOREIGN KEY
 names report CS03035. A database catalog with primary-key columns requires an enforcing
@@ -1730,8 +1805,8 @@ transaction aborts retryably. A fresh execution binds the current indexes; an ex
 whose index was dropped then reports CS03035.
 
 Arbiter keys use the index's collation and temporal normalization, so case_insensitive
-'ADA' conflicts with 'Ada'. **NULL conflicts with NULL** in a unique key, including a
-component of a composite key. This is Cohesion's existing UNIQUE rule and differs from
+'ADA' conflicts with 'Ada'. **NULL conflicts with NULL** in an unconditional unique index,
+including in a composite key. This differs from
 PostgreSQL's default NULL-distinct behavior.
 
 DO UPDATE expressions see the original target row (qualified by its alias, or table name
@@ -1970,12 +2045,18 @@ projection aliases, including aliases inside scalar expressions, and select-list
 ordinals through the SQL server/client (#1024). At Phase 22 the count remained 33/49 because
 `ALTER TABLE` and `ORDER BY` were already advertised for smaller executable subsets.
 
+Ordinary `ALTER TABLE ... ADD COLUMN` appends a column. The schema script planner keeps
+existing columns in physical order even when a C# declaration moves a property. Both
+`SELECT *` and `INSERT INTO t VALUES (...)` follow that physical order. Prefer explicit
+lists such as `SELECT id, note FROM t` and `INSERT INTO t (id, note) VALUES (1, 'ready')`
+when databases can reach the same schema through different sequences of ALTER statements.
+
 All declared clauses have execution coverage. The boundaries below describe each clause's executable forms.
 
 | Statement | Status | Notes |
 |---|---|---|
 | `DISCARD ALL` | Supported, measured | Clear sequence state and restore the timeout values set before the session's first statement, outside an explicit transaction; pool return uses the existing Execute exchange. |
-| `SELECT` | Supported subset, measured | Stored tables, persisted read-only views, virtual system relations, aliased derived queries, table functions and parenthesized VALUES lists, with written-order N-way INNER/LEFT/RIGHT/FULL/CROSS joins and comma items over these source kinds. SELECT supports `DISTINCT`, `DISTINCT ON`, projections and aliases, scalar expressions, `WHERE`, grouping, multi-expression `ORDER BY ASC/DESC` with per-key `NULLS FIRST`/`NULLS LAST`, nonnegative integer `LIMIT`/`OFFSET`, ISO `FETCH FIRST`/`NEXT`, and the SQL Server `TOP` lexical alias. `COUNT(*)`, `COUNT(expr)`, `SUM`, `AVG`, `MIN`, `MAX`, `STRING_AGG`, and `LISTAGG` execute in grouped and ungrouped queries, with DISTINCT/ALL and ordered inputs. See the aggregate contract below. `SELECT` without `FROM` uses one implicit row, including in CTE bodies. |
+| `SELECT` | Supported subset, measured | Stored tables, persisted read-only views, virtual system relations, aliased derived queries, table functions and parenthesized VALUES lists, with N-way INNER/LEFT/RIGHT/FULL/CROSS joins and comma items over these source kinds. SELECT supports `DISTINCT`, `DISTINCT ON`, projections and aliases, scalar expressions, `WHERE`, grouping, multi-expression `ORDER BY ASC/DESC` with per-key `NULLS FIRST`/`NULLS LAST`, nonnegative integer `LIMIT`/`OFFSET`, ISO `FETCH FIRST`/`NEXT`, and the SQL Server `TOP` lexical alias. `COUNT(*)`, `COUNT(expr)`, `SUM`, `AVG`, `MIN`, `MAX`, `STRING_AGG`, and `LISTAGG` execute in grouped and ungrouped queries, with DISTINCT/ALL and ordered inputs. See the aggregate contract below. `SELECT` without `FROM` uses one implicit row, including in CTE bodies. |
 | CREATE / ALTER / DROP SEQUENCE | Supported, measured | Standalone integer sequences, guarded DDL, all documented options, restart and list drops; see the sequence contract above. |
 | NEXT VALUE FOR | Supported, measured | Per-row sequence value sharing in SELECT, VALUES and SET; refused in RETURNING with CS03076, following Microsoft's OUTPUT exclusion. nextval/currval/setval/lastval remain volatile BIGINT functions. |
 | `EXPLAIN` | Supported extension, measured | SELECT, INSERT (including query sources), UPDATE, DELETE or MERGE returns the chosen plan as ordinary rows without executing it. Plain EXPLAIN remains nonexecuting. SELECT-only `EXPLAIN ANALYZE` executes the query and reports actual candidate work (#1522); data changes, including WITH data changes, normally fail `CS05057` (0A000), retaining the earlier `CS04021` read-only catalog refusal where applicable. Sequence DDL is also describable (#1717); other DDL, transaction control and nested EXPLAIN report `CK00001`. Standalone ANALYZE remains unsupported. |
@@ -1996,17 +2077,17 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `DROP TABLE` | Supported | `IF EXISTS`; returns after catalog unpublication, with page reclamation asynchronous after older readers finish; the name may be recreated immediately |
 | `CREATE SCHEMA` | Supported subset, measured | `CREATE SCHEMA [IF NOT EXISTS] name` persists an empty SQL namespace; AUTHORIZATION and nested schema elements report named `CK00001` errors. Namespace names compare without case and keep their stored spelling. |
 | `DROP SCHEMA` | Supported subset, measured | `DROP SCHEMA [IF EXISTS] name [RESTRICT \| CASCADE]`; omission means RESTRICT. CASCADE removes contained tables/indexes and incoming foreign keys atomically, retaining external child tables. Compiled ownership blocks the operation. `dbo` cannot be dropped. |
-| `CREATE INDEX` | Supported | `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> (<column> [ASC \| DESC] [NULLS FIRST \| LAST] [, ...]) [INCLUDE (<column> [, ...])] [WHERE <predicate>]`. See [Included columns](#included-columns) for payload limits and [Full-text search](#full-text-search) for USING FULLTEXT. |
+| `CREATE INDEX` | Supported | `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> (<column> [ASC \| DESC] [NULLS FIRST \| LAST] [, ...]) [INCLUDE (<column> [, ...])] [WHERE <predicate>]`. See [Included columns](#included-columns) for payload limits and [Full-text search](#full-text-search) for USING FULLTEXT. See [Spatial indexes](#spatial-indexes) for USING SPATIAL. |
 | `DROP INDEX` | Supported | `DROP INDEX [IF EXISTS] <name> ON <table>` — the `ON <table>` qualifier is required: index names are scoped per table |
 | `CASE` | Supported, measured | Simple and searched forms, multiple branches, `ELSE`, implicit null result, and row expressions; alternatives resolve one common type, with ELSE considered first. Incompatible declared alternatives refuse with CS02080 (42804/42846), including skipped branches; see the common-type contract below (#1788). |
-| `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. Unqualified aliases take precedence over same-named source columns; qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
+| `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. A bare name looks up the expanded output first. Inside expressions only explicit aliases take precedence over source columns. Qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
 | `IS [NOT] JSON` | Supported predicate (+0 clauses) | VALUE, ARRAY, OBJECT and SCALAR accept WITH or WITHOUT UNIQUE KEYS. JSONB input already has unique keys. |
 | `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported, measured (+3 clauses) | Lax and strict paths, predicates, PASSING, RETURNING, wrappers, quotes, behavior clauses and statement budgets. |
-| `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT. CHECK restricts casts to [array expressions](#persisting-arrays). |
+| `CAST` | Supported subset, measured | Built-in conversions in the [conversion matrix](#explicit-conversion-cast-1022-e3) and application-registered casts, in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT. CHECK restricts casts to [array expressions](#persisting-arrays). |
 | Scalar regular-expression calls | Supported subset, measured | Five ordinary function names use the admitted ARE grammar. See [scalar regular-expression functions](#scalar-regular-expression-functions). |
 | `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
 | `COLLATE` | Supported subset, measured | Column and expression overrides support `binary`, `case_insensitive` and `case_accent_insensitive`. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT` and unique keys. See the collation contract below. |
-| `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over all SELECT sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING. CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery, a LATERAL VALUES list or a table function can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
+| `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over all SELECT sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING unless NATURAL supplies the join keys. CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery, a LATERAL VALUES list or a table function can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
 | `GROUP BY` / `HAVING` | Supported subset, measured | One or more grouping expressions; `WHERE` filters input rows and `HAVING` filters groups after aggregation. Composes with supported N-way joins, `ORDER BY`, `LIMIT`, and `OFFSET`, including server/client execution. Ungrouped, unaggregated projected columns are errors. `DISTINCT`/`ALL` and aggregate input `ORDER BY` execute; STRING_AGG and LISTAGG concatenate text. GROUPING SETS, ROLLUP, CUBE, empty sets and GROUPING masks execute; aggregate windows execute; other ordered-set aggregates report `CK00001`. |
 | Subqueries / `INSERT ... SELECT` | Supported subset, measured | Correlated and uncorrelated scalar, `IN`/`NOT IN`, `EXISTS`/`NOT EXISTS`, and scalar `op ANY`, `op SOME` or `op ALL` queries in supported SELECT expressions and UPDATE/DELETE WHERE predicates, plus aliased derived tables and transactional insert-source queries. Each body may be a set operation (#1114). All use the outer statement snapshot; nesting is limited to 32 subquery levels, within the statement's expression nesting limit (256 levels by default, `CS00006`). Scalar subqueries execute in UPDATE SET, INSERT VALUES and LIMIT/OFFSET/FETCH/TOP counts. CHECK and DEFAULT permanently refuse subqueries with `CS01075` and `CS01076` respectively. See the subquery contract below. |
 | `TOP` / `FETCH` | Supported subset, measured | Row counts, including uncorrelated scalar queries, normalize to LIMIT/Offset plan fields; see [Pagination](#pagination-1107). PERCENT, WITH TIES and DML TOP retain CK00001. |
@@ -2130,7 +2211,8 @@ rather than the first duplicate in storage order. A safe scalar offending value,
 comes from that key. PostgreSQL likewise checks equality in sorted unique builds before the
 row-reference tiebreaker (`src/backend/utils/sort/tuplesortvariants.c:1655-1698`); dead tuples
 are excluded from its uniqueness check (`src/backend/access/nbtree/nbtsort.c:440-443`).
-The existing rule that NULL components compare equal in UNIQUE keys is unchanged.
+NULL components compare equal in unconditional unique indexes. [Partial indexes](#partial-indexes-1630-sq-p1sq-p2)
+use their own NULL rules.
 
 ## Persisted read-only views (#1124)
 
@@ -2489,8 +2571,10 @@ parameter types. Among the overloads whose count matches, the planner chooses th
 the arguments' types fit best: an exact type, then an implicit widening along INT8 →
 INT16 → INT32 → INT64 → DECIMAL → DOUBLE (nothing converts to or from text, and REAL does
 not widen), then a polymorphic overload. An integer literal has the smallest of INTEGER
-and BIGINT that holds it; a NULL literal, a NULL parameter and a grouped value match any
-type. A call no overload's types accept also reports `CS01006`, and one that several
+and BIGINT that holds it. A NULL literal or NULL parameter matches any type.
+A grouping key or aggregate result keeps its source type. CASE and COALESCE supply
+their common result type to overload selection in scalar queries, grouped projections,
+HAVING, ORDER BY and windows over groups. A call no overload's types accept also reports `CS01006`, and one that several
 accept equally well reports `CS01008` (SQLSTATE 42725); a `CAST` on an argument
 chooses. Both are raised while planning:
 
@@ -2570,10 +2654,14 @@ declaration with `CS03101` when it does not bind.
 
 **Size.** A table's whole definition, including canonical CHECK/DEFAULT text and the
 resolved function identities (consecutive repeats are compacted), is one catalog record
-of at most 8,092 bytes. That bounds a stored CHECK
-at a few hundred comparisons however the nesting limit is configured; a larger
-definition fails its DDL with `The definition of table '<name>' encodes to <n>
-bytes, more than the 8092 bytes a catalog record can hold.` and stores nothing.
+of at most 8,092 bytes. A CHECK can reach that limit in a few hundred comparisons
+regardless of the nesting limit. In auto-commit mode, `CREATE TABLE` or `ALTER TABLE`
+rejects an oversized definition with `CS05042` (SQLSTATE `54000`) and the message
+`The definition of table '<schema>.<name>' encodes to <n> bytes, more than the 8092
+bytes a catalog record can hold.` The statement stores nothing and the session
+can run the next statement. Inside an explicit transaction, the engine rejects
+table DDL with `CS04003` (SQLSTATE `25001`) before checking the size. The transaction
+stays active, so you can run more statements and then `COMMIT` or `ROLLBACK`.
 
 **Parsed once.** The engine parses and binds a table's persisted CHECK and DEFAULT
 definitions once per table version — when the database opens, and when a DDL
@@ -2583,16 +2671,35 @@ cached predicate; no statement parses catalog text. A dropped, re-created or
 altered table is a new version, so no write is ever checked against a stale
 definition.
 
-**Fails at open.** Because canonical text always reloads, a persisted definition
-that does not parse, is more than one expression, or no longer binds to its table
-means the catalog is damaged or came from an incompatible engine build. Opening
-the database then fails with `Database '<name>' cannot be opened.`, naming the
-table and the constraint or column (`CHECK constraint 'ck_qty' on table
-'dbo.orders' cannot be loaded: ...`). It never surfaces later as a failure of
-every write to that table. A CHECK whose call names an application function the
-opening engine no longer registers is not damage and does not fail the open: its
-writes fail with `CS01009` instead (see Builtin functions, "A stored CHECK whose
-function is gone"). Canonical storage is part of data-storage format 4;
+**Opening and repairing definitions.** Stored text that does not parse as one
+expression stops the open with `CS06058` and the damaged-catalog hint. If a stored
+definition parses but fails to bind, the database opens. A statement that needs
+the definition reports `CS01009` (SQLSTATE 42883) for an unavailable function or
+an incompatible registered result, or `CS01111` (SQLSTATE 42P17) for other binding
+errors. The diagnostic gives the stored text, cause and repair. An explicit
+transaction stays active. A declaring engine checks these definitions during
+provisioning and fails its build with the same diagnostic.
+
+- Supply the column explicitly to avoid a failed DEFAULT. Repair it with
+  `ALTER TABLE t ALTER COLUMN c SET DEFAULT ...` or `DROP DEFAULT` before changing the type.
+- A failed CHECK blocks INSERT, UPDATE, MERGE and ON CONFLICT even on empty
+  input. DDL that binds or evaluates it fails too. Reads, DELETE, TRUNCATE,
+  unrelated DROP COLUMN and DROP TABLE work. Use `ALTER TABLE t DROP CONSTRAINT name`.
+- A domain CHECK blocks assignments, casts and arguments of that type. Other
+  updates work. Move dependent columns to their base type with `ALTER COLUMN c TYPE ...`
+  and remove other dependencies before `DROP DOMAIN` and `CREATE DOMAIN`.
+- A failed partial index is unavailable to reads and blocks all DML that would
+  maintain it. TRUNCATE works. Use `DROP INDEX name ON t`.
+- STORED values remain readable. Writes that recompute them fail. Use
+  `ALTER TABLE t ALTER COLUMN c DROP EXPRESSION` to keep the values. VIRTUAL
+  columns fail on evaluation, including filtering and ordering. Either kind
+  supports `ALTER TABLE t DROP COLUMN c` subject to dependency checks.
+- A failed SQL function body blocks calls. Use `CREATE OR REPLACE FUNCTION` or
+  `DROP FUNCTION`. Stored callers report `CS01009`.
+
+Reopening with the original application registration can also restore the definition.
+
+Canonical storage is part of data-storage format 4;
 text from earlier formats is not migrated, and a database on an earlier format
 whose catalog holds a CHECK or DEFAULT fails the open with a format error that
 says so.
@@ -2606,20 +2713,8 @@ later release; a predicate an earlier release accepted keeps opening and is
 enforced as stored, and a row it cannot evaluate fails its own statement with the
 evaluator's coded error.
 
-A call's argument count is not such a rule: a call no signature accepts has no
-value on any row (#1189). Engine builds before #1189 stored such CHECKs in format-4
-catalogs, and format 4 is unreleased and has no upgrade path (#1152), so none is
-carried forward. Opening a database whose catalog holds one fails with the coded
-error and the constraint's name, and sends the operator to the build that stored it
-rather than to a backup, which holds the same definition:
-
-```text
-Database 'shop' cannot be opened. CHECK constraint 'ck1' on table 'dbo.t' cannot be loaded: its persisted definition 'COALESCE() IS NULL' calls a function with arguments the function does not accept (CS01006: Function 'COALESCE' takes 1 or more arguments but was called with none. Accepted: COALESCE(value [, value ...]).). An engine build that did not check function arguments stored it, and this engine cannot evaluate it; open the database with that build and drop the constraint or replace it with a valid one.
-```
-
-This open-time check applies to the special form `COALESCE`. A CHECK calling
-an unavailable catalog signature permits the database to open and refuses
-dependent writes with `CS01009` (see [Builtin functions](#builtin-functions)).
+A stored `COALESCE()` has no recorded call identity. Its arity error raises
+`CS01111` when a statement needs the definition.
 
 ## DISTINCT ON
 
@@ -2635,8 +2730,8 @@ before DISTINCT ON chooses the first row of each group. OFFSET and LIMIT then co
 groups. In an unparenthesized set operand, DISTINCT ON belongs to that SELECT and a final
 ORDER BY belongs to the combined query. Parenthesize the operand to order its own rows.
 
-Keys bind like ORDER BY expressions, including output aliases and one-based output ordinals
-after star expansion. Unqualified aliases take precedence over input columns. The initial
+Keys bind like ORDER BY expressions, including output names and one-based output ordinals
+after star expansion. A bare name selects a matching output before a same-named input. The initial
 ORDER BY keys must cover the DISTINCT ON expressions in any order before a different expression
 appears. Repeated keys count once. If ORDER BY ends after a partial match, the remaining group
 keys complete the ordering with their defaults. A constant expression such as `1 + 1` still
@@ -2658,8 +2753,8 @@ Cohesion shares its ORDER BY rules with DISTINCT ON. ASC defaults to NULLS FIRST
 NULLS LAST, the reverse of PostgreSQL. Bare nonnumeric literals can be constant keys and
 nested scalar expressions may reference output aliases. PostgreSQL rejects bare noninteger
 constants in this position and treats names inside scalar expressions as input names.
-Cohesion rejects ambiguous output aliases even when their expressions are identical. PostgreSQL
-accepts the alias when the matching output expressions agree. Cohesion treats a signed
+Both engines accept a bare name that several outputs share when all of them have the
+same bound expression. Cohesion treats a signed
 `+1` as output ordinal 1. PostgreSQL parses unary plus as an expression. When matching
 keys, Cohesion retains explicit casts. For an INT column `k`, PostgreSQL matches
 `k::INT` with `k`. Cohesion reports CS01074 because the spelled cast is a separate
@@ -2689,19 +2784,23 @@ equal keys have no promised relative order; add a tie-breaking key for stable
 paging. The same expression and column collation rules apply to aliases and
 ordinals as to the values they reference.
 
-**Name precedence:** an unqualified name in an ordering expression resolves to
-an explicit SELECT alias first, case-insensitively, then to a source column.
-This agrees with ISO/IEC 9075 select-list precedence for a bare ordering name
-and extends the same rule consistently to names inside scalar expressions.
-Thus `SELECT age AS years FROM t ORDER BY years` and `ORDER BY years + 1`
-both use the projected age, even if `t` also has a `years` column.
-`ORDER BY t.years` explicitly selects that source column. If several output
-columns declare the same alias, using that alias is an ambiguity error; an
-ordinal can identify the intended column. Alias references use the selected
-expression's source scope: an alias never recursively refers to itself or to
-another output alias. Grouped queries use the same rules and retain their
-grouping validity checks. Aggregate call arguments still bind against their
-input source, and inner SELECT bodies resolve names in their own query scope.
+**Name precedence** applies to both ORDER BY and DISTINCT ON. When the entire key
+is an unqualified name, it first matches the result header case-insensitively
+after `*` and `t.*` expansion. This includes explicit aliases, column names and
+the names reported for other expressions, such as `count` or `column2`. With no
+match, the name resolves against the input. Multiple matches select the first
+output if all have the same bound expression, as in `SELECT x, x FROM t ORDER BY x`.
+Different expressions make the name ambiguous (`CS01019`). Use an ordinal to
+choose one output.
+
+Inside a larger expression, an unqualified name still looks up explicit SELECT
+aliases first, then input columns. Implicit output names do not participate.
+Thus `SELECT age AS years FROM t ORDER BY years + 1` uses the projected age
+even if `t` has a `years` column. Qualified names such as `t.years` always
+refer to the source. Each projection binds in its own input scope, without
+recursively resolving output aliases. Grouped queries retain their grouping
+checks, aggregate arguments bind to their input, and inner SELECT bodies
+resolve names in their own query scope.
 
 **Ordinal syntax:** a standalone integer literal selects an output column after
 wildcard expansion: `ORDER BY 1` uses the first output, and `ORDER BY 2 DESC`
@@ -2924,7 +3023,7 @@ conformance corpus covers owner retention, constraint failures, mixed publicatio
 SQL format 35 introduced separate tree ownership and durable per-table classification; format 34
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
-job. Current format 49
+job. Current format 50
 stores history in kind 3 and one registration per index in kind 16. Table extension 10
 carries constraint timing and stored generation metadata. Posting indexes record the analyzer
 descriptor. A different version reports CS06041 before any write. Compiled schemas use v13.
@@ -3129,6 +3228,7 @@ SELECT name FROM people WHERE name = 'Alice' COLLATE binary;
 `case_insensitive` applies invariant Unicode simple case folding, then compares
 UTF-8 bytes. `case_accent_insensitive` canonically decomposes Unicode text,
 removes combining marks, applies the same fold, then compares UTF-8 bytes.
+The folding and decomposition tables use pinned Unicode 17.0 data.
 These transforms are culture-independent and do not use `CompareInfo`.
 Collation changes comparison rules, never the stored or returned spelling.
 
@@ -3139,7 +3239,7 @@ folds to an existing key; its enforcing index uses the same transform. A seek
 is eligible only when the predicate and index use matching, index-backed
 collations. An explicit override that differs from the index uses a scan.
 
-Unknown names, culture-aware collations, user-defined `CREATE COLLATION`,
+Unknown names (including `invariant`), culture-aware collations, user-defined `CREATE COLLATION`,
 session overrides, and collation-aware full-text indexes report `CK00001` or
 an explicit execution error. Full linguistic collation is deferred to #1026.
 SQL defaults do not apply to Documents, Graph, Key-Value, or Blob comparisons.
@@ -3263,9 +3363,9 @@ name or a `ValuesScan` with source `VALUES`.
 FROM is a comma-separated list of join trees. Each item starts with a stored table,
 registered INFORMATION_SCHEMA/COHESION_SCHEMA relation, view, aliased derived query,
 table function, VALUES source or parenthesized join group, followed by any number of INNER
-(including bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], or CROSS joins. INNER, LEFT, RIGHT and FULL require exactly one
-ON predicate or USING (column [, column ...]); CROSS accepts neither. Missing ON/USING
-retains CK00001; malformed joins and CROSS with a condition fail
+(including bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], or CROSS joins. Unless NATURAL supplies the keys,
+INNER, LEFT, RIGHT and FULL require exactly one ON predicate or USING (column [, column ...]).
+CROSS accepts neither. A missing required ON or USING reports CK00001. Malformed joins and CROSS with a condition fail
 with an error and never execute as a product. Derived comma inputs execute.
 
 `LATERAL (query) [AS] alias [(column, ...)]` can start a SELECT's FROM list,
@@ -3347,9 +3447,9 @@ Aliases hide base names and schema qualifiers as for qualified scalar references
 or ambiguous qualifiers fail CS01015 before reads. Expansion composes with other projections,
 DISTINCT, ordering aliases/ordinals, windows, derived/view/system inputs and compound operands.
 An alias on either star form is discarded, including in views and ORDER BY (PostgreSQL
-parse_target.c:148-152). Bare ORDER BY names still resolve explicit aliases, then source
-columns: SELECT b.* FROM a NATURAL LEFT JOIN b ORDER BY x DESC NULLS LAST sorts by
-the merged x here, whereas PostgreSQL sorts by the output b.x.
+parse_target.c:148-152). As in PostgreSQL, `SELECT b.* FROM a NATURAL LEFT JOIN b
+ORDER BY x DESC NULLS LAST` sorts by the output `b.x`, including its null-extended
+values. `ORDER BY x + 0` uses the merged input `x`.
 A SELECT or RETURNING target list is limited to 1,664 entries after expansion; CS05097
 (54011) names the limit and attempted count before retaining an oversized target list.
 The parser also limits each syntactic target list to 1,664 entries, across all query bodies
@@ -3523,7 +3623,7 @@ copied on delivery, as are unmatched LEFT outer values used in multiple results.
 
 Capability preflight skips advertised clauses and reports the first unadvertised
 one. USING and LATERAL can precede a located refusal for FOR KEY SHARE. MERGE INTO ... USING
-binds and explains; DELETE ... USING executes; CREATE INDEX ... USING accepts FULLTEXT.
+binds and explains. DELETE ... USING executes. CREATE INDEX ... USING accepts FULLTEXT and SPATIAL.
 
 ## MERGE syntax, binding and execution (#1715, SQ-M1/SQ-M2/SQ-M3)
 
@@ -3619,7 +3719,7 @@ performs no further parent-row locking, so a stale matched parent cannot mask th
 CS04064 identifies actual target-version conflicts. Cascade snapshot crosschecks and matched-parent
 version checks retain plain DML's CS04005 transaction-abort diagnostic, as do host-ended transactions
 and abandoned lock owners. The
-[review regression corpus](../../Assimalign.Cohesion.Database.Sql/tests/SqlMergeReviewRegressionTests.cs)
+[referential action regression corpus](../../Assimalign.Cohesion.Database.Sql/tests/SqlMergeReferentialActionTests.cs)
 pins these conditions and unchanged tables on refusal.
 The [engine recheck corpus](../../Assimalign.Cohesion.Database.Sql/tests/SqlMergeConcurrencyTests.cs),
 [final-state corpus](../../Assimalign.Cohesion.Database.Sql/tests/SqlMergeConstraintTests.cs),
@@ -3643,7 +3743,7 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 ## Catalog size limits
 
 A single catalog record can hold **8,092 encoded bytes**. The following limits
-apply in SQL storage format 49. Name lengths, quoting, expressions and other
+apply in SQL storage format 50. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
@@ -3716,15 +3816,13 @@ This implements an ISO/IEC 9075 subset for binary strings and approximate
 numerics, with an explicit NaN/infinity extension rather than an SQL-standard
 NaN claim. Bind binary/IEEE values as parameters or read stored columns; SQL
 fractional/exponent literals still follow the exact Decimal literal contract,
-and there are no NaN/infinity literals. This changes comparison, not arithmetic,
-SUM/AVG accumulation, CAST, storage coercion, or physical key identity.
+and there are no NaN/infinity literals.
 Floating range predicates and signed-zero equality predicates do not supply
 index seek bounds: physical index ordering places NaN last and distinguishes
 signed zeros. They are evaluated on scanned rows or as residuals of another
 safe index predicate.
 Nonzero floating equality may still seek; joins retain their conservative
-approximate-numeric scan policy. Mapper restrictions and key exclusions remain
-deferred with #1007/#1008.
+approximate-numeric scan policy.
 
 ## Timestamp normalization (#1110)
 
@@ -3781,7 +3879,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 49 with an error that names
+open a database on any format except 50 with an error that names
 the database, the format it found and the format it supports. The check reads
 only the database's catalog and runs before the engine opens the data files, so
 a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
@@ -3793,14 +3891,10 @@ its data with the engine that wrote it (which can still open it), drop the
 database (`DropDatabaseAsync`), create it again and reload the data. An existing
 database requires its format marker. Only a proven interrupted creation may finish
 initializing its catalog.
-Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 49, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 50, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 The catalog stores one kind-8 record for the SQL format marker.
-
-This closes the key-identity gap behind the mapper's `COHMAP003` key exclusion;
-the mapper's own review stays with #1008. No external conformance suite applies;
-the rule is the declared dialect contract above.
 
 ## Arithmetic and numeric faults (#1069)
 
@@ -3829,7 +3923,7 @@ same kind, with its own code:
 | Code | ISO SQLSTATE | Raised when |
 |---|---|---|
 | `CS02001` | 22012, division by zero | The right operand of `/` or `%` is zero: integer, decimal, or approximate (either signed zero), whether it is a literal, column, computed value, or bound parameter. |
-| `CS02002` | 22003, numeric value out of range | `ABS(x)` receives the minimum of any signed integer type. A BIGINT result leaves -9223372036854775808..9223372036854775807, including `-x` and `x / -1` for the minimum. A Decimal result exceeds `System.Decimal`. A REAL or DOUBLE operand is NaN, infinite, or beyond Decimal's range, or is a nonzero divisor below Decimal's smallest step. A numeric literal does not fit its type (see Literals). `SUM` or `AVG` overflows or meets a non-finite value. A value does not fit the common type of `CASE`/`COALESCE` branches. A value does not fit the integer or `DECIMAL` column it is stored into. A NUMERIC/DECIMAL value exceeds its declared precision or cannot be represented exactly as `System.Decimal` in assignment, DEFAULT or CAST, after rounding to the declared scale when there is one. |
+| `CS02002` | 22003, numeric value out of range | `ABS(x)` receives the minimum of any signed integer type. A BIGINT result leaves -9223372036854775808..9223372036854775807, including `-x` and `x / -1` for the minimum. A Decimal result exceeds `System.Decimal`. A REAL or DOUBLE operand in Decimal arithmetic is NaN, infinite, or beyond Decimal's range, or is a nonzero divisor below Decimal's smallest step. A numeric literal does not fit its type (see Literals). An exact `SUM` or `AVG` overflows, or two finite floating inputs to an addition produce infinity. A value does not fit the common type of `CASE`/`COALESCE` branches. A value does not fit the integer or `DECIMAL` column it is stored into. A NUMERIC/DECIMAL value exceeds its declared precision or cannot be represented exactly as `System.Decimal` in assignment, DEFAULT, a declared function result or CAST, after rounding to the declared scale when there is one. |
 | `CS02003` | 42804, datatype mismatch | The operand of unary `+` or `-` is not a number: `+'abc'`, `-TRUE`, `+name` on a string column. Raised while planning when the operand's type is already known or the operand is a parameter bound to a non-number, so it fails over an empty table too, and while evaluating when only a row's value reveals it. See Signs under [Statement completeness](#statement-completeness-1068). |
 
 The code leads the message, for example
@@ -4095,13 +4189,15 @@ aggregates only: a window function's own volatile input in a whole ORDER BY wind
 per window call.
 
 The FILTER condition binds over input columns and may reference enclosing columns or contain
-subqueries; aggregates local to those child queries belong to the child scope. Calls owned
-entirely by an enclosing query retain the existing outer-only aggregate CK00001 boundary.
-FILTER on a scalar call fails with CS05072 (42809), a same-scope aggregate in the condition with CS05073
-(42803), and a non-Boolean condition with CS02003 (42804). Window calls inside a plain aggregate's
-FILTER fail with CS05076; inside a window aggregate's FILTER they fail with CS05077 (both 42P20).
-FILTER on a window aggregate executes with the
-same predicate-first rule.
+subqueries. An aggregate or GROUPING local to a child SELECT is legal. A same-level
+aggregate anywhere in FILTER fails with CS05073 (42803), and GROUPING with CS05074
+(42803). Both codes apply to a window aggregate's FILTER on plain GROUP BY and on
+ROLLUP, CUBE and GROUPING SETS, including calls inside a subquery that belong to
+the window's query level. Other outer-only aggregates report CK00001.
+FILTER on a scalar call fails with CS05072 (42809) and a non-Boolean condition with
+CS02003 (42804). Window calls inside a plain aggregate's FILTER fail with CS05076.
+Inside a window aggregate's FILTER they fail with CS05077 (both 42P20).
+FILTER on a window aggregate executes with the same predicate-first rule.
 EXPLAIN reports `filtered_aggregates=N` on a grouping node only when N is nonzero.
 
 | Aggregate | Non-NULL input and result |
@@ -4178,8 +4274,8 @@ scope, as do aggregates in scalar children of UPDATE SET.
 |---|---|---|
 | `COUNT(*)` | Counts every input row, including rows containing only NULLs. Empty input returns zero. | Nonnullable `Int64` |
 | `COUNT(expr)` | Counts only non-NULL evaluated arguments. All-NULL or empty input returns zero. | Nonnullable `Int64` |
-| `SUM(expr)` | Ignores NULL arguments. All-NULL or empty input returns NULL. | Nullable `Decimal` |
-| `AVG(expr)` | Ignores NULL arguments in both the sum and divisor. All-NULL or empty input returns NULL. | Nullable `Decimal`, including integer input |
+| `SUM(expr)` | Ignores NULL arguments. All-NULL or empty input returns NULL. | Nullable NUMERIC for exact inputs, REAL for REAL, DOUBLE for DOUBLE |
+| `AVG(expr)` | Ignores NULL arguments in both the sum and divisor. All-NULL or empty input returns NULL. | Nullable NUMERIC for exact inputs, DOUBLE for REAL and DOUBLE |
 | `MIN(expr)` / `MAX(expr)` | Ignore NULL arguments. All-NULL or empty input returns NULL. | Nullable argument type |
 | `aggregate(DISTINCT expr)` / `aggregate(ALL expr)` | DISTINCT consumes each argument tuple once; ALL consumes every row. The aggregate's NULL rule applies. | Same as the aggregate |
 | `ARRAY_AGG(expr [ORDER BY keys])` | Retains NULL elements. Empty input returns NULL. | Nullable one-dimensional array of the input type |
@@ -4188,30 +4284,31 @@ scope, as do aggregates in scalar children of UPDATE SET.
 
 An ungrouped aggregate has one implicit group, so an empty input produces one
 row containing the zero/NULL results above, subject to `HAVING` and pagination.
-An explicit `GROUP BY` over empty input produces no groups and no result rows.
+A nonempty grouping key produces no groups over empty input. For `GROUP BY ()` and
+subtotals, see [grouping sets](#grouping-sets-and-subtotal-masks-1720-sq-h2).
 NULL grouping keys compare equal for grouping. String grouping equality and
 hashing use the same effective collation. Binary groups keep `Alice` and `alice`
 distinct; case-insensitive groups combine them while preserving a member's
 original spelling in the result.
 
-`SUM` and `AVG` accept signed integers, Decimal, Float32, and Float64. Numeric
-arguments are converted to `System.Decimal` before accumulation; approximate
-inputs follow the runtime floating-point-to-Decimal conversion. Non-numeric
-arguments, non-finite approximate values, and numeric overflow are errors;
-the last two report `CS02002` (see the arithmetic fault contract above).
-`SUM` always returns Decimal. `AVG` divides the Decimal sum by the non-NULL
-Int64 count using `System.Decimal` division: the nearest representable Decimal,
-with midpoint ties rounded to even and up to 28 fractional digits. Thus integer
-inputs 2 and 5 have Decimal average 3.5; integer truncation is never used.
-Neither operation promises an arbitrary-precision result or fixed output scale.
-The in-process and wire result metadata use the same base types as these values.
+Signed integers and NUMERIC use a checked `System.Decimal` sum. For these inputs
+`AVG` divides by the non-NULL Int64 count using Decimal division, rounding to the
+nearest representable Decimal with ties to even and up to 28 fractional digits.
+For example, integers 2 and 5 have NUMERIC average 3.5.
+
+`SUM(REAL)` uses single precision and `SUM(DOUBLE)` uses double precision.
+Both floating averages accumulate and divide in double precision. Each addition
+rounds in input order. NaN propagates, a single sign of infinity is preserved,
+and adding opposite infinities produces NaN. An addition of finite values that
+overflows to infinity raises `CS02002`. Result headers use the same types in
+process and over the wire.
+
 CASE, COALESCE, GREATEST and LEAST resolve and convert each alternative the same way
 in grouping keys, aggregate arguments, grouped output, HAVING, ORDER BY and windows.
 A repeated key reads its slot with its resolved source type in GROUP BY, ROLLUP, CUBE
-and GROUPING SETS. Aggregate result types follow their own rules. SUM and AVG return
-Decimal, statistical transitions use the rules above, and ARRAY_AGG keeps the resolved
-element type. An expression over aggregate results applies the scalar rule to those
-types. For example, CASE WHEN COUNT(*) > 0 THEN -1 ELSE 0 END returns INTEGER, and
+and GROUPING SETS. SUM and AVG follow the input types above. Statistical aggregates
+use their own transitions, and ARRAY_AGG keeps the resolved element type. An expression
+over aggregate results applies the scalar rule to those types. For example, CASE WHEN COUNT(*) > 0 THEN -1 ELSE 0 END returns INTEGER, and
 COALESCE(MAX(numeric_column), 0::REAL) returns REAL.
 
 Aggregate expressions, output aliases (including inside scalar expressions),
@@ -4227,8 +4324,8 @@ skip NULL arguments before deduplication. Explicit `ALL` means the default. Dist
 state grows with the number of distinct values per group. Quantifiers cannot accompany
 `*` (CS00003); COUNT with several arguments still fails with CS01006.
 
-Ordinary aggregate calls accept an inner `ORDER BY`, including SUM whose result does
-not depend on ordering. The [SQL/JSON aggregate forms](#json-constructors-and-aggregates)
+Ordinary aggregate calls accept an inner `ORDER BY`, which can affect the rounding
+of floating SUM and AVG. The [SQL/JSON aggregate forms](#json-constructors-and-aggregates)
 have their own grammar. Keys bind over the source row, may contain prepared subqueries, and use
 ordinary expression rules: an integer is a constant, never a select-list ordinal.
 Sorting is stable, with NULL first in ASC and last in DESC. With DISTINCT, each key must
@@ -4303,9 +4400,13 @@ bit. `GROUPING_ID` is a documented Cohesion alias of GROUPING, not a separate Po
 primitive. Plain GROUP BY returns zero masks. `COHESION_SCHEMA.FUNCTIONS` lists
 GROUPING and GROUPING_ID as SPECIAL FORM entries, with no catalog overloads or
 independently invocable scalar callback. GROUPING is allowed in grouped SELECT,
-HAVING and ORDER BY, outside aggregate inputs and grouping keys. Reference mismatch
-is CS01062 / 42803, argument count/star is CS01063 / 54023 and invalid placement is
-CS05074 / 42803. Existing CS05072/CS05032 reject FILTER/aggregate modifiers on GROUPING.
+HAVING and ORDER BY, outside ordinary aggregate inputs and grouping keys. In inline,
+named and inherited window specifications, PARTITION BY and ORDER BY read zero on
+plain GROUP BY and the current set's mask on ROLLUP, CUBE and GROUPING SETS.
+Frame offsets reject GROUPING with CS05081 / 42P20. Reference mismatch is
+CS01062 / 42803, argument count/star is CS01063 / 54023 and other invalid placement,
+including a window aggregate's FILTER on either grouping path, is CS05074 / 42803.
+CS05072/CS05032 reject FILTER/aggregate modifiers on GROUPING.
 
 Grouping-set and grouping-mask plans charge retained state to StatementMemoryBudget and refuse with CS05067;
 there is no spill. Plain GROUP BY uses its own state and the eligible hash spill path described above. EXPLAIN adds expanded
@@ -4755,6 +4856,32 @@ declared strength (priority 2), including explicit binary; two declared collatio
 retain the dialect's existing left-operand tie rule. Missing-reference classification
 follows `parse_relation.c:3759-3789`.
 
+## Parse memory limit
+
+One statement has **64 MiB** of estimated parse memory by default.
+`SqlQueryParserOptions.ParseMemoryLimit` takes a positive byte count. It covers
+the retained text, syntax tree and working collections across all clauses.
+`CS05114` names the limit and marks the token that would exceed it. The session
+remains usable.
+
+The engine takes this limit from `SqlDatabaseEngineOptions.StatementMemoryBudget`,
+and never sets it below 1 MiB.
+Parsing and execution each have a separate allowance of that size. Execution can
+still exhaust its own grant (`CS05067`). A caller parsing a typed request controls
+its parse limit. The engine does not repeat that work on an existing tree.
+
+These compact ASCII statements fit and run at the default limit. One more row
+or value in the same format exceeds it. The counts depend on the text and its
+shape, including the length of each literal.
+
+| Statement with comma-separated items and no terminator | Rows or values | Statement bytes |
+|---|---:|---:|
+| `INSERT INTO t VALUES(1,2),(1,2)…` | 222,640 | 1,335,859 |
+| `INSERT INTO t VALUES('…'),('…')…` with 100 x characters per value | 114,289 | 12,000,364 |
+| `SELECT c FROM t WHERE c IN (1,1,…)` | 543,695 | 1,087,418 |
+
+Send a larger load in several statements or raise the statement memory budget.
+
 ## Expression nesting limit (#1151)
 
 ISO SQL leaves nesting limits implementation-defined. The dialect takes a middle
@@ -4804,9 +4931,8 @@ parser reports nothing further, and the statement keeps only its command type, s
 never executes: the text-execute seam throws `DatabaseParseException`
 (`ParseFailure` on the wire, with the connection still usable), and a typed request
 returns an error result carrying the diagnostic. Diagnostics the parser reported
-before that point, such as a `CK00001` earlier in the statement, are kept, and so
-are those of the checks that scan the whole text before parsing: an unterminated
-literal or comment, a character outside the dialect, and an unsupported clause.
+before that point are kept, including lexical and unsupported-clause diagnostics
+from the prefix the parser read.
 Before #1151 nothing bounded nesting: a 200,000-term expression overflowed the
 stack, which .NET cannot catch, so one statement ended the process, and over the
 wire every session of the server with it.
@@ -4829,7 +4955,7 @@ statement, has no parser's measure and is held to the depth of its own expressio
 tree, which is what the engine's walks recurse through. `SqlQueryRequest.FromSql`
 parses at the default limit; a caller targeting an engine configured with another
 limit passes it through the overload that takes `SqlQueryParserOptions`, so the
-typed path accepts exactly what the engine accepts as text.
+typed path applies the same nesting rule as the text path.
 
 | Written | Levels | Result under the default limit |
 |---|---|---|
@@ -4913,9 +5039,8 @@ Every child query and INSERT source shares that image; no outer-AST prediction i
 Snapshot transactions supply their BEGIN-time image; ReadCommitted and automatic statements
 capture on first system-relation binding. A stored-only statement needs no catalog capture.
 A transactional `CREATE OR REPLACE FUNCTION` appears in that transaction's catalog image.
-Derived tables, CTE bodies and UPDATE/DELETE subqueries use this capture; future set operands and view bodies inherit
-this binding rule when their syntax becomes executable. Their current admission boundaries
-remain as stated above.
+Derived tables, CTE bodies, UPDATE/DELETE subqueries, set operands and view bodies
+use the same catalog image.
 
 The every-relation conformance theory seeds a domain and an enum. Its self-join
 key is the first column of each relation except FUNCTIONS, TYPES and DOMAINS,
@@ -4943,7 +5068,7 @@ Columns below are listed in `SELECT *` order.
 | `INFORMATION_SCHEMA.KEY_COLUMN_USAGE` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION` | One row per primary, unique, or foreign-key column, in constraint order |
 | `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `UNIQUE_CONSTRAINT_CATALOG`, `UNIQUE_CONSTRAINT_SCHEMA`, `UNIQUE_CONSTRAINT_NAME`, `MATCH_OPTION`, `UPDATE_RULE`, `DELETE_RULE` | Foreign keys with the referenced key identity; `MATCH_OPTION = 'NONE'`; update and delete rules report the stored `RESTRICT`, `CASCADE`, `NO ACTION`, `SET NULL` or `SET DEFAULT` action. Omitted SQL actions default to `NO ACTION` |
 | `INFORMATION_SCHEMA.CHECK_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `CHECK_CLAUSE` | Explicit checks; `CHECK_CLAUSE` is the persisted canonical predicate (see [Persisted definitions are canonical](#persisted-definitions-are-canonical)) |
-| `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column, DESC or NULL for a B-tree key, and FULLTEXT with the configuration name for a full-text key. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
+| `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column, DESC or NULL for a B-tree key, FULLTEXT with the configuration name for a full-text key, SPATIAL for geography, or SPATIAL (xmin ymin, xmax ymax) for geometry. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One row per table, view, index, SQL namespace, SQL-defined function overload, SQL-defined domain, enum type, and sequence. |
 | `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
 | `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Built-in types and domains plus SQL domains and enums in the catalog image |
@@ -5463,7 +5588,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 49 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 50 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5523,25 +5648,19 @@ can retain Null metadata. A string literal paired with a number or Boolean can
 fail the comparability check with CS01006.
 
 Parameters take their type from their value. A NULL-valued parameter is untyped,
-like PostgreSQL's unknown. An application polymorphic call whose result depends only on
-untyped parameters stays unresolved and refuses with CS02080. PostgreSQL refuses an untyped
-parameter in that position with 42804, regardless of its eventual value. CAST(@p AS BIGINT)
-types the parameter independently of its value and resolves the polymorphic result.
-Unresolved polymorphic result alternatives of application functions and parameters with
-unsupported CLR values refuse at planning with CS02080, rather than adopting a type and
-failing at a row. Within one expression, this source check looks through wrappers that
-return their argument's value in its type: COLLATE, NULLIF's first operand, nested CASE and
-COALESCE, unary + and -, DATE_TRUNC's temporal argument, and native MIN/MAX arguments.
-Reading a completed grouping slot or a window call does not bypass the source check.
-Scalar subqueries, derived-table/view/CTE columns and output aliases form query boundaries.
-A Null-typed value crossing one of these boundaries adopts the common type and can
-fail at a row with CS02011 when its runtime family cannot convert implicitly. For example,
-a DOUBLE value in such a column cannot adopt INTEGER in COALESCE(v,0). These boundaries do
-not add planning refusal sources; PostgreSQL refuses the unresolved inner polymorphic call
-with 42804.
-Integer arithmetic and ROUND, FLOOR, CEIL, CEILING, POWER and MOD type an unresolved
-application polymorphic operand by their own rules, so its value can fail the common-type
-conversion at a row with CS02011; PostgreSQL refuses the inner call with 42804.
+like PostgreSQL's unknown. A typed ANYELEMENT argument determines an application
+function's polymorphic result type. For example, CAST(@p AS BIGINT) supplies BIGINT
+even when @p is NULL. With no typed element argument the result stays unresolved.
+A common-type expression containing such a result refuses at planning with CS02080
+(PostgreSQL 42804), including in a skipped branch. Unsupported CLR parameter values
+in alternatives also refuse with CS02080.
+
+The planner retains an unresolved result through computed expressions, including
+arithmetic, ROUND, FLOOR, CEIL, CEILING, POWER and MOD. It also follows the result
+through grouping and window slots, scalar subqueries, derived tables, CTEs, views
+and output aliases. A built-in's own result type cannot supply the missing argument
+type of an inner application call.
+
 COALESCE(NULL * TRUE,2) returns INTEGER 2 here versus PostgreSQL 42883.
 Scalar subqueries, derived columns and native MIN/MAX can supply an untyped NULL.
 COALESCE((SELECT NULL),2), COALESCE(v,2) FROM (SELECT NULL AS v) q,
@@ -5570,8 +5689,9 @@ including skipped alternatives: invalid numeric/Boolean text is CS02022 (22P02),
 numeric value outside the selected type is CS02002 (22003). Each alternative converts at
 its own node before an enclosing cast, function, comparison, grouping key or ordering key.
 Overload selection, native function arguments and result metadata use the resolved type.
-An application function returning text under a numeric declaration fails the implicit
-conversion with CS02011 in both plain and grouped queries.
+A typed NULL can determine a numeric output type for a function called on NULL input.
+If the function returns text, the implicit conversion fails with CS02011 in plain
+queries, grouped queries and grouping sets, including after spill.
 
 Creation binds column DEFAULTs, table/domain CHECKs, view bodies, SQL function bodies and
 partial-index predicates before publication. Thus CREATE TABLE defaulted
@@ -5690,7 +5810,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 49
+in the search value. The structural key cannot reconstruct display scale. SQL format 50
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -6849,6 +6969,8 @@ which a `CAST` raises too, with an empty table). Plain columns and domain base t
 use the same bounds, described next. A native domain's name is an ASCII identifier. SQL-defined
 domains and functions may use delimited names containing punctuation, such as `"positive.type:amount"`.
 Function parameters, results, columns and CAST targets resolve the same domain name ignoring case.
+In a full `ALTER COLUMN` definition, double-quote a type named `TYPE` in any case, as in
+`ALTER COLUMN Value "Type" NULL`. The other action words cannot name a type.
 
 ## Type modifiers at declaration (#1438)
 
@@ -6877,6 +6999,12 @@ Unbounded VARCHAR and the other unbounded aliases remain unbounded. The numeric 
 is Cohesion's System.Decimal policy, rather than PostgreSQL's wider NUMERIC range
 (src/backend/utils/adt/numeric.c:1332-1397). Types without modifiers follow PostgreSQL's
 refusal in src/backend/parser/parse_type.c:358-365.
+
+A built-in, application or SQL function that declares a `NUMERIC(p,s)` result applies
+the same rule as column assignment. After any implicit widening, it rounds to scale
+`s` with ties away from zero and then checks precision `p`. A rounded value with
+more than `p - s` integer digits raises `CS02002`. This applies to aggregate results
+and to values already represented as Decimal.
 
 FLOAT follows PostgreSQL's storage selection (src/backend/parser/gram.y:14991-15016).
 FLOAT(0) reports that precision must be at least 1 bit; FLOAT(54) and greater report that
@@ -7376,8 +7504,9 @@ quoting to name a column.
 Existing join-keyword restrictions on LEFT/RIGHT aliases remain. Canonical expression rendering quotes BOTH/LEADING/TRAILING when used as identifiers, preserving TRIM round trips. Applying an
 existing compiled schema with newly quoted function-named columns is a no-op.
 
-COUNT/SUM/AVG/MIN/MAX keep their existing signatures: COUNT(*)/COUNT(value),
-SUM(numeric), AVG(numeric), MIN(value), MAX(value). Only COUNT accepts `*`.
+SUM and AVG each expose NUMERIC, REAL and DOUBLE overloads in `COHESION_SCHEMA.FUNCTIONS`.
+Signed integers and untyped NULL select NUMERIC. MIN and MAX accept one value.
+COUNT accepts a value or `*`.
 ROWS, RANGE offsets, GROUPS, EXCLUDE, aggregate windows and value-window functions execute as described under Window stage.
 Ranking and LAG/LEAD require OVER and execute as described under Window stage. LOG(base, x), trig,
 the array and set regular-expression functions, TO_CHAR and other unknown names remain CS01016.
@@ -7426,26 +7555,9 @@ entries and unrelated metadata queries proceed independently. Canceled or failed
 are not cached; a subsequent caller retries using its own token. Definition DDL remains committed
 if its following body preparation fails, and later statements prepare only the entries they need.
 
-**A stored CHECK whose function is gone.** A CHECK stores canonical SQL and each call's
-resolved function identity. A later engine build may omit that exact signature, change
-its volatility from Immutable, or register a result type that no longer fits where the
-CHECK uses it (a BOOLEAN predicate, a comparison). Another overload never replaces it.
-The database still opens and
-its reads proceed; every write that would evaluate the CHECK (an `INSERT`, an `UPDATE`, or a
-DDL backfill over existing rows) fails with `CS01009`, naming the constraint, the table and
-the call as the CHECK makes it, on a session or connection that stays usable. A `DELETE`, an
-unrelated `DROP COLUMN` and `ALTER TABLE ... DROP CONSTRAINT` still run, and dropping the
-constraint lets the table's writes through again. An engine that declares the database (its
-builder's `AddDatabase`) fails its build with the same code instead, before it accepts work:
-
-```text
-CS01009: CHECK constraint 'ck_email' on table 'dbo.customers' calls function 'is_email(TEXT)', which this engine does not register, so the constraint cannot be evaluated and the write is refused. Register the function on the engine's builder (SqlDatabaseEngineBuilder.Functions), or drop the constraint.
-```
-
-Native, built-in and SQL calls all reload by recorded identity. Special forms such as
-`COALESCE` have no function identity; its wrong arity is the #1189 case under
-[Persisted definitions are canonical](#persisted-definitions-are-canonical), which still
-fails the open.
+**Stored calls.** Each call binds to its recorded signature. Another overload
+cannot take its place. See [Persisted definitions are canonical](#persisted-definitions-are-canonical)
+for the effect of an unavailable signature, weaker volatility or an incompatible result.
 
 A call absent from the engine catalog, table function registry and profile's executable
 and recognized-unsupported lists fails at plan time with `CS01016`, `Unknown function '<name>'.`
@@ -7481,10 +7593,10 @@ and an update to any existing refusal test for that spelling.
 | `CS02003` | Error | Datatype mismatch, including non-numeric signs, non-Boolean search conditions (WHERE, JOIN ON, HAVING, ON CONFLICT DO UPDATE WHERE, searched CASE WHEN and AND/OR/NOT operands), non-Boolean IS TRUE/FALSE/UNKNOWN operands, and incompatible set-operation column types; set errors name both types and the one-based position (ISO SQLSTATE 42804) |
 | `CS05004` | Error | Statement too complex: parsing it or a walk over it needs more stack than the executing thread has left, which a statement within a high configured nesting limit or a thread created with a small stack can reach (ISO SQLSTATE 54001, #1151) |
 | `CS01005` | Error | A column reference is invalid here. This includes an `INSERT ... VALUES` row or a LIMIT/OFFSET/FETCH/TOP count, including a count child referring to its owner or an ancestor (ISO SQLSTATE class 42, #1165), and a generated column in a COPY table list (42P10). Planning refuses the statement. |
-| `CS01006` | Error | Function call whose arguments no overload of its function accepts: a count outside every overload's (`ABS(1, 2)`, `UPPER()`, `COALESCE()`, `COUNT(a, b)`, `SUM()`), `*` for a function other than a parameterless aggregate such as `COUNT`, or argument types no overload takes (`SUM(name)` over text). Raised while planning, in every expression position, `CHECK` and `DEFAULT` included; by the evaluator for a call that reaches it unplanned; and by opening a database whose catalog stores a CHECK holding `COALESCE` with no operand (ISO SQLSTATE class 42; PostgreSQL's 42883, undefined function, #1189) |
+| `CS01006` | Error | A function call has no matching overload. Examples include an unsupported argument count (`ABS(1, 2)`, `UPPER()`, `COALESCE()`, `COUNT(a, b)`, `SUM()`), `*` for a function other than a parameterless aggregate such as `COUNT`, or argument types no overload takes (`SUM(name)` over text). Reported while planning any expression, including CHECK and DEFAULT, or evaluating an unplanned call (ISO SQLSTATE class 42, PostgreSQL 42883, undefined function, #1189). |
 | `CS05007` | Error | A function threw while the statement ran: anything but a `DatabaseException`, cancellation of the statement itself or an exhausted stack or memory, which is the inner exception; or a `CAST`'s registered cast threw anything but those and a value's fault (`FormatException`, `OverflowException`, `InvalidCastException`), a cancellation the statement did not ask for included (`Cast TEXT AS cents failed: ...`, E3); or a function returned a value of another type than it declares (one that widens to the declared type is converted), or NULL when it declares it never returns NULL. The message names the function (ISO SQLSTATE 38000, external routine exception; E2) |
 | `CS01008` | Error | A function call that more than one overload accepts equally well, such as an overloaded function over a NULL literal. Raised while planning; a `CAST` on an argument chooses (ISO SQLSTATE 42725, ambiguous function; E2) |
-| `CS01009` | Error | A write would evaluate a stored CHECK that calls a function the engine does not register, registers as an aggregate, registers with no overload, or more than one, that accepts the stored call, or registers with a result that no longer fits where the CHECK uses it. The database opens and its reads proceed; the message names the constraint, the table and the call. An engine build that declares the database fails with it (ISO SQLSTATE 42883, undefined function, as PostgreSQL raises at use for a missing implementation; E2, owner decision 65) |
+| `CS01009` | Error | A stored definition needs a function whose recorded signature is unavailable, whose volatility is incompatible, whose body failed to bind or whose registered result no longer fits. Reported on use or during declared-database provisioning (SQLSTATE 42883, `undefined_function`). |
 | `CS02010` | Error | A type name that is neither a built-in type nor a domain in the merged engine/SQL type environment: a column type in DDL or a `CAST` target, raised while planning; or a write that assigns a stored column whose domain the opening engine cannot resolve, or resolves over another storage type, length, precision or scale than the column stores. The database opens and its reads, and writes that do not assign the column, proceed; an engine build that declares the database fails with it (ISO SQLSTATE 42704, undefined object, PostgreSQL's "type ... does not exist"; E3, decision 65's rule applied to domains). The one code names both causes, an unknown name while planning and a stored column's unregistered domain, where E2 split a function's two (`CS01006`, `CS01009`); whether to split it is an open owner question |
 | `CS02011` | Error | A `CAST` whose operand's type no registered cast converts to the target, nor is of its storage type: raised while planning when the plan knows the operand's type, the same over an empty table as over a populated one, and while evaluating for a parameter, whose type only its value reveals (ISO SQLSTATE 42846, cannot coerce, PostgreSQL's "cannot cast type ... to ..."; E3) |
 | `CS02012` | Error | Character value exceeds its destination's declared length and the excess is not entirely ASCII spaces: INSERT, INSERT ... SELECT, UPDATE, DEFAULT or ADD COLUMN backfill, for plain columns and domain base types. Explicit CAST truncates instead (ISO SQLSTATE 22001, string data right truncation; #1418) |
@@ -7501,8 +7613,9 @@ and an update to any existing refusal test for that spelling.
 | `CS01093` | Error | A record definition list is required, forbidden, duplicated or incompatible with the function result. |
 | `CS01094` | Error | A set-returning function was called outside a FROM source. |
 | `CS01095` | Error | No unique supported table function signature matches the supplied arguments. |
+| `CS01111` | Error | A stored definition parses but fails to bind or convert a literal for a reason other than an unresolved function. Reported on use or during declared-database provisioning (SQLSTATE 42P17, `invalid_object_definition`). |
 | `CS02018` | Error | Invalid ordering ordinal, row count or CAST target declaration |
-| `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output alias |
+| `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output name |
 | `CS01020` | Error | No value supplied for a parameter; rejected before rows are read or written |
 | `CS01023` | Error | Caller parameter keys collide after one leading sigil is stripped |
 | `CS03027` | Error | ADD COLUMN with a volatile DEFAULT on a table with live rows requires a rewrite; names the column (#1121, #1447) |
@@ -7517,6 +7630,7 @@ and an update to any existing refusal test for that spelling.
 | `CS05043` | Error | Server-side statement timeout (SQLSTATE 57014, query_canceled); failed statement changes and new lock resources are rolled back/released, and the session and explicit transaction remain usable (#1231) |
 | `CK04014` | Error | Statement deadline at journal checkpoint admission, or immediate admission refusal while metadata/gates must be retained (SQLSTATE 57014, query_canceled); the statement remains atomic. Persistent worker failures retain the offline window (#1283) |
 | `CS05097` | Error | Syntactic or expanded target list exceeds 1,664 entries; names the limit and attempted count (SQLSTATE 54011, too_many_columns; #1792) |
+| `CS05114` | Error | Estimated parse memory exceeds the configured [parse memory limit](#parse-memory-limit) |
 | `CS04044` | Error | Individual lock-wait timeout, including unique-key waits (SQLSTATE 55P03, lock_not_available); same statement-atomic failure contract as CS05043 (#1231) |
 | `CS04077` | Error | NOWAIT could not acquire a requested lock (SQLSTATE 55P03, lock_not_available) |
 | `CS04078` | Error | One SELECT requested more than 10,000 distinct physical row locks |
@@ -7817,7 +7931,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 49, with no compatibility reader.
+The current record-space format is 50, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -7944,7 +8058,7 @@ the diagnostic fixes introduce no persisted-format change beyond #1422's format-
 | `CS02055` | Incompatible store value, DEFAULT, FOREIGN KEY column type, CHECK function result or compared values | 42804 (`datatype_mismatch`) |
 | `CS03056` | DDL refused because constraints or indexes depend on the object; namespace RESTRICT retains CS03030 | 2BP01 (`dependent_objects_still_exist`) |
 | `CS05057` | Unsupported execution/DDL operation | 0A000 (`feature_not_supported`) |
-| `CS06058` | Damaged or incompatible loaded persisted expression or missing-value literal | XX001 (`data_corrupted`) |
+| `CS06058` | Stored text that does not parse as one expression, or a damaged missing-value literal | XX001 (`data_corrupted`) |
 | `CS06059` | Malformed persisted SQL catalog metadata, including truncated typed records; retains page/slot and original cause | XX001 (`data_corrupted`) |
 | `CS06060` | Unsupported SQL catalog metadata format or version; earlier/future metadata is refused without an upgrade reader | 0A000 (`feature_not_supported`) |
 | `CS03059` | Expression cannot be stored as a valid deterministic row definition | 42P17 (`invalid_object_definition`) |
@@ -7996,15 +8110,15 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 49 and compiled-schema v13 refuse earlier definitions rather than reinterpret
+Catalog format 50 and compiled-schema v13 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,
 recreate, rebuild and reapply the declaration (#1152); no compatibility reader is provided.
 
 Unknown COLLATE names are syntactically valid identifiers and fail during binding with
-CS01052 / 42704, including declarations with DEFAULT context. A missing collation in loaded
-persisted text retains CS06058 / XX001. Culture-aware and user-defined collation creation
+CS01052 / 42704, including declarations with DEFAULT context. A missing collation in a stored
+definition gives CS01111 / 42P17 on use. Culture-aware and user-defined collation creation
 remain unsupported. Quoted names use the ordinary delimited-identifier decoding.
 
 ## DDL workspace verification (#1444)
@@ -8060,8 +8174,8 @@ without a separate wire field. Results are returned only after the complete stat
 ### Probe costs and SELECT analysis (#1522, D3)
 
 No persisted statistics or standalone ANALYZE maintenance exists. Candidate index ranges are
-counted under the statement snapshot with limits of 512 physical entries and 32 page visits;
-invisible entries and the stopping key consume physical work. An unfinished count is a lower
+counted under the statement snapshot with initial limits of 512 physical entries and 32 page visits.
+Invisible entries and the stopping key consume physical work. An unfinished count is a lower
 bound, explicitly labelled in EXPLAIN. A selected index range of at most 16 candidates needs
 no base-table count. Join estimates are collected only for hash or competing index choices;
 complete unique probes need none. Counting uses the tree read latch and validates catalog

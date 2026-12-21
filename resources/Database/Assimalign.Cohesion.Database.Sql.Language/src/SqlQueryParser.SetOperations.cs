@@ -1,7 +1,7 @@
 using System;
-using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -140,7 +140,7 @@ public sealed partial class SqlQueryParser
         SqlLimitSyntaxKind? limitSyntaxKind = query.LimitSyntaxKind;
 
         // ORDER BY
-        var orderBy = new List<SqlOrderByColumn>();
+        var orderBy = new SqlSyntaxList<SqlOrderByColumn>.Builder();
         if (query.OrderBy.Count > 0 && IsKeyword(ref lexer, "ORDER"))
         {
             AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseQueryTailVoid);
@@ -151,11 +151,11 @@ public sealed partial class SqlQueryParser
             ExpectKeyword(ref lexer, "BY", "BY after ORDER");
 
             bool locateDistinctOnKey = query is SqlSelectExpression { DistinctOn.Count: > 0 };
-            orderBy.Add(ParseOrderByColumn(ref lexer, locateDistinctOnKey: locateDistinctOnKey));
+            orderBy.Add(ParseOrderByColumn(ref lexer, orderBy.Count, locateDistinctOnKey: locateDistinctOnKey));
             while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
             {
                 Advance(ref lexer);
-                orderBy.Add(ParseOrderByColumn(ref lexer, locateDistinctOnKey: locateDistinctOnKey));
+                orderBy.Add(ParseOrderByColumn(ref lexer, orderBy.Count, locateDistinctOnKey: locateDistinctOnKey));
             }
         }
 
@@ -199,7 +199,7 @@ public sealed partial class SqlQueryParser
             }
         }
 
-        if (orderBy.Count > 0) { query.OrderBy = orderBy; }
+        if (orderBy.Count > 0) { query.SetOrderBy(orderBy.Build()); }
         query.Limit = limit;
         query.LimitSyntaxKind = limitSyntaxKind;
         if (offset is not null) { query.Offset = offset; }

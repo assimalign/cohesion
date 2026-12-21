@@ -17,16 +17,12 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <param name="Bound">
 /// The predicate bound to the table version's columns, once (<see cref="SqlExpressionEvaluator.Bind(SqlExpression)"/>).
 /// Every session writing the version evaluates this one tree, which is immutable. For an unresolved
-/// predicate, a failure that raises <c>CS01009</c> whatever the row.
-/// </param>
-/// <param name="Unresolved">
-/// The call the predicate makes that the engine's function catalog does not resolve, when the
-/// predicate is bound as unresolved (owner decision 65); null for a predicate that binds.
+/// predicate, a failure that refuses every checked row.
 /// </param>
 [global::System.Diagnostics.DebuggerDisplay("SqlBoundCheck")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundCheck.DebugView))]
 internal sealed record SqlBoundCheck(SqlCatalogConstraint Constraint, SqlExpression Predicate, IReadOnlyList<int> ColumnOrdinals,
-    SqlBoundExpression Bound, SqlUnresolvedDefinition? Unresolved = null)
+    SqlBoundExpression Bound)
 {
     internal bool ContainsLike { get; } = SqlViewQuery.Nodes(Predicate).Any(node => node is SqlLikeExpression);
 
@@ -43,6 +39,5 @@ internal sealed record SqlBoundCheck(SqlCatalogConstraint Constraint, SqlExpress
         public global::Assimalign.Cohesion.Database.Sql.Language.SqlExpression Predicate => _target.Predicate;
         public global::System.Collections.Generic.IReadOnlyList<int> ColumnOrdinals => _target.ColumnOrdinals;
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundExpression Bound => _target.Bound;
-        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlUnresolvedDefinition? Unresolved => _target.Unresolved;
     }
 }

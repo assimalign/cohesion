@@ -28,8 +28,8 @@ that continuing Degraded condition while health data carries CS03402.
 Phase 29 implements the owner-approved [Database hosting design](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md), including its nested-engine corrections. The public path is `DatabaseApplication.CreateBuilder(args)` → Add intent → one-shot `Build()` → engine access / `RunAsync()`. There is no composition `Use` method or application-builder `AddServer`.
 
 The root builder registers a borrowed engine or a named factory, `AddEngine(name, factory)`.
-Each model supplies its verb (`AddSql`, `AddDocuments`, `AddGraph`, `AddKeyValue` or
-`AddBlob`) on the root builder and on the service container. Both take the engine's name
+Each model supplies its verb (`AddSqlEngine`, `AddDocumentsEngine`, `AddGraphEngine`, `AddKeyValueEngine` or
+`AddBlobEngine`) on the root builder and on the service container. Both take the engine's name
 and an `Action` on its model builder (owner decision 52, 2026-10-09). Build invokes the
 callback, then creates the engine before running its worker and server factories. Model
 packages own those factories. A factory registered directly on the concrete hosting builder
@@ -163,7 +163,15 @@ never own it. ValidateOnBuild does not invoke the factory before the context exi
 
 ## Build and configuration
 
-Build consumes the builder before user code runs, even if construction fails. Registration methods and the service container reject late mutation, and so does the logging builder once Build built its factory. The `Options` host settings are copied at Build and cannot alter the application later. The root builder has no live `Engines` property. `DatabaseApplicationOptions` holds host policy only: its borrowed `Engines`, `Servers` and `Services` lists, the `DatabaseApplication(options)` constructor and `CreateBuilder(options)` were deleted (owner decision 54 of 2026-10-09), so there is one registration path per kind of thing (`AddEngine`, `AddService`, and a server on its engine's builder).
+`Build` consumes the builder even if construction fails. It builds the configuration manager
+first, so even an engine factory cannot add a provider through `DatabaseApplicationBuildContext`.
+It also closes service and engine registration, logging and health endpoint configuration.
+Later changes throw `InvalidOperationException`. The host copies the policy in `Options` at
+build time, so later edits to those settings cannot alter the application.
+
+Register engines with `AddEngine` or a model verb, lifecycle services with
+`builder.Services.AddSingleton<IHostService>(...)` and servers on their engine's builder.
+`DatabaseApplicationOptions` holds host policy only (owner decision 54 of 2026-10-09).
 
 ### Host-level pieces (owner request of 2026-10-08)
 
@@ -172,25 +180,38 @@ The builder exposes the four host-level pieces `WebApplicationBuilder` exposes, 
 | Builder member | Type | Created | At Build |
 | --- | --- | --- | --- |
 | `Environment` | `HostEnvironment` | from `Options.Environment` (`production` when unset) and `Options.ContentRootPath` | registered as `IHostEnvironment`; the application context's `Environment` |
-| `Configuration` | `ConfigurationManager` | empty; `CreateBuilder(args)` adds the default sources | registered as `IConfiguration`; owned and disposed by the application |
+| `Configuration` | `ConfigurationManager` | `CreateBuilder(args)` adds the default sources to an empty manager | closed to new providers and registered as `IConfiguration`, owned and disposed by the application |
 | `Logging` | `LoggerFactoryBuilder` | empty | built once into the application's `LoggerFactory`, registered as `ILoggerFactory`, owned and disposed after the provider |
 | `Services` | `ServiceProviderBuilder` | `EnableDynamicCode = false`, `ValidateOnBuild`, `ValidateScopes` | checked, given the three infrastructure registrations above and a factory for the application's context, made read-only, built once into the application's `ServiceProvider` |
 
 The root `IDatabaseApplicationBuilder` gains none of them: model packages and other feature code compose against the root without the container, configuration or logging (COHRES004, `resource-areas.md`). The engine factories of `AddEngine(name, factory)` run at Build, after the container closed, so their `DatabaseApplicationBuildContext` carries the built counterparts, not the builders: `Environment` (`HostEnvironment`, the builder's instance), `Configuration` (`ConfigurationManager`, the builder's instance), `Services` (the built `ServiceProvider`; the DependencyInjection library's provider type is public, so the context names it rather than `IServiceProvider`) and `LoggerFactory` (the built `LoggerFactory`). One build context exists per application, and every named factory receives it.
 
-`CreateBuilder(args)` adds the default configuration sources when it creates the builder, in order: optional `appconfig.json` and `appconfig.{Environment}.json` under the content root, environment variables prefixed `COHESION_CONFIG__`, then the caller's arguments, as Web adds them; later values win, and a provider the application adds afterwards wins over all of them. Environment uses the existing Hosting default; `Local` remains `Local`. JSON reload is disabled. `CreateBuilder()` and `new DatabaseApplicationBuilder(options)` start with an empty configuration, as Web's do. The manager loads each provider as it is added, so a provider that fails to load fails the call that added it, not Build, and a provider added after Build loads into the running configuration; engine factories read the configuration once, at Build, so nothing is recomposed. The default sources' physical file system is allocated when the builder is created and owned by the application from Build, which disposes it after the configuration.
+`CreateBuilder(args)` adds optional `appconfig.json` and `appconfig.{Environment}.json`
+under the content root, environment variables prefixed `COHESION_CONFIG__`, then the
+caller's arguments. A provider added before `Build` takes precedence over earlier sources.
+The environment uses the Hosting default and `Local` remains `Local`. JSON reload is disabled.
+`CreateBuilder()` and `new DatabaseApplicationBuilder(options)` start with an empty configuration.
+
+The manager loads each provider when it is added, so load failures surface at registration.
+After `Build`, `AddProvider` throws `InvalidOperationException`. Values remain readable and
+updating an existing value does not rerun engine factories. The application owns the default
+sources' physical file system from `Build` and disposes it after the configuration.
 
 The files are named `appconfig*.json`, not `appsettings*.json`, as Web names them (owner decision, 2026-12-11): a Cohesion application does not share its configuration file name with ASP.NET Core, whose SDK, editors and tooling treat `appsettings*.json` as their own. An `appsettings*.json` file left in a project is not loaded.
 
 The content root `CreateBuilder(args)` reads those files under is `AppContext.BaseDirectory`: the overload creates fresh options and loads the sources before it returns, so a plain application cannot set the path for it. `Options.ContentRootPath`, like `Options.Environment`, applies to `new DatabaseApplicationBuilder(options)`, and only as the builder is created: both are read into `Environment` then, a later change to `Options` changes neither, and Build's options snapshot takes both from `Environment`, so the application's options and its context never disagree.
 
-`Build` creates the application's one service provider and one logger factory. `Services` and `Logging` are the concrete builders, so a caller can still build them directly: `((IServiceProviderBuilder)builder.Services).Build()` yields a separate provider the application never uses, which creates its singletons a second time and is the caller's to dispose, and `builder.Logging.Build()` yields a separate logger factory, after which the application's own Build fails because the logging builder builds once. `WebApplicationBuilder` exposes the same two builders the same way; the deferred facades they replace (below) refused both calls.
+`DatabaseApplication.Environment`, `Services` and `Configuration` return the same instances
+as the application context. `Logging` resolves the `ILoggerFactory` registered by `Build`.
+Building either `Services` or `Logging` directly before the application creates a separate
+object the caller owns and prevents application construction. The service provider builder
+closes the container to host registrations and the logging builder can build only once.
 
 *Before the owner request,* the builder exposed `IConfigurationBuilder Configuration` and `IServiceProviderBuilder Services` as deferred registration facades that loaded nothing until Build, refused their own `Build`, and took the environment and content root from the options at Build; the build context carried `IConfiguration` and `IServiceProvider` only, and there was no logging builder (the enabled-resource telemetry built a factory nothing used). Every `CreateBuilder` overload loaded the default sources at Build.
 
 One Cohesion service provider is built with `EnableDynamicCode = false`, `ValidateScopes = true`, and `ValidateOnBuild = true`. This selects the interpreted resolver on JIT and NativeAOT. Hosting permits closed factories and instances only, rejects implementation-type/open-generic activation, and reserves `IHostEnvironment`, `IConfiguration` and `ILoggerFactory` for the application's own pieces, which Build registers as borrowed instances. Model construction uses explicit assignments rather than reflection-based binding. Engine factories must not return provider-owned services; lifecycle factory forwarding has the idempotent-disposal caveat below.
 
-Root engine factories observe preceding engine registrations. They cannot depend on later registrations. Every engine is registered by name (owner decision 52 of 2026-10-09): a borrowed engine by its own `Name`, a factory by the name its registration gives, which the factory's product must match exactly (ordinal). A builder verb refuses a name already held by a `DatabaseEngineRegistration` in `Services`, so a duplicate is refused at Add; Build checks every registration's name again before any factory runs, which is where a duplicate registered through `builder.Services.Add<Model>(...)` is refused, because a component integration cannot read the container; the nameless factory overload, whose product's name could only be checked once the factory had returned, is deleted, because a model's factory now opens and provisions databases, which a duplicate engine must never reach (the duplicate would have run against the same data path). Names are nonempty, valid UTF-16, case-sensitive, and unique across models. `Context.GetEngine(name)` returns a borrowed reference, typed as the root base; the root's static extension `Context.GetEngine<TEngine>(name)` returns it as the model's engine (`SqlDatabaseEngine`, …).
+Root engine factories observe preceding engine registrations. They cannot depend on later registrations. Every engine is registered by name (owner decision 52 of 2026-10-09): a borrowed engine by its own `Name`, a factory by the name its registration gives, which the factory's product must match exactly (ordinal). A builder verb refuses a name already held by a `DatabaseEngineRegistration` in `Services`, so a duplicate is refused at Add; Build checks every registration's name again before any factory runs, which is where a duplicate registered through `builder.Services.Add<Model>Engine(...)` is refused, because a component integration cannot read the container; the nameless factory overload, whose product's name could only be checked once the factory had returned, is deleted, because a model's factory now opens and provisions databases, which a duplicate engine must never reach (the duplicate would have run against the same data path). Names are nonempty, valid UTF-16, case-sensitive, and unique across models. `Context.GetEngine(name)` returns a borrowed reference, typed as the root base; the root's static extension `Context.GetEngine<TEngine>(name)` returns it as the model's engine (`SqlDatabaseEngine`, …).
 
 ## Concrete types (concrete-types plan, phase 6, #1262)
 
@@ -212,9 +233,8 @@ Application Build flattens each engine's `Servers` snapshot in engine/attachment
 | `AddEngine(instance)` | Caller |
 | Root or hosting `AddEngine(name, factory)` / model Add verb (either spelling) | Provider, after every lifecycle service |
 | Model builder worker/server factory | Engine |
-| `AddService(instance)` | Caller |
-| `AddService(factory)` | Provider if disposable, before engines |
-| Container `IHostService` factory | Provider if disposable, before engines |
+| `builder.Services.AddSingleton<IHostService>(instance)` | Caller |
+| `builder.Services.AddSingleton<IHostService>(factory)` | Provider if disposable, before engines |
 | Other provider-created service | Provider |
 | Provider instance registration | Caller |
 | Configuration and default configuration file system | Application |
@@ -224,9 +244,9 @@ A factory transfers a fresh product, and cleans up partial allocations if it thr
 
 ## Runtime lifetime
 
-Every lifecycle service is an unkeyed singleton `IHostService` registration in `Services`:
-`AddService(instance)` is an instance registration, `AddService(factory)` a factory registration
-closed over the application context, as `WebApplicationBuilder`'s are. Scoped and transient
+Every lifecycle service is an unkeyed singleton `IHostService` registration in `Services`.
+A factory that needs the final application context can call
+`services.GetRequiredService<DatabaseApplicationContext>()`. Scoped and transient
 lifecycle registrations fail Build with an error naming the registration; implementation-type
 registrations remain refused. Keyed registrations are not lifecycle services. After the engines
 exist and the engine/server registry is frozen, Build resolves the `IHostService` aggregate once,
@@ -238,11 +258,6 @@ in engine/attachment order. Shutdown reverses that complete order: servers drain
 stop. All lifecycle `StartingAsync` callbacks finish before any service starts. Engine open,
 recovery and inline schema migration have already completed inside Build; deferred migrations can
 continue on engine workers.
-
-*Until 2026-11-23* `AddService` kept its own registry: its registrations started before every
-container registration, whatever the call order, and Build invoked container lifecycle factories
-itself so the provider never captured their products. Both registries are now the container, so
-one order, registration order, rules both, as in Web.
 
 The provider owns what its factories create. Engines are created first, then lifecycle services,
 so the provider's reverse-creation disposal runs the reopen service, the lifecycle services in
@@ -257,8 +272,8 @@ failure unchanged and aggregates several in an AggregateException
 continues with the remaining infrastructure in either case.
 
 A forwarding lifecycle factory (`sp => sp.GetRequiredService<X>()`) hands the provider an object it
-already owns; the provider disposes a captured object once. Use `AddService(instance)` or an
-instance registration when ownership must stay with the caller.
+already owns. The provider disposes a captured object once. Register an instance when
+ownership must stay with the caller.
 
 ## Development files
 
@@ -324,12 +339,12 @@ The builder follows `WebApplicationBuilder`: every composition input is a regist
   root, so model packages can create one without a container reference. It carries the engine's
   name and either a borrowed engine or an ownership-transferring factory over
   `IDatabaseApplicationContext`. `AddEngine(engine)`, `AddEngine(name, factory)`, the root
-  `IDatabaseApplicationBuilder.AddEngine` shims (which every `builder.Add<Model>` verb calls) and
+  `IDatabaseApplicationBuilder.AddEngine` shims (which every `builder.Add<Model>Engine` verb calls) and
   the model packages' component integrations all register one. A factory registration of a
   `DatabaseEngineRegistration` is refused, because its name would be unknown until it ran, and
   `DatabaseEngine` itself is reserved: an engine is registered by name.
 - **Model verbs are component integrations too.** Each model package declares
-  `builder.Services.Add<Model>(name, configure)` in `src/Properties/ComponentIntegrations.cs` with
+  `builder.Services.Add<Model>Engine(name, configure)` in `src/Properties/ComponentIntegrations.cs` with
   the `Factory` template over a hidden `<Model>Components.CreateEngineRegistration(name, configure)`
   (`ComponentModel/`), because the engine name is a required argument (owner decision 39 of
   2026-10-10). The generator projects the verb into every compilation that references the model and
@@ -344,7 +359,7 @@ The builder follows `WebApplicationBuilder`: every composition input is a regist
   its product is checked for null, aliasing, its name and its model. Lifecycle factories can resolve
   `IEnumerable<DatabaseEngine>` from the container.
 
-Build's order:
+After closing configuration provider registration, `Build` composes services in this order.
 
 ```mermaid
 flowchart TD
@@ -385,7 +400,7 @@ and other databases' provisioning progress. Enumeration observes cancellation ev
 
 The concrete `DatabaseApplicationBuilder.Build(CancellationToken cancellationToken = default)` passes
 its caller's token through the root application context and the concrete build context to engine
-factories; AddSql passes it into SQL Build. The host's
+factories; AddSqlEngine passes it into SQL Build. The host's
 shutdown wait and service lifecycle start after Build, so no runtime shutdown token exists here.
 Callers that need shutdown during Build provide their process-lifetime token. There is no new
 timeout or Hosting dependency on a model. Cancellation disposes owned products already built.

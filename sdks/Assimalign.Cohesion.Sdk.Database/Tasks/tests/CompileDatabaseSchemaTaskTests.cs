@@ -17,18 +17,23 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
 public partial class CompileDatabaseSchemaTaskTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Runtime scripts cannot silently disappear from a typed schema artifact")]
-    public void Execute_RuntimeScript_ShouldRefuseIncompleteArtifact()
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Runtime scripts cannot silently disappear from a typed schema artifact")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Execute_RuntimeScript_ShouldRefuseIncompleteArtifact(bool supplied)
     {
         // Arrange
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Schema.cs");
-        File.WriteAllText(sourcePath, """
+        string declaration = supplied
+            ? "database.Scripts((session, receipts, token) => System.Threading.Tasks.ValueTask.FromResult<System.Collections.Generic.IReadOnlyList<SqlScript>>([]));"
+            : """database.Script("001", "CREATE FUNCTION answer() RETURNS INT RETURN 42");""";
+        File.WriteAllText(sourcePath, $$"""
             using Assimalign.Cohesion.Database.Sql;
             var builder = SqlDatabaseEngine.CreateBuilder("app");
             builder.AddDatabase("app", database => {
                 database.Schema(schema => schema.Table<Row>("rows", table => table.Key(row => row.Id)));
-                database.Script("001", "CREATE FUNCTION answer() RETURNS INT RETURN 42");
+                {{declaration}}
             });
             public sealed class Row { public int Id { get; set; } }
             """);
@@ -624,7 +629,7 @@ public partial class CompileDatabaseSchemaTaskTests
         Directory.Exists(task.OutputDirectory).ShouldBeFalse();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: the hosted AddSql shape declares its databases")]
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: the hosted AddSqlEngine shape declares its databases")]
     public void Execute_WithHostedEngineVerb_ShouldReadTheEnclosingDatabaseName()
     {
         using var directory = new TemporaryDirectory();
@@ -810,6 +815,7 @@ public partial class CompileDatabaseSchemaTaskTests
             .Append(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.dll"))
             .Append(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Sql.Schema.dll"))
             .Append(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Sql.dll"))
+            .Append(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Sql.Schema.Migrations.dll"))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         return new CompileDatabaseSchemaTask
@@ -1021,7 +1027,7 @@ public partial class CompileDatabaseSchemaTaskTests
 
             public static void Configure(IDatabaseApplicationBuilder builder)
             {
-                builder.AddSql("sample-sql", sql =>
+                builder.AddSqlEngine("sample-sql", sql =>
                 {
                     sql.Options.RootPath = "data";
                     sql.AddServer(server => { });

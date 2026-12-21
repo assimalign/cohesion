@@ -24,7 +24,7 @@ public sealed class SqlExecutionDiagnosticConformanceTests
     public async Task ExecuteAsync_IndexBuildExceedsGrant_ShouldRefuseWithoutPublication(bool unique)
     {
         // Arrange: IX-S1 deliberately adds CS05067 at G=4,096 B, no temp quota.
-        // Batch 4 (1eefed274) completed this build without charging its workspace (#1808).
+        // Commit 1eefed274 completed this build without charging its workspace (#1808).
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await using var engine = SqlDatabaseEngine.Create("index-budget", new() { StatementMemoryBudget = 4096 });
         var database = await engine.CreateDatabaseAsync("app", guard.Token);
@@ -52,8 +52,9 @@ public sealed class SqlExecutionDiagnosticConformanceTests
     [InlineData(64, 4000, 555408L, true)]
     public async Task ExecuteAsync_IndexChunkBoundary_ShouldEnforceBuildBudget(int count, int width, long grant, bool completes)
     {
-        // Arrange: no temp space/quota. Batch 4 (1eefed274) completed every build here.
+        // Arrange: no temp space/quota. Commit 1eefed274 completed every build here.
         await using var engine = SqlDatabaseEngine.Create("index-chunk-boundary", new() { StatementMemoryBudget = grant });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE items(v INT" + (width == 0 ? ")" : ",note TEXT)"));

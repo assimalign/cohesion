@@ -6,7 +6,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -21,7 +20,7 @@ public sealed partial class SqlDefinedFunctionTests
         // Arrange
         const string sql = "CREATE SCHEMA sales; CREATE TABLE sales.items(id INT); INSERT INTO sales.items VALUES (7); " +
             "CREATE SCHEMA transient; DROP SCHEMA transient; DROP SCHEMA IF EXISTS absent CASCADE;";
-        var storage = new CrashCaptureSqlStorageStrategy();
+        var storage = await SeedScriptStorageAsync();
         await using (var engine = await ScriptBuilder(storage, sql: sql).BuildAsync(CancellationToken.None))
         {
             var database = await engine.OpenDatabaseAsync("functions", CancellationToken.None);
@@ -32,8 +31,7 @@ public sealed partial class SqlDefinedFunctionTests
             var schema = database.Catalog.Namespaces.Single(schema => schema.Name == "sales");
             schema.Owner.ShouldBe(DatabaseObjectOwner.Schema);
             schema.OwningSchema.ShouldBe("functions");
-            // Force cold receipt validation without invalidating the independently verified
-            // typed-schema generation, which Verify deliberately refuses after unrelated DDL.
+            // Force cold receipt validation without changing the catalog generation.
             await database.Catalog.SaveScriptStateAsync(new SqlCatalogScriptState(new string('0', 64), database.Catalog.DdlGeneration), CancellationToken.None);
         }
 
@@ -55,10 +53,10 @@ public sealed partial class SqlDefinedFunctionTests
     {
         // Arrange
         var storage = new CrashCaptureSqlStorageStrategy();
-        var builder = ScriptBuilder(storage, sql: "DROP SCHEMA dbo CASCADE");
+        var builder = TypedScriptBuilder(storage, sql: "DROP SCHEMA dbo CASCADE");
 
         // Act
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync(CancellationToken.None));
+        var failure = await Should.ThrowAsync<SqlScriptException>(async () => await builder.BuildAsync(CancellationToken.None));
 
         // Assert
         failure.Message.ShouldContain("CS03205");

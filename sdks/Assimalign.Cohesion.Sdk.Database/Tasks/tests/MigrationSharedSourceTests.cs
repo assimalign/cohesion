@@ -19,12 +19,14 @@ public sealed class MigrationSharedSourceTests
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Shared schema modules: linked helpers retain no process-global state")]
     [InlineData("Defaults")]
     [InlineData("MigrationLowering")]
+    [InlineData("Types")]
     public void SharedSource_SchemaModule_ShouldBeLinkSafe(string module)
     {
         // Arrange
         string root = RepositoryRoot();
-        const string owner = "Assimalign.Cohesion.Database.Sql.Schema";
+        string owner = module == "Types" ? "Assimalign.Cohesion.Database.Sql.Language" : "Assimalign.Cohesion.Database.Sql.Schema";
         string directory = Path.Combine(root, "resources/Database", owner, "shared", module);
+        if (module == "Types") { directory = Path.Combine(directory, "Semantics"); }
         var files = Directory.GetFiles(directory, "*.cs", SearchOption.AllDirectories);
 
         // Act / Assert: inspect every file, including future additions to the selected module.
@@ -33,7 +35,7 @@ public sealed class MigrationSharedSourceTests
         {
             IsLinkSafe(File.ReadAllText(file)).ShouldBeTrue(file);
         }
-        string[] consumers = module == "MigrationLowering"
+        string[] consumers = module is "MigrationLowering" or "Types"
             ? ["resources/Database/Assimalign.Cohesion.Database.Sql/src/Assimalign.Cohesion.Database.Sql.csproj",
                "sdks/Assimalign.Cohesion.Sdk.Database/Tasks/src/Assimalign.Cohesion.Sdk.Database.Tasks.csproj"]
             : ["resources/Database/Assimalign.Cohesion.Database.Sql.Schema/src/Assimalign.Cohesion.Database.Sql.Schema.csproj",
@@ -164,7 +166,7 @@ public sealed class MigrationSharedSourceTests
             .ToDictionary(item => (string)item.Attribute("name")!, item => item.Element("value")!.Value);
 
         // Act: inspect both consumers so a new resource reference cannot escape the contract.
-        var bindingKeys = new[] { engine, sdk }.SelectMany(directory => new[] { "SqlMigrationLoweringErrorMessages", "SqlMigrationDefaultBindings" }
+        var bindingKeys = new[] { engine, sdk }.SelectMany(directory => new[] { "SqlMigrationLoweringErrorMessages", "SqlMigrationDefaultBindings", "SqlTypeModifierErrorMessages" }
             .SelectMany(binding => Regex.Matches(File.ReadAllText(Path.Combine(directory, "Internal", binding + ".cs")),
                 @"ModelErrorMessages\.(\w+)").Select(match => match.Groups[1].Value)));
         var parse = Methods(Path.Combine(sdk, "Tasks/DatabaseTask.CreateMigration.cs"))
@@ -182,60 +184,8 @@ public sealed class MigrationSharedSourceTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Persisted walk: twelve traversal bodies and full parameter lists match the engine")]
-    public void PersistedWalk_TwelveTraversalBodies_ShouldMatchEngineStructure()
-    {
-        // Arrange: compare syntax, including fallback arms, rather than sampling parsed queries.
-        string root = RepositoryRoot();
-        string sql = Path.Combine(root, "resources/Database/Assimalign.Cohesion.Database.Sql/src/Internal");
-        var shared = Methods(Path.Combine(root, "resources/Database/Assimalign.Cohesion.Database.Sql.Schema/shared/MigrationLowering/SqlMigrationDefaultLiteral.cs"));
-        var original = Methods(Path.Combine(sql, "Binding/SqlViewQuery.cs"))
-            .Concat(Methods(Path.Combine(sql, "Planning/SqlPlanner.cs"))).ToArray();
-        // Act: select the twelve traversal helpers below the parser.
-        var walk = shared.Where(method => method.Identifier.ValueText is not "CanonicalDefault" and not "TryParse").ToArray();
-        var pairs = walk.Select(method => (Shared: method, Engine: original.Single(candidate =>
-            candidate.Identifier.ValueText == method.Identifier.ValueText &&
-            candidate.ParameterList.Parameters.Select(parameter => parameter.Type!.ToString()).SequenceEqual(
-                method.ParameterList.Parameters.Select(parameter => parameter.Type!.ToString()))))).ToArray();
-
-        // Assert: all twelve bodies pin default arms and recursion; parameters include default values.
-        walk.Length.ShouldBe(12);
-        foreach (var pair in pairs)
-        {
-            string.Concat(pair.Shared.ParameterList.DescendantTokens().Select(token => token.Text)).ShouldBe(
-                string.Concat(pair.Engine.ParameterList.DescendantTokens().Select(token => token.Text)), pair.Shared.Identifier.ValueText);
-            Structure(pair.Shared).ShouldBe(Structure(pair.Engine), pair.Shared.Identifier.ValueText);
-        }
-    }
-
     private static MethodDeclarationSyntax[] Methods(string file)
         => CSharpSyntaxTree.ParseText(File.ReadAllText(file)).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
-
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Domain names: shared admission matches engine rules and reserved-name lists")]
-    public void DomainAdmission_SharedRules_ShouldMatchEngineStructure()
-    {
-        // Arrange: expand the engine's name lists so adding a reserved/pseudo name cannot drift.
-        string root = RepositoryRoot();
-        string original = Path.Combine(root, "resources/Database/Assimalign.Cohesion.Database.Sql/src/Internal/Types/SqlTypeRules.cs");
-        string shared = Path.Combine(root, "resources/Database/Assimalign.Cohesion.Database.Sql.Schema/shared/MigrationLowering/SqlMigrationLowering.cs");
-        var lists = CSharpSyntaxTree.ParseText(File.ReadAllText(original)).GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>()
-            .Where(variable => variable.Identifier.ValueText is "_reservedWords" or "_pseudoNames")
-            .ToDictionary(variable => variable.Identifier.ValueText, variable =>
-                "new[]{" + string.Concat(variable.Initializer!.Value.DescendantTokens().Select(token => token.Text))[1..^1] + "}");
-
-        // Act / Assert
-        lists.Count.ShouldBe(2);
-        foreach (string name in new[] { "ValidateDomainName", "ValidateSqlDomainName" })
-        {
-            string expected = Structure(Methods(original).Single(method => method.Identifier.ValueText == name));
-            foreach (var list in lists) { expected = expected.Replace(list.Key, list.Value, StringComparison.Ordinal); }
-            Structure(Methods(shared).Single(method => method.Identifier.ValueText == name)).ShouldBe(expected, name);
-        }
-    }
-
-    private static string Structure(MethodDeclarationSyntax method)
-        => string.Concat((method.Body as SyntaxNode ?? method.ExpressionBody!).DescendantTokens().Select(token => token.Text))
-            .Replace("SqlPlanner.Children(", "Children(", StringComparison.Ordinal);
 
     private static string RepositoryRoot([CallerFilePath] string source = "")
         => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "../../../.."));

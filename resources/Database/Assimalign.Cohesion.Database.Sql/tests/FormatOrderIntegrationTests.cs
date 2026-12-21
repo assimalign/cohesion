@@ -10,7 +10,7 @@ using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
-[Collection(nameof(FormatProbeFixTests))]
+[Collection(nameof(FormatProbeRecoveryTests))]
 public sealed class FormatOrderIntegrationTests
 {
     [Theory(DisplayName = "Cohesion Test [Sql] - Older model and B-tree formats have one stable refusal without any file write (#1744, #1809, #1644)")]

@@ -5,12 +5,73 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlCompiledDefaultPolicyTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sql] - Typed DEFAULT: compiled schema admission matches CREATE TABLE planning for every storage type")]
+    [InlineData("DATE '2026-01-02'")]
+    [InlineData("TIME '03:04:05'")]
+    [InlineData("TIMESTAMP '2026-01-02 03:04:05'")]
+    [InlineData("TIMESTAMP WITH TIME ZONE '2026-01-02 03:04:05+00:00'")]
+    [InlineData("INTERVAL '1' DAY")]
+    [InlineData("X'0A0B'")]
+    public async Task Plan_TypedLiteralDefault_ShouldMatchCompiledSchemaAdmission(string literal)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("typed-defaults", new());
+        var database = await engine.CreateDatabaseAsync("typed", CancellationToken.None);
+        foreach (DatabaseType storage in Enum.GetValues<DatabaseType>())
+        {
+            if (storage is DatabaseType.Null or DatabaseType.Vector or DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography)
+            {
+                continue;
+            }
+            string sql = $"CREATE TABLE items (v {SqlType.NameOf(storage)} DEFAULT {literal})";
+            var statement = SqlQueryRequest.FromSql(sql).Statement;
+
+            // Act
+            var planning = Record.Exception(() => new SqlPlanner(database.Catalog, null).Plan(statement.SqlExpression));
+            var validation = Record.Exception(() => Schema(storage, literal));
+
+            // Assert
+            if (planning is not null)
+            {
+                planning.ShouldBeOfType<SqlPlanningException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05013", sql);
+            }
+            if (validation is not null)
+            {
+                validation.ShouldBeOfType<SqlSchemaValidationException>().Errors.ShouldHaveSingleItem().Code
+                    .ShouldBe(SqlSchemaValidationErrorCode.UnsupportedExpression, sql);
+            }
+            (validation is null).ShouldBe(planning is null, sql);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Generate: schema validation prevents a DATE default change on an integer column")]
+    public void Generate_DateDefaultOnInteger_ShouldRefuseBeforeRendering()
+    {
+        // Arrange
+        var current = Schema(DatabaseType.Int32, null);
+
+        // Act
+        var failure = Should.Throw<SqlSchemaValidationException>(() => SqlMigrationScriptGenerator.Generate(
+            SqlSchemaMigrationPlanner.Plan(current, Schema(DatabaseType.Int32, "DATE '2026-01-02'")), current));
+
+        // Assert
+        var error = failure.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe(SqlSchemaValidationErrorCode.UnsupportedExpression);
+        error.Declaration.ShouldBe("tables.items.columns.v.defaultLiteral");
+    }
+
+    private static SqlCompiledSchema Schema(DatabaseType storage, string? literal)
+        => new(SqlCompiledSchema.CurrentFormat, "typed", true, [],
+            [new("items", "Tests:Item", [new("v", storage, true, DefaultLiteral: literal)], null, [], [])], []);
+
     [Fact(DisplayName = "Cohesion Test [Sql] - Compiled expression DEFAULT retains the literal-only policy boundary (#1779, #1788)")]
     public async Task ApplySchemaAsync_CommonExpressionDefault_ShouldRefuseBeforePublication()
     {

@@ -9,6 +9,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -37,13 +38,10 @@ internal sealed partial class SqlPlanExecutor
         await LockReferencedTablesAsync(parents, statement, cancellationToken).ConfigureAwait(false);
         // Rebind after waiting: a parent definition might have changed while acquiring its lock.
         constraints = BindConstraints(provisional, plan.Constraints);
-        // Durable, but not a self-commit the session counts (#1272): the reservation persists only
-        // the object-id counter, and the table stays invisible until the publish.
-        var table = await (statement.ScriptReceipt is null ? _catalog.ReserveTableAsync(plan.Schema, plan.Name, plan.Columns, plan.PrimaryKey, constraints,
-            statement.ProvisioningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema,
-            statement.ProvisioningSchema, cancellationToken) : _catalog.ReserveTableAsync(plan.Schema, plan.Name, plan.Columns, plan.PrimaryKey, constraints,
-            statement.ProvisioningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema,
-            statement.ProvisioningSchema, statement.ScriptReceipt, cancellationToken)).ConfigureAwait(false);
+        // An unpublished counter alone can share the next catalog wait. The identity
+        // becomes durable before any physical work under the first tree owner's intent.
+        var table = await _catalog.ReserveStatementTableAsync(plan.Schema, plan.Name, plan.Columns, plan.PrimaryKey,
+            constraints, statement.ProvisioningSchema, statement.ScriptReceipt, cancellationToken).ConfigureAwait(false);
         SqlCatalogScriptPublication? publication = null;
         if (statement.ScriptReceipt is { } expected)
         {
@@ -59,16 +57,28 @@ internal sealed partial class SqlPlanExecutor
                 reserved, reservedGeneration, expected.SchemaHash, expected.ExpectedObject);
         }
 
-        // Lock before publication and retain the statement's DDL owner through transaction
-        // end. PostgreSQL tablecmds.c:1112-1118,1390-1394 likewise retains
-        // AccessExclusiveLock on the newly created relation through transaction end.
-        await statement.Coordinator.LockManager.AcquireAsync(statement.DdlLockOwner,
-            LockResource.Object(table.ObjectId), LockMode.Exclusive, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Lock before publication and retain the statement's DDL owner through transaction
+            // end. PostgreSQL tablecmds.c:1112-1118,1390-1394 likewise retains
+            // AccessExclusiveLock on the newly created relation through transaction end.
+            await statement.Coordinator.LockManager.AcquireAsync(statement.DdlLockOwner,
+                LockResource.Object(table.ObjectId), LockMode.Exclusive, cancellationToken).ConfigureAwait(false);
 
-        // Bind the persisted definitions of the version about to be published, from their
-        // stored text, so no write to the new table ever parses them.
-        _definitions.GetDeclared(table, defaults, cancellationToken);
-        await PublishConstrainedTableAsync(table, plan.Constraints, statement, cancellationToken, replaceExisting: false, publication).ConfigureAwait(false);
+            // Bind the persisted definitions of the version about to be published, from their
+            // stored text, so no write to the new table ever parses them.
+            _definitions.GetDeclared(table, defaults, cancellationToken);
+            await PublishConstrainedTableAsync(table, plan.Constraints, statement, cancellationToken, replaceExisting: false, publication).ConfigureAwait(false);
+        }
+        catch when (statement.ScriptReceipt is null)
+        {
+            try { _catalog.ConfirmReservation(); }
+            catch (StorageOfflineException offline)
+            {
+                throw DatabaseTransactionCommitUnconfirmedException.Create(SqlDatabase.OfflineCode, statement.DatabaseName, offline);
+            }
+            throw;
+        }
     }
 
     private async Task LockReferencedTablesAsync(SortedDictionary<ulong, SqlCatalogTable> parents, SqlStatementContext statement, CancellationToken cancellationToken)
@@ -93,8 +103,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     // Empty CREATE trees and ALTER backfills are durable before the single catalog
-    // publish. A crash can leak unpublished tree pages, but cannot expose a table
-    // whose declared uniqueness has no enforcing index.
+    // publish. Until then the owner intents cover every unpublished tree page.
     private async Task PublishConstrainedTableAsync(SqlCatalogTable table, IReadOnlyList<SqlConstraintDefinition> definitions,
         SqlStatementContext statement, CancellationToken cancellationToken, bool replaceExisting, SqlCatalogScriptPublication? publication = null)
     {
@@ -185,7 +194,7 @@ internal sealed partial class SqlPlanExecutor
             plan.Table.DroppedColumnOrdinals);
         var snapshot = ConstraintCurrentSnapshot(statement);
         long total = statement.ProvisioningProgress is null ? 0 : Scan(plan.Table, statement, cancellationToken, snapshot).LongCount();
-        _definitions.Get(replacement, cancellationToken);
+        _definitions.Get(replacement, cancellationToken).RequireBoundChecks();
         long processed = 0;
         statement.ProvisioningProgress?.Invoke(0, total);
         foreach (var (_, row) in Scan(plan.Table, statement, cancellationToken, snapshot))
@@ -270,6 +279,7 @@ internal sealed partial class SqlPlanExecutor
         var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, primary, table.Owner, table.OwningSchema,
             table.Constraints.Concat(constraints).ToArray(), table.DroppedColumnOrdinals);
         var declared = _definitions.GetDeclared(replacement, [.. _definitions.Get(table, cancellationToken).DefaultValues, boundDefault], cancellationToken);
+        declared.RequireBoundChecks();
         if ((column.Generation is null || column.IsVirtual) && plan.Column.IsNullable && plan.Constraints.Count == 0)
         {
             // Existing columns and constraints are unchanged. A nullable field's missing
@@ -454,9 +464,8 @@ internal sealed partial class SqlPlanExecutor
                 throw UsedByConstraint(check.Constraint);
             }
 
-            // A predicate bound as unresolved (a function the engine does not register) cannot bind
-            // again either; its columns, all it needs here, are its ordinals above.
-            if (check.Unresolved is not null)
+            // For a failed predicate the parsed column references suffice.
+            if (check.Bound is SqlStoredDefinitionFailure)
             {
                 continue;
             }

@@ -50,7 +50,7 @@ public sealed class SqlProvisioningCollisionTests
         database.Catalog.SchemaState.ShouldBeNull();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Review fix: touched-table SELECT and DDL wait and bind the published schema (#1778)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Schema publication: touched-table SELECT and DDL wait and bind the published schema (#1778)")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ApplySchemaAsync_ReviewTouchedStatement_ShouldWaitAndBindNewSchema(bool ddl)
@@ -133,7 +133,7 @@ public sealed class SqlProvisioningCollisionTests
             }
         };
         // Let the lock waiter run before the apply can finish its outer cleanup.
-        database.SchemaProvisioner.RewriteRolledBack = () => { unlocked.TrySetResult(); finish.Wait(guard.Token); };
+        database.Maintenance.RewriteRolledBack = () => { unlocked.TrySetResult(); finish.Wait(guard.Token); };
 
         // Act
         var applying = Task.Run(async () => await database.ApplySchemaAsync(target, guard.Token), guard.Token);

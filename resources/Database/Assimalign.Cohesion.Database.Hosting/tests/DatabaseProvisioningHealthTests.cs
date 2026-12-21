@@ -29,7 +29,7 @@ public sealed class DatabaseProvisioningHealthTests
         {
             await SeedAsync(path, timeout.Token);
             DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-            builder.AddSql("sql", sql =>
+            builder.AddSqlEngine("sql", sql =>
             {
                 sql.Options.RootPath = path;
                 sql.Functions.Add(SqlScalarFunction.Create<int, bool>("provision_probe", value =>
@@ -91,9 +91,14 @@ public sealed class DatabaseProvisioningHealthTests
         int calls = 0;
         try
         {
-            await SeedAsync(path, timeout.Token);
+            const string schema = "CREATE TABLE items (Id INT NOT NULL); INSERT INTO items (Id) VALUES (1), (2), (3)";
+            const string check = "ALTER TABLE items ADD CONSTRAINT ck_probe CHECK (provision_probe(Id))";
+            var seed = SqlDatabaseEngine.CreateBuilder("seed");
+            seed.Options.RootPath = path;
+            await using (var engine = await seed.AddDatabase("health", db => db.Script("seed", schema)).BuildAsync(timeout.Token)) { }
+
             DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-            builder.AddSql("sql", sql =>
+            builder.AddSqlEngine("sql", sql =>
             {
                 sql.Options.RootPath = path;
                 sql.Functions.Add(SqlScalarFunction.Create<int, bool>("provision_probe", value =>
@@ -102,17 +107,17 @@ public sealed class DatabaseProvisioningHealthTests
                     cancellation.Cancel();
                     return value > 0;
                 }, SqlFunctionVolatility.Immutable));
-                sql.AddDatabase("health", database => { database.Schema(Declare(check: true)); database.RunMigrationsInline = true; });
+                sql.AddDatabase("health", db => db.Script("seed", schema).Script("check", check));
             });
 
             // Act
             Should.Throw<OperationCanceledException>(() => builder.Build(cancellation.Token));
             var retry = DatabaseApplication.CreateBuilder();
-            retry.AddSql("sql", sql =>
+            retry.AddSqlEngine("sql", sql =>
             {
                 sql.Options.RootPath = path;
                 sql.Functions.Add(SqlScalarFunction.Create<int, bool>("provision_probe", value => value > 0, SqlFunctionVolatility.Immutable));
-                sql.AddDatabase("health", database => { database.Schema(Declare(check: true)); database.RunMigrationsInline = true; });
+                sql.AddDatabase("health", db => db.Script("seed", schema).Script("check", check));
             });
             await using var application = retry.Build(timeout.Token);
 

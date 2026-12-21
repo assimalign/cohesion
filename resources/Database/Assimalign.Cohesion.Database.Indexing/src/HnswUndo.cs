@@ -1,15 +1,15 @@
 using System;
+using System.Buffers.Binary;
 using System.Diagnostics;
 
-using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Indexing;
 
 /// <summary>
-/// The element identity and stamps changed by one vector operation. The transaction owner retains
-/// this receipt after statement commit and replays its receipts in reverse statement order.
+/// The element identity and stamps changed by one vector operation. Recording copies the
+/// receipt into the transaction ledger for replay in reverse statement order.
 /// </summary>
 [DebuggerDisplay("HnswUndo")]
 [DebuggerTypeProxy(typeof(DebugView))]
@@ -43,10 +43,22 @@ public sealed class HnswUndo
     public void Record(RecordSpaceVersionStore ledger)
     {
         ArgumentNullException.ThrowIfNull(ledger);
-        var binding = new HnswUndoBinding(_index, this);
-        if (Inserted) { ledger.RecordIndexEntryCreated(new(Sequence), binding, default, Reference); }
-        else { ledger.RecordIndexEntryTombstoned(new(Sequence), binding, default, Reference); }
+        var key = Encode();
+        if (Inserted) { ledger.RecordIndexEntryCreated(new(Sequence), _index.UndoBinding, key, Reference); }
+        else { ledger.RecordIndexEntryTombstoned(new(Sequence), _index.UndoBinding, key, Reference); }
     }
+
+    internal byte[] Encode()
+    {
+        var key = new byte[16];
+        BinaryPrimitives.WriteInt64LittleEndian(key, Element);
+        BinaryPrimitives.WriteUInt64LittleEndian(key.AsSpan(8), DeleteOrdinal);
+        return key;
+    }
+
+    internal static HnswUndo Decode(HnswIndex index, ReadOnlyMemory<byte> key, ulong reference, ulong sequence, bool inserted)
+        => new(index, reference, sequence, inserted, BinaryPrimitives.ReadInt64LittleEndian(key.Span),
+            BinaryPrimitives.ReadUInt64LittleEndian(key.Span[8..]));
 
     private sealed class DebugView
     {

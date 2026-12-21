@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
@@ -10,6 +9,8 @@ public sealed partial class SqlQueryParser
 {
     private SqlExpression ParseNiladic(ref TokenLexer lexer, string name, int position)
     {
+        // The datetime name represents a call even without written parentheses.
+        Charge(24, position, position + name.Length);
         if (lexer.Current.Type == TokenType.LeftParen)
         {
             var next = lexer;
@@ -30,7 +31,7 @@ public sealed partial class SqlQueryParser
     private SqlExpression ParseStandardForm(ref TokenLexer lexer, string name, int position)
     {
         Advance(ref lexer);
-        var arguments = new List<SqlExpression>();
+        var arguments = new SqlSyntaxList<SqlExpression>.Builder();
         if (name == "EXTRACT")
         {
             string field = CurrentText(ref lexer).ToUpperInvariant();
@@ -114,7 +115,7 @@ public sealed partial class SqlQueryParser
             if (characters is not null) { arguments.Add(characters); }
         }
         Expect(ref lexer, TokenType.RightParen, string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorFunctionClosingParenthesisExpected, name));
-        return new SqlFunctionCallExpression(name, arguments, Location.Create(1, 1, position, position + name.Length));
+        return new SqlFunctionCallExpression(name, arguments.Build(), Location.Create(1, 1, position, position + name.Length));
     }
 
     private void ExpectWord(ref TokenLexer lexer, string word)

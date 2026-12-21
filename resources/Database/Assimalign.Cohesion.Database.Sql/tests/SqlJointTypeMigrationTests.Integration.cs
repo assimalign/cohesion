@@ -131,7 +131,7 @@ public sealed partial class SqlJointTypeMigrationTests
         await using var resumed = await resumedBuilder.BuildAsync(guard.Token);
         var current = await resumed.OpenDatabaseAsync("typed", guard.Token);
 
-        await DrainReclamationAsync(current, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(current, guard.Token);
 
         // Assert: the old schema survived until a fresh plan could publish.
         recorder.Events.ShouldContain(e => e.EventId == 14 && Equals(e.Payload![5], "Restarted"));
@@ -179,7 +179,8 @@ public sealed partial class SqlJointTypeMigrationTests
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await using var engine = await Builder(new CrashCaptureSqlStorageStrategy()).BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(OwnerDeclaration(false), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token,
+            "CREATE TABLE rewrite (v INT NOT NULL)", "CREATE TABLE items (v INT, w INT)");
         var old = Table(database);
         var columns = old.Columns.ToArray();
         if (!identity) { columns[0] = new SqlCatalogColumn(columns[0].Name, new DatabaseTypeInfo(DatabaseType.Int64), true); }
@@ -210,7 +211,8 @@ public sealed partial class SqlJointTypeMigrationTests
         using var release = new ManualResetEventSlim();
         await using var engine = await Builder(new CrashCaptureSqlStorageStrategy()).BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(OwnerDeclaration(false), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token,
+            "CREATE TABLE rewrite (v INT NOT NULL)", "CREATE TABLE items (v INT, w INT)");
         var old = Table(database);
         await using var reader = await database.CreateSessionAsync(guard.Token);
         await reader.ExecuteAsync("INSERT INTO items VALUES(7,8)", cancellationToken: guard.Token);

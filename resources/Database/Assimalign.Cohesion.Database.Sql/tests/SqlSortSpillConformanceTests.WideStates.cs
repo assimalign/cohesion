@@ -48,7 +48,7 @@ public sealed partial class SqlSortSpillConformanceTests
         }
 
         // Arrange: BOOL_AND receives a predicate over each input family; SUM/AVG over
-        // DATE are language errors, and floating sums have no static spill magnitude proof.
+        // DATE are language errors.
         await using var run = await CreateCorpusEngineAsync(grant, true, 12000);
         string arguments = string.Join(',', Enumerable.Range(1, 64).Select(i =>
         {
@@ -82,10 +82,6 @@ public sealed partial class SqlSortSpillConformanceTests
             if (function is "SUM" or "AVG" && type == "DATE")
             {
                 actual.Error.ShouldStartWith("CS01006|");
-            }
-            else if (function is "SUM" or "AVG" && type == "DOUBLE PRECISION")
-            {
-                actual.Error.ShouldStartWith("CS05067|");
             }
             else
             {

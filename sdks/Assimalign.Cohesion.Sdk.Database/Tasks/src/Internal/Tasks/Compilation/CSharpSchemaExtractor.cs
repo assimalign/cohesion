@@ -37,8 +37,11 @@ internal sealed class CSharpSchemaExtractor
     private const string tableBuilderType = "Assimalign.Cohesion.Database.Sql.Schema.SqlTableBuilder<TRow>";
     private const string typeBuilderType = "Assimalign.Cohesion.Database.Sql.Schema.SqlTypeBuilder";
     private const string principalBuilderType = "Assimalign.Cohesion.Database.Sql.Schema.SqlPrincipalBuilder";
-    private const string databaseBuilderType = "Assimalign.Cohesion.Database.Sql.SqlDatabaseBuilder";
-    private const string engineBuilderType = "Assimalign.Cohesion.Database.Sql.SqlDatabaseEngineBuilder";
+    private const string engineAssembly = "Assimalign.Cohesion.Database.Sql";
+    private const string migrationsAssembly = engineAssembly + ".Schema.Migrations";
+    private const string schemaExtensionsType = migrationsAssembly + ".SqlSchemaExtensions";
+    private const string databaseBuilderType = engineAssembly + ".SqlDatabaseBuilder";
+    private const string engineBuilderType = engineAssembly + ".SqlDatabaseEngineBuilder";
 
     // Characters no artifact file name may carry on any build host. The engines' database-name rule
     // is stricter (ASCII letters, digits, '_', '-' and '.', and no Windows device name; #1392), so a
@@ -147,7 +150,7 @@ internal sealed class CSharpSchemaExtractor
                     continue;
                 }
 
-                if (method.Name == "Script" && DisplayTypeName(method.ContainingType) == databaseBuilderType)
+                if (method.Name is "Script" or "Scripts" && IsEngineType(method.ContainingType, databaseBuilderType))
                 {
                     Error("COHDBSDK110", "Declared scripts are runtime journaled migrations and are not extracted into the typed-schema artifact. Provision them with an Apply-mode deployment before Verify-mode startup; keep this declaration outside the SDK schema compilation.", invocation.GetLocation());
                 }
@@ -155,8 +158,11 @@ internal sealed class CSharpSchemaExtractor
                 {
                     declarations.Add(new SchemaDeclaration(invocation, method, semanticModel, IsDatabaseBuilderSchema: false));
                 }
-                else if (IsDatabaseBuilderSchema(method))
+                else if (IsSchemaRegistration(method))
                 {
+                    // Schema(value) and AddDatabase(value) consume an existing declaration.
+                    // Its factory is visited once, even when the value is reused or nested inline.
+                    if (DisplayTypeName(method.Parameters[^1].Type) == schemaType) { continue; }
                     declarations.Add(new SchemaDeclaration(invocation, method, semanticModel, IsDatabaseBuilderSchema: true));
                 }
             }
@@ -229,7 +235,11 @@ internal sealed class CSharpSchemaExtractor
     private (string? Name, LambdaExpressionSyntax? Configure) ReadDatabaseBuilderSchema(SchemaDeclaration declaration)
     {
         (InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel model, _) = declaration;
-        string? name = EnclosingDatabaseName(model, invocation);
+        // The explicit static form of a block member takes its receiver as argument zero.
+        ExpressionSyntax? receiver = method.IsStatic
+            ? GetArgument(invocation, method, "builder", 0)
+            : (invocation.Expression as MemberAccessExpressionSyntax)?.Expression;
+        string? name = EnclosingDatabaseName(model, invocation, receiver);
         if (string.IsNullOrWhiteSpace(name))
         {
             Error(
@@ -241,7 +251,7 @@ internal sealed class CSharpSchemaExtractor
             name = null;
         }
 
-        ExpressionSyntax? declareExpression = GetArgument(invocation, method, "declare", 0);
+        ExpressionSyntax? declareExpression = GetArgument(invocation, method, "declare", method.Parameters.Length - 1);
         LambdaExpressionSyntax? configure = UnwrapLambda(declareExpression);
         if (configure is null)
         {
@@ -253,10 +263,9 @@ internal sealed class CSharpSchemaExtractor
 
     // The database a SqlDatabaseBuilder.Schema(declare) call declares: the call's receiver must be
     // the parameter of a lambda passed to SqlDatabaseEngineBuilder.AddDatabase(name, configure).
-    private static string? EnclosingDatabaseName(SemanticModel model, InvocationExpressionSyntax invocation)
+    private static string? EnclosingDatabaseName(SemanticModel model, InvocationExpressionSyntax invocation, ExpressionSyntax? receiver)
     {
-        if (invocation.Expression is not MemberAccessExpressionSyntax { Expression: ExpressionSyntax receiver } ||
-            model.GetSymbolInfo(receiver).Symbol is not IParameterSymbol parameter)
+        if (receiver is null || model.GetSymbolInfo(receiver).Symbol is not IParameterSymbol parameter)
         {
             return null;
         }
@@ -1081,15 +1090,38 @@ internal sealed class CSharpSchemaExtractor
             IsSchemaBuilderCallback(method.Parameters[1].Type);
     }
 
-    // SqlDatabaseBuilder.Schema(Action<SqlSchemaBuilder> declare); its Schema(SqlSchema) overload
-    // takes a value whose own SqlSchema.Create is the anchor.
-    private static bool IsDatabaseBuilderSchema(IMethodSymbol method)
+    private static bool IsEngineType(ITypeSymbol type, string name)
+        => type.ContainingAssembly?.Name == engineAssembly && DisplayTypeName(type) == name;
+
+    // Roslyn binds builder.Schema(...) to the extension block and
+    // SqlSchemaExtensions.Schema(builder, ...) to its static implementation.
+    internal static bool IsSchemaRegistration(IMethodSymbol method)
     {
-        return method.Name == "Schema" &&
-            method.Parameters.Length == 1 &&
-            IsOnNamedType(method, databaseBuilderType) &&
-            IsSchemaBuilderCallback(method.Parameters[0].Type);
+        if (method.Name is not ("Schema" or "AddDatabase")) { return false; }
+
+        string builder = method.Name == "Schema" ? databaseBuilderType : engineBuilderType;
+        if (method.ContainingType is { IsExtension: true, ExtensionParameter: { } receiver } block)
+        {
+            if (method.Parameters.Length != 1 || !IsSchemaExtensions(block.ContainingType) ||
+                !IsEngineType(receiver.Type, builder)) { return false; }
+        }
+        else if (method.IsStatic)
+        {
+            if (method.Parameters.Length != 2 || !IsSchemaExtensions(method.ContainingType) ||
+                !IsEngineType(method.Parameters[0].Type, builder)) { return false; }
+        }
+        else if (method.Parameters.Length != 1 || !IsEngineType(method.ContainingType, builder))
+        {
+            return false;
+        }
+
+        ITypeSymbol argument = method.Parameters[^1].Type;
+        return DisplayTypeName(argument) == schemaType ||
+            method.Name == "Schema" && IsSchemaBuilderCallback(argument);
     }
+
+    private static bool IsSchemaExtensions(INamedTypeSymbol? container)
+        => container?.ContainingAssembly.Name == migrationsAssembly && DisplayTypeName(container) == schemaExtensionsType;
 
     // SqlDatabaseEngineBuilder.AddDatabase(string name, Action<SqlDatabaseBuilder>? configure).
     private static bool IsAddDatabase(IMethodSymbol method)
@@ -1097,7 +1129,7 @@ internal sealed class CSharpSchemaExtractor
         return method.Name == "AddDatabase" &&
             method.Parameters.Length == 2 &&
             method.Parameters[0].Type.SpecialType == SpecialType.System_String &&
-            IsOnNamedType(method, engineBuilderType);
+            IsEngineType(method.ContainingType, engineBuilderType);
     }
 
     private static bool IsSchemaBuilderCallback(ITypeSymbol type)

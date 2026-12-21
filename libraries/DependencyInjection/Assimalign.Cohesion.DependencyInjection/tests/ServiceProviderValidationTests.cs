@@ -57,7 +57,7 @@ public sealed class ServiceProviderValidationTests
     {
         // Arrange: the instance registration is not the default, so it must not answer for the scoped
         // default's call site when the validator memoizes it.
-        using var builder = CreateBuilder(validateOnBuild: true);
+        var builder = CreateBuilder(validateOnBuild: true);
         builder.AddSingleton<IValidatedService>(new SingletonValidatedService());
         builder.AddScoped<IValidatedService, ScopedValidatedService>();
         builder.AddSingleton<ValidatedServiceConsumer>();
@@ -74,7 +74,7 @@ public sealed class ServiceProviderValidationTests
     public void Build_WhenSingletonReachesScopedServiceThroughValidatedTransient_ShouldThrow()
     {
         // Arrange: the transient is validated, and memoized, before the singleton that consumes it.
-        using var builder = CreateBuilder(validateOnBuild: true);
+        var builder = CreateBuilder(validateOnBuild: true);
         builder.AddScoped<ScopedDependency>();
         builder.AddTransient<TransientOverScoped>();
         builder.AddSingleton<SingletonOverTransient>();
@@ -132,7 +132,7 @@ public sealed class ServiceProviderValidationTests
     {
         // Arrange: 66 services and 2^32 paths. Walking every path took seconds by 26 layers and
         // roughly quadrupled with every two more.
-        using var builder = CreateBuilder(validateOnBuild: true);
+        var builder = CreateBuilder(validateOnBuild: true);
         DiamondGraph.AddTransients(builder);
 
         // Act
@@ -169,7 +169,7 @@ public sealed class ServiceProviderValidationTests
 
     private static ServiceProvider Build(bool validateOnBuild, Action<ServiceProviderBuilder> configure)
     {
-        using var builder = CreateBuilder(validateOnBuild);
+        var builder = CreateBuilder(validateOnBuild);
         configure(builder);
         return (ServiceProvider)((IServiceProviderBuilder)builder).Build();
     }

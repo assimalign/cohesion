@@ -23,6 +23,20 @@ internal record SqlIndexSeekPath(
     SqlSeekBound? Lower,
     SqlSeekBound? Upper) : SqlAccessPath
 {
+    internal bool IsUniqueEquality
+    {
+        get
+        {
+            if (!Index.IsUnique || EqualityValues.Count != Index.ColumnNames.Count) { return false; }
+            if (Index.Predicate is null) { return true; }
+            // An ordered partial index also encodes IS NULL as a fixed key,
+            // but partial unique indexes allow multiple NULL entries.
+            for (int i = 0; i < EqualityValues.Count; i++)
+            { if (EqualityValues[i] is null) { return false; } }
+            return true;
+        }
+    }
+
     // One optional reference; only competing paths allocate a cost description.
     internal SqlAccessCost? Cost { get; set; }
 

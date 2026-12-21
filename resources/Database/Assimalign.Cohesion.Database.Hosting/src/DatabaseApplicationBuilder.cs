@@ -25,19 +25,19 @@ namespace Assimalign.Cohesion.Database.Hosting;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The host-level pieces are the ones <c>WebApplicationBuilder</c> exposes, created the same way when
-/// the builder is created: <see cref="Environment"/>, the <see cref="Configuration"/> manager (which
-/// loads each provider as it is added), the <see cref="Logging"/> builder and the
-/// <see cref="Services"/> registrations. <see cref="Build"/> closes registration, builds the logger
-/// factory and the service provider once, and resolves every engine and then every lifecycle service
-/// from it, in registration order. The provider owns what its factories create and disposes it in
-/// reverse creation order, so services dispose before the engines they use.
+/// The builder supplies the host <see cref="Environment"/>, <see cref="Configuration"/>,
+/// <see cref="Logging"/> and <see cref="Services"/>. Register lifecycle services with
+/// <c>builder.Services.AddSingleton&lt;IHostService&gt;(...)</c>. <see cref="Build"/> closes
+/// configuration provider registration, logging and service registration before any engine
+/// factory runs. It creates the logger factory and service provider once, then resolves engines
+/// and lifecycle services in registration order. The provider disposes factory products in
+/// reverse creation order, so services are disposed before the engines they use.
 /// </para>
 /// <para>
 /// The root <see cref="IDatabaseApplicationBuilder"/> verbs are implemented explicitly as shims over
 /// those registrations, so model packages compose against the dependency-free root contract while
 /// this module owns the container. A model package also projects its verb onto
-/// <see cref="Services"/> as a component integration (<c>builder.Services.AddSql(name, ...)</c>),
+/// <see cref="Services"/> as a component integration (<c>builder.Services.AddSqlEngine(name, ...)</c>),
 /// which registers the same <see cref="DatabaseEngineRegistration"/>.
 /// </para>
 /// <para>
@@ -60,7 +60,9 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     private DatabaseApplicationContext? _context;
     private int _buildAttempted;
 
-    /// <summary>Initializes a builder with host settings.</summary>
+    /// <summary>
+    /// Initializes a builder with host settings.
+    /// </summary>
     /// <param name="options">
     /// The host settings: their <c>Environment</c> and
     /// <see cref="DatabaseApplicationOptions.ContentRootPath"/> are read now, for
@@ -70,6 +72,7 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// The configuration starts empty, as <c>new WebApplicationBuilder(options)</c>'s does:
     /// <see cref="DatabaseApplication.CreateBuilder(string[])"/> adds the default sources.
     /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
     public DatabaseApplicationBuilder(DatabaseApplicationOptions options) : this(options, null) { }
 
     internal DatabaseApplicationBuilder(DatabaseApplicationOptions options, string[]? args)
@@ -125,11 +128,11 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// <see cref="DatabaseApplication.CreateBuilder(string[])"/> adds the default sources when it
     /// creates the builder: optional <c>appconfig.json</c> and
     /// <c>appconfig.{Environment}.json</c> under the content root, environment variables prefixed
-    /// <c>COHESION_CONFIG__</c>, then the command-line arguments;
-    /// later sources win. Registered in <see cref="Services"/> as <see cref="IConfiguration"/> at
-    /// Build and owned by the application, which disposes it. A provider added after Build is
-    /// loaded into the running configuration, but recomposes nothing: engine factories read the
-    /// configuration once, at Build.
+    /// <c>COHESION_CONFIG__</c>, then the command-line arguments. Later sources win.
+    /// <see cref="Build"/> closes provider registration before any engine factory runs.
+    /// A later <c>AddProvider</c> call throws <see cref="InvalidOperationException"/>.
+    /// Values remain readable. The manager is registered as <see cref="IConfiguration"/>
+    /// and disposed with the application.
     /// </remarks>
     public ConfigurationManager Configuration { get; }
 
@@ -141,16 +144,12 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// forwarders for the logger factory Build creates.
     /// </summary>
     /// <remarks>
-    /// Build builds the factory once, registers it in <see cref="Services"/> as
-    /// <see cref="ILoggerFactory"/>, and hands it to the engine factories; the application owns and
-    /// disposes it after every service and engine. The builder refuses changes after Build.
-    /// <see cref="Build"/> creates the application's one logger factory; building this builder
-    /// directly yields a separate factory the application never uses, and makes the application's
-    /// Build fail, since the builder builds once. <c>WebApplicationBuilder</c>'s <c>Logging</c> is
-    /// the same.
+    /// <see cref="Build"/> creates the logger factory once, registers it as <see cref="ILoggerFactory"/>
+    /// and passes it to the engine factories. The application disposes it after services and engines.
+    /// The <see cref="LoggerFactoryBuilder"/> refuses further changes. Building it directly first
+    /// creates a caller-owned factory and prevents the application from building.
     /// </remarks>
     public LoggerFactoryBuilder Logging { get; }
-
 
     /// <summary>
     /// Gets the application's service registrations: every engine and lifecycle service the
@@ -158,7 +157,7 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Registration closes when Build begins; a later registration throws
+    /// <see cref="Build"/> closes registration. A later registration throws
     /// <see cref="InvalidOperationException"/>. The provider is created without dynamic code, so the
     /// application accepts closed factory and instance registrations only, and reserves
     /// <see cref="IHostEnvironment"/>, <see cref="IConfiguration"/>, <see cref="ILoggerFactory"/>, the
@@ -166,29 +165,32 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// </para>
     /// <para>
     /// An engine is a <see cref="DatabaseEngineRegistration"/> singleton instance, as
-    /// <see cref="AddEngine(DatabaseEngine)"/>, the root verbs (<c>builder.AddSql(...)</c>) and the
-    /// model packages' component integrations (<c>builder.Services.AddSql(...)</c>) register it. A
+    /// <see cref="AddEngine(DatabaseEngine)"/>, the root verbs (<c>builder.AddSqlEngine(...)</c>) and the
+    /// model packages' component integrations (<c>builder.Services.AddSqlEngine(...)</c>) register it. A
     /// registration added through a factory is refused, because its name must be known before any
     /// engine factory runs. Build creates the engines first, in registration order; each engine
     /// factory sees the engines registered before it.
     /// </para>
     /// <para>
-    /// Unkeyed <see cref="IHostService"/> registrations must be singletons. They start in registration
-    /// order, <see cref="AddService(IHostService)"/> and <see cref="AddService(Func{DatabaseApplicationContext, IHostService})"/>
-    /// included, followed by the health listener when configured, the reopen service and the servers;
-    /// stop reverses that order, draining servers first. Build resolves them once, after every engine
-    /// exists. Factory-created services and engines are owned by the provider, which disposes them in
-    /// reverse creation order; instances stay owned by their callers. A forwarding factory
-    /// (sp => sp.GetRequiredService&lt;X&gt;()) hands the provider an object it already owns, which it
-    /// disposes once. Build creates the application's one provider; building these registrations
-    /// directly yields a separate provider the application never uses, which creates its singletons a
-    /// second time and is the caller's to dispose. <c>WebApplicationBuilder</c>'s <c>Services</c> is
-    /// the same.
+    /// Register an instance or factory with <c>builder.Services.AddSingleton&lt;IHostService&gt;(...)</c>.
+    /// Unkeyed <see cref="IHostService"/> registrations must be singletons. <see cref="Build"/> resolves
+    /// them once after every engine and server exists. A factory can resolve
+    /// <see cref="DatabaseApplicationContext"/> from the provider. Services start in registration
+    /// order, followed by the optional health listener, the optional reopen service and the servers.
+    /// Shutdown reverses that order, draining servers first. The provider disposes factory-created
+    /// services and engines in reverse creation order. Callers retain ownership of instances.
+    /// A forwarding factory such as <c>sp => sp.GetRequiredService&lt;X&gt;()</c> hands the provider
+    /// an object it already owns, which it disposes once.
+    /// Building these registrations directly closes the container and creates a
+    /// separate provider that the caller must dispose. The application can no longer register
+    /// its host services if the caller builds the provider first.
     /// </para>
     /// </remarks>
     public ServiceProviderBuilder Services { get; }
 
-    /// <summary>Registers a caller-owned engine.</summary>
+    /// <summary>
+    /// Registers a caller-owned engine.
+    /// </summary>
     /// <param name="engine">The borrowed engine.</param>
     /// <returns>This builder.</returns>
     /// <remarks>Registered in <see cref="Services"/> as a <see cref="DatabaseEngineRegistration"/> instance.</remarks>
@@ -225,44 +227,9 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
         return AddEngine(DatabaseEngineRegistration.Create(name, context => factory(((DatabaseApplicationContext)context).BuildContext)));
     }
 
-    /// <summary>Registers a borrowed lifecycle service.</summary>
-    /// <param name="service">The caller-owned service.</param>
-    /// <returns>This builder.</returns>
-    /// <remarks>
-    /// Registered in <see cref="Services"/> as an <see cref="IHostService"/> instance. Lifecycle
-    /// services start in registration order before the reopen service and the servers; stop reverses
-    /// the complete order, draining servers first.
-    /// </remarks>
-    /// <exception cref="ArgumentNullException"><paramref name="service"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">Build has begun.</exception>
-    public DatabaseApplicationBuilder AddService(IHostService service)
-    {
-        EnsureMutable();
-        ArgumentNullException.ThrowIfNull(service);
-        Services.AddSingleton<IHostService>(service);
-        return this;
-    }
-
-    /// <summary>Adds a lifecycle service created from the final application context.</summary>
-    /// <param name="service">The ownership-transferring factory.</param>
-    /// <returns>This builder.</returns>
-    /// <remarks>
-    /// Registered in <see cref="Services"/> as an <see cref="IHostService"/> factory, which Build
-    /// invokes once, after every engine and server exists. Lifecycle services start in registration
-    /// order before the reopen service and the servers; stop reverses that order. The application
-    /// disposes the product before the engines.
-    /// </remarks>
-    /// <exception cref="ArgumentNullException"><paramref name="service"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">Build has begun.</exception>
-    public DatabaseApplicationBuilder AddService(Func<DatabaseApplicationContext, IHostService> service)
-    {
-        EnsureMutable();
-        ArgumentNullException.ThrowIfNull(service);
-        Services.AddSingleton<IHostService>(_ => service(_context!));
-        return this;
-    }
-
-    /// <summary>Configures the application's HTTP health listener.</summary>
+    /// <summary>
+    /// Configures the application's HTTP health listener.
+    /// </summary>
     /// <param name="endpoint">A plain HTTP endpoint with a literal IP address or localhost.</param>
     /// <returns>This builder.</returns>
     /// <remarks>
@@ -281,16 +248,19 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
         return this;
     }
 
-    /// <summary>Consumes this builder and constructs one complete application.</summary>
+    /// <summary>
+    /// Consumes this builder and constructs one complete application.
+    /// </summary>
     /// <param name="cancellationToken">Cancels construction, recovery and inline provisioning through engine factories.</param>
     /// <returns>The application owning factory products and borrowing supplied instances.</returns>
     /// <exception cref="InvalidOperationException">Build was already attempted or composition is invalid.</exception>
     /// <exception cref="AggregateException">Construction and compensation both failed.</exception>
     /// <exception cref="OperationCanceledException">Construction was canceled; owned products were disposed.</exception>
     /// <remarks>
-    /// Build runs each owned engine factory synchronously, in registration order, through the
-    /// service provider. A SQL engine's
-    /// factory provisions its declared databases here: open, recovery and schema migration run
+    /// Build closes configuration provider registration, logging, service and engine registration
+    /// and health endpoint configuration. The provider runs each owned engine factory
+    /// synchronously in registration order. A SQL engine's factory provisions its declared
+    /// databases here. Open, recovery and schema migration run
     /// inside Build with no timeout (<see cref="DatabaseApplicationOptions.StartupTimeout"/> bounds
     /// service start only). Decision 49a passes the caller's cancellation token and defers
     /// data-scaling SQL migration steps to the engine's worker. The parameterless root
@@ -340,6 +310,7 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
         ownership.Infrastructure.Add(Configuration);
         try
         {
+            ((IConfigurationBuilder)Configuration).Build();
             cancellationToken.ThrowIfCancellationRequested();
             // Disposed after the provider, so the services it disposes can still log.
             var loggerFactory = (LoggerFactory)Logging.Build();

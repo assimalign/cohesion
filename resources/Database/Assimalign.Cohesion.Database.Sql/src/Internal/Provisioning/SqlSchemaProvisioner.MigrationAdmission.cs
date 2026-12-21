@@ -8,16 +8,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlSchemaProvisioner
 {
-    private int _migrationWaiting;
-
-    private bool TryEnterApply(CancellationToken token)
-    {
-        if (!_applyGate.Wait(0, token)) { return false; }
-        if (Volatile.Read(ref _migrationWaiting) == 0) { return true; }
-        _applyGate.Release();
-        return false;
-    }
-
     private Task WaitMigrationAdmissionAsync(bool catalogStorage, CancellationToken token)
         => WaitMigrationAdmissionAsync(catalogStorage, token, applyLockTimeout: true);
 
@@ -27,8 +17,7 @@ internal sealed partial class SqlSchemaProvisioner
         // of them. No snapshot gate, catalog monitor, coordinator apply gate or
         // page/tree latch may reach here. Competing schema admission still refuses
         // through the reservation bit while the semaphore is released.
-        Volatile.Write(ref _migrationWaiting, 1);
-        _applyGate.Release();
+        _database.Maintenance.Suspend();
         try
         {
             using var deadline = !applyLockTimeout || _database.Engine.EngineOptions.LockTimeout == TimeSpan.Zero ? null
@@ -46,8 +35,7 @@ internal sealed partial class SqlSchemaProvisioner
         {
             // A canceled/closed job must restore ownership before its existing
             // discard and lifecycle finally blocks release it exactly once.
-            await _applyGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-            Volatile.Write(ref _migrationWaiting, 0);
+            await _database.Maintenance.ResumeAsync().ConfigureAwait(false);
         }
     }
 

@@ -37,6 +37,9 @@ internal sealed class SqlSubquerySlot
     internal DatabaseTypeInfo? TypeInfo { get; }
     internal string? DomainName { get; }
     internal SqlSearchValue SearchValue { get; init; }
+
+    /// <summary>Whether this output depends on an application call with no element type.</summary>
+    internal bool HasUnresolvedResult { get; init; }
     internal SqlBoundExpression? Comparison { get; private set; }
 
     // Each subquery expression owns one slot, so binding its sole use site sets the comparison exactly once.

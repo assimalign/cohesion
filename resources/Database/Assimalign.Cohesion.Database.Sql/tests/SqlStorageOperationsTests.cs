@@ -162,7 +162,7 @@ public sealed class SqlStorageOperationsTests
     /// write-back worker would write. With no engine call in between, the catalog set is already
     /// offline, and a pass of every worker changes neither of its files. A second database in the
     /// same engine, whose DDL left the same kind of dirty catalog pages, shows the pass would have
-    /// written them (#1243 review).
+    /// written them (#1243).
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: a failed data journal fsync stops the catalog file set at once, before any engine call")]
     public async Task Commit_DataJournalFsyncFails_ShouldStopTheCatalogFileSetAtOnce()
@@ -217,7 +217,7 @@ public sealed class SqlStorageOperationsTests
     /// The catalog set's journal fsync fails during a DDL statement. The data set goes offline in
     /// the same moment: with no engine call in between a pass of every worker changes neither of
     /// its files, and a transaction that wrote before the failure cannot commit. The DDL itself is
-    /// unconfirmed, not refused: its catalog commit record was written (#1243 review).
+    /// unconfirmed, not refused: its catalog commit record was written (#1243).
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: a failed catalog journal fsync stops the data file set at once and refuses a pending commit")]
     public async Task Ddl_CatalogJournalFsyncFails_ShouldStopTheDataFileSetAtOnce()
@@ -272,7 +272,7 @@ public sealed class SqlStorageOperationsTests
     /// of its journal fsyncs fails in turn, with the record bytes surviving, and the database is
     /// reopened. Whatever part of the statement the reopen keeps, the caller was told the outcome
     /// is unconfirmed, never that the statement was refused: a caller told "refused" would not
-    /// look for the effect, and here it can survive (#1243 review, the CREATE TABLE, CREATE INDEX,
+    /// look for the effect, and here it can survive (#1243, the CREATE TABLE, CREATE INDEX,
     /// DROP TABLE and ALTER TABLE cases of probe P2c).
     /// </summary>
     /// <param name="ddl">The statement.</param>
@@ -394,6 +394,7 @@ public sealed class SqlStorageOperationsTests
     public async Task DropTable_OfflineAfterCatalogCommit_ShouldRemainConfirmedAndResumeCleanup()
     {
         // Arrange: a table to drop, and a second database whose failed fsync supplies the offline error.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         const string name = "ddl";
         var strategy = new FaultInjectingJournalSqlStorageStrategy(durable: true);
         await using var engine = SqlDatabaseEngine.Create("sql-engine", QuietOptions(strategy));
@@ -426,17 +427,18 @@ public sealed class SqlStorageOperationsTests
             await release.Task;
             return true;
         }, durable: false).AsTask();
-        await entered.Task.WaitAsync(_timeout);
+        await entered.Task.WaitAsync(timeout.Token);
         await using var ddl = await database.CreateSessionAsync();
-        var drop = ddl.ExecuteAsync("DROP TABLE t").AsTask();
-        bool catalogCommitted = await Eventually(() => !database.Catalog.TryGetTable("dbo", "t", out _));
-        await drop.WaitAsync(_timeout);
+        ulong owner = database.Catalog.Tables.Single().ObjectId;
+        var drop = ddl.ExecuteAsync("DROP TABLE t", cancellationToken: timeout.Token).AsTask();
+        await drop.WaitAsync(timeout.Token);
+        bool catalogCommitted = !database.Catalog.TryGetTable("dbo", "t", out _);
         database.TableReclamation.ReclaimedPages.ShouldBe(0);
 
         // Act: storage goes offline after DROP returned; then release the old statement.
         database.DataStorage.TakeOffline(offlineError);
         release.SetResult();
-        await Record.ExceptionAsync(async () => await holding.WaitAsync(_timeout));
+        await Record.ExceptionAsync(async () => await holding.WaitAsync(timeout.Token));
         await Record.ExceptionAsync(async () => await database.Coordinator.RollbackAsync(holder));
         var reopened = await engine.OpenDatabaseAsync(name);
         await using var observer = await reopened.CreateSessionAsync();
@@ -444,7 +446,7 @@ public sealed class SqlStorageOperationsTests
         // Assert: the confirmed unpublication survived, with all outstanding space reclaimed.
         catalogCommitted.ShouldBeTrue();
         (await Scalar(observer, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 't'")).ShouldBe(0L);
-        (await Eventually(() => !reopened.TableReclamation.HasWork)).ShouldBeTrue();
+        await ReclamationWait.WaitDoneAsync(reopened, [owner], timeout.Token);
         reopened.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(reopened.DataStorage.PageManager.PageCount - 2);
     }
 
@@ -526,7 +528,7 @@ public sealed class SqlStorageOperationsTests
     /// written well past its checkpoint size. The checkpoint worker does not wait for the busy
     /// gate: it defers that database's checkpoint to the statement's end and keeps checkpointing
     /// the other, whose journal stays near its size. When the statement ends, its database is
-    /// checkpointed at once (#1254 review, probe P7). The bounds are ratios to the size and to
+    /// checkpointed at once (#1254, probe P7). The bounds are ratios to the size and to
     /// what was written.
     /// </summary>
     /// <remarks>
@@ -624,7 +626,7 @@ public sealed class SqlStorageOperationsTests
     /// The rollback's undo cannot run for a while, so it is deferred and the version-purge worker's
     /// retries fail too: the engine reports Faulted. Once the fault clears the next retry completes
     /// the undo, the waiting writer proceeds, and the engine reports Running again instead of
-    /// staying Faulted for good (#1226 review, probe P8). The fault is a data file that refuses
+    /// staying Faulted for good (#1226, probe P8). The fault is a data file that refuses
     /// reads while the buffer pool holds none of its pages; until #1252 it was a device refusing
     /// journal writes, which now takes the database offline instead.
     /// </summary>

@@ -95,16 +95,16 @@ internal sealed partial class SqlPlanExecutor
             {
                 foreach (var index in indexes)
                 {
-                    treeOwners.Add(index, await WithCatalogMigrationAdmissionAsync(() =>
+                    treeOwners.Add(index, await WithCatalogCheckpointAdmissionAsync(() =>
                         _catalog.ReserveIndexTreeOwner(index.TableObjectId, cancellationToken), statement, cancellationToken).ConfigureAwait(false));
                 }
                 foreach (ulong owner in treeOwners.Values) { _catalog.BeginIndexBuild(owner); }
-                await WithMigrationAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async _ =>
+                await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async _ =>
                 {
                     foreach (var index in indexes)
                     {
                         var definition = new IndexDefinition(index.Name, index.Kind, index.IsUnique);
-                        if (index.Analyzer is not null)
+                        if (index.Posting is not null)
                         {
                             await _indexManager.CreatePostingAsync(statement.Transaction, index.TableObjectId, treeOwners[index],
                                 definition, false, cancellationToken).ConfigureAwait(false);
@@ -189,7 +189,7 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogIndex[] descriptions, SqlStatementContext statement, Func<object?[], object?[]>? transform,
         CancellationToken cancellationToken)
     {
-        var indexes = descriptions.Where(description => description.Analyzer is null).Select(description =>
+        var indexes = descriptions.Where(description => description.Posting is null).Select(description =>
         {
             _indexManager.TryGetIndex(description.TableObjectId, description.Name, out var index);
             if (description.Predicate is not null) { _definitions.GetIndexPredicate(replacement, description, cancellationToken); }
@@ -266,9 +266,9 @@ internal sealed partial class SqlPlanExecutor
                                 BuildEntryWidth(replacement, index.Metadata, index.Ordinals, converted[row]));
                         }
                     }
-                    int height = SqlSchemaProvisioner.JointTreeHeight(_storage, copyRoots![index.Metadata.Name].RootPageId, _indexManager.PageOwner(copyRoots[index.Metadata.Name]), out int free);
+                    int height = SqlCopyBudget.TreeHeight(_storage, copyRoots![index.Metadata.Name].RootPageId, _indexManager.PageOwner(copyRoots[index.Metadata.Name]), out int free);
                     int entryBytes = Math.Max(28, maximumEntries![tree]);
-                    int growth = free >= batch.Count * entryBytes ? 0 : SqlSchemaProvisioner.JointTreeGrowth(batch.Count, entryBytes);
+                    int growth = free >= batch.Count * entryBytes ? 0 : SqlCopyBudget.TreeGrowth(batch.Count, entryBytes);
                     height += growth;
                     touches += batch.Count * (4L * height + 3);
                     allocations += batch.Count * 2L * height;
@@ -276,7 +276,7 @@ internal sealed partial class SqlPlanExecutor
                 statement.ObserveCopyJournalStart(_storage.JournalLength);
                 statement.CheckCopySpace(touches, allocations);
             }
-            await WithMigrationAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
+            await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
                 statement.ObserveCopyJournalStart(_storage.JournalLength - 38);
                 statement.CheckCopySpace(touches, allocations);
@@ -319,9 +319,9 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var description in descriptions)
         {
-            if (description.Analyzer is null) { continue; }
+            if (description.Posting is null) { continue; }
             if (!_indexManager.TryGetPosting(replacement.ObjectId, description.Name, out var posting))
-            { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.TextIndexUnavailable); }
+            { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.PostingIndexUnavailable); }
             var ordinals = description.ColumnNames.Select(name => FindColumnOrdinal(replacement, name)).ToArray();
             await BuildPostingsAsync(replacement, description, posting, ordinals, statement, false, cancellationToken).ConfigureAwait(false);
         }

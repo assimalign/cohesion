@@ -31,6 +31,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using (var engine = SqlDatabaseEngine.Create("set-inner-crash", new()
         { StorageStrategy = strategy, TempDirectory = Path.Combine(_root, "set-inner-crash"), StatementMemoryBudget = 262144, StatementTempSpaceQuota = 134217728, CheckpointJournalSize = 0 }))
         {
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db", guard.Token);
             await using var session = await database.CreateSessionAsync(guard.Token);
             await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)", cancellationToken: guard.Token);
@@ -72,7 +73,9 @@ public sealed partial class SqlSortSpillConformanceTests
             if (database.Catalog.TryGetTable("dbo", "archive", out _)) { complete++; }
             else
             {
-                absent++; await ReclaimTableAsAsync(database, guard.Token); database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+                absent++;
+                await ReclaimTableAsAsync(database, [owner], guard.Token);
+                database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
                 (await session.ExecuteAsync(query, cancellationToken: guard.Token)).AffectedCount.ShouldBe(192);
             }
             await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,note FROM archive ORDER BY id", cancellationToken: guard.Token);

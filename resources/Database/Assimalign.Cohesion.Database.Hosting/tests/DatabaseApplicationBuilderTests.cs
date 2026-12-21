@@ -5,9 +5,10 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.DependencyInjection;
+using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
@@ -42,8 +43,8 @@ public class DatabaseApplicationBuilderTests
         engine.State.ShouldBe(EngineState.Running);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - AddService: an instance registered through the concrete builder runs before the server")]
-    public async Task AddService_WithInstance_RegistersThroughConcreteBuilderAndRunsBeforeServer()
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - AddSingleton: A lifecycle service instance starts before the server")]
+    public async Task AddSingleton_WithLifecycleServiceInstance_ShouldStartBeforeServer()
     {
         // Arrange
         var log = new List<string>();
@@ -53,19 +54,19 @@ public class DatabaseApplicationBuilderTests
         DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
 
         // Act
-        DatabaseApplicationBuilder returnedBuilder = builder.AddService(service);
+        IServiceProviderBuilder returnedBuilder = builder.Services.AddSingleton<IHostService>(service);
         builder.AddEngine(engine);
         await using IDatabaseApplication application = builder.Build();
         await application.StartAsync(DatabaseHostTestHarness.Timeout());
         await application.StopAsync(DatabaseHostTestHarness.Timeout());
 
         // Assert
-        returnedBuilder.ShouldBeSameAs(builder);
+        returnedBuilder.ShouldBeSameAs(builder.Services);
         log.ShouldBe(["service:start", "server:start", "server:stop", "service:stop"]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - AddService: a context factory resolves once and preserves service lifecycle order")]
-    public async Task AddService_WithContextFactory_ReceivesFinalContextOnceAndPreservesRegistrationOrder()
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - AddSingleton: A lifecycle factory resolves the final context once and preserves service order")]
+    public async Task AddSingleton_WithLifecycleFactory_ShouldResolveFinalContextOnceAndPreserveRegistrationOrder()
     {
         // Arrange: register the server first to prove service/server grouping is
         // independent of fluent call order, while service order remains faithful.
@@ -78,11 +79,11 @@ public class DatabaseApplicationBuilderTests
         int factoryCalls = 0;
         DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
         engine.AddServer(_ => server);
-        builder.AddService(firstService);
-        builder.AddService(context =>
+        builder.Services.AddSingleton<IHostService>(firstService);
+        builder.Services.AddSingleton<IHostService>(services =>
         {
             factoryCalls++;
-            observedContext = context;
+            observedContext = services.GetRequiredService<DatabaseApplicationContext>();
             return secondService;
         });
         builder.AddEngine(engine);
@@ -178,17 +179,17 @@ public class DatabaseApplicationBuilderTests
     /// provisioning precedes accept (area DESIGN, R4) with no schema knowledge in the hosting layer.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Provisioning: a declared database is provisioned by Build, before any server accepts")]
-    public async Task AddSql_DeclaredDatabase_ShouldBeProvisionedByBuildBeforeAnyServerStarts()
+    public async Task AddSqlEngine_DeclaredDatabase_ShouldBeProvisionedByBuildBeforeAnyServerStarts()
     {
         // Arrange
         var log = new List<string>();
         RecordingServer? server = null;
         DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-        builder.AddSql("orders-sql", sql =>
+        builder.AddSqlEngine("orders-sql", sql =>
         {
             sql.AddServer(engine => server = new RecordingServer(log, "server", engine));
-            sql.AddDatabase("orders", database => database.Schema(schema =>
-                schema.Table<Order>("orders", table => table.Key(order => order.Id))));
+            sql.AddDatabase("orders", database => database.Script("create",
+                "CREATE TABLE orders (Id INT NOT NULL, CONSTRAINT PK_orders PRIMARY KEY (Id))"));
         });
 
         // Act
@@ -215,13 +216,13 @@ public class DatabaseApplicationBuilderTests
     /// disposes what it had built before it.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Provisioning: a refused declaration fails Build and disposes the engines built before it")]
-    public void AddSql_DeclarationRefused_ShouldFailBuildAndDisposeEarlierEngines()
+    public void AddSqlEngine_DeclarationRefused_ShouldFailBuildAndDisposeEarlierEngines()
     {
         // Arrange
         var earlier = new RecordingEngine("earlier");
         DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
         builder.AddEngine("earlier", _ => earlier);
-        builder.AddSql("refusing", sql => sql.AddDatabase("orders", database => database.Schema(schema =>
+        builder.AddSqlEngine("refusing", sql => sql.AddDatabase("orders", database => database.Schema(schema =>
         {
             schema.Table<Order>("orders", table => table.Key(order => order.Id));
             schema.Principal("reader", principal => principal.Grant(SqlPermission.Read, "orders"));

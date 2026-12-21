@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
 /// <summary>
 /// Engines are registrations in the application's services: the model packages' component-integration
-/// verbs (<c>builder.Services.AddSql(...)</c>) register the same <see cref="DatabaseEngineRegistration"/>
+/// verbs (<c>builder.Services.AddSqlEngine(...)</c>) register the same <see cref="DatabaseEngineRegistration"/>
 /// the root verbs do, and Build refuses a duplicate name before any engine factory runs.
 /// </summary>
 public sealed class DatabaseEngineRegistrationTests
@@ -27,9 +27,9 @@ public sealed class DatabaseEngineRegistrationTests
     {
         // Arrange
         var builder = DatabaseApplication.CreateBuilder();
-        builder.Services.AddSql("orders", sql => sql.AddDatabase("sales"));
-        builder.Services.AddDocuments("catalog", documents => documents.AddDatabase("products"));
-        builder.AddBlob("files", blob => blob.AddDatabase("assets"));
+        builder.Services.AddSqlEngine("orders", sql => sql.AddDatabase("sales"));
+        builder.Services.AddDocumentsEngine("catalog", documents => documents.AddDatabase("products"));
+        builder.AddBlobEngine("files", blob => blob.AddDatabase("assets"));
 
         // Act
         await using DatabaseApplication application = builder.Build();
@@ -53,8 +53,8 @@ public sealed class DatabaseEngineRegistrationTests
         int factories = 0;
         var builder = DatabaseApplication.CreateBuilder();
         builder.AddEngine("first", _ => { factories++; return new RecordingEngine("first"); });
-        builder.Services.AddSql("same", _ => factories++);
-        builder.Services.AddSql("same", _ => factories++);
+        builder.Services.AddSqlEngine("same", _ => factories++);
+        builder.Services.AddSqlEngine("same", _ => factories++);
 
         // Act
         var failure = Should.Throw<InvalidOperationException>(() => builder.Build());
@@ -62,7 +62,7 @@ public sealed class DatabaseEngineRegistrationTests
         // Assert
         failure.Message.ShouldBe("Duplicate database engine name 'same'.");
         factories.ShouldBe(0);
-        Should.Throw<InvalidOperationException>(() => builder.Services.AddSql("late", _ => { }));
+        Should.Throw<InvalidOperationException>(() => builder.Services.AddSqlEngine("late", _ => { }));
     }
 
     [Fact(DisplayName = displayPrefix + "A builder verb reads Services and refuses a name a component integration already registered")]
@@ -70,10 +70,10 @@ public sealed class DatabaseEngineRegistrationTests
     {
         // Arrange
         var builder = DatabaseApplication.CreateBuilder();
-        builder.Services.AddSql("same", _ => { });
+        builder.Services.AddSqlEngine("same", _ => { });
 
         // Act
-        var verb = Should.Throw<InvalidOperationException>(() => builder.AddSql("same", _ => { }));
+        var verb = Should.Throw<InvalidOperationException>(() => builder.AddSqlEngine("same", _ => { }));
         var factory = Should.Throw<InvalidOperationException>(() => builder.AddEngine("same", _ => new RecordingEngine("same")));
 
         // Assert

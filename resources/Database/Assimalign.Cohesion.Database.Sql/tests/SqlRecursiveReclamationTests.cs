@@ -69,6 +69,7 @@ public sealed class SqlRecursiveReclamationTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("recursive-slots", new() { StatementMemoryBudget = 32_768 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE vals(v BIGINT)", cancellationToken: CancellationToken.None);

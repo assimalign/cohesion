@@ -123,7 +123,6 @@
 		<File Path="docs/libraries/Content/DESIGN.md" />
 	</Folder>
 	<Folder Name="/cohesion/docs/programs/">
-		<File Path="docs/programs/DATABASE_PROGRAM_PLAN.md" />
 		<File Path="docs/programs/DELIVERY_ROADMAP.md" />
 		<File Path="docs/programs/HTTP_WEB_PROGRAM_PLAN.md" />
 		<File Path="docs/programs/SERVICE_STORY_REQUIREMENTS.md" />
@@ -1865,6 +1864,17 @@
 	</Folder>
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Sql.Schema/tests/">
 		<Project Path="resources/Database/Assimalign.Cohesion.Database.Sql.Schema/tests/Assimalign.Cohesion.Database.Sql.Schema.Tests.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/" />
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/">
+		<File Path="resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md" />
+		<File Path="resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/src/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/src/Assimalign.Cohesion.Database.Sql.Schema.Migrations.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/tests/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/tests/Assimalign.Cohesion.Database.Sql.Schema.Migrations.Tests.csproj" />
 	</Folder>
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Tcp/" />
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Tcp/src/">

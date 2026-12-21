@@ -72,23 +72,30 @@ internal static class SqlPartialIndexPredicate
         var scope = Scope(table, collation, functions, cancellationToken);
         var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool mayUseArrayOrJsonbOperators = false;
+        requiresSeparateSeekKey = false;
         try
         {
-            SqlDefinitionBinder.PinCalls(expression, scope, index.PredicateFunctionCalls);
-            Collect(expression);
-        }
-        catch (DatabaseException failure)
-        { throw new SqlCatalogException("CS06059", ErrorMessages.PartialPredicateDependencies, failure); }
-        requiresSeparateSeekKey = mayUseArrayOrJsonbOperators ||
-            SqlDefinitionBinder.CallsFunctionWithArrayOrJsonbOperators(index.PredicateFunctionCalls, functions);
-        if (!columns.SetEquals(index.PredicateColumns))
-        { throw new SqlCatalogException("CS06059", ErrorMessages.PartialPredicateDependencies); }
-        try
-        {
-            // Resolve every alternative before compiling: short circuits cannot hide a
-            // missing or weakened registration, even for a write with no input rows.
+            try
+            {
+                SqlDefinitionBinder.PinCalls(expression, scope, index.PredicateFunctionCalls);
+                Collect(expression);
+            }
+            catch (SqlPlanningException failure) when (failure.UnresolvedColumn is not null ||
+                failure.Diagnostics[0].Code == SqlDefinitionBinder.DefinitionCode)
+            { throw new SqlCatalogException("CS06059", ErrorMessages.PartialPredicateDependencies, failure); }
+            requiresSeparateSeekKey = mayUseArrayOrJsonbOperators ||
+                SqlDefinitionBinder.CallsFunctionWithArrayOrJsonbOperators(index.PredicateFunctionCalls, functions);
+            if (!columns.SetEquals(index.PredicateColumns))
+            { throw new SqlCatalogException("CS06059", ErrorMessages.PartialPredicateDependencies); }
+
+            // Resolve every alternative before compiling. Short circuits cannot
+            // hide an unavailable registration, even on a write with no input.
             if (UnavailableRegistration(expression, scope) is { } unavailable)
-            { return Unresolved(index, unavailable.Signature, unavailable.Reason); }
+            {
+                throw new SqlPlanningException(SqlEvaluationException.UnregisteredFunctionCode,
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.SqlFunctionUnresolved,
+                        unavailable.Signature, unavailable.Reason), expression.Location);
+            }
             Validate(expression, table, scope);
             SqlPersistedExpression.Bind(expression, scope);
             SqlPlanExecutor.ValidatePersistedPredicate(expression, table, scope);
@@ -96,26 +103,13 @@ internal static class SqlPartialIndexPredicate
             RequireBoolean(expression, scope);
             return scope.BindPredicate(expression);
         }
-        catch (SqlPartialIndexRegistrationException failure)
-        { return Unresolved(index, failure.Signature, failure.Reason); }
-        catch (SqlFunctionResultMismatchException mismatch)
-        { return Unresolved(index, mismatch.Call.FunctionName, mismatch.Message); }
-        catch (DatabaseException failure) when (
-            !failure.Diagnostics.Any(diagnostic => diagnostic.Code is "CS06058" or "CS06059") &&
-            failure.Diagnostics.Any(diagnostic => diagnostic.Code is "CS05091" or SqlEvaluationException.UnregisteredFunctionCode))
-        {
-            // Creation already validated this text. Every binding path, including domain
-            // parameters and nested calls, must defer a changed registration consistently.
-            return Unresolved(index, index.Predicate!, failure.Message);
-        }
         catch (DatabaseException failure)
         {
-            // As for CHECK, only a changed application contract explains an unresolved
-            // definition. Invalid stored syntax, columns and dependency vectors are damage.
-            throw new DatabaseException(string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.PartialPredicateBindingFailed, index.Name, index.Predicate, failure.Message,
-                SqlPersistedExpression.DamagedCatalogHint),
-                SqlExecutionException.WithoutLocations(failure), failure);
+            string subject = string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialIndexSubject,
+                index.Name, table.Schema, table.Name);
+            return SqlStoredDefinitionFailure.Create(expression, scope, failure, subject, ErrorMessages.IndexPredicateResultContext,
+                index.Predicate!, ErrorMessages.PartialIndexRepairRequired, table: table, name: index.Name,
+                required: SqlFunctionVolatility.Immutable);
         }
 
         void Collect(SqlExpression node)
@@ -127,12 +121,6 @@ internal static class SqlPartialIndexPredicate
             if (node is SqlColumnReferenceExpression column) { columns.Add(table.Columns[scope.ResolveColumn(column)].Name); }
             foreach (var child in SqlPlanner.Children(node)) { Collect(child); }
         }
-    }
-
-    private static SqlBoundExpression Unresolved(SqlCatalogIndex index, string signature, string reason)
-    {
-        var unresolved = new SqlUnresolvedDefinition(index.Name, signature, reason);
-        return new SqlBoundFailure(() => throw SqlEvaluationException.UnregisteredFunction(unresolved));
     }
 
     private static (string Signature, string Reason)? UnavailableRegistration(SqlExpression expression, SqlExpressionEvaluator scope)
@@ -150,7 +138,9 @@ internal static class SqlPartialIndexPredicate
                 if (function.Kind != SqlFunctionKind.Scalar || function.Volatility != SqlFunctionVolatility.Immutable)
                 { return (call.FunctionName, ErrorMessages.ImmutableRegistrationMissing); }
             }
-            catch (DatabaseException failure) { return (call.FunctionName, failure.Message); }
+            catch (SqlEvaluationException failure) when (failure.Code is SqlEvaluationException.FunctionSignatureMismatchCode
+                or SqlEvaluationException.AmbiguousFunctionCallCode)
+            { return (call.FunctionName, failure.Message); }
         }
         if (expression is SqlCastExpression cast && scope.TryResolveCastTarget(cast) is { Check: SqlExpressionFunction { Unresolved: { } domainReason } } target)
         { return (target.Name, domainReason); }
@@ -198,10 +188,10 @@ internal static class SqlPartialIndexPredicate
         ValidateDomain(target, location);
     }
 
-    private static void ValidateDomain(SqlType target, Assimalign.Cohesion.Database.Language.Location? location)
+    internal static void ValidateDomain(SqlType target, Assimalign.Cohesion.Database.Language.Location? location, string? functionName = null)
     {
         if (target.Check is { Volatility: not SqlFunctionVolatility.Immutable })
-        { throw new SqlPartialIndexRegistrationException(target.Name,
+        { throw new SqlPartialIndexRegistrationException(functionName ?? target.Name,
             string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateDomainInvalid, target.Name),
             string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateDomainUnavailable, target.Name), location); }
     }
@@ -281,7 +271,7 @@ internal static class SqlPartialIndexPredicate
             { throw new SqlPlanningException("CS01009", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlFunctionMissing, call.FunctionName), call.Location); }
             if (function is not null && (function.Kind != SqlFunctionKind.Scalar || function.Volatility != SqlFunctionVolatility.Immutable))
             { throw new SqlPlanningException("CS05091", ErrorMessages.PartialPredicateInvalid, call.Location); }
-            if (function is not null) { ValidateDomain(function.ReturnType, call.Location); }
+            if (function is not null) { ValidateDomain(function.ReturnType, call.Location, function.Name); }
         }
         foreach (var child in SqlPlanner.Children(expression)) { Validate(child, table, scope); }
     }

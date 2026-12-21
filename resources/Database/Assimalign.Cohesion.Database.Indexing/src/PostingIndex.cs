@@ -71,9 +71,12 @@ public sealed partial class PostingIndex
     /// </summary>
     public string Name => Registration.Name;
 
+    internal PostingUndoBinding UndoBinding { get; }
+
     internal PostingIndex(BTreeIndexManagerOptions options, PostingIndexRegistration registration, long dictionaryRoot)
     {
         _options = options;
+        UndoBinding = new PostingUndoBinding(this);
         Registration = registration;
         var latch = BTreeLatches.Get(Storage, registration.RootPageId);
         _queryGuard = PostingQueryGuard.For(latch);

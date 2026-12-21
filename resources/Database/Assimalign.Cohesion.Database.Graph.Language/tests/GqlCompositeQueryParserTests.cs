@@ -7,6 +7,47 @@ namespace Assimalign.Cohesion.Database.Graph.Language.Tests;
 
 public sealed class GqlCompositeQueryParserTests
 {
+    [Fact(DisplayName = "Cohesion Test [GQL] - Composite query: Should retain the full source for groups and the token range for plain operands")]
+    public void Parse_GroupedComposite_ShouldPreserveRootAndOperandText()
+    {
+        // Arrange
+        const string source = " EXPLAIN ((RETURN 1 AS x UNION ((RETURN 2 AS x)) UNION RETURN 3 AS x)); ";
+
+        // Act
+        var statement = (GqlQueryStatement)new GqlQueryParser().Parse(source);
+
+        // Assert
+        statement.Diagnostics.ShouldBeEmpty();
+        var root = statement.GqlExpression;
+        root.Text.ShouldBe(source);
+        var outer = root.Composite.ShouldNotBeNull();
+        outer.Left.Text.ShouldBeNull();
+        outer.Right.Text.ShouldBe("RETURN 3 AS x");
+        var inner = outer.Left.Composite.ShouldNotBeNull();
+        inner.Left.Text.ShouldBe("RETURN 1 AS x");
+        inner.Right.Text.ShouldBeSameAs(root.Text);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [GQL] - CALL: Should share the statement text with a grouped body and its operands")]
+    public void Parse_GroupedCallBody_ShouldShareStatementTextWithOperands()
+    {
+        // Arrange
+        const string source = "CALL { (RETURN 1 AS x UNION ALL RETURN 2 AS x) } RETURN x";
+
+        // Act
+        var statement = (GqlQueryStatement)new GqlQueryParser().Parse(source);
+
+        // Assert
+        statement.Diagnostics.ShouldBeEmpty();
+        var root = statement.GqlExpression;
+        root.Text.ShouldBe(source);
+        var body = root.Stages.OfType<GqlCallStage>().ShouldHaveSingleItem().Body;
+        body.Text.ShouldBeSameAs(root.Text);
+        var composite = body.Composite.ShouldNotBeNull();
+        composite.Left.Text.ShouldBeSameAs(root.Text);
+        composite.Right.Text.ShouldBeSameAs(root.Text);
+    }
+
     [Theory(DisplayName = "Cohesion Test [GQL] - NEXT: standalone ordering and paging retain their capability diagnostic")]
     [InlineData("ORDER BY x")]
     [InlineData("SKIP 1")]
@@ -60,18 +101,23 @@ public sealed class GqlCompositeQueryParserTests
         new GqlQueryParser().Parse(rendered).Diagnostics.ShouldBeEmpty();
     }
 
-    [Theory(DisplayName = "Cohesion Test [GQL] - UNION: missing operands have a located syntax code")]
-    [InlineData("RETURN 1 UNION")]
-    [InlineData("RETURN 1 UNION ALL")]
-    [InlineData("RETURN 1 UNION ()")]
-    public void Parse_MissingOperand_ShouldRefuseWithCode(string source)
+    [Theory(DisplayName = "Cohesion Test [GQL] - UNION: Should locate missing operands and retain source text for groups")]
+    [InlineData("RETURN 1 UNION", false)]
+    [InlineData("RETURN 1 UNION ALL", false)]
+    [InlineData("RETURN 1 UNION ()", true)]
+    public void Parse_MissingOperand_ShouldRefuseWithCode(string source, bool grouped)
     {
         // Arrange / Act
-        var diagnostic = new GqlQueryParser().Parse(source).Diagnostics.ShouldHaveSingleItem();
+        var statement = (GqlQueryStatement)new GqlQueryParser().Parse(source);
+
         // Assert
+        var diagnostic = statement.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe("CG00015");
         diagnostic.Start.ShouldNotBeNull();
         diagnostic.End!.Value.ShouldBeLessThanOrEqualTo(source.Length);
+        var composite = statement.GqlExpression.Composite.ShouldNotBeNull();
+        composite.Left.Text.ShouldBe("RETURN 1");
+        composite.Right.Text.ShouldBe(grouped ? source : null);
     }
 
     [Theory(DisplayName = "Cohesion Test [GQL] - Composite conjunctions parse and roundtrip")]

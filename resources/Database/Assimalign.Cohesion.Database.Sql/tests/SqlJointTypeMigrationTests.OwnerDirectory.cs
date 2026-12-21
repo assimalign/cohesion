@@ -107,7 +107,7 @@ public sealed partial class SqlJointTypeMigrationTests
             snapshot.Select(page => (long)page).ShouldBe(seed.Pages);
             // The previous declaration's dropped tree has its own resumable receipt now.
             // Settle that independent retirement before measuring this heap DROP's boundary.
-            await DrainReclamationAsync(db, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(db, guard.Token);
             db.DataStorage.WriteBackDirtyPages(int.MaxValue);
             db.CatalogStorage.WriteBackDirtyPages(int.MaxValue);
             long before = image.AllocatedBytes;
@@ -129,13 +129,13 @@ public sealed partial class SqlJointTypeMigrationTests
                     await db.ApplySchemaAsync(Compiled(), guard.Token);
                     if (run == 0) { need = db.SchemaProvisioner.JointSpaceNeed; }
                     db.SchemaProvisioner.JointSpaceNeed.ShouldBe(need);
-                    await DrainReclamationAsync(db, guard.Token);
+                    await ReclamationWait.DrainReclamationAsync(db, guard.Token);
                     OwnerDirectory(db.DataStorage, seed.Owner).ShouldBeEmpty();
                     db.DataStorage.HasOwnerPages(seed.Owner).ShouldBeFalse();
                     snapshot.Select(page => (long)page).ShouldBe(seed.Pages);
                     db.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
                     long free = db.DataStorage.PageManager.FreePageCount;
-                    await DrainReclamationAsync(db, guard.Token);
+                    await ReclamationWait.DrainReclamationAsync(db, guard.Token);
                     db.DataStorage.PageManager.FreePageCount.ShouldBe(free);
                     _output.WriteLine($"directory recovery crash={crash} sparse={sparse} run={run}: N={need}; indexes={seed.Pages.Length}; growth={image.AllocatedBytes - before}; peak={image.PeakAllocatedBytes}; cap={image.VolumeCapacityBytes}");
                 }

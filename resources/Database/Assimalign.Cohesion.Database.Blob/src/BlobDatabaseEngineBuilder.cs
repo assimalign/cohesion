@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Blob;
 /// <para>
 /// <b>The engine level</b> of the three composition levels (B3 of the engine extensibility design,
 /// the SQL builder's shape). The engine name is written once, as the first argument of
-/// <see cref="BlobDatabaseEngine.CreateBuilder(string)"/> or the <c>AddBlob</c> verb. The engine's
+/// <see cref="BlobDatabaseEngine.CreateBuilder(string)"/> or the <c>AddBlobEngine</c> verb. The engine's
 /// settings are <see cref="Options"/>, values only, which <see cref="BuildAsync"/> copies, so a later
 /// change cannot reach the running engine. The builder holds no container, configuration binding or
 /// <see cref="IServiceProvider"/>.
@@ -48,7 +48,7 @@ namespace Assimalign.Cohesion.Database.Blob;
 /// </para>
 /// <para>
 /// <b>Shape (concrete-types plan, D5, phase 4, #1260).</b> Sealed, with an internal constructor:
-/// <see cref="BlobDatabaseEngine.CreateBuilder"/> and the <c>AddBlob</c> composition verb
+/// <see cref="BlobDatabaseEngine.CreateBuilder"/> and the <c>AddBlobEngine</c> composition verb
 /// create it. It replaces the former <c>IBlobDatabaseEngineBuilder</c> interface, and its
 /// factories are typed over the blob engine instead of the root interfaces. The properties
 /// that mirrored the options type were replaced by <see cref="Options"/> in B3.
@@ -73,7 +73,7 @@ public sealed class BlobDatabaseEngineBuilder
     }
 
     /// <summary>
-    /// Gets the engine name: the first argument of <c>AddBlob</c> or
+    /// Gets the engine name: the first argument of <c>AddBlobEngine</c> or
     /// <see cref="BlobDatabaseEngine.CreateBuilder(string)"/>, written once (owner decision 52 of
     /// 2026-10-09).
     /// </summary>
@@ -263,7 +263,7 @@ public sealed class BlobDatabaseEngineBuilder
 
     /// <summary>
     /// Disposes the engine a completed build returned, when the composition that consumed it
-    /// failed afterwards (the <c>AddBlob</c> verb's compensation).
+    /// failed afterwards (the <c>AddBlobEngine</c> verb's compensation).
     /// </summary>
     /// <param name="failure">The failure that abandoned the engine.</param>
     internal void Abort(Exception failure) => _state.Abort(failure);

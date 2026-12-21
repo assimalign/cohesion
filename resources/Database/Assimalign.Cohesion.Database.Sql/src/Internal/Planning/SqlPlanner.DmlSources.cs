@@ -19,9 +19,12 @@ internal sealed partial class SqlPlanner
             return (table, DmlEvaluator(table.Columns, null, target), null, children);
         }
 
-        if (!merge && sources.Any(NeedsJoinTree))
+        for (int i = 0; !merge && i < sources.Count; i++)
         {
-            throw new SqlPlanningException("CS05069", ErrorMessages.RightJoinDmlSource, statement.Location);
+            if (NeedsJoinTree(sources[i]))
+            {
+                throw new SqlPlanningException("CS05069", ErrorMessages.RightJoinDmlSource, statement.Location);
+            }
         }
         var targetTable = ResolveTable(target);
         var first = new SqlRelationSource(targetTable);

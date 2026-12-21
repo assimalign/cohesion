@@ -70,8 +70,10 @@ public sealed partial class SqlDatabase : DatabaseInstance
     // Internal diagnostics/fault-injection seam for this project's own tests.
     internal SqlSchemaProvisioner SchemaProvisioner => _schemaProvisioner;
     internal SqlDdlInterlock DdlInterlock { get; } = new();
+    internal SqlTableMaintenance Maintenance { get; }
     internal SqlTableReclamation TableReclamation { get; }
     internal void ReportProvisioning(DatabaseProvisioningProgress? progress) => SetProvisioningProgress(progress);
+    internal void RestoreProvisioningProgress() => ReportProvisioning(HeldProvisioning);
     internal DatabaseProvisioningProgress? HeldProvisioning
     {
         get
@@ -178,7 +180,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         }
 
         _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, new SqlTransactionRecordSpace(storage),
-            PruneIndexesAsync)
+            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit)
         {
             // A deferred undo is retried on its own backoff, from about 100 ms up to the
             // maintenance interval, and the purge worker wakes for it (#1226).
@@ -251,6 +253,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         _catalog.IndexReclamationRequested = TableReclamation.Request;
         _catalog.IndexBuildStarted = owner => SqlDatabaseEventSource.Log.IndexBuildBegan(engine.Name, _storage, owner);
         _catalog.IndexBuildFinished = (owner, succeeded) => SqlDatabaseEventSource.Log.IndexBuildEnded(engine.Name, _storage, owner, succeeded);
+        Maintenance = new SqlTableMaintenance(this);
         _schemaProvisioner = new SqlSchemaProvisioner(this, _catalog);
         engine.BeforeProvisioning?.Invoke(this);
 
@@ -577,6 +580,9 @@ public sealed partial class SqlDatabase : DatabaseInstance
         return error switch
         {
             _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
+            _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
+                new SqlExecutionException(SqlExecutionException.StatementMemoryBudgetCode,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes), innerException: error),
             _ when DatabaseFailure.IsStorageFailure(error) => new DatabaseException(error.Message, [new Types.Diagnostic
             { Code = "CS06041", Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error),
             _ => error,
@@ -731,6 +737,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     {
         _catalog.CloseAllocation();
         TableReclamation.Stop();
+        Maintenance.StopRewriteAsync().AsTask().GetAwaiter().GetResult();
         _schemaProvisioner.StopDeferredAsync().AsTask().GetAwaiter().GetResult();
         // An offline database closes without writing anything (#1243): both file sets are
         // taken offline, so the coordinator's aborts undo nothing and neither storage
@@ -766,6 +773,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     {
         _catalog.CloseAllocation();
         TableReclamation.Stop();
+        await Maintenance.StopRewriteAsync().ConfigureAwait(false);
         await _schemaProvisioner.StopDeferredAsync().ConfigureAwait(false);
         // See DisposeCore: an offline database closes without writing anything (#1243).
         try

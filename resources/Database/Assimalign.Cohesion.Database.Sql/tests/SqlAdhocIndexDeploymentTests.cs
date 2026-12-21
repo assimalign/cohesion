@@ -450,7 +450,7 @@ public sealed class SqlAdhocIndexDeploymentTests
         var original = await SeedAsync(deployment, index, integerRows, source, scripts);
 
         // Act
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
+        var failure = await Should.ThrowAsync<SqlScriptException>(async () =>
         {
             await using var engine = await deployment.BuildAsync(source, [.. scripts, ("add_items_index", CreateIndexSql(index, indexName))]);
         });
@@ -462,6 +462,8 @@ public sealed class SqlAdhocIndexDeploymentTests
         diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
         diagnostic.Location.ShouldBe(DiagnosticLocation.Absolute);
         diagnostic.Message.ShouldBe(message);
+        var cause = failure.InnerException.ShouldBeOfType<SqlPlanningException>();
+        diagnostic.ShouldBeSameAs(cause.Diagnostics.ShouldHaveSingleItem());
         const string statement = "Script 'add_items_index', statement 1 failed. " + message;
         failure.Message.ShouldBe(typed ? "Typed schema 'app' was applied. " + statement : "CS03204: " + statement);
         await AssertReopenedIndexAsync(deployment, index, original, [1], source);
@@ -476,12 +478,12 @@ public sealed class SqlAdhocIndexDeploymentTests
     {
         // Arrange
         using var deployment = new Deployment();
-        var source = Declare<int>();
+        var create = ("create_items", createItems);
         var index = Index(kind);
-        var original = await SeedAsync(deployment, index, integerRows, source);
+        var original = await SeedAsync(deployment, index, integerRows, null, create);
 
         // Act
-        await using (var engine = await deployment.BuildAsync(source, ("add_items_index", CreateIndexSql(index, declaredIndexName))))
+        await using (var engine = await deployment.BuildAsync(null, create, ("add_items_index", CreateIndexSql(index, declaredIndexName))))
         {
             // Assert
             var database = await engine.OpenDatabaseAsync("app", deployment.Token);
@@ -575,8 +577,7 @@ public sealed class SqlAdhocIndexDeploymentTests
     {
         // Arrange
         using var deployment = new Deployment();
-        var source = Declare<int>();
-        await using (var engine = await deployment.BuildAsync(source))
+        await using (var engine = await deployment.BuildAsync(null, ("create_items", createItems)))
         {
             var database = await engine.OpenDatabaseAsync("app", deployment.Token);
             await using var session = await database.CreateSessionAsync(deployment.Token);
@@ -874,8 +875,11 @@ public sealed class SqlAdhocIndexDeploymentTests
             {
                 builder.AddDatabase("app", database =>
                 {
-                    database.RunMigrationsInline = true;
-                    if (schema is not null) { database.Schema(schema); }
+                    if (schema is not null)
+                    {
+                        database.RunMigrationsInline = true;
+                        database.Schema(schema);
+                    }
                     foreach (var (name, text) in scripts) { database.Script(name, text); }
                 });
             }

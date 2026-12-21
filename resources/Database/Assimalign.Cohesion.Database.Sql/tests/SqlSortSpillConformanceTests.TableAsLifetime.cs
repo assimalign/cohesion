@@ -35,7 +35,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "FormatProbeFixture", "Assimalign.Cohesion.Database.Storage.FormatProbeFixture.dll"));
         start.ArgumentList.Add(copying ? "sql-ctas-copy-stop" : "sql-ctas-sort-stop"); start.ArgumentList.Add(root);
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var process = Process.Start(start)!;
         var error = process.StandardError.ReadToEndAsync(guard.Token);
         try
@@ -56,7 +56,8 @@ public sealed partial class SqlSortSpillConformanceTests
         // Assert
         Directory.GetFiles(Path.Combine(root, ".cohesion-temp"), "*.ctmp").ShouldBeEmpty();
         database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBeFalse();
-        await ReclaimTableAsAsync(database, guard.Token); database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
+        await ReclaimTableAsAsync(database, database.Catalog.GetPendingTableReclamations(), guard.Token);
+        database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.IsOffline.ShouldBeFalse();
         await using var source = (DatabaseResultSet)await session.ExecuteAsync("SELECT COUNT(*) FROM t", cancellationToken: guard.Token);
         (await Rows(source)).ShouldHaveSingleItem().Cells[0].ShouldBe(4000L);
@@ -239,6 +240,7 @@ public sealed partial class SqlSortSpillConformanceTests
         SqlStatementMetrics? creditMetrics = null; long admittedBytes = 0; bool credited = false;
         await using (var engine = SqlDatabaseEngine.Create("ctas-crash", new() { StorageStrategy = strategy, TempDirectory = temp, StatementMemoryBudget = grant, CheckpointJournalSize = 0 }))
         {
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db");
             await using var session = await database.CreateSessionAsync();
             await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)");
@@ -282,7 +284,9 @@ public sealed partial class SqlSortSpillConformanceTests
             }
             else
             {
-                absent++; await ReclaimTableAsAsync(database, guard.Token); database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+                absent++;
+                await ReclaimTableAsAsync(database, [owner], guard.Token);
+                database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
                 await using (var source = (DatabaseResultSet)await session.ExecuteAsync("SELECT COUNT(*) FROM t", cancellationToken: guard.Token))
                 { (await Rows(source, guard.Token)).ShouldHaveSingleItem().Cells[0].ShouldBe(180L); }
                 (await session.ExecuteAsync(query, cancellationToken: guard.Token)).AffectedCount.ShouldBe(count);

@@ -222,6 +222,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS01096 | FORMAT JSON on a JSON constructor argument, query or output (0A000) |
 | CS01097 | Duplicate JSON_TABLE column or path name anywhere in the same source (42712) |
 | CS01110 | ALTER TYPE requires an enum and the named type is a domain or built-in type (42809) |
+| CS01111 | A stored column DEFAULT parses but cannot bind. Replace or drop the default (42P17, invalid_object_definition). Unresolved function calls use CS01009. |
 | CS02001 | Division or remainder by zero, including SQL/JSON path arithmetic outside a predicate (22012) |
 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | CS02003 | Values/types |
@@ -237,7 +238,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS02055 | Incompatible value types, including distinct enums, COLLATE on an enum, an undeclared enum result, JSONB containment and key operands, array operand or element types, and an array index, dimension or start argument of the wrong SQL type (42804) |
 | CS02062 | Values/types |
 | CS02063 | Values/types |
-| CS02064 | ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or generation expression lacks an assignment cast, including an array element coercion (42804) |
+| CS02064 | An old column value, USING result, dependent DEFAULT or generation expression lacks an assignment cast (42804). This includes array elements. For ALTER COLUMN TYPE, both migration writers check only built-in casts. They refuse changes that require an application cast. Joint publication can use that cast. |
 | CS02065 | Values/types — Recursive anchor, recursive output or declared column-list width mismatch (42601) |
 | CS02066 | Values/types — Recursive UNION changes the anchor type, domain or type modifiers; cast hint (42804) |
 | CS02067 | Values/types — Recursive UNION changes or conflicts with the anchor collation; COLLATE hint (42P21) |
@@ -379,7 +380,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05045 | Execution/budgets |
 | CS05057 | Execution/budgets, including an aggregate in a CHECK |
 | CS05060 | Execution/budgets |
-| CS05067 | Execution/budgets — retained statement memory, including recursive working/intermediate ranges, shared CTE buffers and DISTINCT state (#1719), grouping-set state, index-build chunk workspace (CREATE [UNIQUE] INDEX, UNIQUE/PRIMARY KEY constraints and migration/rollback rebuilds; #1808), rewrite/backfill chunks and plain DELETE CASCADE closures (about 840 B per two-column row; default 64 MiB caps the closure at about 79,900 rows; the 100,000-row chain needs about 84 MB and a larger StatementMemoryBudget); plain SELECT join buffers, matches, groups, aggregate inputs, sorting/top-N, output/DISTINCT, retained results, relation/subquery caches, LATERAL loop frames, retained inner rows and joined output, and set state share the grant; SQL spilled-result reader workspace, retained decoded rows and decoding overlap share the result grant; application-produced binary rows/keys and an undeliverable first reader refuse spilling and a session caps undisposed spilled client results at eight; CTAS admits kept rows, independent of capacity (#1776, #1762); plain hash aggregation/DISTINCT spill eligibility, key/record codec limits, an over-budget single group and eight-level repartition exhaustion retain this code; hash joins retain it for ineligible or oversized build records, decoded records that cannot fit G/4, insufficient minimum working sets, and reservations that optional arenas cannot satisfy (#1789) |
+| CS05067 | Execution/budgets — retained statement memory, including recursive working/intermediate ranges, shared CTE buffers and DISTINCT state (#1719), grouping-set state, index-build chunk workspace (CREATE [UNIQUE] INDEX, UNIQUE/PRIMARY KEY constraints and migration/rollback rebuilds; #1808), rewrite/backfill chunks and plain DELETE CASCADE closures (about 840 B per two-column row; default 64 MiB caps the closure at about 79,900 rows; the 100,000-row chain needs about 84 MB and a larger StatementMemoryBudget); plain SELECT join buffers, matches, groups, aggregate inputs, sorting/top-N, output/DISTINCT, retained results, relation/subquery caches, LATERAL loop frames, retained inner rows and joined output, and set state share the grant; SQL spilled-result reader workspace, retained decoded rows and decoding overlap share the result grant; application-produced binary rows/keys and an undeliverable first reader refuse spilling and a session caps undisposed spilled client results at eight; CTAS admits kept rows, independent of capacity (#1776, #1762); plain hash aggregation/DISTINCT spill eligibility, key/record codec limits, an over-budget single group and eight-level repartition exhaustion retain this code; hash joins retain it for ineligible or oversized build records, decoded records that cannot fit G/4, insufficient minimum working sets, and reservations that optional arenas cannot satisfy (#1789). Also raised when an entry would exceed the transaction undo ledger limit of 64 MiB |
 | CS05068 | Execution/budgets — UPDATE target matched by multiple source associations (before writes) |
 | CS05069 | Execution/budgets — direct RIGHT, FULL or parenthesized joined DML source would require a different target-outer execution tree |
 | CS05070 | Execution/capabilities — FULL JOIN lacks a safe mandatory hash equality or has an unproven ON evaluation |
@@ -422,7 +423,11 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05108 | Rank weight array has fewer than four entries (2202E) |
 | CS05109 | Rank weight array contains NULL (22004) |
 | CS05110 | Indexed term exceeds 1,024 UTF-8 bytes (54000) |
-| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 49. The marker check precedes any file write |
+| CS05111 | SPATIAL requires a stored geometry or geography column of the indexed family (42804) |
+| CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
+| CS05113 | Missing required geometry extent or extent specified for geography (22023) |
+| CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
+| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 50. The marker check precedes any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.
@@ -628,7 +633,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05001 | Execution/budgets |
 | CG05004 | Execution/budgets — physical work or qualifying 65th hop, including selectors and full-text operations |
 | CG05008 | Statement parsing, planning or execution needs more execution stack than the executing thread has left; the statement fails and the session stays open |
-| CG05020 | Execution/budgets — retained statement memory, including vectors, points, selector history, full-text workspace and output |
+| CG05020 | Execution/budgets — retained statement memory, including vectors, points, selector history, full-text workspace and output. Also raised when an entry would exceed the transaction undo ledger limit of 64 MiB |
 | CG05022 | Execution — selected shortest-path record is absent while reconstruction's operation remains active |
 | CG05023 | Execution — invalid bound MERGE pattern lock identity |
 | CG05024 | Execution — aggregate inside a list comprehension predicate or projection |
@@ -656,6 +661,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 |---|---|
 | CB02007 | Values/types |
 | CB04001 | Transactions/locking |
+| CB05001 | An entry would exceed the transaction undo ledger limit of 64 MiB. Commit in smaller transactions |
 | CB06002 | Storage/durability |
 | CB06003 | Storage/durability |
 | CB06004 | Storage/durability |
@@ -753,7 +759,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CD04104 | No explicit document transaction is open for COMMIT or ROLLBACK (#1725) | — |
 | CD04105 | OQL collection/index DDL inside an explicit transaction (#1725) | — |
 | CD05016 | Result byte/frame limit exceeded | — |
-| CD05018 | Retained SELECT sources/groups, window partitions/keys/frames/replay inputs/results, compound equality/multiset/sort/output state, ordered candidate buckets, key-lookup caches, aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808) | — |
+| CD05018 | Retained SELECT sources/groups, window partitions/keys/frames/replay inputs/results, compound equality/multiset/sort/output state, ordered candidate buckets, key-lookup caches, aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808). Also raised when an entry would exceed the transaction undo ledger limit of 64 MiB | — |
 | CD05019 | Serialized RETURNING value exceeds 256 levels, including the named projection wrapper (#1727) | — |
 | CD05020 | Shared work budget exhausted in subqueries, expression sources, key joins, MERGE probes, set operations or windows (#1731, #1732, #1804, #1805) | — |
 | CD05021 | Statement planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open (#1803) | — |
@@ -794,6 +800,7 @@ failures use the binding category; return-type failures use the value category.
 | CV02016 | Key-value function result violates its declared return type | — |
 | CV02017 | A key-value parameter, function argument or declaration uses a dense vector, spatial value or SQL array | — |
 | CV05003 | Key-value application function callback failed | — |
+| CV05004 | An entry would exceed the transaction undo ledger limit of 64 MiB. Commit in smaller transactions | — |
 
 ## Planar operations
 

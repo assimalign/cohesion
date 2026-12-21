@@ -18,15 +18,23 @@ public sealed class SqlOnUpdateAllocationTests
 
     public SqlOnUpdateAllocationTests(ITestOutputHelper output) { _output = output; }
 
+    // .NET 11.0.0 x64 Release minima for 64 writes with page write-back deferred.
     [Theory(DisplayName = "Cohesion Test [Sql] - Ordinary writes: preserve pre-action Release allocations on nonempty paths (#1723)")]
-    [InlineData("INSERT INTO t VALUES(1,1) ON CONFLICT(id) DO UPDATE SET v=excluded.v", "", 1561584L)]
-    [InlineData("INSERT INTO p VALUES(2,2,2) ON CONFLICT(id) DO UPDATE SET k=excluded.k", "DELETE FROM p WHERE id=2", 1636336L)]
-    [InlineData("DELETE FROM t WHERE id=1", "INSERT INTO t VALUES(1,1)", 1389016L)]
-    [InlineData("UPDATE p SET v=v WHERE id=1", "", 2101792L)]
+    [InlineData("INSERT INTO t VALUES(1,1) ON CONFLICT(id) DO UPDATE SET v=excluded.v", "", 1_476_568L)]
+    [InlineData("INSERT INTO p VALUES(2,2,2) ON CONFLICT(id) DO UPDATE SET k=excluded.k", "DELETE FROM p WHERE id=2", 1_619_496L)]
+    [InlineData("DELETE FROM t WHERE id=1", "INSERT INTO t VALUES(1,1)", 1_307_072L)]
+    [InlineData("UPDATE p SET v=v WHERE id=1", "", 2_076_760L)]
     public async Task ExecuteAsync_NoActionCanFire_ShouldKeepBaseAllocations(string sql, string reset, long baseline)
     {
         // Arrange: reset outside each measurement so every request performs its advertised write.
-        await using var engine = SqlDatabaseEngine.Create("ordinary-write-allocation", new() { TempDirectory = SqlAllocationTemp.Directory });
+        // Page write-back can drain the journal during warm-up and move a buffer resize
+        // from a reset into a measured write. Contending for the journal lock also
+        // allocates on the request thread. Keep the first pass outside the probe (#1813).
+        await using var engine = SqlDatabaseEngine.Create("ordinary-write-allocation", new()
+        {
+            TempDirectory = SqlAllocationTemp.Directory,
+            PageWriteBackInterval = TimeSpan.FromHours(1)
+        });
         var db = await engine.CreateDatabaseAsync("db");
         await using var session = await db.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY,v INT)");

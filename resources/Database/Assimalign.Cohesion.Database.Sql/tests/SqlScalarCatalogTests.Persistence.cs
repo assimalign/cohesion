@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema;
 
@@ -162,10 +163,10 @@ public sealed partial class SqlScalarCatalogTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - An unavailable generation signature prevents opening either generation kind")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - An unavailable generation signature refuses computation for either generation kind")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Open_MissingGenerationSignature_ShouldRejectDatabase(bool isVirtual)
+    public async Task Open_MissingGenerationSignature_ShouldRefuseComputation(bool isVirtual)
     {
         string root = Directory.CreateTempSubdirectory().FullName;
         try
@@ -184,20 +185,36 @@ public sealed partial class SqlScalarCatalogTests
                 }
                 else
                 {
-                    await using var session = await database.CreateSessionAsync();
-                    await session.ExecuteAsync("CREATE TABLE t(n INT, g BIGINT GENERATED ALWAYS AS (ABS(n)) STORED)");
-                    await session.ExecuteAsync("INSERT INTO t(n) VALUES (-2)");
-                    (await ExecuteAsync(session, "SELECT g FROM t", "")).ShouldBe("Int64=2");
+                    await using var original = await database.CreateSessionAsync();
+                    await original.ExecuteAsync("CREATE TABLE t(n INT, g BIGINT GENERATED ALWAYS AS (ABS(n)) STORED)");
+                    await original.ExecuteAsync("INSERT INTO t(n) VALUES (-2)");
+                    (await ExecuteAsync(original, "SELECT g FROM t", "")).ShouldBe("Int64=2");
                 }
             }
 
             // Act
             await using var reader = SqlDatabaseEngine.Create("scalar-reader", new() { RootPath = root });
-            var failure = await Should.ThrowAsync<DatabaseException>(() => reader.OpenDatabaseAsync("db").AsTask());
+            await using var session = await (await reader.OpenDatabaseAsync("db")).CreateSessionAsync();
+            if (isVirtual) { await session.ExecuteAsync("INSERT INTO t(n) VALUES(-2)"); }
+            var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+            {
+                if (isVirtual)
+                {
+                    await using var result = (await session.ExecuteAsync("SELECT g FROM t")).ShouldBeAssignableTo<DatabaseResultSet>();
+                    await SqlT1ScalarTests.ReadAsync(result);
+                }
+                else { await session.ExecuteAsync("INSERT INTO t(n) VALUES(-3)"); }
+            });
 
             // Assert
-            failure.Diagnostics.ShouldContain(d => d.Code == "CS03087");
-            failure.Message.ShouldContain("Generation expression for 'g'", Case.Sensitive);
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01009");
+            failure.InnerException.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics.ShouldContain(d => d.Code == "CS03087");
+            failure.Message.ShouldContain("Generated column 'g'", Case.Sensitive);
+            failure.Message.ShouldContain("ABS");
+            failure.Message.ShouldContain("SQLSTATE 42883");
+            failure.Message.ShouldContain("DROP COLUMN");
+            failure.Message.ShouldNotContain("backup");
+            (await ExecuteAsync(session, "SELECT n FROM t", "")).ShouldBe("Int32=-2");
         }
         finally { Directory.Delete(root, recursive: true); }
     }

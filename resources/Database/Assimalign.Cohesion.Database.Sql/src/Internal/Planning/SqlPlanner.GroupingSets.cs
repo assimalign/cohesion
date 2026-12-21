@@ -46,13 +46,15 @@ internal sealed partial class SqlPlanner
                 SqlFunctionCallExpression call when IsAggregate(call) => call.FunctionName.ToLowerInvariant(),
                 _ => $"column{projections.Count + 1}",
             });
-            projections.Add(new SqlProjection(name, null, column.Expression, GroupExpressionType(column.Expression, columns, evaluator))
+            var type = evaluator.ProjectionType(column.Expression);
+            projections.Add(new SqlProjection(name, null, column.Expression, type)
             {
+                HasUnresolvedResult = evaluator.HasUnresolvedResult(column.Expression),
                 HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression ||
                     column.Expression is SqlFunctionCallExpression namedCall && IsAggregate(namedCall),
                 HasSynthesizedName = column.Alias is null && column.Expression is SqlColumnReferenceExpression inheritedName &&
                     evaluator.ColumnMetadata(inheritedName).HasSynthesizedName,
-                MaxLength = evaluator.MaximumLengthOf(column.Expression, out var elementType),
+                MaxLength = evaluator.MaximumLengthOf(column.Expression, type, out var elementType),
                 ElementType = elementType,
                 // A bare COUNT never returns NULL, even over no rows; every other projection may.
                 IsNullable = !(column.Expression is SqlFunctionCallExpression grouping && IsGrouping(grouping)) &&
@@ -82,7 +84,7 @@ internal sealed partial class SqlPlanner
             BindSlots(select.Having);
         }
 
-        var orderByProjections = BindOrderByProjections(select, projections, columns.Count);
+        var orderByProjections = BindOrderByProjections(select, projections, columns.Count, evaluator);
         CaptureViewOrdering(select, columns, bindings, evaluator, orderByProjections);
         for (int i = 0; i < select.DistinctOn.Count; i++) { BindKey(select.DistinctOn[i], orderByProjections); }
         foreach (var order in select.OrderBy)
@@ -337,7 +339,7 @@ internal sealed partial class SqlPlanner
             for (int i = 1; i < level; i++) { owner = owner.Parent!; }
             // parse_agg.c:348-358 chooses the argument level; the correlation scope
             // also records whether that level is currently producing grouped output.
-            if (owner.GroupBy is null)
+            if (owner.GroupBy is null || owner.IsWindowFilter)
             { throw new SqlPlanningException("CS05074", ErrorMessages.GroupingPlacement, call.Location); }
             var arguments = new int[call.Arguments.Count];
             for (int i = 0; i < arguments.Length; i++)
@@ -480,11 +482,23 @@ internal sealed partial class SqlPlanner
     }
 
     // This extra dispatch walk must allocate nothing for ordinary GROUP BY.
+    private static bool ContainsGrouping(SqlWindowSpecification specification)
+    {
+        for (int i = 0; i < specification.PartitionBy.Count; i++)
+        { if (ContainsGrouping(specification.PartitionBy[i])) { return true; } }
+        for (int i = 0; i < specification.OrderBy.Count; i++)
+        { if (ContainsGrouping(specification.OrderBy[i].Expression)) { return true; } }
+        return false;
+    }
+
     private static bool ContainsGrouping(SqlExpression expression)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         switch (expression)
         {
+            case SqlWindowExpression window:
+                return ContainsGrouping(window.Function) ||
+                    window.Specification is { } specification && ContainsGrouping(specification);
             case SqlFunctionCallExpression call:
                 if (IsGrouping(call)) { return true; }
                 for (int i = 0; i < call.Arguments.Count; i++) { if (ContainsGrouping(call.Arguments[i])) { return true; } }

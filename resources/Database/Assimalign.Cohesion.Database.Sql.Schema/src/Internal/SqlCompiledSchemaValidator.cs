@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
@@ -160,7 +161,7 @@ internal static class SqlCompiledSchemaValidator
 
             string path = NamedPath("tables", table.Name, index);
             Dictionary<string, CompiledSchemaColumn> columns =
-                ValidateColumns(table.Columns, types, $"{path}.columns", errors);
+                ValidateColumns(table, types, $"{path}.columns", errors);
             result[table] = columns;
 
             if (table.Columns.Count == 0)
@@ -359,15 +360,15 @@ internal static class SqlCompiledSchemaValidator
     }
 
     private static Dictionary<string, CompiledSchemaColumn> ValidateColumns(
-        IReadOnlyList<CompiledSchemaColumn> declarations,
+        CompiledSchemaTable table,
         IReadOnlyDictionary<string, CompiledSchemaType> types,
         string path,
         List<SqlSchemaValidationError> errors)
     {
         var result = new Dictionary<string, CompiledSchemaColumn>(StringComparer.OrdinalIgnoreCase);
-        for (int index = 0; index < declarations.Count; index++)
+        for (int index = 0; index < table.Columns.Count; index++)
         {
-            CompiledSchemaColumn? column = declarations[index];
+            CompiledSchemaColumn? column = table.Columns[index];
             string columnPath = NamedPath(path, column?.Name, index);
             if (column is null)
             {
@@ -382,16 +383,40 @@ internal static class SqlCompiledSchemaValidator
                     ErrorMessages.SchemaValidatorValidateColumnsVoid2);
             }
 
-            ValidateTypeReference(column.Type, column.CustomType, types, $"{columnPath}.type", errors);
+            DatabaseType storage = ValidateTypeReference(column.Type, column.CustomType, types, $"{columnPath}.type", errors);
             ValidateStorageType(column.Type, column.MaxLength, column.Precision, column.Scale, columnPath, errors);
-            if (column.DefaultLiteral is not null && string.IsNullOrWhiteSpace(column.DefaultLiteral))
+            if (column.DefaultLiteral is { } text)
             {
-                Add(errors, SqlSchemaValidationErrorCode.IncompleteDeclaration, $"{columnPath}.defaultLiteral",
-                    ErrorMessages.SchemaValidatorValidateColumnsVoid3);
+                ValidateDefaultLiteral(text, storage, table.Name, column.Name, $"{columnPath}.defaultLiteral", errors);
             }
         }
 
         return result;
+    }
+
+    private static void ValidateDefaultLiteral(
+        string text,
+        DatabaseType storage,
+        string table,
+        string column,
+        string path,
+        List<SqlSchemaValidationError> errors)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            Add(errors, SqlSchemaValidationErrorCode.IncompleteDeclaration, path,
+                ErrorMessages.SchemaValidatorValidateColumnsVoid3);
+            return;
+        }
+
+        // Leave syntax, expression policy and value conversion to the writers and engine.
+        if (SqlScalarExpressionReader.ParseDeclaration(text, out _) is SqlLiteralExpression literal &&
+            SqlTypedLiteral.StorageType(literal.LiteralType) is { } required && required != storage)
+        {
+            Add(errors, SqlSchemaValidationErrorCode.UnsupportedExpression, path,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultLiteralStorageTypeMismatch,
+                    table, column, text, literal.LiteralType, storage));
+        }
     }
 
     private static void ValidateKey(
@@ -479,7 +504,7 @@ internal static class SqlCompiledSchemaValidator
         }
     }
 
-    private static void ValidateTypeReference(
+    private static DatabaseType ValidateTypeReference(
         DatabaseType type,
         string? customType,
         IReadOnlyDictionary<string, CompiledSchemaType> types,
@@ -492,14 +517,9 @@ internal static class SqlCompiledSchemaValidator
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTypeReferenceVoid, type));
         }
 
-        if (customType is null)
+        if (customType is null || !RequireName(customType, $"{path}.customType", errors))
         {
-            return;
-        }
-
-        if (!RequireName(customType, $"{path}.customType", errors))
-        {
-            return;
+            return type;
         }
 
         if (!types.TryGetValue(customType, out CompiledSchemaType? declaration))
@@ -522,6 +542,8 @@ internal static class SqlCompiledSchemaValidator
             Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, $"{path}.customType",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTypeReferenceVoid3, customType, declaration.StorageType, type));
         }
+
+        return declaration?.StorageType ?? type;
     }
 
     private static void ValidateStorageType(

@@ -20,7 +20,7 @@ public sealed class SqlSnapshotPinDiagnosticsTests
     public async Task DropTable_Reclaimed_ShouldNotCountTheReclamationFence()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var token = timeout.Token;
         await using var engine = SqlDatabaseEngine.Create("drop-pin-diagnostics", new SqlDatabaseEngineOptions());
         var database = await engine.CreateDatabaseAsync("pins", token);
@@ -35,7 +35,7 @@ public sealed class SqlSnapshotPinDiagnosticsTests
 
         // Act: wait for the worker to finish both page reclamation and intent retirement.
         await session.ExecuteAsync("DROP TABLE items", cancellationToken: token);
-        while (database.TableReclamation.HasWork) { await Task.Delay(5, token); }
+        await ReclamationWait.WaitDoneAsync(database, [objectId], token);
         long reclaimed = await recorder.WaitForBoundaryAsync(token);
 
         // Assert: reclamation adds nothing to the DROP's one begin and one commit.

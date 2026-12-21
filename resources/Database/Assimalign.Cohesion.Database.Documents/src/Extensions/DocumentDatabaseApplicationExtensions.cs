@@ -42,7 +42,7 @@ public static partial class DocumentDatabaseApplicationExtensions
         /// built before it are disposed.
         /// </para>
         /// </remarks>
-        public IDatabaseApplicationBuilder AddDocuments(string name, Action<DocumentDatabaseEngineBuilder> configure)
+        public IDatabaseApplicationBuilder AddDocumentsEngine(string name, Action<DocumentDatabaseEngineBuilder> configure)
         {
             ArgumentNullException.ThrowIfNull(builder);
             ArgumentException.ThrowIfNullOrWhiteSpace(name);

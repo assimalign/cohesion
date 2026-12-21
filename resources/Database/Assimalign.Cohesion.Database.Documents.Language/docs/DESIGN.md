@@ -793,7 +793,11 @@ keyword disposition and the engine's profile-driven conformance corpus cover the
 ## Grammar, statement, and expression trees
 
 ```text
-statement    := (query | insert | upsert | update | delete | merge | EXPLAIN (query | insert | upsert | update | delete | merge) | create-collection | drop-collection | create-index | drop-index) [';']
+statement    := (query | insert | upsert | update | delete | merge | EXPLAIN (query | insert | upsert | update | delete | merge) | create-collection | drop-collection | create-index | drop-index | transaction) [';']
+transaction  := (BEGIN [kind] | START kind) [ISOLATION LEVEL (SNAPSHOT | READ COMMITTED)]
+              | COMMIT [kind] | ROLLBACK [kind] [TO [SAVEPOINT] identifier]
+              | SAVEPOINT identifier | RELEASE [SAVEPOINT] identifier
+kind         := WORK | TRAN | TRANSACTION
 query        := SELECT [ALL | DISTINCT] select-kind from-clause
                 [WHERE expression] [GROUP BY expression [[AS] alias] (',' expression [[AS] alias])* [GROUP AS alias]]
                 [HAVING expression] [ORDER BY ordering (',' ordering)*]
@@ -1071,19 +1075,17 @@ engine-side C# operations.
 `OqlTransactionIsolation`, and the complete command span. Transaction controls bypass planning
 and execute on the owning Documents session after diagnostics are checked. The language package
 adds no dependency on the transaction kernel. All transaction words remain contextual identifiers,
-including implicit FROM, DELETE and UPDATE aliases named `savepoint`. SAVEPOINT is recognized
-as unsupported only at statement start; ROLLBACK reports its unsupported `TO` clause in the parser.
+including implicit FROM, DELETE and UPDATE aliases named `savepoint`.
 
-The grammar is `(BEGIN [WORK | TRAN | TRANSACTION] | START (WORK | TRAN | TRANSACTION))
-[ISOLATION LEVEL (SNAPSHOT | READ COMMITTED)]`, `COMMIT [WORK | TRAN | TRANSACTION]`, and
-`ROLLBACK [WORK | TRAN | TRANSACTION]`. Bare BEGIN and explicit SNAPSHOT are Cohesion extensions
+The [transaction grammar](#grammar-statement-and-expression-trees) includes
+[named savepoints](#savepoint-grammar-and-rendering-1726-xt-4). Bare BEGIN and explicit SNAPSHOT are Cohesion extensions
 to the [SQL++ transaction grammar](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/partials/grammar/tcl.ebnf#L9-L28).
 Snapshot remains Documents' default; [SQL++ defaults to READ COMMITTED](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/begin-transaction.adoc#L56-L60). Unsupported isolation
-spellings receive CD00002; SAVEPOINT and ROLLBACK TO SAVEPOINT receive CK00001. SET TRANSACTION
+spellings receive CD00002. SET TRANSACTION
 and EXPLAIN transaction control remain unsupported. Each parse accepts only one command.
 
 OqlTransactionParserTests covers commands, isolation, spans, malformed text, contextual names and
-savepoint refusals. The keyword-disposition corpus and Documents' advertised-clause execution
+trailing input after ROLLBACK TO. The keyword-disposition corpus and Documents' advertised-clause execution
 corpus include the enabled transaction capabilities. In-process and wire sessions accept these
 controls. Ready follows Execute and Command. A pooled reset uses Execute 64 and Complete 66, then checks both counts and the idle status.
 No wire request identifier, protocol version or persisted format changes (#1725 OQ-T2).

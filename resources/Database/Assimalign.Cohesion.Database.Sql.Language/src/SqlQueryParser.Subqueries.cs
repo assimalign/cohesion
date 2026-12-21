@@ -106,6 +106,8 @@ public sealed partial class SqlQueryParser
                 null, null, false, null, null);
         }
 
+        // Each nested query has its own query root, projection and enclosing expression.
+        Charge(256, queryStart, CurrentTokenEnd(ref lexer));
         _subqueryDepth++;
         // A refused count reports each enclosed subquery at its original span.
         _subqueryContext = refusedCount ? context : SubqueryContext.Any;
@@ -128,6 +130,7 @@ public sealed partial class SqlQueryParser
             {
                 // The capability scan can pass every SELECT in this particular scalar body.
                 // It still sees SELECTs in earlier or later predicate subqueries and syntax recovery.
+                Charge(_acceptedScalarQueries is null ? 88 : 16, lexer.Current.Position, CurrentTokenEnd(ref lexer));
                 (_acceptedScalarQueries ??= []).Add((queryStart, lexer.Current.Position));
             }
             return query;
@@ -166,7 +169,7 @@ public sealed partial class SqlQueryParser
     private static bool TryFindUnsupportedSubqueryForm(
         TokenLexer lexer,
         string firstToken,
-        string? previousToken,
+        bool hasPreviousToken,
         bool insertValues,
         bool dmlWhere,
         bool returning,
@@ -174,7 +177,7 @@ public sealed partial class SqlQueryParser
         out string clause)
     {
         clause = string.Empty;
-        if (IsKeyword(ref lexer, "SELECT") && previousToken is not null)
+        if (IsKeyword(ref lexer, "SELECT") && hasPreviousToken)
         {
             if (onConflictUpdate)
             {

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 /// <summary>
 /// Represents a <c>CASE</c> expression such as <c>CASE WHEN x = 1 THEN 'a' ELSE 'b' END</c>.
@@ -11,6 +12,8 @@ using Assimalign.Cohesion.Database.Language;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Language.SqlCaseExpression.DebugView))]
 public sealed class SqlCaseExpression : SqlExpression
 {
+    private readonly SqlSyntaxList<SqlWhenClause> _whenClauses;
+
     /// <summary>
     /// Initializes a new <see cref="SqlCaseExpression"/>.
     /// </summary>
@@ -18,11 +21,11 @@ public sealed class SqlCaseExpression : SqlExpression
     /// <param name="whenClauses">The WHEN/THEN clauses.</param>
     /// <param name="elseResult">The ELSE result, if present.</param>
     /// <param name="location">The source location.</param>
-    internal SqlCaseExpression(SqlExpression? input, IReadOnlyList<SqlWhenClause> whenClauses, SqlExpression? elseResult, Location? location)
+    internal SqlCaseExpression(SqlExpression? input, SqlSyntaxList<SqlWhenClause> whenClauses, SqlExpression? elseResult, Location? location)
         : base(location)
     {
         Input = input;
-        WhenClauses = whenClauses;
+        _whenClauses = whenClauses;
         ElseResult = elseResult;
 
         int depth = System.Math.Max(DepthOf(input), DepthOf(elseResult));
@@ -42,7 +45,7 @@ public sealed class SqlCaseExpression : SqlExpression
     /// <summary>
     /// Gets the WHEN/THEN clauses.
     /// </summary>
-    public IReadOnlyList<SqlWhenClause> WhenClauses { get; }
+    public IReadOnlyList<SqlWhenClause> WhenClauses => _whenClauses;
 
     /// <summary>
     /// Gets the ELSE result expression, if present.

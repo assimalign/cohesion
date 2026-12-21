@@ -7,6 +7,7 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -404,6 +405,7 @@ internal sealed partial class SqlPlanner
             Value = value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
             Metadata = CaptureProjectionMetadata(new SqlCollationCandidate(column.Collation, column.Collation is null ? 0 : 2), column),
             ElementType = column.Type.ElementType?.Type, MaxLength = column.Type.MaxLength, IsNullable = column.IsNullable,
+            HasUnresolvedResult = column.HasUnresolvedResult,
             HasSynthesizedName = (!explicitName || ambiguousStoredAlias) && column.HasSynthesizedName,
         };
     }
@@ -495,12 +497,13 @@ internal sealed partial class SqlPlanner
             return SqlScanPath.Instance;
         }
 
-        IReadOnlyList<SqlBoundExpression>? restrictions = null;
+        SqlBoundExpression[]? restrictions = null;
         if (HasPartialIndexes(indexes))
         {
             scope ??= new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation,
                 subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: false);
-            restrictions = conjuncts.Select(scope.BindPredicate).ToArray();
+            restrictions = new SqlBoundExpression[conjuncts.Count];
+            for (int i = 0; i < conjuncts.Count; i++) { restrictions[i] = scope.BindPredicate(conjuncts[i]); }
         }
         return SelectAccessPath(table, predicates, indexes, restrictions);
     }
@@ -523,7 +526,7 @@ internal sealed partial class SqlPlanner
 
         foreach (var index in indexes.OrderBy(candidate => candidate.Name, StringComparer.OrdinalIgnoreCase))
         {
-            if (index.Analyzer is not null) { continue; }
+            if (index.Posting is not null) { continue; }
             string? proof = null;
             bool requiresSeparateSeekKey = false;
             if (index.Predicate is not null)
@@ -1292,18 +1295,11 @@ internal sealed partial class SqlPlanner
         {
             return type.DefaultLiteral is null ? null : "NULL";
         }
-        if (expression is SqlLiteralExpression typed)
+        if (expression is SqlLiteralExpression typed &&
+            SqlTypedLiteral.StorageType(typed.LiteralType) is { } declared && declared != type.Storage.Type)
         {
-            DatabaseType? literalType = typed.LiteralType switch
-            {
-                SqlLiteralType.Date => DatabaseType.Date, SqlLiteralType.Time => DatabaseType.Time,
-                SqlLiteralType.Timestamp => DatabaseType.DateTime, SqlLiteralType.TimestampWithTimeZone => DatabaseType.DateTimeOffset,
-                SqlLiteralType.Interval => DatabaseType.TimeSpan, SqlLiteralType.Binary => DatabaseType.Binary, _ => null,
-            };
-            if (literalType is { } declared && declared != type.Storage.Type)
-            {
-                throw new SqlPlanningException("CS05013", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ResolveDefaultLiteralSqlPlanning, columnName, typed.LiteralType, type.Storage.Type), typed.Location);
-            }
+            throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ResolveDefaultLiteralSqlPlanning, columnName, typed.LiteralType, type.Storage.Type), typed.Location);
         }
         if (!SqlPersistedExpression.IsDefaultLiteral(expression))
         {
@@ -1371,6 +1367,13 @@ internal sealed partial class SqlPlanner
         return SqlDefinitionBinder.FunctionCalls(expression, scope);
     }
 
+    private static Collation ResolveExpressionCollation(SqlCollateExpression collate)
+    {
+        try { return Collation.FromName(collate.CollationName); }
+        catch (DatabaseTypeException failure)
+        { throw new SqlExecutionException(SqlExecutionException.UndefinedObjectCode, failure.Message, failure, collate.Location); }
+    }
+
     /// <summary>Validates the column override without changing inherited database defaults.</summary>
     private static Collation? ResolveColumnCollation(SqlColumnDefinition definition, DatabaseTypeInfo type)
     {
@@ -1413,20 +1416,24 @@ internal sealed partial class SqlPlanner
         SqlNamespaces.Require(_catalog, create.Table.SchemaName ?? DefaultSchema);
         var table = ResolveTable(create.Table);
 
-        var analyzer = create.FullTextConfig is null ? null : SqlTextSearch.Describe(create.FullTextConfig);
-        if (analyzer is not null && (create.Columns.Count > 32 || create.Columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != create.Columns.Count))
+        SqlPostingOptions? posting = create.Method == SqlIndexMethod.FullText ? SqlTextSearch.Describe(create.FullTextConfig!) : null;
+        if (create.Method == SqlIndexMethod.FullText && (create.Columns.Count > 32 || create.Columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != create.Columns.Count))
         { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns, create.Location); }
         foreach (string column in create.Columns)
         {
             int ordinal = FindColumnOrdinal(table, column);
-            if (analyzer is not null)
+            RequireStoredKey(table.Columns[ordinal]);
+            if (create.Method == SqlIndexMethod.Spatial)
             {
-                RequireStoredKey(table.Columns[ordinal]);
+                posting = SqlSpatialIndex.Declare(table.Columns[ordinal], create.SpatialExtent);
+                continue;
+            }
+            if (create.Method == SqlIndexMethod.FullText)
+            {
                 if (table.Columns[ordinal].Enum is not null || table.Columns[ordinal].Type.Type is not (DatabaseType.String or DatabaseType.Character))
                 { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns, create.Location); }
                 continue;
             }
-            RequireStoredKey(table.Columns[ordinal]);
             SqlSpatial.RequireComparable(table.Columns[ordinal].Type.Type);
         }
 
@@ -1444,7 +1451,7 @@ internal sealed partial class SqlPlanner
         }
 
         var partial = create.Predicate is null ? null : SqlPartialIndexPredicate.Declare(table, create, _catalog.DefaultCollation, _functions);
-        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), included, partial, analyzer);
+        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), included, partial, posting);
     }
 
     private SqlDropIndexPlan PlanDropIndex(SqlDropIndexExpression drop)
@@ -1691,7 +1698,7 @@ internal sealed partial class SqlPlanner
         ValidateScopelessExpression(expression, clause);
         var bound = ScopelessEvaluator.Bind(expression);
         if (_commonTableState?.BindingUnused == true &&
-            GroupExpressionType(expression, [], ScopelessEvaluator) is not (DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64))
+            ScopelessEvaluator.ProjectionType(expression) is not (DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64))
         { throw new SqlPlanningException("CS02018", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CountNonNegative, clause), expression.Location); }
         // nodeLimit.c:348 evaluates counts at executor startup/rescan, never in a cached plan.
         return new SqlRowCount(bound, clause, expression.Location);
@@ -1788,9 +1795,7 @@ internal sealed partial class SqlPlanner
             case SqlParameterExpression parameter when !evaluator.TryGetParameterValue(parameter, out _):
                 throw new SqlPlanningException("CS01020", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EvaluatorMissingParameterSqlPlanning, parameter.ParameterName[1..]), parameter.Location);
             case SqlCollateExpression collate:
-                try { Collation.FromName(collate.CollationName); }
-                catch (DatabaseTypeException failure)
-                { throw new SqlExecutionException(SqlExecutionException.UndefinedObjectCode, failure.Message, failure, collate.Location); }
+                ResolveExpressionCollation(collate);
                 break;
             case SqlCastExpression cast:
                 ValidateCast(cast, evaluator, boundSubqueries, boundValues);
@@ -2045,12 +2050,7 @@ internal sealed partial class SqlPlanner
             SqlLiteralExpression { LiteralType: SqlLiteralType.Boolean } => DatabaseType.Boolean,
             SqlLiteralExpression { LiteralType: SqlLiteralType.Integer } literal => evaluator.StaticTypeOf(literal),
             SqlLiteralExpression { LiteralType: SqlLiteralType.Float } => DatabaseType.Decimal,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.Date } => DatabaseType.Date,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.Time } => DatabaseType.Time,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.Timestamp } => DatabaseType.DateTime,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.TimestampWithTimeZone } => DatabaseType.DateTimeOffset,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.Interval } => DatabaseType.TimeSpan,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.Binary } => DatabaseType.Binary,
+            SqlLiteralExpression literal => SqlTypedLiteral.StorageType(literal.LiteralType),
             SqlColumnReferenceExpression column => evaluator.ResolveColumnType(column),
             SqlCollateExpression collate => StaticOperandType(collate.Operand, evaluator, boundSubqueries, boundValues),
             SqlCastExpression cast => cast.TargetTypeInfo?.Type ?? evaluator.TryResolveCastTarget(cast)?.Storage.Type,
@@ -2215,117 +2215,8 @@ internal sealed partial class SqlPlanner
     /// every node of every statement allocate nothing for most of them.
     /// </para>
     /// </remarks>
-    internal static IEnumerable<SqlExpression> Children(SqlExpression expression) => expression switch
-    {
-        SqlJsonFunctionExpression json => json.GetOperands(),
-        SqlWindowExpression window => WindowChildren(window),
-        SqlArrayExpression array => array.Elements,
-        SqlGroupingSetExpression grouping => grouping.Items,
-        SqlLogicalExpression logical => logical.Operands,
-        SqlFunctionCallExpression { Filter: not null } function => FilterOperands(function),
-        SqlFunctionCallExpression function => function.OrderBy.Count == 0 ? function.Arguments :
-            function.Arguments.Concat(function.OrderBy.Select(key => key.Expression)),
-        SqlCollateExpression or SqlBinaryExpression or SqlUnaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression
-            or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlCaseExpression or SqlCastExpression => Operands(expression),
-        SqlArraySubscriptExpression subscript => (subscript.LowerBound, subscript.UpperBound) switch
-        {
-            ({ } lower, { } upper) => new[] { subscript.Operand, lower, upper },
-            ({ } lower, null) => new[] { subscript.Operand, lower },
-            (null, { } upper) => new[] { subscript.Operand, upper },
-            _ => new[] { subscript.Operand },
-        },
-        SqlQuantifiedArrayComparisonExpression quantified => new[] { quantified.Operand, quantified.Array },
-        _ => [],
-    };
-
-    private static IEnumerable<SqlExpression> WindowChildren(SqlWindowExpression window)
-    {
-        foreach (var child in Children(window.Function)) { yield return child; }
-        if (window.Specification is not { } specification) { yield break; }
-        foreach (var key in specification.PartitionBy) { yield return key; }
-        foreach (var key in specification.OrderBy) { yield return key.Expression; }
-        if (specification.Frame?.Start.Offset is { } start) { yield return start; }
-        if (specification.Frame?.End.Offset is { } end) { yield return end; }
-    }
-
-    private static IEnumerable<SqlExpression> FilterOperands(SqlFunctionCallExpression call)
-    {
-        foreach (var argument in call.Arguments) { yield return argument; }
-        foreach (var key in call.OrderBy) { yield return key.Expression; }
-        yield return call.Filter!;
-    }
-
-    /// <summary>The operands of a node that has some, in source order (<see cref="Children"/>).</summary>
-    private static IEnumerable<SqlExpression> Operands(SqlExpression expression)
-    {
-        switch (expression)
-        {
-            case SqlCollateExpression collate:
-                yield return collate.Operand;
-                break;
-            case SqlBinaryExpression binary:
-                yield return binary.Left;
-                yield return binary.Right;
-                break;
-            case SqlUnaryExpression unary:
-                yield return unary.Operand;
-                break;
-            case SqlDistinctExpression distinct:
-                yield return distinct.Left;
-                yield return distinct.Right;
-                break;
-            case SqlBooleanTestExpression test:
-                yield return test.Operand;
-                break;
-            case SqlIsJsonExpression json:
-                yield return json.Operand;
-                break;
-            case SqlIsNullExpression isNull:
-                yield return isNull.Operand;
-                break;
-            case SqlBetweenExpression between:
-                yield return between.Operand;
-                yield return between.Low;
-                yield return between.High;
-                break;
-            case SqlQuantifiedComparisonExpression quantified:
-                yield return quantified.Operand;
-                break;
-            case SqlInExpression inExpression:
-                yield return inExpression.Operand;
-                if (inExpression.Values is not null)
-                {
-                    foreach (var value in inExpression.Values)
-                    {
-                        yield return value;
-                    }
-                }
-                break;
-            case SqlLikeExpression like:
-                yield return like.Operand;
-                yield return like.Pattern;
-                if (like.Escape is not null) { yield return like.Escape; }
-                break;
-            case SqlCaseExpression caseExpression:
-                if (caseExpression.Input is not null)
-                {
-                    yield return caseExpression.Input;
-                }
-                foreach (var when in caseExpression.WhenClauses)
-                {
-                    yield return when.Condition;
-                    yield return when.Result;
-                }
-                if (caseExpression.ElseResult is not null)
-                {
-                    yield return caseExpression.ElseResult;
-                }
-                break;
-            case SqlCastExpression cast:
-                yield return cast.Operand;
-                break;
-        }
-    }
+    internal static IEnumerable<SqlExpression> Children(SqlExpression expression)
+        => SqlPersistedExpressionWalk.Children(expression);
 
     private sealed class DebugView
     {

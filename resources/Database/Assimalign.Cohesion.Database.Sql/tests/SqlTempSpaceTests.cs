@@ -125,6 +125,7 @@ public sealed class SqlTempSpaceTests : IDisposable
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("no-operator-spill", new()
         { StatementMemoryBudget = 4096, TempDirectory = directory ? (FileSystemPath?)_root : null });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("budget", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(a INT,v INT);", cancellationToken: CancellationToken.None);

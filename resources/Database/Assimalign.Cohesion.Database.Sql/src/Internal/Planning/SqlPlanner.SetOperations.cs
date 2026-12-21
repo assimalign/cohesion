@@ -70,8 +70,11 @@ internal sealed partial class SqlPlanner
         {
             var a = SetColumn(first.Projections[i], first.Columns);
             var b = SetColumn(second.Projections[i], second.Columns);
-            SqlSpatial.RequireComparable(a.Type.Type);
-            SqlSpatial.RequireComparable(b.Type.Type);
+            if (set.Operator != SqlSetOperator.Union || !set.IsAll)
+            {
+                SqlSpatial.RequireComparable(a.Type.Type);
+                SqlSpatial.RequireComparable(b.Type.Type);
+            }
             // PostgreSQL parse_coerce.c:1362-1387,1455-1457: unknowns do not choose
             // a category; an all-unknown pair becomes text. Domains survive identical inputs.
             var type = a.Unknown
@@ -93,16 +96,25 @@ internal sealed partial class SqlPlanner
                 ? SqlCollationCandidate.Fold(first.Projections[i].Metadata?.Collation ?? default,
                     second.Projections[i].Metadata?.Collation ?? default) : default;
             var collation = SqlBoundCollation.Of(candidate, default, _catalog.DefaultCollation);
-            bool nullable = SetNullable(left, i) || SetNullable(right, i);
+            bool nullable = first.Projections[i].IsNullable || second.Projections[i].IsNullable;
+            var spatial = SqlSpatialModifier.IsSpatial(type.Type)
+                ? CommonSpatial(first.Projections[i], second.Projections[i]) : null;
+            var output = new SqlCatalogColumn(first.Projections[i].Name, type, nullable,
+                collation: candidate.Priority >= 2 ? candidate.Collation : null, domainName: domain)
+            {
+                Spatial = spatial,
+                HasUnresolvedResult = first.Projections[i].HasUnresolvedResult || second.Projections[i].HasUnresolvedResult,
+            };
+            columns.Add(output);
             projections.Add(new SqlProjection(first.Projections[i].Name, null, null, type.Type)
             {
                 Value = new SqlBoundSlot(i), Collation = collation, IsNullable = nullable,
+                HasUnresolvedResult = output.HasUnresolvedResult,
                 HasOutputName = first.Projections[i].HasOutputName,
                 HasSynthesizedName = first.Projections[i].HasSynthesizedName,
-                ElementType = type.ElementType?.Type, MaxLength = type.MaxLength, Metadata = new SqlProjectionMetadata(candidate, null, type, domain),
+                ElementType = type.ElementType?.Type, MaxLength = type.MaxLength,
+                Metadata = new SqlProjectionMetadata(candidate, output.Spatial is null ? null : output, type, domain),
             });
-            columns.Add(new SqlCatalogColumn(projections[i].Name, type, nullable,
-                collation: candidate.Priority >= 2 ? candidate.Collation : null, domainName: domain));
             leftValues.Add(CoerceSetValue(i, a.Type.Type, type, a.Unknown ? first.Projections[i].Expression : null, enumType));
             rightValues.Add(CoerceSetValue(i, b.Type.Type, type, b.Unknown ? second.Projections[i].Expression : null, enumType));
         }
@@ -131,6 +143,7 @@ internal sealed partial class SqlPlanner
             {
                 throw new SqlPlanningException("CS02018", ErrorMessages.SetOrderOutput, order.Expression.Location);
             }
+            SqlSpatial.RequireComparable(projections[ordinal].Type);
             ordering.Add(new SqlBoundOrdering(new SqlBoundSlot(ordinal), order.IsDescending, NullsFirst(order), projections[ordinal].Collation));
         }
         // PostgreSQL prepunion.c:1380-1420: pull compatible UNION children into
@@ -169,6 +182,18 @@ internal sealed partial class SqlPlanner
         }
     }
 
+    private SqlSpatialModifier? CommonSpatial(SqlProjection first, SqlProjection second)
+    {
+        var left = Modifier(first);
+        var right = Modifier(second);
+        return left is not null && right is not null && left.Kind == right.Kind && left.Srid == right.Srid ? left : null;
+
+        SqlSpatialModifier? Modifier(SqlProjection projection)
+            => projection.Metadata?.SourceColumn?.Spatial ??
+                (projection.Expression is { } expression && UnwrapCollation(expression) is SqlCastExpression cast
+                    ? ResolveCastTarget(cast, _functions.Types).Spatial : null);
+    }
+
     private (DatabaseTypeInfo Type, string? Domain, bool Unknown) SetColumn(SqlProjection projection, IReadOnlyList<SqlCatalogColumn> columns)
     {
         // An unadorned literal is unknown until this operand's common type is chosen
@@ -205,18 +230,5 @@ internal sealed partial class SqlPlanner
         // Unknown constants are coerced during analysis, even for an empty input.
         return unknown is not null && UnwrapCollation(unknown) is SqlLiteralExpression literal
             ? new SqlBoundConstant(SqlCastConverter.Convert(literal.Value, cast, _cancellationToken)) : cast;
-    }
-
-    private static bool SetNullable(SqlPlan plan, int ordinal)
-    {
-        while (true)
-        {
-            if (plan is SqlSubqueryPlan subquery) { plan = subquery.Input; }
-            else if (plan is SqlCorrelatedSubqueryPlan correlated) { plan = correlated.Input; }
-            else if (plan is SqlWithPlan with) { plan = with.Input; }
-            else { break; }
-        }
-        return plan is SqlSystemViewPlan system ? system.Projections[ordinal].Expression is SqlCastExpression
-            : ((SqlRelationPlan)plan).OutputProjections[ordinal].IsNullable;
     }
 }

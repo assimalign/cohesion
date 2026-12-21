@@ -1,7 +1,7 @@
 # Assimalign.Cohesion.Database.TcpSdkHost
 
 This non-packable `Sdk.Database` consumer proves that its public framework exposes the shared
-`Listen(Uri)` extension to `AddKeyValue`, `AddGraph` and `AddBlob`. It has no project or package
+`Listen(Uri)` extension to `AddKeyValueEngine`, `AddGraphEngine` and `AddBlobEngine`. It has no project or package
 references. The SDK supplies App and App.Database; Connections.Tcp stays runtime-private.
 
 Run `pwsh scripts/Install-Local.ps1 -Configuration Release -SkipLibraries` from the repository

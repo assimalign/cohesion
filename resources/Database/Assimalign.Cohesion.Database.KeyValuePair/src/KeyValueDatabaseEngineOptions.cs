@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 /// </summary>
 /// <remarks>
 /// The options carry no engine name (B3 of the engine extensibility design): the engine is named
-/// once, by the first argument of <c>AddKeyValue(name, …)</c>, <see cref="KeyValueDatabaseEngine.CreateBuilder(string)"/>
+/// once, by the first argument of <c>AddKeyValueEngine(name, …)</c>, <see cref="KeyValueDatabaseEngine.CreateBuilder(string)"/>
 /// or <see cref="KeyValueDatabaseEngine.Create(string, KeyValueDatabaseEngineOptions)"/> (owner decision 52 of
 /// 2026-10-09).
 /// </remarks>
@@ -20,6 +20,9 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.KeyValuePair.KeyValueDatabaseEngineOptions.DebugView))]
 public sealed class KeyValueDatabaseEngineOptions
 {
+    // Test override. Production uses the shared transaction limit.
+    internal int? UndoLedgerLimit { get; set; }
+
     /// <summary>
     /// Gets or sets how commits reach stable storage across every database this
     /// engine opens. When unset, each storage file set selects
@@ -207,6 +210,7 @@ public sealed class KeyValueDatabaseEngineOptions
         PageWriteBackInterval = PageWriteBackInterval,
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
+        UndoLedgerLimit = UndoLedgerLimit,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         TimeProvider = TimeProvider,
         RootPath = RootPath,

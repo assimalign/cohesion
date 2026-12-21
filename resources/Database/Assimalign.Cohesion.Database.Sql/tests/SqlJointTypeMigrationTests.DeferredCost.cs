@@ -233,7 +233,7 @@ public sealed partial class SqlJointTypeMigrationTests
                     // Include the complete replacement cost in both modes, including
                     // freeing old trees, before either final checkpoint is sampled.
                     phase = "reclamation";
-                    await DrainRequestedReclamationAsync(database, token);
+                    await DrainRequestedReclamationAsync(database, database.Catalog.GetPendingTableReclamations(), token);
                     phase = "final-data";
                     database.Coordinator.Checkpoint();
                     phase = "final-catalog";
@@ -315,8 +315,8 @@ public sealed partial class SqlJointTypeMigrationTests
             checkpoints.ShouldBeGreaterThan(0);
             peak.ShouldBeGreaterThan(0);
             largestBracket.ShouldBeGreaterThan(0);
-            database.SchemaProvisioner.JointCopyCheckpointThreshold.ShouldBe(SqlSchemaProvisioner.JointCopyCheckpointBytes);
-            peak.ShouldBeLessThanOrEqualTo(SqlSchemaProvisioner.JointCopyCheckpointBytes + largestBracket);
+            database.SchemaProvisioner.JointCopyCheckpointThreshold.ShouldBe(SqlCopyBudget.CopyCheckpointBytes);
+            peak.ShouldBeLessThanOrEqualTo(SqlCopyBudget.CopyCheckpointBytes + largestBracket);
             observed.ShouldBe(0);
             database.SchemaProvisioner.JointSpaceNeed.ShouldBeLessThan(192L * 1024 * 1024);
             database.Catalog.SchemaState!.ContentHash.ShouldBe(target.Hash);

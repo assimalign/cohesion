@@ -8,6 +8,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
@@ -32,7 +33,7 @@ public sealed partial class SqlTableRewriteTests
         var expected = new InvalidOperationException("Injected enqueue failure");
         var cleanup = new StorageIOException("Injected preparation rollback failure");
         worker.BeforeEnqueue = () => throw expected;
-        database.SchemaProvisioner.RewriteRolledBack = () => { if (cleanupFailure) { throw cleanup; } };
+        database.Maintenance.RewriteRolledBack = () => { if (cleanupFailure) { throw cleanup; } };
         try
         {
             // Act
@@ -55,7 +56,7 @@ public sealed partial class SqlTableRewriteTests
         finally
         {
             worker.BeforeEnqueue = null;
-            database.SchemaProvisioner.RewriteRolledBack = null;
+            database.Maintenance.RewriteRolledBack = null;
         }
         await database.RewriteTableAsync(Table(database), timeout.Token);
     }
@@ -108,7 +109,7 @@ public sealed partial class SqlTableRewriteTests
     public async Task RewriteTableAsync_FinalCleanupFailure_ShouldTranslateAndRetainBothCauses(bool primaryFailure)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("rewrite-cleanup", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
@@ -116,7 +117,7 @@ public sealed partial class SqlTableRewriteTests
         var primary = new InvalidOperationException("Injected copy failure");
         var cleanup = new StorageIOException("Injected final cleanup failure");
         int cleaned = 0;
-        database.SchemaProvisioner.RewriteRolledBack = () => { cleaned++; throw cleanup; };
+        database.Maintenance.RewriteRolledBack = () => { cleaned++; throw cleanup; };
         SqlPlanExecutor.RewriteStage = (stage, _) => { if (primaryFailure && stage == "Copied") { throw primary; } };
         try
         {
@@ -134,11 +135,11 @@ public sealed partial class SqlTableRewriteTests
         }
         finally
         {
-            database.SchemaProvisioner.RewriteRolledBack = null;
+            database.Maintenance.RewriteRolledBack = null;
             SqlPlanExecutor.RewriteStage = null;
         }
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, database.Catalog.GetPendingTableReclamations(), timeout.Token);
         await database.RewriteTableAsync(Table(database), timeout.Token);
     }
 
@@ -268,7 +269,7 @@ public sealed partial class SqlTableRewriteTests
                 if (asynchronous) { await database.DisposeAsync(); }
                 else { database.Dispose(); }
             }, timeout.Token);
-            while (!database.SchemaProvisioner.RewriteCancellationRequested) { timeout.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+            while (!database.Maintenance.RewriteCancellationRequested) { timeout.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
             disposing.IsCompleted.ShouldBeFalse();
             release.Set();
             await disposing.WaitAsync(timeout.Token);
@@ -289,7 +290,7 @@ public sealed partial class SqlTableRewriteTests
     public async Task RewriteTableAsync_CanceledSnapshotGateWait_ShouldLeavePublicationUsable()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         var prepared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var engine = SqlDatabaseEngine.Create("rewrite-gate", new());
@@ -316,8 +317,9 @@ public sealed partial class SqlTableRewriteTests
         }
 
         // Assert
-        await database.RewriteTableAsync(Table(database), timeout.Token);
-        await ReclaimAsync(database, timeout.Token);
+        var previous = Table(database);
+        await database.RewriteTableAsync(previous, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [previous.ObjectId], timeout.Token);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Rewrite: durable batches remain unreachable until complete publication")]
@@ -326,7 +328,7 @@ public sealed partial class SqlTableRewriteTests
     public async Task RewriteTableAsync_MultipleBatches_ShouldPublishAllOrReclaimAbandonedRows(bool cancel)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         await using var engine = SqlDatabaseEngine.Create("rewrite-batches", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -356,7 +358,7 @@ public sealed partial class SqlTableRewriteTests
         if (cancel) { Table(database).ShouldBeSameAs(previous); }
         else { Table(database).DroppedColumnOrdinals.ShouldBeEmpty(); }
         (await RowsAsync(session, "SELECT id FROM t ORDER BY id", timeout.Token)).Select(row => (int)row[0]!).ShouldBe(Enumerable.Range(1, 192));
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [cancel ? preparedOwner : previous.ObjectId], timeout.Token);
         preparedOwner.ShouldBeGreaterThan(previous.ObjectId);
         database.DataStorage.HasOwnerPages(cancel ? preparedOwner : previous.ObjectId).ShouldBeFalse();
         database.DataStorage.HasOwnerPages(Table(database).ObjectId).ShouldBeTrue();

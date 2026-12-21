@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
+using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema;
@@ -16,6 +17,30 @@ public static class SqlSchemaMigrationPlanner
     /// <returns>An ordered migration plan.</returns>
     /// <exception cref="SqlSchemaMigrationException">The schemas are incompatible or a destructive operation is not allowed.</exception>
     public static SqlSchemaMigrationPlan Plan(SqlCompiledSchema? current, SqlCompiledSchema desired)
+        => PlanCore(current, desired, forScript: false);
+
+    /// <summary>
+    /// Plans and renders a forward-only SQL script from two compiled documents. Surviving columns
+    /// keep their physical positions. New columns append in declaration order.
+    /// </summary>
+    /// <param name="current">The last applied document, or null for initial creation.</param>
+    /// <param name="desired">The declaration to apply, including its destructive-change policy.</param>
+    /// <param name="emit">
+    /// Optional receiver for each operation and its SQL statement in execution order. Rendering and
+    /// validation finish before the first callback. An operation may produce multiple statements.
+    /// </param>
+    /// <returns>The ordered plan. A change of column order alone produces an empty plan.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="desired"/> is null.</exception>
+    /// <exception cref="SqlSchemaMigrationException">An operation is unsafe or cannot be expressed in SQL.</exception>
+    public static SqlSchemaMigrationPlan PlanForScript(SqlCompiledSchema? current, SqlCompiledSchema desired,
+        Action<SqlSchemaMigrationOperation, string>? emit = null)
+    {
+        var plan = PlanCore(current, desired, forScript: true);
+        SqlSchemaScriptRenderer.Render(plan, emit);
+        return plan;
+    }
+
+    private static SqlSchemaMigrationPlan PlanCore(SqlCompiledSchema? current, SqlCompiledSchema desired, bool forScript)
     {
         ArgumentNullException.ThrowIfNull(desired);
 
@@ -25,6 +50,17 @@ public static class SqlSchemaMigrationPlanner
         {
             throw PolicyRefusal(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlSchemaMigrationPlannerPlanFailure, current.Name, desired.Name));
+        }
+
+        if (forScript)
+        {
+            var principal = desired.Principals.FirstOrDefault() ?? current?.Principals.FirstOrDefault();
+            if (principal is not null)
+            {
+                throw PolicyRefusal(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    ErrorMessages.ScriptPrincipalUnsupported, principal.Name,
+                    principal.Grants.FirstOrDefault()?.Objects.FirstOrDefault() ?? desired.Name));
+            }
         }
 
         if (current is not null && string.Equals(current.Hash, desired.Hash, StringComparison.Ordinal))
@@ -37,9 +73,9 @@ public static class SqlSchemaMigrationPlanner
 
         // Domains first, so the columns of the tables below can be declared with them; a domain the
         // schema no longer declares is dropped last, after the columns that used it.
-        PlanAddedDomains(currentTypes, desired.Types, operations, identifiers);
+        PlanAddedDomains(currentTypes, desired.Types, operations, identifiers, forScript);
         PlanTables(current?.Tables ?? Array.Empty<CompiledSchemaTable>(), desired.Tables, operations, identifiers,
-            currentTypes, desired.Types);
+            currentTypes, desired.Types, forScript);
         PlanDroppedDomains(currentTypes, desired.Types, operations, identifiers);
         EnsureSupportedMetadataIsUnchanged(current, desired);
 
@@ -54,7 +90,8 @@ public static class SqlSchemaMigrationPlanner
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlSchemaMigrationPlannerPlanFailure2, destructive.Kind, qualifiedName));
         }
 
-        return new SqlSchemaMigrationPlan(current?.Hash, desired.Hash, operations);
+        return new SqlSchemaMigrationPlan(current?.Hash, desired.Hash,
+            forScript ? SqlSchemaScriptOrder.Schedule(current, desired, operations) : operations);
     }
 
     private static void PlanTables(
@@ -62,7 +99,7 @@ public static class SqlSchemaMigrationPlanner
         IReadOnlyList<CompiledSchemaTable> desired,
         List<SqlSchemaMigrationOperation> operations,
         StringComparer identifiers,
-        IReadOnlyList<CompiledSchemaType> previousTypes, IReadOnlyList<CompiledSchemaType> desiredTypes)
+        IReadOnlyList<CompiledSchemaType> previousTypes, IReadOnlyList<CompiledSchemaType> desiredTypes, bool forScript)
     {
         var oldDomains = previousTypes.ToDictionary(type => type.Name, identifiers);
         var newDomains = desiredTypes.ToDictionary(type => type.Name, identifiers);
@@ -163,11 +200,16 @@ public static class SqlSchemaMigrationPlanner
                 .Concat(newTable.Columns
                     .Where(column => !oldColumns.ContainsKey(column.Name))
                     .Select(column => column.Name));
-            bool columnOrderChanged = !resultingColumnOrder.SequenceEqual(
+            bool columnOrderChanged = !forScript && !resultingColumnOrder.SequenceEqual(
                 newTable.Columns.Select(column => column.Name),
                 identifiers);
-            if (columnOrderChanged ||
-                !KeyEquals(oldTable.PrimaryKey, newTable.PrimaryKey, identifiers))
+            bool keyChanged = !KeyEquals(oldTable.PrimaryKey, newTable.PrimaryKey, identifiers);
+            if (forScript && keyChanged && oldTable.PrimaryKey is { } key)
+            {
+                throw PolicyRefusal(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    ErrorMessages.ScriptPrimaryKeyUnsupported, oldTable.Name, key.Name));
+            }
+            if (columnOrderChanged || keyChanged)
             {
                 operations.Add(new SqlSchemaMigrationOperation(
                     SqlSchemaMigrationOperationKind.AlterTable,
@@ -307,7 +349,7 @@ public static class SqlSchemaMigrationPlanner
         IReadOnlyList<CompiledSchemaType> current,
         IReadOnlyList<CompiledSchemaType> desired,
         List<SqlSchemaMigrationOperation> operations,
-        StringComparer identifiers)
+        StringComparer identifiers, bool forScript)
     {
         foreach (CompiledSchemaType domain in desired.OrderBy(type => type.Name, StringComparer.Ordinal))
         {
@@ -319,6 +361,11 @@ public static class SqlSchemaMigrationPlanner
 
             if (previous is not null)
             {
+                if (forScript)
+                {
+                    throw PolicyRefusal(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        ErrorMessages.ScriptDomainUnsupported, domain.Name));
+                }
                 operations.Add(new SqlSchemaMigrationOperation(
                     SqlSchemaMigrationOperationKind.DropDomain, SqlSchemaMigrationSafety.Safe, previous.Name, domain: previous));
             }

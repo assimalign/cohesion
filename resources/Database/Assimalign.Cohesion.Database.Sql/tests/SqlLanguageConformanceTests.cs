@@ -94,6 +94,7 @@ public sealed class SqlLanguageConformanceTests
         var builder = SqlDatabaseEngine.CreateBuilder("memory-conformance");
         builder.Options.StatementMemoryBudget = budget;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
 
@@ -123,6 +124,7 @@ public sealed class SqlLanguageConformanceTests
         var builder = SqlDatabaseEngine.CreateBuilder("wide-memory-conformance");
         builder.Options.StatementMemoryBudget = budget;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(session, "CREATE TABLE t(k INT)");
@@ -902,6 +904,180 @@ public sealed class SqlLanguageConformanceTests
         await ExpectRowsAsync(session, "SELECT renamed_value FROM t WHERE id = 6;", [[9]]);
         await ExecuteAsync(session, "ALTER TABLE t RENAME TO renamed_table;");
         await ExpectRowsAsync(session, "SELECT renamed_value FROM renamed_table WHERE id = 6;", [[9]]);
+    }
+
+    // PostgreSQL parse_clause.c, findTargetlistEntrySQL92, searches the expanded target
+    // list for a bare name. The right input contributes one 2 and two nulls. The merged
+    // input key still runs from 1 to 3 when used in arithmetic.
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - ORDER BY: a bare name orders the null-extended output")]
+    [InlineData("SELECT b.* FROM a NATURAL LEFT JOIN b ORDER BY x DESC NULLS LAST")]
+    [InlineData("SELECT b.x FROM a LEFT JOIN b USING (x) ORDER BY x NULLS LAST")]
+    public async Task OrderBy_NullExtendedOutput_ShouldSortByProjectedColumn(string query)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("order-output", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SeedOrderingJoinAsync(session);
+
+        // Act
+        var rows = await RowsAsync(session, query);
+
+        // Assert
+        CheckRows(rows, [[2], [null], [null]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - ORDER BY: arithmetic and qualified keys read the join inputs")]
+    [InlineData("SELECT b.* FROM a NATURAL LEFT JOIN b ORDER BY x + 0 NULLS LAST")]
+    [InlineData("SELECT b.* FROM a NATURAL LEFT JOIN b ORDER BY a.x NULLS LAST")]
+    [InlineData("SELECT DISTINCT ON (x + 0) b.* FROM a NATURAL LEFT JOIN b ORDER BY x + 0 NULLS LAST")]
+    [InlineData("SELECT b.x FROM a LEFT JOIN b USING (x) GROUP BY x, b.x ORDER BY x + 0 NULLS LAST")]
+    public async Task OrderBy_InputExpression_ShouldKeepSourceBinding(string query)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("order-input", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SeedOrderingJoinAsync(session);
+
+        // Act
+        var rows = await RowsAsync(session, query);
+
+        // Assert
+        CheckRows(rows, [[null], [2], [null]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - ORDER BY: DISTINCT ON and grouping use the two projected keys")]
+    [InlineData("SELECT DISTINCT ON (x) b.* FROM a NATURAL LEFT JOIN b ORDER BY x DESC NULLS LAST")]
+    [InlineData("SELECT b.x FROM a LEFT JOIN b USING (x) GROUP BY b.x ORDER BY x DESC NULLS LAST")]
+    [InlineData("SELECT b.x FROM a LEFT JOIN b USING (x) GROUP BY GROUPING SETS ((b.x)) ORDER BY x DESC NULLS LAST")]
+    public async Task OrderBy_GroupedOrDistinctOutput_ShouldUseProjectedKey(string query)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("order-groups", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SeedOrderingJoinAsync(session);
+
+        // Act
+        var rows = await RowsAsync(session, query);
+
+        // Assert
+        CheckRows(rows, [[2], [null]]);
+    }
+
+    private static async Task SeedOrderingJoinAsync(SqlDatabaseSession session)
+    {
+        await ExecuteAsync(session, "CREATE TABLE a(x INT NOT NULL)");
+        await ExecuteAsync(session, "CREATE TABLE b(x INT NOT NULL)");
+        await ExecuteAsync(session, "INSERT INTO a VALUES (1),(2),(3)");
+        await ExecuteAsync(session, "INSERT INTO b VALUES (2)");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - ORDER BY: a single output resolves an ambiguous input name")]
+    [InlineData("SELECT a.* FROM a JOIN b ON a.id = b.id ORDER BY id")]
+    [InlineData("SELECT a.id FROM a JOIN b ON a.id = b.id ORDER BY id")]
+    public async Task OrderBy_SingleJoinedOutput_ShouldResolveAmbiguousInput(string query)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("order-join", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecuteAsync(session, "CREATE TABLE a(id INT NOT NULL)");
+        await ExecuteAsync(session, "CREATE TABLE b(id INT NOT NULL)");
+
+        // Act
+        var empty = await RowsAsync(session, query);
+        await ExecuteAsync(session, "INSERT INTO a VALUES (3),(1),(2)");
+        await ExecuteAsync(session, "INSERT INTO b VALUES (2),(3),(1)");
+        var rows = await RowsAsync(session, query);
+
+        // Assert
+        empty.ShouldBeEmpty();
+        CheckRows(rows, [[1], [2], [3]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - ORDER BY: different outputs with the same name are ambiguous")]
+    [InlineData("SELECT a.*, b.*, 99 AS tail FROM a FULL JOIN b USING (id) ORDER BY tail, id NULLS LAST")]
+    [InlineData("SELECT *, -id AS id FROM a ORDER BY id NULLS LAST")]
+    [InlineData("SELECT DISTINCT ON (id) a.id, b.id FROM a JOIN b USING (id) ORDER BY 1 NULLS LAST")]
+    public async Task OrderBy_DifferentOutputsWithSameName_ShouldRejectAmbiguousKey(string query)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("order-ambiguous", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecuteAsync(session, "CREATE TABLE a(id INT NOT NULL)");
+        await ExecuteAsync(session, "CREATE TABLE b(id INT NOT NULL)");
+
+        // Act
+        var error = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session, query));
+
+        // Assert
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01019");
+        error.Message.ShouldContain("'id'", Case.Sensitive);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - ORDER BY: repeated references to the same column are unambiguous")]
+    [InlineData("SELECT x, x FROM t ORDER BY x")]
+    [InlineData("SELECT t.x AS X, * FROM t ORDER BY x")]
+    [InlineData("SELECT x AS k, t.x AS k FROM t ORDER BY k")]
+    [InlineData("SELECT CAST(x AS INT) AS k, CAST(t.x AS INT) AS k FROM t ORDER BY k NULLS LAST")]
+    [InlineData("SELECT CAST(x + 0 AS INT) AS k, CAST(t.x + 00 AS INT) AS k FROM t ORDER BY k NULLS LAST")]
+    public async Task OrderBy_RepeatedColumn_ShouldAcceptEquivalentOutputs(string query)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("order-repeated", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecuteAsync(session, "CREATE TABLE t(x INT NOT NULL)");
+        await ExecuteAsync(session, "INSERT INTO t VALUES (2),(3),(1)");
+
+        // Act
+        var rows = await RowsAsync(session, query);
+
+        // Assert
+        CheckRows(rows, [[1, 1], [2, 2], [3, 3]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - ORDER BY: unaliased expressions use their result header names")]
+    [InlineData("SELECT COUNT(*) FROM t GROUP BY x ORDER BY count DESC", "count")]
+    [InlineData("SELECT DISTINCT (SELECT t.x AS column1) FROM t ORDER BY column1 DESC NULLS LAST", "column1")]
+    public async Task OrderBy_ExpressionHeader_ShouldResolveReportedName(string query, string name)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("order-header", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecuteAsync(session, "CREATE TABLE t(x BIGINT NOT NULL)");
+        await ExecuteAsync(session, "INSERT INTO t VALUES (2),(1),(3),(2),(3),(3)");
+
+        // Act
+        var result = (await ExecuteAsync(session, query)).ShouldBeAssignableTo<DatabaseResultSet>();
+        var rows = await ReadRowsAsync(result);
+
+        // Assert
+        result.Columns.ShouldHaveSingleItem().Name.ShouldBe(name);
+        CheckRows(rows, [[3L], [2L], [1L]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - ORDER BY: a projected alias wins and a missing output falls back to the source")]
+    [InlineData("SELECT y AS x FROM t ORDER BY x", 10, 20, 30)]
+    [InlineData("SELECT y FROM t ORDER BY x", 30, 10, 20)]
+    public async Task OrderBy_OutputOrSourceName_ShouldRespectPrecedence(string query, int first, int second, int third)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("order-precedence", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await ExecuteAsync(session, "CREATE TABLE t(x INT NOT NULL, y INT NOT NULL)");
+        await ExecuteAsync(session, "INSERT INTO t VALUES (3,20),(1,30),(2,10)");
+
+        // Act
+        var rows = await RowsAsync(session, query);
+
+        // Assert
+        CheckRows(rows, [[first], [second], [third]]);
     }
 
     /// <summary>Uses expanded projection positions without requiring unique output names.</summary>

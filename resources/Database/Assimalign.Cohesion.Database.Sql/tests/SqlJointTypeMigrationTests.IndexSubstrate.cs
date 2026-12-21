@@ -17,6 +17,7 @@ using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -118,8 +119,8 @@ public sealed partial class SqlJointTypeMigrationTests
                 .Select(item => (long)item.Payload![2]!).DefaultIfEmpty().Max();
             checkpointPeak.ShouldBeGreaterThan(0);
             journalPeak = Math.Max(journalPeak, checkpointPeak);
-            int height = SqlSchemaProvisioner.JointTreeHeight(database.DataStorage, registration.RootPageId, owner, out _);
-            long chunkBound = SqlSchemaProvisioner.JointBracketBytes(64L * (4 * height + 3), 64L * 2 * height);
+            int height = SqlCopyBudget.TreeHeight(database.DataStorage, registration.RootPageId, owner, out _);
+            long chunkBound = SqlCopyBudget.BracketBytes(64L * (4 * height + 3), 64L * 2 * height);
             journalPeak.ShouldBeLessThanOrEqualTo(engine.EngineOptions.CheckpointJournalSize + chunkBound,
                 "the due-checkpoint journal can grow by at most the currently admitted chunk");
             owner.ShouldNotBe(heap.ObjectId);
@@ -166,7 +167,7 @@ public sealed partial class SqlJointTypeMigrationTests
             { (await cursor.MoveNextAsync(guard.Token)).ShouldBeTrue(); }
             (await RowsAsync(reader, "SELECT COUNT(*) FROM items", guard.Token)).Single()[0].ShouldBe((long)rows);
             await snapshot.RollbackAsync(guard.Token);
-            await DrainReclamationAsync(database, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(database, guard.Token);
 
             // Assert: the exact owner set returns, while the heap is unchanged.
             database.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
