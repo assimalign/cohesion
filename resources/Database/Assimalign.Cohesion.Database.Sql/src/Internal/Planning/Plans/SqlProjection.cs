@@ -39,11 +39,28 @@ internal sealed record SqlProjection(string Name, int? ColumnOrdinal, SqlExpress
     /// <summary>Gets provenance needed only while binding a derived output; absent on ordinary stored queries.</summary>
     internal SqlProjectionMetadata? Metadata { get; init; }
 
+    // Share a byte for these independent type facts. Projections are also
+    // allocated for every pass-through column and copied when binding groups.
+    [System.Flags]
+    private enum TypeFlags : byte { None = 0, Nullable = 1, Unresolved = 2 }
+    private readonly TypeFlags _typeFlags = TypeFlags.Nullable;
+
+    /// <summary>Whether this output depends on an application call with no element type.</summary>
+    internal bool HasUnresolvedResult
+    {
+        get => (_typeFlags & TypeFlags.Unresolved) != 0;
+        init => _typeFlags = value ? _typeFlags | TypeFlags.Unresolved : _typeFlags & ~TypeFlags.Unresolved;
+    }
+
     /// <summary>
     /// Gets whether a grouped output may be NULL: false only for a bare call of an aggregate that
     /// never returns NULL, such as <c>COUNT</c>, which counts 0 for an empty group.
     /// </summary>
-    internal bool IsNullable { get; init; } = true;
+    internal bool IsNullable
+    {
+        get => (_typeFlags & TypeFlags.Nullable) != 0;
+        init => _typeFlags = value ? _typeFlags | TypeFlags.Nullable : _typeFlags & ~TypeFlags.Nullable;
+    }
 
     private sealed class DebugView
     {

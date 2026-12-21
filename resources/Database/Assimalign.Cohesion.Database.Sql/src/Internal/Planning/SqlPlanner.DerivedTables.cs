@@ -145,6 +145,7 @@ internal sealed partial class SqlPlanner
                 collation: candidate.Priority >= 2 ? candidate.Collation : null,
                 domainName: projection.Metadata?.DomainName ?? inherited?.DomainName ?? (declaredType is { IsDomain: true } ? declaredType.Name : null))
             {
+                HasUnresolvedResult = projection.HasUnresolvedResult,
                 Spatial = inherited?.Spatial ?? declaredType?.Spatial,
                 SearchValue = inherited?.SearchValue ?? SqlExpressionEvaluator.SearchOutput(projection.Value, declaredType),
                 HasSynthesizedName = (names.Count == 0 || storedNames && name == projection.Name) &&
