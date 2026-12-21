@@ -49,6 +49,17 @@ internal sealed record SqlWindowGroup(IReadOnlyList<SqlExpression> PartitionSynt
     IReadOnlyList<SqlBoundOrdering> Ordering, List<SqlWindowFunction> Functions)
 {
     internal bool SortShared { get; set; }
+    internal bool HasGroupColumn { get; init; }
+    internal bool HasVolatileKey { get; init; }
+    internal bool OrderPeersByOrdinal { get; set; }
+
+    // These functions previously ran one complete pass at a time. Keep that order
+    // for volatile arguments and keep just one function's frame state live.
+    internal int PassCount => HasGroupColumn ? Functions.Count : 1;
+    internal SqlWindowGroup Pass(int index) => PassCount == 1 ? this : this with { Functions = [Functions[index]], Stage = this };
+
+    // Spill counters, including sorts within ordered aggregates, belong to the planned stage.
+    internal SqlWindowGroup? Stage { get; private init; }
 
     private sealed class DebugView
     {

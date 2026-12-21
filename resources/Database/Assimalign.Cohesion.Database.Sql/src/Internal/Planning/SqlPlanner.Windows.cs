@@ -181,7 +181,14 @@ internal sealed partial class SqlPlanner
                 (DatabaseType.Null or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64))
             { throw new SqlPlanningException(name == "NTH_VALUE" ? "CS02073" : "CS02068",
                 name == "NTH_VALUE" ? ErrorMessages.WindowNthInteger : ErrorMessages.WindowIntegerArgument, window.Location); }
-            var group = groups.FirstOrDefault(candidate => SameKeys(candidate.PartitionSyntax, keys.Partition) && SameOrder(candidate.OrderSyntax, keys.Order));
+            // A single named definition already evaluated once must stay one occurrence
+            // (#1789). Never coalesce separate volatile keys or newly match grouped reads.
+            var group = groups.FirstOrDefault(candidate => candidate.HasVolatileKey
+                ? !candidate.HasGroupColumn && ReferenceEquals(candidate.PartitionSyntax, keys.Partition) &&
+                    ReferenceEquals(candidate.OrderSyntax, keys.Order)
+                : SameKeys(candidate.PartitionSyntax, keys.Partition) && SameOrder(candidate.OrderSyntax, keys.Order));
+            if (group is { HasGroupColumn: true } && !ReferenceEquals(group, groups[^1]) &&
+                CrossesVolatileWindow(groups, groups.IndexOf(group) + 1, groups.Count)) { group = null; }
             if (group is null)
             {
                 var partition = keys.Partition.Select(key =>
@@ -190,7 +197,14 @@ internal sealed partial class SqlPlanner
                     scope.RequireComparable(key, value);
                     return new SqlBoundOrdering(value, false, true, collation);
                 }).ToArray();
-                group = new(keys.Partition, keys.Order, partition, BindOrdering(keys.Order, scope), []);
+                var ordering = BindOrdering(keys.Order, scope);
+                group = new(keys.Partition, keys.Order, partition, ordering, [])
+                {
+                    // A completed aggregate slot is a read, even when its inputs were volatile (#1763).
+                    HasVolatileKey = partition.Any(VolatileKey) || ordering.Any(VolatileKey),
+                    HasGroupColumn = select.GroupBy.Count != 0 && (keys.Partition.Any(ReadsGroupColumn) ||
+                        keys.Order.Any(key => ReadsGroupColumn(key.Expression))),
+                };
                 groups.Add(group);
             }
             int ordinal = start++;
@@ -229,7 +243,7 @@ internal sealed partial class SqlPlanner
         {
             var previous = groups[i - 1];
             int compatible = groups.FindIndex(i, candidate => CanShare(previous, candidate));
-            if (compatible > i)
+            if (compatible > i && (!groups[compatible].HasGroupColumn || !CrossesVolatileWindow(groups, i, compatible)))
             {
                 var next = groups[compatible];
                 groups.RemoveAt(compatible);
@@ -240,13 +254,40 @@ internal sealed partial class SqlPlanner
         {
             var current = groups[i]; var previous = groups[i - 1];
             current.SortShared = CanShare(previous, current);
+            // A separate grouped sort broke ties by encounter order. A longer key
+            // can change that order for navigation, row numbers and ROWS frames.
+            current.OrderPeersByOrdinal = current.SortShared && current.HasGroupColumn &&
+                previous.Ordering.Count > current.Ordering.Count && current.Functions.Exists(function =>
+                    function.Name is not ("RANK" or "DENSE_RANK" or "PERCENT_RANK" or "CUME_DIST"));
         }
         return groups;
 
+        // Sharing must not move a later function's arguments ahead of another
+        // window's sequence reads, volatile calls or application transitions.
+        static bool CrossesVolatileWindow(List<SqlWindowGroup> groups, int startIndex, int endIndex)
+        {
+            for (int i = startIndex; i < endIndex; i++)
+            { if (!SqlPlanExecutor.CanRestartWindowGroup(groups[i])) { return true; } }
+            return false;
+        }
+
+        static bool VolatileKey(SqlBoundOrdering key) => key.Key is not (SqlBoundSlot or SqlBoundColumn) &&
+            SqlPlanExecutor.WindowRestartSensitive(key.Key);
+
+        bool ReadsGroupColumn(SqlExpression expression)
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            if (scope.IsBoundValue(expression)) { return expression is SqlColumnReferenceExpression; }
+            foreach (var child in Children(expression)) { if (ReadsGroupColumn(child)) { return true; } }
+            return false;
+        }
+
         bool CanShare(SqlWindowGroup previous, SqlWindowGroup current)
         {
+            if (previous.HasVolatileKey || current.HasVolatileKey) { return false; }
             int length = current.Partition.Count + current.Ordering.Count;
             if (previous.Partition.Count + previous.Ordering.Count < length) { return false; }
+            if (current.HasGroupColumn && previous.Partition.Count != current.Partition.Count) { return false; }
             for (int i = 0; i < length; i++)
             {
                 var a = Key(previous, i); var b = Key(current, i);
