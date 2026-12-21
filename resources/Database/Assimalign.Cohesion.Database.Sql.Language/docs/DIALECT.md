@@ -234,7 +234,7 @@ durable catalog or journal representation; startup sweeping removes crash leftov
 Staged unordered join sources report their run even when final output fits or LIMIT 0
 returns no rows.
 
-## Indexed hash join spilling (#1789, SQ-L3b, #1850)
+## Indexed hash join spilling (#1789, SQ-L3b, #1850, #1851)
 
 Eligible root INNER, LEFT, RIGHT and FULL hash joins spill on the existing memory refusal,
 including when another operator owns part of the grant. File engines use their temp space;
@@ -253,8 +253,9 @@ Stored operands count toward memory and temp limits and can span chained pages.
 An exhausted statement temp quota raises CK05002. An eligible computed join
 also reports CK05002 if it needs to spill without a configured temp directory.
 Each decoded build record and its 152 bytes of chunk overhead must fit one quarter
-of the grant. Probes read only the chunks for their hash through the cache. The
-lookup itself writes no temp records. Equal-hash groups stream across any number of
+of the grant. Probes read only the chunks for their hash through the cache and
+decode only records with that hash and a valid key. Each candidate passes the same
+checks as at seal. The lookup itself writes no temp records. Equal-hash groups stream across any number of
 chunks in descending ordinal order; joins have no repartitioning or skew depth limit.
 FULL uses an ordinal bitmap and sorts unmatched rows by build ordinal, NULL keys included.
 Results retain fitting order, NULL extensions, candidate counts, calls and the first error.
@@ -278,16 +279,15 @@ input ordinal order; the collector then uses the ordinary sorter.
 Once no spilled FULL owes its unmatched grant, a collector receives only the grant left after
 other operators' reservations: the spilled join's cache, probe scratch and any staged reader.
 Near the minimum grant this refuses CS05067.
-Deferral lasts while any spilled FULL still owes its unmatched grant; buffer spills never
-create that debt. During Seal a spilled build needs up to about twice its packed size of
-temporary space, plus page framing and any staged probe-side input of the statement. With the default quota of four grants, an incompressible
-build larger than about two grants refuses located CK05002 at Seal. Packing helps only
-compressible frames. Probe-heavy joins use less temp than partitioned probe spooling.
-A yield's consolidation can also raise CK05002. In a nested FULL tree the yield temporarily retains the parent's old build runs, its consolidated run, the child's index and any staged left inputs; that yield can be the statement's temp peak. Build-heavy incompressible joins have about half its build capacity.
+Deferral lasts while any spilled FULL still owes its unmatched grant. Buffer spills never
+create that debt. Seal releases consumed pages as the packed index grows. For an index
+of P pages and C chunks, allow P + 48 + ceil(52 × C / 8,160) pages, plus any other live
+inputs of the statement. Prefix handoff, arena consolidation and FULL unmatched sorting
+can set the statement peak separately. The default statement quota remains four grants.
 
 EXPLAIN ANALYZE reports spilled_bytes (largest physical snapshot), spill_peak_bytes (owner
 high-water mark), spill_runs (sorter runs written, including a consolidated prefix after the arena gives way), spill_merge_passes (sum of merge depths)
-and hash_join_probe_chunk_reads (decoded cache misses during probing, excluding build and
+and hash_join_probe_chunk_reads (chunk loads during probing, excluding build and
 unmatched work). With separate sort metrics, hash owner byte/run/merge fields have a hash_
 prefix. Physical fields do not count cumulative I/O. Joins do not report batches or replay
 passes. Aggregation's hash_spill_batches and hash_spill_passes keep their meanings when an

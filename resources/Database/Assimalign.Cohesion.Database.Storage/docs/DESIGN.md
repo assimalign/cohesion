@@ -189,8 +189,23 @@ template workspace and prohibits starting that template; it remains the file own
 all consumers finish. A fork releases only its own buffers, so rewind/concurrent delivery
 never deletes another reader's input. BufferBytes states the required read workspace.
 StorageTempSortPrefixTests pins its two-run physical peak exactly at 212,992 bytes.
-SQL's statement quota also includes any staged probe-side input when its sorted join build
-and index coexist at Seal. Statement PhysicalBytes/PeakBytes expose live and peak reservations.
+Statement PhysicalBytes/PeakBytes expose live and peak reservations.
+
+For a key-only sort, equal keys have indistinguishable empty values. The sorter omits
+the 16-byte sort frame on disk for leading bare keys. The run records their count.
+The reader reconstructs the frame in its existing head buffer, giving those ties
+priority over any later nonempty values. Once values appear, the sorter writes full
+frames with input ordinals. Arena width, fan-in and run selection still account for
+the full frames. SQL uses this layout to merge packed hash join records directly.
+
+An exclusive merge consumes these compact runs one page at a time. Before reading
+the next page it uses the exhausted buffer to move the tail into the vacated slot
+if the tail is still ahead. It truncates the file by one page before releasing the
+physical reservation. For N original pages, logical page i now lies at physical
+min(i, N − 1 − i) when needed. Page identity and CRC still refer to logical i.
+The reader validates that page as usual. The last page closes with the run.
+Disposal after failure releases just the remaining physical pages. Forked cursors
+always retain immutable files until their owner closes.
 RecordsWritten/KeyComparisons are internal test counters; two input sizes
 bound merge depth and write growth, while differential cases cover several grants and levels.
 Hash partition instances require serialized use. Partitions are lazy files selected by hash

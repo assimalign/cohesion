@@ -23,6 +23,111 @@ public sealed class StorageTempSortRegressionTests : IDisposable
     public void Dispose() { if (Directory.Exists(_directory)) { Directory.Delete(_directory, true); } }
     private StorageTempSpace Create() => StorageTempSpace.CreateCore(_directory, 1024L * 1024 * 1024, () => 0, () => long.MaxValue);
 
+    [Fact(DisplayName = "Cohesion Test [Storage] - Exclusive key merges truncate input files before returning quota (#1851)")]
+    public void Complete_MultipleKeyOnlyPasses_ShouldReclaimPhysicalPages()
+    {
+        // Arrange
+        const int count = 6000, length = 511, slots = 10;
+        const int packed = (count * (length + 4) + StorageTempRun.PayloadSize - 1) / StorageTempRun.PayloadSize;
+        using var space = Create();
+        using var statement = space.CreateStatement((packed + slots + 3) * StorageTempSpace.PageSize);
+        using var sorter = StorageTempSorter.Create(statement, 65536, 640, slots);
+        var key = new byte[length];
+        for (int i = count - 1; i >= 0; i--)
+        {
+            BinaryPrimitives.WriteInt32BigEndian(key, i);
+            sorter.Append(key, default);
+        }
+
+        // Act
+        using var reader = sorter.Complete();
+        long initial = statement.PhysicalBytes;
+        int seen = 0;
+        while (reader.MoveNext())
+        {
+            BinaryPrimitives.ReadInt32BigEndian(reader.Key.Span).ShouldBe(seen++);
+            reader.Value.IsEmpty.ShouldBeTrue();
+            if (seen != count / 2) { continue; }
+            long files = Directory.GetFiles(_directory, "*.ctmp").Sum(path => new FileInfo(path).Length);
+            files.ShouldBe(statement.PhysicalBytes);
+            files.ShouldBeLessThan(initial * 3 / 4);
+        }
+
+        // Assert
+        seen.ShouldBe(count);
+        sorter.MergePasses.ShouldBeGreaterThan(2);
+        statement.PeakBytes.ShouldBeLessThanOrEqualTo(statement.Quota);
+        statement.PhysicalBytes.ShouldBe(0); space.PendingBytes.ShouldBe(0);
+        Directory.GetFiles(_directory, "*.ctmp").ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Forks replay chained bare keys without consuming another reader's pages (#1851)")]
+    public void OpenReader_KeyOnlyForks_ShouldRetainAllPagesUntilOwnerCloses()
+    {
+        // Arrange
+        using var space = Create();
+        using var statement = space.CreateStatement(4194304);
+        using var sorter = StorageTempSorter.Create(statement, 131072, 20016);
+        byte[] key = new byte[20000];
+        for (int i = 31; i >= 0; i--) { key[0] = (byte)i; sorter.Append(key, default); }
+        using var owner = sorter.Complete();
+        long bytes = statement.PhysicalBytes;
+
+        // Act / Assert
+        for (int pass = 0; pass < 2; pass++)
+        {
+            using var cursor = owner.OpenReader();
+            for (int i = 0; i < 32; i++)
+            {
+                cursor.MoveNext().ShouldBeTrue();
+                key[0] = (byte)i;
+                cursor.Key.Span.SequenceEqual(key).ShouldBeTrue();
+                statement.PhysicalBytes.ShouldBe(bytes);
+            }
+            cursor.MoveNext().ShouldBeFalse();
+        }
+        owner.Dispose();
+        statement.PhysicalBytes.ShouldBe(0); space.PendingBytes.ShouldBe(0);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Compact leading keys precede value-bearing ties across a switch and later merges (#1851)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Complete_BareKeysThenValues_ShouldPreserveStableTies(bool mixedPrefix)
+    {
+        // Arrange
+        using var space = Create();
+        using var statement = space.CreateStatement(4194304);
+        using var sorter = StorageTempSorter.CreateWithSortedPrefix(statement, 65536, 128, Prefix());
+        for (int i = 0; i < 12000; i++) { sorter.Append([1], default); }
+        for (int i = 0; i < 12000; i++) { sorter.Append([1], BitConverter.GetBytes(i)); }
+
+        // Act / Assert
+        using var reader = sorter.Complete();
+        int maximumFramedLength = 16 + 1 + (mixedPrefix ? 73 : sizeof(int));
+        (reader.BufferBytes % (StorageTempSpace.PageSize + maximumFramedLength)).ShouldBe(0);
+        reader.MoveNext().ShouldBeTrue(); reader.Value.IsEmpty.ShouldBeTrue();
+        if (mixedPrefix)
+        {
+            reader.MoveNext().ShouldBeTrue();
+            reader.Value.Span.SequenceEqual(new byte[73]).ShouldBeTrue();
+        }
+        for (int i = 0; i < 12000; i++) { reader.MoveNext().ShouldBeTrue(); reader.Value.IsEmpty.ShouldBeTrue(); }
+        for (int i = 0; i < 12000; i++)
+        {
+            reader.MoveNext().ShouldBeTrue();
+            BitConverter.ToInt32(reader.Value.Span).ShouldBe(i);
+        }
+        reader.MoveNext().ShouldBeFalse();
+        statement.PhysicalBytes.ShouldBe(0);
+
+        IEnumerable<(ReadOnlyMemory<byte>, ReadOnlyMemory<byte>)> Prefix()
+        {
+            yield return (new byte[] { 1 }, default);
+            if (mixedPrefix) { yield return (new byte[] { 1 }, new byte[73]); }
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Storage] - Streaming sort: several grants match stable directed keys and NULLs through multiple levels")]
     [InlineData(65536, false)]
     [InlineData(65536, true)]

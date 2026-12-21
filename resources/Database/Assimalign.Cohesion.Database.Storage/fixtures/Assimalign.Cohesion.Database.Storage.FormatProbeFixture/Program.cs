@@ -34,7 +34,18 @@ internal static class Program
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Coordinator")]
     private static extern TransactionCoordinator Coordinator(SqlDatabase database);
 
-    private static async Task SqlJoinOwnerStopAsync(string root, bool building)
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "set_ObserveHashSpill")]
+    private static extern void ObserveHashSpill(
+        [UnsafeAccessorType("Assimalign.Cohesion.Database.Sql.Internal.SqlPlanExecutor, Assimalign.Cohesion.Database.Sql")] object? executor,
+        Action<string, long> observe);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_BeforePageRead")]
+    private static extern void BeforeRead(StorageTempSpace space, Action action);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_BeforePageWrite")]
+    private static extern void BeforeWrite(StorageTempSpace space, Action action);
+
+    private static async Task SqlJoinOwnerStopAsync(string root, string phase)
     {
         using var entered = new ManualResetEventSlim();
         using var stop = new ManualResetEventSlim();
@@ -61,7 +72,7 @@ internal static class Program
         await session.ExecuteAsync("CREATE INDEX retiring ON stable(v)");
         var pin = await Coordinator(database).BeginSnapshotPinAsync();
         Task? build = null;
-        if (building)
+        if (phase == "build")
         {
             armed = true;
             build = Task.Run(async () =>
@@ -79,6 +90,23 @@ internal static class Program
             await waiting;
         }
         else { await session.ExecuteAsync("DROP INDEX retiring ON stable"); }
+        if (phase == "seal")
+        {
+            ObserveHashSpill(null, (stage, _) =>
+            {
+                if (stage != "join-seal") { return; }
+                // Wait for merge input and several writes, past the last arena flush.
+                bool reading = false;
+                int writes = 0;
+                BeforeRead(TempSpace(engine)!, () => reading = true);
+                BeforeWrite(TempSpace(engine)!, () =>
+                {
+                    if (!reading || ++writes != 3) { return; }
+                    Console.WriteLine("SQL_JOIN_SEAL_READY"); Console.Out.Flush();
+                    stop.Wait();
+                });
+            });
+        }
         var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT l.id,r.payload FROM jl l FULL JOIN jr r ON l.id=r.id ORDER BY l.id");
         await using var reader = result.GetRowsAsync().GetAsyncEnumerator();
         if (!await reader.MoveNextAsync()) { throw new InvalidOperationException("missing join result"); }
@@ -210,7 +238,7 @@ internal static class Program
     {
         if (args[0] == "sql-indexed-spill-stop") { await StopDuringIndexedSpillAsync(args[1], args[2]); return; }
         if (args[0] is "sql-spill-stop" or "sql-output-stop") { await SqlSpillStopAsync(args[1], args[0] == "sql-output-stop"); return; }
-        if (args[0] == "sql-join-owner-stop") { await SqlJoinOwnerStopAsync(args[1], args[2] == "build"); return; }
+        if (args[0] == "sql-join-owner-stop") { await SqlJoinOwnerStopAsync(args[1], args[2]); return; }
         if (args[0] == "sql-ctas-sort-stop" || args[0] == "sql-ctas-copy-stop")
         { await SqlTableAsStopAsync(args[1], args[0] == "sql-ctas-copy-stop"); return; }
         if (args[0] == "temp-lease-probe") { await TempLeaseProbeAsync(args[1]); return; }

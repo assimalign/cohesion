@@ -21,6 +21,7 @@ public sealed class StorageTempSortReader : IDisposable
     private readonly int _stride;
     private readonly int _maximumRecordLength;
     private readonly bool _ownsRuns;
+    private readonly bool _exclusive;
     private Memory<byte> _workspace;
     private int _pending = -1;
     private bool _started;
@@ -29,11 +30,11 @@ public sealed class StorageTempSortReader : IDisposable
     internal long KeyComparisons { get; private set; }
 
     internal StorageTempSortReader(StorageTempStatement statement, StorageTempRun[] runs, int maximumRecordLength,
-        Memory<byte> workspace, bool ownsRuns)
+        Memory<byte> workspace, bool ownsRuns, bool exclusive = true)
     {
         _statement = statement; _runs = runs; _maximumRecordLength = maximumRecordLength;
         _stride = StorageTempSpace.PageSize + maximumRecordLength;
-        _workspace = workspace; _ownsRuns = ownsRuns;
+        _workspace = workspace; _ownsRuns = ownsRuns; _exclusive = exclusive;
         _readers = new StorageTempRunReader?[runs.Length]; _lengths = new int[runs.Length];
         _heap = new PriorityQueue<int, int>(runs.Length, Comparer<int>.Create(CompareHeads));
     }
@@ -58,7 +59,7 @@ public sealed class StorageTempSortReader : IDisposable
         if (_started || !_ownsRuns) { throw new InvalidOperationException(ErrorMessages.TempSortCompleted); }
         _forked = true;
         _workspace = default; // ownership-only template; no second copy of the read workspace
-        return new StorageTempSortReader(_statement, _runs, _maximumRecordLength, new byte[checked((int)BufferBytes)], false);
+        return new StorageTempSortReader(_statement, _runs, _maximumRecordLength, new byte[checked((int)BufferBytes)], false, exclusive: false);
     }
 
     /// <summary>Reads the next sorted key and value without rewriting the final merge.</summary>
@@ -80,7 +81,8 @@ public sealed class StorageTempSortReader : IDisposable
             {
                 for (int i = 0; i < _runs.Length; i++)
                 {
-                    _readers[i] = _runs[i].OpenReader(_workspace.Slice(i * _stride, StorageTempSpace.PageSize));
+                    _readers[i] = _runs[i].OpenReader(_workspace.Slice(i * _stride, StorageTempSpace.PageSize),
+                        consumePages: _exclusive && _runs[i].BareKeys != 0);
                     Refill(i, cancellationToken);
                 }
                 _started = true;
@@ -101,9 +103,22 @@ public sealed class StorageTempSortReader : IDisposable
     private void Refill(int input, CancellationToken token)
     {
         var row = _workspace.Span.Slice(input * _stride + StorageTempSpace.PageSize, _maximumRecordLength);
-        if (_readers[input]!.TryRead(row, out _lengths[input], token))
+        var reader = _readers[input]!;
+        var run = _runs[input];
+        bool bare = reader.RecordsRead < run.BareKeys;
+        bool allBare = bare && run.BareKeys == run.RecordCount;
+        if (reader.TryRead(allBare ? row[16..] : row, out int length, token))
         {
-            StorageTempSorter.ValidateRow(row[.._lengths[input]]);
+            if (bare)
+            {
+                if (length > row.Length - 16) { throw StorageTempException.Damage(); }
+                if (!allBare) { row[..length].CopyTo(row[16..]); }
+                BinaryPrimitives.WriteInt32LittleEndian(row, length);
+                row[4..16].Clear(); // empty value, precedes every later value-bearing tie
+                length += 16;
+            }
+            else { StorageTempSorter.ValidateRow(row[..length]); }
+            _lengths[input] = length;
             _heap.Enqueue(input, input);
         }
         else if (_ownsRuns)

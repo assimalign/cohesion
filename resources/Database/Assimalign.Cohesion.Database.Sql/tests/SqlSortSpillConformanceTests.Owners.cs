@@ -19,22 +19,23 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - Abrupt stop with a live join result and retired or building index owner reopens cleanly (#1789, #1808)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OpenAsync_JoinAndOwnerAbruptStop_ShouldSweepAndRecover(bool building)
+    [Theory(DisplayName = "Cohesion Test [Sql] - Abrupt stop during seal or with a live join result reopens cleanly with a retired or building index owner (#1789, #1808, #1851)")]
+    [InlineData("drop")]
+    [InlineData("build")]
+    [InlineData("seal")]
+    public async Task OpenAsync_JoinAndOwnerAbruptStop_ShouldSweepAndRecover(string phase)
     {
         // Arrange: both G=262,144 B and Q=67,108,864 B are explicit in the fixture.
         string root = Path.Combine(_root, "owner-abrupt");
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "FormatProbeFixture", "Assimalign.Cohesion.Database.Storage.FormatProbeFixture.dll"));
-        start.ArgumentList.Add("sql-join-owner-stop"); start.ArgumentList.Add(root); start.ArgumentList.Add(building ? "build" : "drop");
+        start.ArgumentList.Add("sql-join-owner-stop"); start.ArgumentList.Add(root); start.ArgumentList.Add(phase);
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var process = Process.Start(start)!;
         var errors = process.StandardError.ReadToEndAsync(guard.Token);
         try
         {
-            (await process.StandardOutput.ReadLineAsync(guard.Token)).ShouldBe("SQL_JOIN_OWNER_READY");
+            (await process.StandardOutput.ReadLineAsync(guard.Token)).ShouldBe(phase == "seal" ? "SQL_JOIN_SEAL_READY" : "SQL_JOIN_OWNER_READY");
             Directory.GetFiles(Path.Combine(root, ".cohesion-temp"), "*.ctmp").ShouldNotBeEmpty();
             // Act
             process.Kill(entireProcessTree: true); await process.WaitForExitAsync(guard.Token);
@@ -46,9 +47,10 @@ public sealed partial class SqlSortSpillConformanceTests
         await ReclamationWait.WaitDoneAsync(database, database.Catalog.GetPendingTableReclamations(), guard.Token);
         // Assert
         Directory.GetFiles(Path.Combine(root, ".cohesion-temp"), "*.ctmp").ShouldBeEmpty();
+        TempBytes(engine.TempSpace!).ShouldBe(0);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.IndexManager.ExportRegistrations().ShouldNotContain(index => index.Definition.Name == "building");
-        database.IndexManager.ExportRegistrations().Count(index => index.Definition.Name == "retiring").ShouldBe(building ? 1 : 0);
+        database.IndexManager.ExportRegistrations().Count(index => index.Definition.Name == "retiring").ShouldBe(phase == "build" ? 1 : 0);
         await using var session = await database.CreateSessionAsync(guard.Token);
         await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT COUNT(*) FROM stable", cancellationToken: guard.Token);
         (await Rows(result, guard.Token)).Single().Cells[0].ShouldBe(512L);

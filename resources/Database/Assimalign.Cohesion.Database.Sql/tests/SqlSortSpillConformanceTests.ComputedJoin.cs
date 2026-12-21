@@ -252,6 +252,62 @@ public sealed partial class SqlSortSpillConformanceTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - Chained UTF-8 frames preserve duplicate order, collisions and unmatched rows (#1851)")]
+    [InlineData("INNER")]
+    [InlineData("LEFT")]
+    [InlineData("RIGHT")]
+    [InlineData("FULL")]
+    public async Task ExecuteAsync_ChainedJoinCollisions_ShouldMatchFittingWork(string kind)
+    {
+        // Arrange. Three UTF-8 bytes per character exceed both a fragment and
+        // the decoded row charge. The cache must fall back to headers here.
+        var first = new DateTime(0);
+        var collision = new DateTime(TimeSpan.TicksPerSecond * 0x100000001L);
+        SqlValueComparer.GetHashCode(first, Collation.Binary).ShouldBe(SqlValueComparer.GetHashCode(collision, Collation.Binary));
+        await using var fit = await Create("chain-fit", 67108864);
+        await using var spill = await Create("chain-spill", 524288);
+        await using var a = await (await fit.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await using var b = await (await spill.CreateDatabaseAsync("db")).CreateSessionAsync();
+        foreach (var session in new[] { a, b })
+        {
+            foreach (string table in new[] { "l", "r" })
+            {
+                await session.ExecuteAsync($"CREATE TABLE {table}(id INT,k TIMESTAMP)");
+                var parameters = new Dictionary<string, object?>();
+                var values = new List<string>();
+                for (int i = 0; i < 52; i++)
+                {
+                    parameters["k" + i] = i switch
+                    {
+                        0 or 1 => first,
+                        2 => collision,
+                        3 => null,
+                        _ => first.AddDays(i + (table == "l" ? 1 : 0)),
+                    };
+                    values.Add($"({i},@k{i})");
+                }
+                await session.ExecuteAsync($"INSERT INTO {table} VALUES" + string.Join(',', values), parameters);
+            }
+        }
+        const string columns = "id,k,RPAD(CAST(id AS TEXT),6200,'界') AS pad";
+        foreach (string condition in new[] { "a.k=b.k", "COALESCE(a.k,a.k)=COALESCE(b.k,b.k)" })
+        {
+            string sql = $"SELECT a.id,b.id,LENGTH(a.pad),LENGTH(b.pad) FROM (SELECT {columns} FROM l) a " +
+                $"{kind} JOIN (SELECT {columns} FROM r) b ON {condition}";
+
+            // Act / Assert
+            await using var expected = (DatabaseResultSet)await a.ExecuteAsync(sql);
+            await using var actual = (DatabaseResultSet)await b.ExecuteAsync(sql);
+            (await Rows(actual)).ShouldBe(await Rows(expected));
+            var metrics = b.LastStatementMetrics!;
+            metrics.JoinCandidatePairs.ShouldBe(a.LastStatementMetrics!.JoinCandidatePairs);
+            metrics.RecordsExamined.ShouldBe(a.LastStatementMetrics.RecordsExamined);
+            SqlHashSpillMetrics.For(metrics).ShouldNotBeNull().ProbeBytesRead.ShouldBeGreaterThan(16384);
+            metrics.HashMemoryBytes.ShouldBe(0);
+        }
+        TempBytes(spill.TempSpace!).ShouldBe(0); Files(spill).ShouldBe(0);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Computed hash joins report statement quota exhaustion at the first page (#1850)")]
     [InlineData("INNER", true)]
     [InlineData("LEFT", true)]

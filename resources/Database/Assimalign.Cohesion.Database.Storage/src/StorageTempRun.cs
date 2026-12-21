@@ -40,6 +40,10 @@ public sealed class StorageTempRun : IDisposable
     private bool _disposed;
     internal StorageTempSpace Space => _statement.Space;
     internal long PageCount => _pages;
+    // A sorter can omit its 16-byte frame on an initial sequence of bare keys.
+    // Keep merge scheduling independent of that physical representation.
+    internal long BareKeys { get; set; }
+    internal long SortPages => (_length + 16 * BareKeys + PayloadSize - 1) / PayloadSize;
     // The average framed width equals the maximum only when every record has that width.
     internal long FixedRecordStride
     {
@@ -250,13 +254,13 @@ public sealed class StorageTempRun : IDisposable
             return new StorageTempRunReader(this, new byte[StorageTempSpace.PageSize], position);
         }
     }
-    internal StorageTempRunReader OpenReader(Memory<byte> page)
+    internal StorageTempRunReader OpenReader(Memory<byte> page, bool consumePages = false)
     {
         lock (Sync)
         {
             Check();
             if (!_sealed) { throw new InvalidOperationException(ErrorMessages.TempRunUnsealed); }
-            return new StorageTempRunReader(this, page);
+            return new StorageTempRunReader(this, page) { ConsumePages = consumePages };
         }
     }
     internal void ReadPage(long index, Span<byte> destination)
@@ -276,6 +280,32 @@ public sealed class StorageTempRun : IDisposable
             if (read == 0) { throw StorageTempException.Damage(); }
             total += read;
         }
+    }
+
+    // Only for an exclusive, forward merge. Reuse the exhausted page buffer to
+    // move the last physical page into the hole, then truncate before crediting
+    // quota. The second half now lies in reverse order, with the original page
+    // numbers, run identity and CRC intact. No relocation table or extra page.
+    internal void ReadMergePage(long index, Span<byte> destination, CancellationToken token)
+    {
+        if (index > 0)
+        {
+            ValidateLength();
+            long hole = index - 1, tail = _writtenPages - 1;
+            if (hole < tail)
+            {
+                ReadPage(tail, destination);
+                token.ThrowIfCancellationRequested();
+                Space.BeforePageWrite?.Invoke();
+                RandomAccess.Write(_handle, destination, hole * StorageTempSpace.PageSize);
+                StorageEventSource.Log.TempPageWritten();
+            }
+            RandomAccess.SetLength(_handle, tail * StorageTempSpace.PageSize);
+            _writtenPages = tail;
+            Space.Release(_statement, StorageTempSpace.PageSize, 0, reclaimed: true);
+            token.ThrowIfCancellationRequested();
+        }
+        ReadPage(Math.Min(index, _pages - 1 - index), destination);
     }
     internal void ValidateLength()
     {
@@ -297,7 +327,8 @@ public sealed class StorageTempRun : IDisposable
             { throw StorageTempException.Unavailable(error); }
             finally
             {
-                Space.Release(_statement, _pages * StorageTempSpace.PageSize, (_pages - _writtenPages) * StorageTempSpace.PageSize, reclaimed);
+                long pending = _sealed ? 0 : _pages - _writtenPages;
+                Space.Release(_statement, (_writtenPages + pending) * StorageTempSpace.PageSize, pending * StorageTempSpace.PageSize, reclaimed);
                 _page = Memory<byte>.Empty; _statement.Forget(this);
             }
         }

@@ -135,7 +135,7 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(16777216, 44800)]
     public async Task ExecuteAsync_JoinFix2MergePasses_ShouldComplete(long budget, int count)
     {
-        // Arrange: an explicit quota isolates merge policy from Seal's coexistence quota.
+        // Arrange: an explicit quota isolates merge policy from the statement quota.
         await using var engine = await Create("merge-passes", budget);
         await using var reference = await CreateFix2("merge-reference", long.MaxValue);
         await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
@@ -580,47 +580,37 @@ public sealed partial class SqlSortSpillConformanceTests
         finally { SqlRowCollector.ObserveSpill = null; SqlPlanExecutor.ObserveHashSpill = null; }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Incompressible indexed builds respect Seal coexistence (#1789)")]
-    [InlineData(400, false)]
-    [InlineData(1200, true)]
-    public async Task ExecuteAsync_JoinFix2TempCapacity_ShouldLocateAndRelease(int count, bool refuses)
+    [Theory(DisplayName = "Cohesion Test [Sql] - Incompressible builds seal under the default four-grant quota (#1851)")]
+    [InlineData(400)]
+    [InlineData(1200)] // Previously CK05002 during seal after all 1,200 inputs.
+    public async Task ExecuteAsync_JoinFix2TempCapacity_ShouldLocateAndRelease(int count)
     {
         // Arrange
         await using var engine = await CreateFix2("capacity", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await SeedFix2(session, count, 512, randomPayload: true);
+        await using var reference = await CreateFix2("capacity-reference", long.MaxValue);
+        await using var other = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await SeedFix2(other, count, 512, randomPayload: true);
         const string sql = "SELECT l.id,r.id FROM jl l LEFT JOIN jr r ON l.id=r.id";
-        // Act / Assert
-        if (refuses)
+        await using var expected = (DatabaseResultSet)await other.ExecuteAsync(sql);
+        var expectedRows = await Rows(expected);
+
+        // Act
+        await using (var result = (DatabaseResultSet)await session.ExecuteAsync(sql))
         {
-            long inputs = 0; bool partitioned = false, sealing = false; int sealWrites = 0;
-            SqlPlanExecutor.ObserveHashSpill = (phase, value) => { if (phase == "join-input") { inputs = value; } partitioned |= phase == "join-partitioned"; sealing |= phase == "join-seal"; };
-            BeforeWrite(engine.TempSpace!, () =>
-            {
-                if (inputs == count && sealing) { sealWrites++; }
-            });
-            DatabaseException error;
-            try { error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql)); }
-            finally { SqlPlanExecutor.ObserveHashSpill = null; BeforeWrite(engine.TempSpace!, null); }
-            inputs.ShouldBe(1200); partitioned.ShouldBeFalse(); sealWrites.ShouldBeGreaterThan(0);
-            error.Diagnostics[0].Code.ShouldBe("CK05002"); error.Diagnostics[0].Location.ShouldNotBeNull();
-            _output.WriteLine($"FIX2_QUOTA|{error.Diagnostics[0]}|{error.StackTrace}");
+            (await Rows(result)).ShouldBe(expectedRows);
         }
-        else
-        {
-            await using var reference = await CreateFix2("capacity-reference", long.MaxValue);
-            await using var other = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
-            await SeedFix2(other, count, 512, randomPayload: true);
-            await using var expected = (DatabaseResultSet)await other.ExecuteAsync(sql);
-            var expectedRows = await Rows(expected);
-            _output.WriteLine($"FIX2_CAPACITY_REFERENCE|rows={count}|digest={Fix2Fingerprint(expectedRows)}|pairs={other.LastStatementMetrics!.JoinCandidatePairs}|records={other.LastStatementMetrics.RecordsExamined}");
-            var result = (DatabaseResultSet)await session.ExecuteAsync(sql);
-            try { (await Rows(result)).ShouldBe(expectedRows); }
-            finally { await result.DisposeAsync(); }
-            session.LastStatementMetrics!.JoinCandidatePairs.ShouldBe(other.LastStatementMetrics!.JoinCandidatePairs);
-            session.LastStatementMetrics.RecordsExamined.ShouldBe(other.LastStatementMetrics.RecordsExamined);
-        }
-        Statements(engine.TempSpace!).ShouldBeEmpty();
+
+        // Assert
+        var metrics = session.LastStatementMetrics!;
+        var spill = SqlHashSpillMetrics.For(metrics).ShouldNotBeNull();
+        spill.ProbeChunkReads.ShouldBeGreaterThan(0);
+        spill.PeakBytes.ShouldBeLessThanOrEqualTo(1048576);
+        metrics.JoinCandidatePairs.ShouldBe(other.LastStatementMetrics!.JoinCandidatePairs);
+        metrics.RecordsExamined.ShouldBe(other.LastStatementMetrics.RecordsExamined);
+        _output.WriteLine($"FIX2_CAPACITY|rows={count}|digest={Fix2Fingerprint(expectedRows)}|peak={spill.PeakBytes}");
+        TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0); Statements(engine.TempSpace!).ShouldBeEmpty();
     }
 
     private async Task<SqlDatabaseEngine> CreateFix2(string name, long budget, List<long>? calls = null, long? quota = null)
