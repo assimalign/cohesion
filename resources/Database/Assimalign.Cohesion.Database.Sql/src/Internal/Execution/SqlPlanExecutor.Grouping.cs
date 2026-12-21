@@ -986,11 +986,6 @@ internal sealed partial class SqlPlanExecutor
     /// </summary>
     private static object? NormalizeGroupValue(object? value, DatabaseType type)
     {
-        if (value is not (sbyte or short or int or long or float or double or decimal))
-        {
-            return value;
-        }
-
         // A value already of the output type is returned as it is: converting it to its own type
         // yields the same value and would only box it again.
         if (type switch
@@ -1006,6 +1001,14 @@ internal sealed partial class SqlPlanExecutor
         })
         {
             return value;
+        }
+
+        // With only NULL element arguments the application has no runtime type
+        // to check. Never let Convert parse text under a numeric column header.
+        if (value is not (sbyte or short or int or long or float or double or decimal))
+        {
+            return value is null ? null : throw SqlEvaluationException.CannotCast(
+                SqlType.NameOf(SqlValue.FromObject(value).Type), SqlType.ForStorage(new DatabaseTypeInfo(type)));
         }
 
         try

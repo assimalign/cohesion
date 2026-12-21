@@ -42,10 +42,11 @@ internal sealed partial class SqlPlanner
             var value = evaluator.Bind(column.Expression, out var collation, out var candidate);
             var siblingColumn = value is SqlBoundOuterColumn outer && IsLateralScope(outer.Reference.Scope) ? outer.Reference.Column : null;
             string name = column.Alias ?? siblingColumn?.Name ?? $"column{projections.Count + 1}";
-            var type = GroupExpressionType(column.Expression, Array.Empty<SqlCatalogColumn>(), evaluator);
+            var type = evaluator.ProjectionType(column.Expression);
             projections.Add(new SqlProjection(name, null, column.Expression, type)
             {
                 Value = value, Collation = collation, Metadata = CaptureProjectionMetadata(candidate, expression: column.Expression, evaluator: evaluator),
+                HasUnresolvedResult = evaluator.HasUnresolvedResult(column.Expression),
                 HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression,
                 // A sibling reference carries the visible column's name. Enclosing-only
                 // references retain their columnN display name and its NATURAL provenance.

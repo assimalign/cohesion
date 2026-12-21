@@ -106,6 +106,8 @@ public sealed partial class SqlPlanCacheTests
     [InlineData("WITH u AS (SELECT id FROM t) SELECT id FROM u ORDER BY id")]
     [InlineData("SELECT id FROM t UNION SELECT v FROM t ORDER BY 1")]
     [InlineData("SELECT id,ROW_NUMBER() OVER(ORDER BY id) FROM t ORDER BY id", true)]
+    [InlineData("SELECT v,COUNT(*) OVER (PARTITION BY GROUPING(v)) FROM t GROUP BY v ORDER BY v")]
+    [InlineData("SELECT COUNT(*) FILTER (WHERE SUM(id)>1) OVER () FROM t GROUP BY v", false, true)]
     [InlineData("SELECT v,COUNT(*) FROM t GROUP BY GROUPING SETS ((v),()) ORDER BY v")]
     [InlineData("SELECT * FROM visible_rows ORDER BY id")]
     [InlineData("SELECT advance(id) FROM t ORDER BY id")]

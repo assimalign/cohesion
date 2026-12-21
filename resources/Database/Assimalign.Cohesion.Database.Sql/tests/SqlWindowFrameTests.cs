@@ -13,7 +13,7 @@ using Assimalign.Cohesion.Database.Execution;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
-public sealed class SqlWindowFrameTests
+public sealed partial class SqlWindowFrameTests
 {
     [Theory(DisplayName = "Cohesion Test [Sql] - Frames: generated ROWS bounds match an independent brute force evaluator")]
     [InlineData(0)]
@@ -241,7 +241,10 @@ public sealed class SqlWindowFrameTests
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(session, "CREATE TABLE t(p INT,v INT); INSERT INTO t VALUES(1,2),(1,3),(2,7),(3,1);");
         // Act
-        var rows = await RowsAsync(session, "SELECT p,SUM(SUM(v)) FILTER(WHERE SUM(v)>1) OVER w,FIRST_VALUE(SUM(v)) OVER w FROM t GROUP BY p WINDOW w AS(ORDER BY p ROWS (SELECT 1) PRECEDING) ORDER BY p;");
+        await RefuseAsync(session,
+            "SELECT p,SUM(SUM(v)) FILTER(WHERE SUM(v)>1) OVER w,FIRST_VALUE(SUM(v)) OVER w FROM t GROUP BY p WINDOW w AS(ORDER BY p ROWS (SELECT 1) PRECEDING) ORDER BY p;",
+            "CS05073");
+        var rows = await RowsAsync(session, "SELECT p,SUM(SUM(v)) FILTER(WHERE p<3) OVER w,FIRST_VALUE(SUM(v)) OVER w FROM t GROUP BY p WINDOW w AS(ORDER BY p ROWS (SELECT 1) PRECEDING) ORDER BY p;");
         var masks = await RowsAsync(session, "SELECT GROUPING(p),SUM(COUNT(*)) OVER(ORDER BY GROUPING(p),p ROWS UNBOUNDED PRECEDING) FROM t GROUP BY ROLLUP(p) ORDER BY GROUPING(p),p;");
         // Assert
         var lazy = await RowsAsync(session, "SELECT SUM((SELECT 1/0)) FILTER(WHERE FALSE) OVER(ORDER BY p ROWS UNBOUNDED PRECEDING),STRING_AGG('a',',' ORDER BY (SELECT 1/0)) FILTER(WHERE NULL) OVER() FROM t");
