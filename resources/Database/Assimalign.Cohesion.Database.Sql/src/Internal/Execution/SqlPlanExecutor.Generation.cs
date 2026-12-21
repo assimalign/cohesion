@@ -53,7 +53,7 @@ internal sealed partial class SqlPlanExecutor
                 SqlPersistedExpression.Canonicalize(expression, column.Name), SqlDefinitionBinder.FunctionCalls(expression, scope), isVirtual);
             return new SqlBoundGeneration(ordinal, value, SqlBoundTableCache.ColumnOrdinals(table, expression));
         }
-        catch (DatabaseException failure) when (deferBindingFailure)
+        catch (DatabaseException failure) when (deferBindingFailure && !SqlPlanningException.IsCollationMismatch(failure))
         {
             generation = column.Generation!;
             string subject = string.Format(CultureInfo.CurrentCulture, ErrorMessages.GeneratedColumnSubject,

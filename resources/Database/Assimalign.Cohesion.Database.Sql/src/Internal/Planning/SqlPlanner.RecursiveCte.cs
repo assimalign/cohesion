@@ -150,22 +150,13 @@ internal sealed partial class SqlPlanner
                 var a = output.Projections[index].Metadata?.Collation.Resolve(null) ?? default;
                 var b = projection.Metadata?.Collation.Resolve(null) ?? default;
                 var anchorCollation = first.Collation ?? _catalog.DefaultCollation;
-                var overall = SqlCollationCandidate.Choose(a, b) ?? _catalog.DefaultCollation;
-                // parse_collate.c:807-860: a non-default implicit collation beats
-                // default; distinct non-default peers conflict, as do explicit peers.
-                bool conflict = a.Priority > 0 && a.Priority == b.Priority && a.Collation != b.Collation;
-                if (conflict && a.Priority < 3)
-                {
-                    if (a.Collation is null || a.Collation == _catalog.DefaultCollation)
-                    { overall = b.Collation ?? _catalog.DefaultCollation; conflict = false; }
-                    else if (b.Collation is null || b.Collation == _catalog.DefaultCollation)
-                    { overall = a.Collation; conflict = false; }
-                }
-                if (overall != anchorCollation || conflict)
+                var combined = SqlCollationCandidate.Combine(a, b);
+                var overall = combined.Collation ?? _catalog.DefaultCollation;
+                if (overall != anchorCollation || combined.IsIndeterminate)
                 {
                     throw new SqlPlanningException("CS02067", string.Format(CultureInfo.CurrentCulture,
                         ErrorMessages.CteRecursiveCollation, definition.Name, index + 1, anchorCollation.Name,
-                        (conflict ? b.Collation ?? _catalog.DefaultCollation : overall).Name), projection.Expression?.Location ?? union.Right.Location);
+                        (combined.IsIndeterminate ? b.Collation ?? _catalog.DefaultCollation : overall).Name), projection.Expression?.Location ?? union.Right.Location);
                 }
             }
 

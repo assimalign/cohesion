@@ -18,9 +18,9 @@ internal sealed partial class SqlExpressionEvaluator
         SqlCollationCandidate escapeCollation = default;
         var escape = escapeSyntax is not null ? BindRegexText(escapeSyntax, out escapeCollation)
             : similar ? new SqlBoundConstant("\\") : null;
-        collation = CollationOf(syntax, [operandCollation, patternCollation, escapeCollation]);
-        var effective = SqlBoundCollation.Of(operandCollation,
-            SqlCollationCandidate.Fold(patternCollation, escapeCollation), _defaultCollation);
+        collation = default;
+        var effective = SqlBoundCollation.Of(SqlCollationCandidate.Fold(operandCollation, patternCollation),
+            escapeCollation, _defaultCollation);
 
         try
         {

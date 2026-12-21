@@ -1,3 +1,4 @@
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -9,7 +10,7 @@ internal sealed class SqlCollationCollateTerm : SqlCollationTerm
 {
     private readonly SqlCollationCandidate _operand;
     private readonly Collation? _collation;
-    private readonly string _name;
+    private readonly SqlCollateExpression _clause;
 
     /// <summary>Initializes the term.</summary>
     /// <param name="operand">The operand's candidate.</param>
@@ -18,19 +19,19 @@ internal sealed class SqlCollationCollateTerm : SqlCollationTerm
     /// name did not resolve: the parser refuses an unknown name, so only a tree no SQL text spells
     /// has one, and it fails, as before, only when the clause applies.
     /// </param>
-    /// <param name="name">The collation name the clause names.</param>
-    internal SqlCollationCollateTerm(SqlCollationCandidate operand, Collation? collation, string name)
+    /// <param name="clause">The authored clause, including the operand span.</param>
+    internal SqlCollationCollateTerm(SqlCollationCandidate operand, Collation? collation, SqlCollateExpression clause)
     {
         _operand = operand;
         _collation = collation;
-        _name = name;
+        _clause = clause;
     }
 
     /// <inheritdoc />
     internal override SqlCollationCandidate Resolve(SqlSubqueryValues? subqueries)
     {
         var inner = _operand.Resolve(subqueries);
-        return inner.Priority == 3 ? inner : new SqlCollationCandidate(_collation ?? Collation.FromName(_name), 3);
+        return inner.Priority == 3 ? inner : new SqlCollationCandidate(_collation ?? Collation.FromName(_clause.CollationName), _clause);
     }
 
     private sealed class DebugView

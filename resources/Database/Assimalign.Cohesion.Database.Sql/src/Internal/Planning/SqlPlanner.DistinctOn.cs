@@ -16,7 +16,11 @@ internal sealed partial class SqlPlanner
     {
         if (select.IsDistinct && select.DistinctOn.Count == 0)
         {
-            for (int i = 0; i < projections.Count; i++) { SqlSpatial.RequireComparable(projections[i].Type); }
+            for (int i = 0; i < projections.Count; i++)
+            {
+                SqlSpatial.RequireComparable(projections[i].Type);
+                projections[i].Metadata?.Collation.Require();
+            }
         }
         return select.DistinctOn.Count == 0 ? BindOrdering(select.OrderBy, scope.ForOrdering(projections, outputs, width))
             : BindDistinctOnOrdering(select, projections, outputs, scope, width);

@@ -21,7 +21,12 @@ internal sealed partial class SqlPlanner
         bool relationOutput = ViewDefinitionBinding is not null || _inferringTableOutput || _inferringEnumAssignment || InDerivedBody ||
             _commonTableState?.BindingOperands is not null || _queryScopes?.SetOperandDepth > 0 ||
             _subqueryDepth > 0 && _functions.Types.HasEnums;
-        if (!relationOutput && !_inferringCopyOutput) { return null; }
+        if (!relationOutput && !_inferringCopyOutput)
+        {
+            // Ordinary projections need provenance only if DISTINCT or a subquery
+            // can still consume a conflict. Keep the common path allocation-free.
+            return candidate.IsIndeterminate ? new(candidate, null, null, null) : null;
+        }
         SqlType? declared = expression is null || !relationOutput ? null : UnwrapCollation(expression) switch
         {
             SqlCastExpression cast => SqlDefinitionBinder.ResolveExpressionType(cast, _functions),

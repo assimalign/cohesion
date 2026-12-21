@@ -68,7 +68,7 @@ internal sealed partial class SqlExpressionEvaluator
                 items[i] = new SqlBoundCast(items[i], scalar.Name, scalar, conversions, _functions.Database,
                     _defaultCollation, syntax.Location, source);
             }
-            collation = SqlCollationCandidate.Fold(collation, candidate);
+            if (IsArrayText(element.Type)) { collation = SqlCollationCandidate.Fold(collation, candidate); }
         }
         return new SqlBoundArray(element, items, target is not null);
     }

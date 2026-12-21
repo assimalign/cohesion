@@ -274,6 +274,8 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS02097 | A JSON object constructor or aggregate received a SQL NULL, array, JSON or JSONB key (22023 or 22004) |
 | CS02098 | A JSON object constructor or aggregate with UNIQUE KEYS received a duplicate coerced key (22030) |
 | CS02099 | ARRAY_POSITION requires a non-NULL initial position when the search reaches its start argument (22004) |
+| CS02100 | Values/types — Conflicting explicit COLLATE clauses (42P21). Names both collations and locates the second operand. |
+| CS02101 | Values/types — A comparison or ordering requires a collation and the implicit inputs disagree (42P22). Names both collations and locates the second operand. Use COLLATE on either side. |
 | CS02110 | An enum label exceeds 63 UTF-8 bytes or contains a zero byte (42602). |
 | CS02111 | No enum order key fits between the neighbors within 32 bytes (54000). |
 | CS02112 | ALTER TYPE names a missing neighbor or a missing label to rename (22023). |

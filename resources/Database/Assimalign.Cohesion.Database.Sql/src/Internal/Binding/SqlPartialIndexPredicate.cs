@@ -103,7 +103,7 @@ internal static class SqlPartialIndexPredicate
             RequireBoolean(expression, scope);
             return scope.BindPredicate(expression);
         }
-        catch (DatabaseException failure)
+        catch (DatabaseException failure) when (!SqlPlanningException.IsCollationMismatch(failure))
         {
             string subject = string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialIndexSubject,
                 index.Name, table.Schema, table.Name);

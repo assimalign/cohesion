@@ -1,5 +1,7 @@
 using System;
 
+using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -14,55 +16,94 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlCollationCandidate.DebugView))]
 internal readonly struct SqlCollationCandidate
 {
-    /// <summary>Initializes a fixed candidate.</summary>
-    /// <param name="collation">The collation, or null when the expression has none.</param>
-    /// <param name="priority">How strongly the collation binds, 0 to 3.</param>
-    internal SqlCollationCandidate(Collation? collation, int priority)
+    // Keep the candidate at two references and a word, including in argument arrays.
+    // The source is the existing span or COLLATE node for fixed inputs, or the
+    // term that supplies a deferred input. Only conflicts need a second id.
+    private readonly Collation? _collation;
+    private readonly object? _source;
+    private readonly byte? _conflict;
+
+    internal SqlCollationCandidate(Collation? collation, int priority, Location? location = null)
     {
-        Collation = collation;
+        _collation = collation;
         Priority = priority;
-        Term = null;
+        _source = location;
     }
 
-    private SqlCollationCandidate(SqlCollationTerm term)
+    internal SqlCollationCandidate(Collation collation, SqlCollateExpression clause)
     {
-        Collation = null;
-        Priority = 0;
-        Term = term;
+        _collation = collation;
+        Priority = 3;
+        _source = clause;
     }
 
-    /// <summary>Gets the collation of a fixed candidate.</summary>
-    internal Collation? Collation { get; }
+    private SqlCollationCandidate(SqlCollationTerm term) => _source = term;
 
-    /// <summary>Gets the priority of a fixed candidate.</summary>
+    private SqlCollationCandidate(SqlCollationCandidate first, SqlCollationCandidate second)
+    {
+        _collation = first._collation;
+        Priority = first.Priority;
+        _conflict = second.Collation!.Id;
+        _source = second._source;
+    }
+
+    // An indeterminate value has no declared collation at a relation boundary.
+    internal Collation? Collation => IsIndeterminate ? null : _collation;
     internal int Priority { get; }
+    internal bool IsIndeterminate => _conflict.HasValue;
+    // A bare IN predicate compares as BOOLEAN. Its deferred contribution is
+    // relevant when embedded in a text value (for example, concatenation).
+    internal SqlCollationCandidate Comparand => _source is SqlCollationSubqueryTerm ? default : this;
 
-    /// <summary>Gets the term that decides a deferred candidate, or null for a fixed one.</summary>
-    internal SqlCollationTerm? Term { get; }
-
-    /// <summary>Gets whether the candidate is decided only at run time.</summary>
-    internal bool IsDeferred => Term is not null;
-
-    /// <summary>Creates a candidate a term decides at run time.</summary>
-    /// <param name="term">The term.</param>
-    /// <returns>The deferred candidate.</returns>
+    internal bool IsDeferred => _source is SqlCollationTerm;
     internal static SqlCollationCandidate Deferred(SqlCollationTerm term) => new(term);
 
-    /// <summary>Resolves the candidate to a fixed one.</summary>
-    /// <param name="subqueries">The statement's materialized subquery values, or null when it has none.</param>
-    /// <returns>The fixed candidate.</returns>
-    internal SqlCollationCandidate Resolve(SqlSubqueryValues? subqueries) => Term is null ? this : Term.Resolve(subqueries);
+    internal SqlCollationCandidate Resolve(SqlSubqueryValues? subqueries)
+        => _source is SqlCollationTerm term ? term.Resolve(subqueries) : this;
 
-    /// <summary>The comparison rule over two fixed candidates: the second wins only with a strictly higher priority.</summary>
-    /// <param name="first">The first operand's candidate.</param>
-    /// <param name="second">The second operand's candidate.</param>
-    /// <returns>The winning collation, or null when neither has one.</returns>
-    internal static Collation? Choose(SqlCollationCandidate first, SqlCollationCandidate second)
-        => second.Priority > first.Priority ? second.Collation : first.Collation;
+    /// <summary>
+    /// Merges two fixed inputs. A stronger candidate clears an implicit conflict.
+    /// A peer cannot clear it, even if it matches one of the original inputs.
+    /// Recursive UNION inspects this state directly for its anchor diagnostic.
+    /// </summary>
+    internal static SqlCollationCandidate Combine(SqlCollationCandidate first, SqlCollationCandidate second)
+    {
+        if (first.Priority != second.Priority) { return first.Priority > second.Priority ? first : second; }
+        if (first.IsIndeterminate || first.Priority == 0) { return first; }
+        if (second.IsIndeterminate) { return second; }
+        return first.Collation == second.Collation ? first : new(first, second);
+    }
+
+    /// <summary>
+    /// Explicit peers must agree even in a projection (PostgreSQL parse_collate.c).
+    /// An implicit mismatch waits for an operation that requires a collation.
+    /// </summary>
+    internal static SqlCollationCandidate Choose(SqlCollationCandidate first, SqlCollationCandidate second)
+    {
+        var result = Combine(first, second);
+        if (result.Priority == 3) { result.Require(); }
+        return result;
+    }
+
+    internal Collation? Require()
+    {
+        if (_conflict is byte id)
+        {
+            var location = _source is SqlCollateExpression clause ? OperandLocation(clause) : _source as Location;
+            throw SqlPlanningException.CollationMismatch(Priority == 3, _collation!, Collation.FromId(id), location);
+        }
+        return Collation;
+    }
+
+    // The parser locates COLLATE at its suffix. Form the full operand
+    // span only when issuing a diagnostic.
+    internal static Location? OperandLocation(SqlExpression expression)
+        => expression is SqlCollateExpression { Location: { } suffix, Operand.Location: { } start }
+            ? Location.Create(start.StartLine, suffix.EndLine, start.Start, suffix.End) : expression.Location;
 
     /// <summary>
     /// Folds the candidates of an expression's operands, in operand order, into the expression's own
-    /// candidate: the first operand of the highest priority wins.
+    /// candidate, retaining the first conflict at the strongest priority.
     /// </summary>
     /// <param name="candidates">The operands' candidates, in order.</param>
     /// <returns>The expression's candidate; fixed when every operand's is.</returns>
@@ -81,10 +122,7 @@ internal readonly struct SqlCollationCandidate
                 return Deferred(new SqlCollationFoldTerm(terms));
             }
 
-            if (candidate.Priority > best.Priority)
-            {
-                best = candidate;
-            }
+            best = Choose(best, candidate);
         }
 
         return best;
@@ -96,7 +134,7 @@ internal readonly struct SqlCollationCandidate
     /// <returns>The expression's candidate.</returns>
     internal static SqlCollationCandidate Fold(SqlCollationCandidate first, SqlCollationCandidate second)
         => !first.IsDeferred && !second.IsDeferred
-            ? (second.Priority > first.Priority ? second : first.Priority > 0 ? first : default)
+            ? Choose(first, second)
             : Fold([first, second]);
 
     private sealed class DebugView

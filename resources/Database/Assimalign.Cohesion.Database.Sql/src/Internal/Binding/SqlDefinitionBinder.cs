@@ -347,7 +347,7 @@ internal static class SqlDefinitionBinder
                     Nesting = SqlFunctionNesting.Measure(expression, function.BodyFunctionCalls, environment.Catalog).Max(query.ViewNesting),
                 };
             }
-            catch (DatabaseException failure) when (!revalidate)
+            catch (DatabaseException failure) when (!revalidate && !SqlPlanningException.IsCollationMismatch(failure))
             {
                 // Query columns belong to the query planner. Its recorded signatures
                 // still identify the inputs of a failed common-type expression.
@@ -378,7 +378,7 @@ internal static class SqlDefinitionBinder
                 SqlPlanExecutor.ValidatePersistedPredicate(expression, table, scope);
             }
         }
-        catch (DatabaseException failure) when (!revalidate)
+        catch (DatabaseException failure) when (!revalidate && !SqlPlanningException.IsCollationMismatch(failure))
         {
             var failed = Defer(scope, failure);
             return new SqlExpressionFunction(function.Name, types, result, volatility, false, failed);
@@ -419,7 +419,7 @@ internal static class SqlDefinitionBinder
                     ? evaluator.BindPredicate(expression)
                     : BindResult(function.Name, result, expression, evaluator, environment, inputCollation);
             }
-            catch (DatabaseException failure) when (!revalidate)
+            catch (DatabaseException failure) when (!revalidate && !SqlPlanningException.IsCollationMismatch(failure))
             {
                 return Defer(evaluator, failure);
             }

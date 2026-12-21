@@ -36,7 +36,9 @@ internal sealed partial class SqlPlanner
         var parameters = ParameterRelation(name);
         var binding = new ViewBinding();
         var planner = new SqlPlanner(catalog, null, environment.WithViewCalls(binding.Calls), token);
-        planner.BindQueryBody(body, query, parameters, columns, binding, returnsSet);
+        try { planner.BindQueryBody(body, query, parameters, columns, binding, returnsSet); }
+        catch (SqlPlanningException failure) when (SqlPlanningException.IsCollationMismatch(failure))
+        { throw SqlViewQuery.LocateMismatch(failure, query, body.Select); }
         var expanded = new StringBuilder(text);
         foreach (var edit in binding.Edits.OrderByDescending(pair => pair.Key))
         { expanded.Remove(edit.Key, edit.Value.Length).Insert(edit.Key, edit.Value.Text); }

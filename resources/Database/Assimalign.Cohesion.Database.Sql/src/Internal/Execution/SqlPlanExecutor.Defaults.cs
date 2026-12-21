@@ -180,7 +180,7 @@ internal sealed partial class SqlPlanExecutor
         {
             throw failure.WithContext(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DefaultExpressionFailure, column.Name, "DEFAULT"));
         }
-        catch (DatabaseException failure) when (storedTable is not null)
+        catch (DatabaseException failure) when (storedTable is not null && !SqlPlanningException.IsCollationMismatch(failure))
         {
             return SqlStoredDefinitionFailure.Create(expression, scope, failure, subject, "DEFAULT", column.DefaultLiteral!,
                 ErrorMessages.DefaultRepairRequired, (column.Type.ElementType ?? column.Type).Type,

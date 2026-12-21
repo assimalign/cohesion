@@ -29,7 +29,7 @@ internal sealed class SqlDeferredCollation
     {
         var first = _first.Resolve(subqueries);
         var second = _second.Resolve(subqueries);
-        return SqlCollationCandidate.Choose(first, second) ?? _default;
+        return SqlCollationCandidate.Choose(first, second).Require() ?? _default;
     }
 
     private sealed class DebugView

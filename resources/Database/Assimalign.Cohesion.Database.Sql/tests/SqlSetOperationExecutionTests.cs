@@ -339,8 +339,10 @@ public sealed class SqlSetOperationExecutionTests
         // Act / Assert
         (await RowsAsync(session, "SELECT declared FROM names UNION SELECT plain FROM names;")).Count.ShouldBe(1);
         (await RowsAsync(session, "SELECT plain FROM names UNION SELECT declared FROM names;")).Count.ShouldBe(1);
-        (await RowsAsync(session, "SELECT declared FROM names UNION SELECT exact FROM names;")).Count.ShouldBe(1);
-        (await RowsAsync(session, "SELECT exact FROM names UNION SELECT declared FROM names;")).Count.ShouldBe(2);
+        (await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session,
+            "SELECT declared FROM names UNION SELECT exact FROM names;"))).Diagnostics[0].Code.ShouldBe("CS02101");
+        (await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session,
+            "SELECT exact FROM names UNION SELECT declared FROM names;"))).Diagnostics[0].Code.ShouldBe("CS02101");
         (await RowsAsync(session, "SELECT declared COLLATE binary FROM names UNION SELECT declared FROM names;")).Count.ShouldBe(1);
         (await RowsAsync(session, "SELECT declared COLLATE binary FROM names UNION SELECT plain FROM names;")).Count.ShouldBe(2);
         (await RowsAsync(session, "SELECT plain FROM names WHERE plain IN (SELECT declared FROM names UNION SELECT declared FROM names);")).Count.ShouldBe(1);

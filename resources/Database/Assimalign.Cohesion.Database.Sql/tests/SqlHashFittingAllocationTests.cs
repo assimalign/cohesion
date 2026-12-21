@@ -46,7 +46,9 @@ public sealed class SqlHashFittingAllocationTests
                 "SELECT DISTINCT a FROM t",
             ];
             // .NET 11.0.0 x64 re-measure (.NET 10: 12128000, 11648000, 11216000, 5168000).
-            long[] originalBytes = [12072000, 11584000, 11184000, 5144000];
+            // #1660 walks call arguments and binary operands directly. Both configurations
+            // save 448, 448 and 496 bytes per statement on the three grouping queries.
+            long[] originalBytes = [11624000, 11136000, 10688000, 5144000];
             long[] originalPeaks = [1440, 1384, 1384, 448];
             for (int index = 0; index < sql.Length; index++)
             {

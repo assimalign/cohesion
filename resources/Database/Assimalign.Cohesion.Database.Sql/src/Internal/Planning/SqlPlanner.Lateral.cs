@@ -59,7 +59,7 @@ internal sealed partial class SqlPlanner
         foreach (int ordinal in ordinals)
         {
             var column = source.Columns[ordinal];
-            var projection = PassThrough(column.Name, ordinal, source.Columns, source);
+            var projection = PassThrough(column.Name, ordinal, source.Columns, source, location: star.Location);
             if (sibling is not null)
             {
                 var reference = new SqlOuterReference(sibling.Id, projection.Value ?? new SqlBoundColumn(ordinal), column);

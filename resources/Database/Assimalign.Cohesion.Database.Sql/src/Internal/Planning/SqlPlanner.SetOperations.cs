@@ -95,7 +95,9 @@ internal sealed partial class SqlPlanner
             var candidate = (type.ElementType ?? type).Type is DatabaseType.String or DatabaseType.Character
                 ? SqlCollationCandidate.Fold(first.Projections[i].Metadata?.Collation ?? default,
                     second.Projections[i].Metadata?.Collation ?? default) : default;
-            var collation = SqlBoundCollation.Of(candidate, default, _catalog.DefaultCollation);
+            var collation = set.Operator == SqlSetOperator.Union && set.IsAll
+                ? SqlBoundCollation.ForValue(candidate, _catalog.DefaultCollation)
+                : SqlBoundCollation.Of(candidate, default, _catalog.DefaultCollation);
             bool nullable = first.Projections[i].IsNullable || second.Projections[i].IsNullable;
             var spatial = SqlSpatialModifier.IsSpatial(type.Type)
                 ? CommonSpatial(first.Projections[i], second.Projections[i]) : null;
@@ -144,6 +146,7 @@ internal sealed partial class SqlPlanner
                 throw new SqlPlanningException("CS02018", ErrorMessages.SetOrderOutput, order.Expression.Location);
             }
             SqlSpatial.RequireComparable(projections[ordinal].Type);
+            projections[ordinal].Metadata!.Collation.Require();
             ordering.Add(new SqlBoundOrdering(new SqlBoundSlot(ordinal), order.IsDescending, NullsFirst(order), projections[ordinal].Collation));
         }
         // PostgreSQL prepunion.c:1380-1420: pull compatible UNION children into

@@ -3071,10 +3071,30 @@ dropped columns against its 1,600-column limit in the same way.
 
 ## Collation (#1025)
 
-String comparisons resolve from the database default, overridden by a column's
-declared `COLLATE`, overridden by an expression `COLLATE`. Nested expression
-overrides resolve innermost first. A database without a configured default uses
-`binary`. Column metadata and the database default survive restart. The default
+A text comparison uses the strongest collation supplied by either operand.
+An expression `COLLATE` takes priority over a column declaration or subquery
+value, which takes priority over the database default. Equal collations agree.
+A declaration of `binary` has declared strength even in a binary database.
+Nested overrides on a single operand resolve innermost first. A database
+without a configured default uses `binary`.
+
+Following PostgreSQL 16 [`parse_collate.c`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/parser/parse_collate.c)
+(#1660), different explicit collations conflict as soon as the operands
+combine (`CS02100`, SQLSTATE 42P21). Different declared collations leave the
+result indeterminate. A comparison or ordering that needs that collation
+reports `CS02101` (42P22). Both errors name the collations and locate the
+second input. An explicit `COLLATE` on either operand or on an indeterminate
+result supplies the missing choice.
+
+For example, projecting `a.n || b.n`, `COALESCE(a.n, b.n)` or a `CASE` with
+those alternatives is valid even when the columns disagree. Ordering,
+grouping or deduplicating that result requires a collation. The two comparisons
+in `v BETWEEN a.n AND b.n` resolve independently. A derived table, CTE or
+view exposes an indeterminate output without a declaration, so the outer
+query can use its default. These cases and the set operations below match
+the PostgreSQL 16 reference cases for #1660.
+
+Column metadata and the database default survive restart. The default
 is established when the database is created and is fixed for its lifetime;
 opening a populated database under a different default is rejected, because
 existing index keys are encoded through the collation they inherited. There is
@@ -4313,9 +4333,11 @@ CHAR first with differing types or typmods becomes unconstrained CHAR and preser
 including TEXT lengths; no declaration default CHAR(1) is applied. DATE combined with TIMESTAMP promotes calendar values. Output names come from the first input;
 nullability is the OR of each operand's reported result metadata.
 
-Per-column collation uses explicit COLLATE over a declared column collation over the database
-default; the left operand wins a tie. This deliberately resolves conflicting declared collations
-instead of rejecting them. The unified collation also governs an IN subquery's membership.
+Set operations combine each column independently under the [collation rules](#collation-1025).
+UNION, INTERSECT and EXCEPT require a determinate collation for duplicate or
+membership comparisons, including INTERSECT ALL and EXCEPT ALL. UNION ALL can
+carry an indeterminate column until a combined ORDER BY names that column or
+its ordinal. A determinate result also governs IN subquery membership.
 Derived and CTE outputs expose newly synthesized metadata, preserving the unified type and
 collation without borrowing a physical source ordinal or expression.
 
@@ -4709,8 +4731,8 @@ keep physical metadata while the unqualified output keeps merged metadata.
 Projected IN/NOT IN outputs are BOOLEAN regardless of the membership element type.
 Default-only collation on a computed output remains inherited rather than becoming
 a declared override. A declared source column or explicit inner COLLATE supplies
-declared strength (priority 2), including explicit binary; two declared collations
-retain the dialect's existing left-operand tie rule. Missing-reference classification
+declared strength (priority 2), including explicit binary. Conflicting declarations
+yield no declared collation on the derived column. Missing-reference classification
 follows `parse_relation.c:3759-3789`.
 
 ## Parse memory limit
@@ -5206,7 +5228,8 @@ even on an empty input table. Thus `NULL ~ '('` reports CS02085 and
 `x SIMILAR TO NULL ESCAPE 'ab'` reports CS02034. PostgreSQL 16.15 returns NULL
 for both expressions. An explicit NULL escape suppresses translation
 of the SIMILAR pattern. A non-text operand reports CS02087. The usual collation resolution
-includes an explicit COLLATE on either operand. Among candidates with the same precedence, the leftmost wins. A nondeterministic effective collation reports
+includes an explicit COLLATE on either operand. Conflicting peers report
+CS02100 or CS02101 before the determinism check. A nondeterministic effective collation reports
 CS02088. Binary collation admits these operators.
 
 | Admission condition | Maximum |
@@ -5361,11 +5384,10 @@ use the executing statement's grant and read parameter values at execution.
 PostgreSQL can skip evaluation entirely when a scan has no rows.
 
 Collation comes from the ordinary call's arguments, including subject, pattern,
-replacement and flags. Explicit COLLATE wins over column collation, with the
-leftmost candidate breaking ties at equal precedence. With no candidate the
-database default applies. PostgreSQL reports a collation mismatch when two explicit
-collations conflict. Cohesion uses its leftmost-equal-precedence rule. A
-nondeterministic effective collation reports CS02088.
+replacement and flags. The [collation rules](#collation-1025) apply across
+the arguments. Conflicting explicit clauses report CS02100 and conflicting
+declarations report CS02101. A nondeterministic effective collation reports
+CS02088.
 Like the other TEXT scalar functions, these calls trim CHAR padding during
 coercion. To pass a text literal as a numeric control, cast it to INTEGER.
 PostgreSQL may infer INTEGER for an untyped string literal in that position.

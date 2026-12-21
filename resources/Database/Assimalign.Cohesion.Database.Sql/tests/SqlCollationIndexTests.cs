@@ -47,11 +47,17 @@ public sealed class SqlCollationIndexTests
         await Execute(session, "CREATE TABLE exact (name TEXT COLLATE binary)");
         await Execute(session, "INSERT INTO exact VALUES ('Alice'), ('alice')");
         await Execute(session, "CREATE INDEX ix_exact ON exact(name)");
-        (await Names(session, "SELECT name FROM exact WHERE 'alice' COLLATE case_insensitive = name COLLATE binary ORDER BY name"))
+        (await Should.ThrowAsync<DatabaseException>(() => Names(session,
+            "SELECT name FROM exact WHERE 'alice' COLLATE case_insensitive = name COLLATE binary ORDER BY name")))
+            .Diagnostics[0].Code.ShouldBe("CS02100");
+        (await Should.ThrowAsync<DatabaseException>(() => Names(session,
+            "SELECT name FROM exact WHERE 'alice' COLLATE binary = name COLLATE case_insensitive")))
+            .Diagnostics[0].Code.ShouldBe("CS02100");
+        (await Names(session, "SELECT name FROM exact WHERE 'alice' COLLATE case_insensitive = name ORDER BY name"))
             .ShouldBe(new[] { "Alice", "alice" });
         Metrics(session).AccessPath.ShouldBe("ordered:ix_exact:forward");
         Metrics(session).PeakOrderedRows.ShouldBe(0);
-        (await Names(session, "SELECT name FROM exact WHERE 'alice' COLLATE binary = name COLLATE case_insensitive"))
+        (await Names(session, "SELECT name FROM exact WHERE 'alice' COLLATE binary = name COLLATE binary"))
             .ShouldBe(new[] { "alice" });
         Metrics(session).AccessPath.ShouldBe("seek:ix_exact");
 

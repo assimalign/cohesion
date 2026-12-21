@@ -20,11 +20,7 @@ internal sealed class SqlCollationFoldTerm : SqlCollationTerm
         SqlCollationCandidate best = default;
         foreach (var candidate in _candidates)
         {
-            var resolved = candidate.Resolve(subqueries);
-            if (resolved.Priority > best.Priority)
-            {
-                best = resolved;
-            }
+            best = SqlCollationCandidate.Choose(best, candidate.Resolve(subqueries));
         }
 
         return best;

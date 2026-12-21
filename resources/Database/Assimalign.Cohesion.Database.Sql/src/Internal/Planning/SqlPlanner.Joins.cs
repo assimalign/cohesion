@@ -285,7 +285,7 @@ internal sealed partial class SqlPlanner
                         }
                         var collation = SqlBoundCollation.Of(
                             new SqlCollationCandidate(leftColumn.Collation ?? _catalog.DefaultCollation, leftColumn.Collation is null ? 1 : 2),
-                            new SqlCollationCandidate(rightColumn.Collation ?? _catalog.DefaultCollation, rightColumn.Collation is null ? 1 : 2),
+                            new SqlCollationCandidate(rightColumn.Collation ?? _catalog.DefaultCollation, rightColumn.Collation is null ? 1 : 2, join.Location),
                             _catalog.DefaultCollation);
                         predicates.Add(new SqlBoundBinary(SqlBinaryOperator.Equal, leftValue, rightValue, collation));
                         if (leftValue is SqlBoundColumn physical && !allColumns[rightOrdinal].IsVirtual)

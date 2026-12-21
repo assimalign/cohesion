@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -33,6 +34,18 @@ internal sealed class SqlPlanningException : DatabaseException
         }], innerException)
     {
     }
+
+    private const string explicitMismatchCode = "CS02100";
+    private const string indeterminateCode = "CS02101";
+
+    internal static SqlPlanningException CollationMismatch(bool explicitMismatch, Collation first, Collation second, Location? location)
+        => new(explicitMismatch ? explicitMismatchCode : indeterminateCode,
+            string.Format(CultureInfo.CurrentCulture,
+                explicitMismatch ? ErrorMessages.ExplicitCollationMismatch : ErrorMessages.IndeterminateCollation,
+                first.Name, second.Name), location);
+
+    internal static bool IsCollationMismatch(Exception failure)
+        => failure is SqlPlanningException { Diagnostics: [{ Code: explicitMismatchCode or indeterminateCode }, ..] };
 
     internal static SqlPlanningException IdentityViolation(string column, string reason)
         => new("CS03025", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.IdentityColumnViolation, column, reason));
