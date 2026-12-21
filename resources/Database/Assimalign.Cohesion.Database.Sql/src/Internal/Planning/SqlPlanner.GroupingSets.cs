@@ -339,7 +339,7 @@ internal sealed partial class SqlPlanner
             for (int i = 1; i < level; i++) { owner = owner.Parent!; }
             // parse_agg.c:348-358 chooses the argument level; the correlation scope
             // also records whether that level is currently producing grouped output.
-            if (owner.GroupBy is null)
+            if (owner.GroupBy is null || owner.IsWindowFilter)
             { throw new SqlPlanningException("CS05074", ErrorMessages.GroupingPlacement, call.Location); }
             var arguments = new int[call.Arguments.Count];
             for (int i = 0; i < arguments.Length; i++)
@@ -482,11 +482,23 @@ internal sealed partial class SqlPlanner
     }
 
     // This extra dispatch walk must allocate nothing for ordinary GROUP BY.
+    private static bool ContainsGrouping(SqlWindowSpecification specification)
+    {
+        for (int i = 0; i < specification.PartitionBy.Count; i++)
+        { if (ContainsGrouping(specification.PartitionBy[i])) { return true; } }
+        for (int i = 0; i < specification.OrderBy.Count; i++)
+        { if (ContainsGrouping(specification.OrderBy[i].Expression)) { return true; } }
+        return false;
+    }
+
     private static bool ContainsGrouping(SqlExpression expression)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         switch (expression)
         {
+            case SqlWindowExpression window:
+                return ContainsGrouping(window.Function) ||
+                    window.Specification is { } specification && ContainsGrouping(specification);
             case SqlFunctionCallExpression call:
                 if (IsGrouping(call)) { return true; }
                 for (int i = 0; i < call.Arguments.Count; i++) { if (ContainsGrouping(call.Arguments[i])) { return true; } }

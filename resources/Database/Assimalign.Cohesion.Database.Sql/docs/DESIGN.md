@@ -2232,7 +2232,9 @@ their numeric values are not a planning-time ordering restriction. Offsets accep
 integer expressions and parameters, evaluated once per window execution and shared across
 partitions; a named specification shares initialization across its functions. Empty input
 does not initialize offsets. Current-query row variables, aggregate and window functions
-are prohibited; outer-query values remain constant for each child-window execution.
+are prohibited. The planner rejects GROUPING in frame offsets with CS05081 before
+choosing a grouping path or matching arguments to grouping keys. Outer-query values
+remain constant for each child-window execution.
 Offsets use the engine's signed integer domain; numeric/text assignment coercions require
 an explicit CAST. PostgreSQL uses assignment coercion at this boundary. Noninteger, NULL and
 negative offsets report CS02070 (42804), CS02071 (22004) and CS02072 (22013).
@@ -4814,8 +4816,14 @@ flowchart LR
   (SameGroupExpression) to a select-list expression or an earlier whole key reuse that occurrence's
   aggregate slots before allocation. One parallel tree walk maps the calls; the executor adds no reuse.
   Select-list aggregates bind before window keys, including targets following the window expression.
-  Inline window keys register GROUPING masks (parse_agg.c:423-428) before an enclosing scalar expression validates;
-  registration is idempotent and leaves aggregate binding after the select list.
+  Inline and named window specifications participate in mask detection even when no
+  other expression requests a mask. Inline keys register GROUPING masks
+  (parse_agg.c:423-428) before an enclosing scalar expression validates.
+  Registration is idempotent and leaves aggregate binding after the select list.
+  Window aggregate arguments may read completed aggregates. The planner rejects
+  same-level aggregates and GROUPING in the window's FILTER before choosing a
+  grouping path. For a subquery in FILTER the correlation scope marks that position,
+  so argument-level resolution can distinguish local calls from calls of the window's level.
   Scalar output evaluation is unchanged; ORDER BY aliases and ordinals still read completed outputs.
   Stable and Immutable inputs retain sharing. Separate child-query occurrences never share states:
   PostgreSQL expands each child to a separate SubPlan before prepagg.c, so equal() fails
@@ -6651,11 +6659,11 @@ Deviates from interface-first (database-area.md); new public syntax leaves are s
 | CS05070 | FULL association lacks a safe mandatory hash equality or complete ON safety proof |
 | CS05071 | WHEN follows an unconditional clause of the same match kind |
 | CS05072 | FILTER on a scalar call (42809) |
-| CS05073 | Aggregate in FILTER (42803) |
+| CS05073 | Aggregate in FILTER, including a window aggregate's FILTER at the same query level (42803) |
 | CS00010 | GROUPING SETS nested inside ROLLUP or CUBE (42601) |
 | CS01062 | GROUPING argument is not a grouping expression of the associated query level (42803) |
 | CS01063 | GROUPING requires 1–31 non-star expression arguments (54023) |
-| CS05074 | GROUPING outside grouped output, or in aggregate/grouping inputs (42803) |
+| CS05074 | GROUPING outside grouped output, in ordinary aggregate or grouping inputs, or in a window aggregate's FILTER at the same query level (42803) |
 | CS05075 | Pre-DISTINCT grouping-set expansion exceeds 4096 sets (54001) |
 
 Existing names/duplicates/arity/parameters use CS01014/015/019/006/020; non-Boolean predicates
