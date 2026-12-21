@@ -24,7 +24,7 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(32, 67108864L)]
     [InlineData(31, 0L, 10000, 512)]
     [InlineData(31, 67108864L, 10000, 512)]
-    public async Task Add_UnwritableKnownOutput_ShouldRefuseBeforeQuota(int position, long quota, int wideLength = 18000, int ordinaryLength = 2048)
+    public async Task Add_UnwritableKnownOutput_ShouldRefuseBeforeQuota(int position, long quota, int wideLength = 60000, int ordinaryLength = 2048)
     {
         // Arrange: all 32 rows fit exactly; the following row triggers the handoff.
         var rows = Enumerable.Range(0, 32).Select(i => new object?[] { new string('x', i == position ? wideLength : ordinaryLength) }).ToArray();
@@ -64,7 +64,7 @@ public sealed partial class SqlSortSpillConformanceTests
         object?[] arriving = [null];
         SqlRowCollector.ObserveSpill = phase =>
         {
-            if (phase == "output-drained") { draining = true; arriving[0] = new string('x', 18000); }
+            if (phase == "output-drained") { draining = true; arriving[0] = new string('x', 300000); }
         };
         try
         {
@@ -95,7 +95,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await Seed(session);
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync("SELECT d.id,d.note FROM (SELECT id,RPAD(note,CASE WHEN id=1 THEN 18000 ELSE 1024 END,'x') AS note FROM t) d CROSS JOIN u WHERE fails_on(d.id)>=0"));
+            await session.ExecuteAsync("SELECT d.id,d.note FROM (SELECT id,RPAD(note,CASE WHEN id=1 THEN 60000 ELSE 1024 END,'x') AS note FROM t) d CROSS JOIN u WHERE fails_on(d.id)>=0"));
         _output.WriteLine($"UNWRITABLE_JOIN|quota={quota}|code={failure.Diagnostics[0].Code}");
         // Assert
         failure.Diagnostics[0].Code.ShouldBe("CS05067");

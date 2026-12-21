@@ -186,19 +186,19 @@ ANALYZE adds spill bytes and runs only when a stage actually spills.
 
 | State | Capacity |
 | --- | --- |
-| UNION ALL and operand-order runs | At most 16,384 encoded bytes per row, including an internal ordinal where present |
+| UNION ALL and operand-order runs | Chained logical rows including an internal ordinal where present |
 | UNION duplicate keys | Shared hash partitions, eight partitions per level and at most eight levels, then ordinal ordering |
 | INTERSECT/EXCEPT counts and representatives | Both sides partition by comparison hash; bounded local counts/seen sets; survivors return to left ordinal order |
 | Nested-loop reader | One live allowance of 8,192 + L + 256 + 2D bytes per staged buffer, for largest record L and decoded row cost D; each pass opens a fresh independent page and record destination |
 | Stage handoff | Fixed workspace; at most 65,536 bytes beyond the statement grant |
-| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or record capacity, reference-observing catalogs, excluded window ledgers, SQL/JSON and joined DML keep their existing refusals |
+| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or insufficient workspace, reference-observing catalogs, excluded window ledgers, SQL/JSON and joined DML keep their existing refusals |
 
 The value-identity exclusion covers catalogs with reference-bearing or pseudo-type
 application/SQL parameters, application casts or checked domains, including unused
 registrations. Such callbacks can observe aliases that a value-only codec cannot preserve.
 Spill eligibility stays fixed from the start of planning for the statement, including
 window admission across concurrent DDL.
-A temp failure following a new operator handoff retains the original CS05067 and message,
+Except for statement quota exhaustion on chained records, a temp failure following a new operator handoff retains the original CS05067 and message,
 with its cause attached as exception data. A relation-cache read keeps its located CK05 code
 only before any new handoff has recorded a refusal. No diagnostic identity or persistent format changes.
 
@@ -217,8 +217,8 @@ CREATE TABLE AS is the only table-writing statement whose source spools.
 
 | Retained output | Capacity |
 | --- | --- |
-| Sequential output/cache run | One encounter-order run; at most 16,384 encoded bytes per row. For encoded length L and decoded cost D, 9,984 + L + 24 + 2D must fit the grant |
-| Sequential writer and encoding scratch | Charged where space permits; at most 26,392 fixed bytes beyond the grant while resident producer state drains |
+| Sequential output/cache run | One encounter-order run with chained rows. For encoded length L and decoded cost D, 9,984 + L + 24 + 2D must fit the grant |
+| Sequential writer and encoding scratch | A reusable buffer grows with row width. The fixed allowance for the initial writer and buffer is 26,392 bytes. |
 | Delivered reader | Workspace plus retained decoded rows and one old/new decoding overlap fit the grant; scalar/EXISTS readers reserve workspace plus two decoded-row allowances on the outer live ledger; materialized group-input and relation-cache readers reserve W + 4D + 64C there, with workspace W, decoded-row cost D and column count C, including conversion overlap |
 | CTAS source copy | Existing source/batch charges when fitting; after copy refusal, consumed source-cell payloads release before batch admission. The fixed batch may use at most 520,472 B beyond the grant after refusal; 64-row write brackets are unchanged |
 
@@ -242,8 +242,10 @@ in-memory engines need an explicit TempDirectory. The minimum grant is 256 KiB. 
 the free-space floor, damage and I/O retain located CK0500x. Unsupported shapes keep CS05067.
 
 The build is sorted once by unsigned composed hash and insertion ordinal into an indexed
-run. Probes read only their hash's chunks through a cache targeting one quarter of the
-grant. Probes never write temp records. Equal-hash groups stream across any number of
+run. The merge allowance grows to fit the largest original encoded row plus 48 bytes.
+Each decoded build record and its 152 bytes of chunk overhead must fit one quarter
+of the grant. Probes read only the chunks for their hash through the cache. The
+lookup itself writes no temp records. Equal-hash groups stream across any number of
 chunks in descending ordinal order; joins have no repartitioning or skew depth limit.
 FULL uses an ordinal bitmap and sorts unmatched rows by build ordinal, NULL keys included.
 Results retain fitting order, NULL extensions, candidate counts, calls and the first error.
@@ -255,10 +257,10 @@ can vary by process. Rows, order, JoinCandidatePairs, RecordsExamined, calls and
 evaluation error retain fitting semantics.
 ON, WHERE and projections remain in the caller. Computed keys, correlated/lateral inputs,
 deferred collations, SQL/JSON, application binary build cells and joined DML retain their existing
-join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool. Probing does not encode payloads;
-retained buffers of a normalized join tree (left inputs and intermediate outputs) can stage under SQ-L2's exact row codec and
-grant-derived record bound. This applies to probe payloads too: application-produced binary
-probe cells refuse CS05067 when that input must stage; fitting inputs keep their existing admission.
+join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool. Probing does not encode payloads.
+Retained left inputs and intermediate outputs of a normalized join tree use the same
+chained row format when they spill. An application-produced binary probe cell
+still refuses CS05067 if the input must stage.
 Final result spooling is described above. Eligible windows can spool a partition larger than the remaining grant. Excluded window families retain their existing refusals.
 
 Sorting shares the exact temporary statement and physical quota. FULL can stage already
@@ -307,8 +309,8 @@ LIMIT/OFFSET also stops projection and sequences at the fitting boundary.
 | Scalar key + COUNT(*) | 352 B per live group; 8,000 groups exceed ten 262,144 B grants and complete with default quotas |
 | Native COUNT, floating SUM/AVG, exact SUM/AVG with a proved bound, fixed-width MIN/MAX (numeric, temporal, boolean, UUID), BOOL_AND/BOOL_OR/EVERY | Spillable; fixed state stays charged. Text/CHAR and binary MIN/MAX states and inputs retain CS05067; fitting states can spool their unordered output. COUNT(x) partitions nullness only. Exact SUM/AVG require argument magnitude times physical statement temp quota to fit Decimal. Floating SUM/AVG replay typed inputs in scan order and require a fixed input family and nonvolatile input, grouping keys, arguments and filters |
 | Stored integer columns, declared integer calls, sequences, stored bounded NUMERIC columns/casts, numeric constants | Can establish the exact SUM/AVG magnitude proof. Pseudo-type calls, derived/Null-typed columns, unbounded NUMERIC and unproven compound inputs retain CS05067 |
-| Encoded row | At most min(16,384, (min(G, Int32.MaxValue) - 32,768) / 16 - 8,192) B including 24 B allowance; each phase's G is its remaining grant after active reader buffers and must admit the existing external sorter |
-| Input-order output spool | The remaining-grant record bound above, without the partition record's 16,384 B cap; wide projections remain admitted when their codec and decoded overlap fit |
+| Encoded row | Logical records may span fragments. The partition reader and ordinal merge share the grant, including a page and the largest logical record per active read head. |
+| Input-order output spool | The projection, encoding and decoded overlap must fit the remaining grant. |
 | Direct window-over-group owners | Eligible windows inherit hash-group input/output spilling (#1789). Unsupported group state retains its existing refusal |
 | STRING_AGG/ARRAY_AGG, aggregate DISTINCT/ORDER BY, statistical/application accumulators, grouping sets | Existing refusal/ownership; independent nested relation bodies inherit SELECT permission through retained SELECT output spooling |
 | Deferred collation, second key family, unsupported cells or application-binary cells | CS05067 |
@@ -352,12 +354,21 @@ DML sources gain no spill permission. INSERT SELECT and subquery sources in DML 
 refuse CS05067 when their retained rows exhaust the statement grant. Spill also refuses CS05067 without temp space,
 for a nonfixed ordering collation, an unsupported
 row/key family, a binary value returned by an application function (including through CASE
-or a projected cell), or a row above the record bound. Binary columns, binary parameters and
+or a projected cell), or insufficient reader and merge workspace. Binary columns, binary parameters and
 built-in binary results remain eligible. Fitting statements keep their existing results.
 A statement also refuses before publication if one reader and its maximum decoded row,
-including decoding overlap, would exceed the grant. For grant G the bound is
-(G - 32768) / 16 - 8192 bytes, including key, row and 16 framing bytes; G must be at least
-65,536 and the bound at least 16. Ordered DISTINCT's seen set must itself fit the grant.
+including decoding overlap, would exceed the grant. Ordered DISTINCT's seen set must itself fit the grant.
+
+Temporary rows use consecutive fragments of at most 16,384 bytes under one length.
+Only physical 8,192-byte pages count against quota. Each reader reserves its page and
+the largest logical record in its run. A sort starts with a sixteen-way allowance
+and can reduce fan-in to two. A phase that starts at sixteen inputs must first
+admit sixteen pages and sixteen 16-byte headers within the grant less 32,768 bytes.
+For a record of width B (key, row and 16 framing bytes), the two-way merge
+requires max(65,536, 32,768 + 2 × (8,192 + B)) bytes.
+CS05067 names the encoded row size and budget when one row cannot fit.
+Once a chain is admitted, insufficient statement temp quota reports CK05002.
+The limit on durable rows still applies to a CREATE TABLE AS destination.
 
 The default physical statement quota remains four grants. Ten grants of 20- and
 50-character ASCII rows complete; session and declared-script CTAS also complete ten grants
@@ -1024,7 +1035,7 @@ existing refusal. CTAS uses the same source path. INSERT SELECT uses the in-memo
 
 | Window state | Capacity |
 | --- | --- |
-| Stage input/output run | At most 16,384 encoded bytes per row, sharing the outer statement's temp quota; no slot in the eight-result session limit |
+| Stage input/output run | Logical row chains share the outer statement's temp quota and use no client result slot |
 | Sort arena | Remaining statement grant after active reader and fixed stage state, less 32,768 B construction allowance; record bound admits at least a two-way merge |
 | Partition/frame buffer | Indexed temporary rows on a partition admission or frame scratch refusal; fixed reader and evaluator state share the grant |
 | Stage input and sort handoff | At most 131,072 fixed bytes beyond the grant |
@@ -1036,17 +1047,16 @@ existing refusal. CTAS uses the same source path. INSERT SELECT uses the in-memo
 | Catalog with a SQL-defined function taking only value-type parameters | Keeps batch 6 spill for explicit partitions that fit. Unpartitioned windows and partitions that need indexed rows retain the original path |
 
 OVER () treats all input rows as peers and retains their encounter order. OVER (ORDER BY ...)
-uses the same single partition and orders ties by input ordinal. On the spilled route, every memory refusal
-reports the first recorded window refusal, which is the base's code: CS05079 with SQLSTATE
-54000, or CS05067 with SQLSTATE 53200. This covers concurrent statement totals, unsupported codec cells or key families, and
-record or key capacity. The stage's own failure stays in the exception's data; a codec
-failure never restarts the spilled stage. An encoded record above 16,384 bytes fails its capacity check
-with CS05067 at any temp quota. If the statement had already refused window admission with
-CS05079 before computing that cell, the caller receives CS05079 and the capacity failure is attached.
+uses the same single partition and orders ties by input ordinal. Ordinary window memory refusals preserve the first
+CS05079 (SQLSTATE 54000) or CS05067 (SQLSTATE 53200). Unsupported cells or key
+families keep their codec failure in the exception data. Large rows use the shared
+record chain. A single row that exceeds the grant reports CS05067 with its encoded
+size and budget. Exhausting the statement quota after admitting a chain reports
+CK05002. Neither case repeats an expression.
 
 Fitting statements use the existing charges. A later refusal restarts only when no
 restart-sensitive expression can be repeated, restoring its visit count; otherwise it keeps
-the original refusal. If an attempted memory/quota/floor fallback cannot finish, it preserves
+the original refusal. If an ordinary memory/quota/floor fallback cannot finish, it preserves
 that original memory code/message, with its temp cause retained as diagnostic exception data.
 The 1,000,000-visit cap and CS05084/CS05094 are unchanged. EXPLAIN ANALYZE includes the stage's
 spilled bytes, runs and merge passes. Stage runs close on completion and every failure or

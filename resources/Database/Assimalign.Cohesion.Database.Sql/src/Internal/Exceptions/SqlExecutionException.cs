@@ -61,6 +61,15 @@ internal sealed class SqlExecutionException : DatabaseException
     internal static SqlExecutionException StatementMemoryBudget(long budget)
         => new(StatementMemoryBudgetCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementMemoryBudgetExceeded, budget));
 
+    internal static SqlExecutionException SpillRowBudget(long length, long budget)
+    {
+        if (length <= budget && length <= SqlTempRowCodec.InitialBufferBytes) { return StatementMemoryBudget(budget); }
+        var failure = new SqlExecutionException(StatementMemoryBudgetCode,
+            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SpillRowBudgetExceeded, length, budget));
+        failure.Data[nameof(SpillRowBudget)] = length;
+        return failure;
+    }
+
     internal static SqlExecutionException UndisposedResults(int maximum)
         => new(StatementMemoryBudgetCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SpillResultsUndisposed, maximum));
 

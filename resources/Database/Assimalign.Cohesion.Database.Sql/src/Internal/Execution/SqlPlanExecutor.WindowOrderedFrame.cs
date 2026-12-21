@@ -65,10 +65,11 @@ internal sealed partial class SqlPlanExecutor
                 // All these expressions have run; inspecting cells does not replay them.
                 foreach (var prior in Inputs!) { Validate(prior); }
                 Validate(tuple);
-                long bytesForWriter = StorageTempSpace.PageSize + SqlWindowInputSpool.MaximumRecordBytes + 256L;
+                long bytesForWriter = StorageTempSpace.PageSize + SqlTempRowCodec.InitialBufferBytes + 256L;
                 _memory.Reserve(bytesForWriter);
                 _writerBytes = bytesForWriter;
                 _run = new SqlWindowInputSpool(_statement.Metrics, _budget, _output.Statement, _token);
+                SqlRowCollector.ObserveSpill?.Invoke("window-frame");
                 foreach (var prior in Inputs) { Append(prior); }
                 ClearBuffer();
             }
@@ -78,8 +79,9 @@ internal sealed partial class SqlPlanExecutor
         private void Validate(object?[] tuple)
         {
             _token.ThrowIfCancellationRequested();
-            if (!SqlTempRowCodec.TryGetLength(tuple, out int length)) { throw SqlWindowInputSpool.EncodingRefusal(_budget); }
-            if (length > SqlWindowInputSpool.MaximumRecordBytes) { throw SqlExecutionException.StatementMemoryBudget(_budget); }
+            if (!SqlTempRowCodec.TryGetSpillLength(tuple, _statement.Metrics, _budget, out int length)) { throw SqlTempRowCodec.EncodingRefusal(_budget); }
+            if (SqlTempRowCodec.ReaderBytes(length, SqlTempRowCodec.DecodedBytes(tuple)) > _budget)
+            { throw SqlExecutionException.SpillRowBudget(length, _budget); }
         }
 
         private void Append(object?[] tuple)

@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Unicode;
 
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -12,6 +13,46 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>Private, versioned output tuples; representation is independent of sort identity.</summary>
 internal static class SqlTempRowCodec
 {
+    // A starting capacity for sequential writers, never a logical row limit.
+    internal const int InitialBufferBytes = 16 * 1024;
+
+    internal static SqlExecutionException EncodingRefusal(long budget)
+    {
+        var failure = SqlExecutionException.StatementMemoryBudget(budget);
+        failure.Data[nameof(SqlTempRowCodec)] = true; return failure;
+    }
+
+    internal static long ReaderBytes(int length, long decoded)
+        => StorageTempSpace.PageSize + (long)length + 256 + 2 * decoded;
+
+    internal static bool TryGetSpillLength(ReadOnlySpan<object?> row, SqlStatementMetrics metrics, long budget, out int length)
+    {
+        if (!TryGetLength(row, out length)) { return false; }
+        if (length > budget) { throw SqlExecutionException.SpillRowBudget(length, budget); }
+        if (length > InitialBufferBytes) { SqlOperatorSpillRefusal.RecordChain(metrics); }
+        return true;
+    }
+
+    // Keep a single reusable encoding per writer. Validate before growing it or
+    // reserving a page, including the destination and old/new decoded row overlap.
+    internal static int WriteSpillRow(ReadOnlySpan<object?> row, ref byte[]? buffer, SqlStatementMetrics metrics,
+        long budget, out long decoded, long extraBytes = 0, bool reserveGrowth = false, bool decodeOverlap = true)
+    {
+        if (!TryGetSpillLength(row, metrics, budget, out int length)) { throw EncodingRefusal(budget); }
+        decoded = DecodedBytes(row);
+        long reader = ReaderBytes(length, decoded) - (decodeOverlap ? 0 : decoded);
+        if (reader + extraBytes > budget)
+        { throw SqlExecutionException.SpillRowBudget(length, budget); }
+        if (buffer is null || buffer.Length < length)
+        {
+            int previous = buffer?.Length ?? InitialBufferBytes;
+            if (reserveGrowth && length > previous) { metrics.ReservePlainSelectMemory(length - previous, budget); }
+            buffer = new byte[Math.Max(InitialBufferBytes, length)];
+        }
+        if (!WriteMeasured(row, buffer, out int written)) { throw EncodingRefusal(budget); }
+        return written;
+    }
+
     private const byte version = 2;
     // Parameters can also deliver these CLR primitives without SqlValue coercion.
     private const byte byteTag = 20, ushortTag = 21, uintTag = 22, ulongTag = 23, charTag = 24;
@@ -79,7 +120,7 @@ internal static class SqlTempRowCodec
         bytes = [];
         if (!TryGetLength(row, out int length)) { return false; }
         bytes = new byte[length];
-        return TryWrite(row, bytes, out _);
+        return WriteMeasured(row, bytes, out _);
     }
 
     /// <summary>Writes into caller-owned scratch. Scalar cells require no allocation.</summary>
@@ -87,6 +128,12 @@ internal static class SqlTempRowCodec
     {
         written = 0;
         if (!TryGetLength(row, out int length) || destination.Length < length) { return false; }
+        return WriteMeasured(row, destination, out written);
+    }
+
+    private static bool WriteMeasured(ReadOnlySpan<object?> row, Span<byte> destination, out int written)
+    {
+        written = 0;
         destination[0] = version;
         BinaryPrimitives.WriteInt32LittleEndian(destination[1..], row.Length);
         int offset = 5;

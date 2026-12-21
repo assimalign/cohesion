@@ -31,7 +31,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
     private readonly SqlHashSpillMetrics _counters;
     private readonly byte[] _families;
     private readonly Action<string, long>? _observe;
-    private readonly int _bound;
+    private int _bound;
     private long _sorterGrant;
     private StorageTempSorter? _sorter;
     private StorageTempRun? _prefix;
@@ -63,7 +63,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
         if (keys.InnerExpressions is not null || keys.OuterExpressions is not null || budget < 262144)
         { throw SqlExecutionException.StatementMemoryBudget(budget); }
         _keys = keys; _metrics = metrics; _budget = budget; _trackUnmatched = trackUnmatched;
-        _bound = (int)Math.Min(16384, (Math.Min(int.MaxValue, budget) - 32768) / 16 - 8192);
+        _bound = Math.Min(SqlTempRowCodec.InitialBufferBytes, SqlTempSort.Bound(budget));
         _sorterGrant = BuildSorterGrant(_bound);
         _families = new byte[keys.InnerOrdinals.Length];
         _observe = SqlPlanExecutor.ObserveHashSpill;
@@ -111,10 +111,17 @@ internal sealed class SqlHashJoinSpill : IDisposable
         ValidateKeys(row, _keys.InnerOrdinals);
         if (_width < 0) { _width = row.Length; }
         if (row.Length != _width || _count == int.MaxValue) { Refuse(); }
-        // Preserve the original build-record admission bound before private framing
-        // removes NULL padding or packs bytes (the former metadata occupied 16 B).
-        if (!SqlTempRowCodec.TryGetLength(row, out int originalLength) || originalLength + 48L > _bound) { Refuse(); }
-        if (CachedRecordBytes(row) + 152 > _budget / 4) { Refuse(); }
+        // Charge the original width, including framing. The packed index may
+        // be much smaller but FULL must still be able to sort unpacked rows.
+        if (!SqlTempRowCodec.TryGetSpillLength(row, _metrics, _budget, out int originalLength)) { Refuse(); }
+        if (CachedRecordBytes(row) + 152 > _budget / 4) { throw SqlExecutionException.SpillRowBudget(originalLength, _budget); }
+        if (originalLength + 48L > _bound)
+        {
+            _bound = SqlTempSort.Admit(_budget, _bound, originalLength + 48L, _budget);
+            // The suffix can exceed every width in the retiring table. Reuse
+            // the arena yield to drain it before changing the merge stride.
+            if (_charged) { ResizeBuildSorter(token); }
+        }
         long decoded = SqlTempRowCodec.DecodedBytes(row) + 24 + 8L * row.Length;
         _maximumDecoded = Math.Max(_maximumDecoded, decoded);
         if (_charged)
@@ -158,13 +165,11 @@ internal sealed class SqlHashJoinSpill : IDisposable
         }
     }
 
-    private void ShrinkBuildSorter(CancellationToken token)
+    private void ResizeBuildSorter(CancellationToken token)
     {
         _counters.RemoveOptionalArena(this);
         _observe?.Invoke("join-sorter-yield", _sorterGrant);
-        // The optional arena gives way to a reservation that free memory plus registered extras can satisfy.
-        // Consolidate under the old
-        // grant, then drain that run before allocating the minimum arena.
+        // Consolidate under the old grant, then drain that run before allocating the new minimum arena.
         using var run = _statement.CreateRun(token);
         using (var sorted = _sorter!.Complete(token))
         {
@@ -179,7 +184,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
         _observe?.Invoke("join-sorter-minimum", _sorterGrant);
     }
 
-    internal void YieldOptionalArena() => ShrinkBuildSorter(_buildToken);
+    internal void YieldOptionalArena() => ResizeBuildSorter(_buildToken);
 
     private void Seal(CancellationToken token)
     {

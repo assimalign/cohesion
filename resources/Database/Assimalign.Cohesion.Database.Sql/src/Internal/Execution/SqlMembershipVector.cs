@@ -86,7 +86,7 @@ internal sealed class SqlMembershipVector : IDisposable
             if (_usesIndex || _fixedCollation is null)
             {
                 _input = _statement.CreateRun(token);
-                _scratch = new byte[SqlWindowInputSpool.MaximumRecordBytes];
+                _scratch = new byte[SqlTempRowCodec.InitialBufferBytes];
             }
         }
         catch (Exception failure)
@@ -103,8 +103,12 @@ internal sealed class SqlMembershipVector : IDisposable
     internal static void Validate(object? value, long budget, SqlExecutionException refusal, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (SqlTempRowCodec.TryGetLength([value], out int size) && size <= SqlWindowInputSpool.MaximumRecordBytes) { return; }
-        refusal.Data[nameof(SqlMembershipVector)] = SqlWindowInputSpool.EncodingRefusal(budget);
+        if (SqlTempRowCodec.TryGetLength([value], out int size))
+        {
+            if (size > budget) { throw SqlExecutionException.SpillRowBudget(size, budget); }
+            return;
+        }
+        refusal.Data[nameof(SqlMembershipVector)] = SqlTempRowCodec.EncodingRefusal(budget);
         ExceptionDispatchInfo.Throw(refusal);
     }
 
@@ -148,7 +152,7 @@ internal sealed class SqlMembershipVector : IDisposable
             { Refuse(SqlExecutionException.StatementMemoryBudget(_budget)); }
             if (_input is not null)
             {
-                if (!SqlTempRowCodec.TryWrite(_row, _scratch, out int size)) { Refuse(SqlWindowInputSpool.EncodingRefusal(_budget)); }
+                int size = SqlTempRowCodec.WriteSpillRow(_row, ref _scratch, _metrics, _budget, out long decoded, decodeOverlap: false);
                 try
                 {
                     long before = _metrics.IsAnalyzing ? _statement.PhysicalBytes : 0;
@@ -157,7 +161,7 @@ internal sealed class SqlMembershipVector : IDisposable
                 }
                 catch (StorageTempException failure) { Refuse(failure); }
                 _maxEncoded = Math.Max(size, _maxEncoded);
-                _maxDecoded = Math.Max(_maxDecoded, SqlTempRowCodec.DecodedBytes(_row));
+                _maxDecoded = Math.Max(_maxDecoded, decoded);
             }
             else { Reduce(value, _fixedCollation!, ref _minimum, ref _maximum); }
         }
@@ -288,7 +292,7 @@ internal sealed class SqlMembershipVector : IDisposable
 
     private StorageTempRunReader OpenReader(out byte[] buffer, out long bytes)
     {
-        bytes = StorageTempSpace.PageSize + _maxEncoded + _maxDecoded + 256;
+        bytes = StorageTempSpace.PageSize + (long)_maxEncoded + _maxDecoded + 256;
         _metrics.ReservePlainSelectMemory(bytes, _budget);
         try { buffer = new byte[_maxEncoded]; return _input!.OpenReader(StorageTempSpace.PageSize); }
         catch { _metrics.ReleasePlainSelectMemory(bytes); throw; }
@@ -307,6 +311,7 @@ internal sealed class SqlMembershipVector : IDisposable
 
     private void Refuse(Exception cause)
     {
+        if (SqlOperatorSpillRefusal.RowFailure(_metrics, cause) is { } rowFailure) { throw rowFailure; }
         _refusal.Data[nameof(SqlMembershipVector)] = cause;
         ExceptionDispatchInfo.Throw(_refusal);
     }

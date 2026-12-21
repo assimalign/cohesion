@@ -50,7 +50,8 @@ internal sealed partial class SqlPlanExecutor
         long budget = _definitions.StatementMemoryBudget;
         long metadata = 256L + 64L * (ordering?.Count ?? 0);
         long grant = Math.Min(int.MaxValue, statement.Metrics.AvailableWithSeenWorkspace(budget) - input.ReadBytes - 32768 - metadata);
-        int bound = (int)Math.Min(SqlWindowInputSpool.MaximumRecordBytes, (grant - 32768) / 2 - 8192);
+        int capacity = SqlTempSort.Bound(grant, 2);
+        int bound = Math.Min(SqlTempRowCodec.InitialBufferBytes, capacity);
         if (grant < 65536 || bound < 16) { throw SqlExecutionException.StatementMemoryBudget(budget); }
         long maximumDecoded = 0;
         statement.Metrics.ReservePlainSelectMemory(grant + metadata, budget);
@@ -84,8 +85,8 @@ internal sealed partial class SqlPlanExecutor
                         }
                         else { keys[k] = record[1 + k]; }
                         if (!SqlTempRowCodec.TryGetLength(keys.AsSpan(k, 1), out int cellBytes))
-                        { throw SqlWindowInputSpool.EncodingRefusal(budget); }
-                        if ((keyBytes += cellBytes - 5L) > bound) { throw SqlExecutionException.StatementMemoryBudget(budget); }
+                        { throw SqlTempRowCodec.EncodingRefusal(budget); }
+                        if ((keyBytes += cellBytes - 5L) > capacity) { throw SqlExecutionException.StatementMemoryBudget(budget); }
                     }
                 }
                 byte[] key;
@@ -96,18 +97,23 @@ internal sealed partial class SqlPlanExecutor
                 }
                 else
                 {
-                    if (!TryEncodeWindowKeys(keys, columns, families, keyScratch, out var encodedKey, out bool compatible))
-                    { throw compatible ? SqlExecutionException.StatementMemoryBudget(budget) : SqlWindowInputSpool.EncodingRefusal(budget); }
+                    byte[] encodedKey;
+                    while (!TryEncodeWindowKeys(keys, columns, families, keyScratch, out encodedKey, out bool compatible))
+                    {
+                        if (!compatible) { throw SqlTempRowCodec.EncodingRefusal(budget); }
+                        if (keyScratch.Length == capacity - 8) { throw SqlExecutionException.StatementMemoryBudget(budget); }
+                        keyScratch = new byte[Math.Min(capacity - 8, keyScratch.Length * 2)];
+                    }
                     key = new byte[encodedKey.Length + 8]; encodedKey.CopyTo(key, 0);
                     value = new object?[1 + keys.Length + width]; value[0] = record[0];
                     keys.CopyTo(value, 1); row.CopyTo(value, 1 + keys.Length);
                 }
                 BinaryPrimitives.WriteInt64BigEndian(key.AsSpan(key.Length - 8), (long)record[0]!);
-                if (!SqlTempRowCodec.TryGetLength(value, out int length)) { throw SqlWindowInputSpool.EncodingRefusal(budget); }
-                if (16L + key.Length + length > bound) { throw SqlExecutionException.StatementMemoryBudget(budget); }
-                if (!SqlTempRowCodec.TryEncode(value, out var encoded)) { throw SqlWindowInputSpool.EncodingRefusal(budget); }
+                if (!SqlTempRowCodec.TryGetSpillLength(value, statement.Metrics, budget, out int length)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
+                if (16L + key.Length + length > capacity) { throw SqlExecutionException.StatementMemoryBudget(budget); }
+                if (!SqlTempRowCodec.TryEncode(value, out var encoded)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
                 maximumDecoded = Math.Max(maximumDecoded, SqlTempRowCodec.DecodedBytes(value));
-                sorter.Append(key, encoded, token);
+                SqlTempSort.Append(input.Statement, ref sorter, ref bound, key, encoded, budget, token);
             }
             reader = sorter.Complete(token);
             SqlSortSpillMetrics.Record(statement.Metrics, input.Statement, sorter);

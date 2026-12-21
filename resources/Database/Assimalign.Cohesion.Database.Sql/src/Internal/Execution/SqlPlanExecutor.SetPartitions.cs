@@ -54,7 +54,7 @@ internal sealed partial class SqlPlanExecutor
                 if (union && !plan.IsAll) { _union = new HashSpill(executor, context.Session!, collations, shared: _statement, stage: true); }
                 else
                 {
-                    const long writer = StorageTempSpace.PageSize + 16384 + 768;
+                    const long writer = StorageTempSpace.PageSize + SqlTempRowCodec.InitialBufferBytes + 768;
                     _metrics.ReservePlainSelectMemory(writer, _budget); _reserved = writer;
                     _left = _statement.CreateRun();
                 }
@@ -131,15 +131,10 @@ internal sealed partial class SqlPlanExecutor
 
         private ReadOnlySpan<byte> Encode(object?[] row)
         {
-            _scratch ??= new byte[16384];
-            if (!SqlTempRowCodec.TryWrite(row, _scratch, out int size))
-            {
-                if (!SqlTempRowCodec.TryGetLength(row, out _)) { _refusal.Data[nameof(SqlTempRowCodec)] = true; }
-                Refuse(SqlExecutionException.StatementMemoryBudget(_budget));
-            }
-            _maximumDecoded = Math.Max(_maximumDecoded, SqlTempRowCodec.DecodedBytes(row));
-            if (StorageTempSpace.PageSize + size + 256L + 2 * _maximumDecoded > _budget)
-            { Refuse(SqlExecutionException.StatementMemoryBudget(_budget)); }
+            int previous = _scratch?.Length ?? SqlTempRowCodec.InitialBufferBytes;
+            int size = SqlTempRowCodec.WriteSpillRow(row, ref _scratch, _metrics, _budget, out long decoded, reserveGrowth: true);
+            if (size > previous) { _reserved += size - previous; }
+            _maximumDecoded = Math.Max(_maximumDecoded, decoded);
             return _scratch.AsSpan(0, size);
         }
 
@@ -309,9 +304,9 @@ internal sealed partial class SqlPlanExecutor
 
         private StorageTempRun Order(StorageTempRun survivors, CancellationToken token)
         {
-            long scratch = StorageTempSpace.PageSize + survivors.MaximumRecordLength + 256L + 2 * _maximumDecoded;
+            long scratch = SqlTempRowCodec.ReaderBytes(survivors.MaximumRecordLength, _maximumDecoded);
             long grant = Math.Min(int.MaxValue, _budget - _metrics.HashMemoryBytes - scratch);
-            int bound = (int)((grant - 32768) / 16 - 8192);
+            int bound = SqlTempSort.Admit(grant, SqlTempSort.Bound(grant), survivors.MaximumRecordLength + 15L, _budget);
             if (grant < 65536 || bound < 16) { Refuse(SqlExecutionException.StatementMemoryBudget(_budget)); }
             _metrics.ReservePlainSelectMemory(grant, _budget);
             StorageTempSorter? sorter = null;
@@ -339,7 +334,7 @@ internal sealed partial class SqlPlanExecutor
 
         private IEnumerable<object?[]> ReadRun(StorageTempRun run, CancellationToken token)
         {
-            long bytes = StorageTempSpace.PageSize + run.MaximumRecordLength + 256L + 2 * _maximumDecoded;
+            long bytes = SqlTempRowCodec.ReaderBytes(run.MaximumRecordLength, _maximumDecoded);
             _metrics.ReservePlainSelectMemory(bytes, _budget);
             try
             {
@@ -363,7 +358,11 @@ internal sealed partial class SqlPlanExecutor
             { yield return _union is null && _right is null ? row[1..] : row; }
         }
         private void Refuse(Exception cause)
-        { _refusal.Data[nameof(SetOperationSpill)] = cause; ExceptionDispatchInfo.Throw(_refusal); }
+        {
+            if (SqlOperatorSpillRefusal.RowFailure(_metrics, cause) is { } rowFailure) { throw rowFailure; }
+            if (cause.Data.Contains(nameof(SqlTempRowCodec))) { _refusal.Data[nameof(SqlTempRowCodec)] = true; }
+            _refusal.Data[nameof(SetOperationSpill)] = cause; ExceptionDispatchInfo.Throw(_refusal);
+        }
         private void Close(IDisposable? resource)
         {
             try { resource?.Dispose(); }

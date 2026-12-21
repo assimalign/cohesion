@@ -117,7 +117,17 @@ Sweeping removes only cohesion-<32 hex GUID>.ctmp, preserving other files/subdir
 TempFixture has crash and lease-probe modes; the latter retries at CreateRun and verifies the
 coded refusal without sweeping when Unix locking is disabled.
 
-Each run is a 4-byte little-endian length followed by opaque bytes, possibly crossing pages.
+Each logical record starts with a four-byte little-endian length. The writer divides
+the opaque payload into consecutive fragments of at most 16,384 bytes. All but the last
+are full. The remaining length identifies the last fragment even at an exact multiple.
+There are no continuation headers, extra tail fragments or alignment gaps. The same
+writer handles a contiguous record and the sorter's header, key and value spans.
+Each fragment can cross pages. A run of N records therefore reserves
+ceil((4N + sum of logical lengths) / 8160) physical pages, including any open tail.
+The reader copies each chain into the caller's single destination sized by MaximumRecordLength.
+RecordCount, prefix snapshots, saved positions and fixed strides describe logical records.
+Cancellation is checked between pages and fragments. A failed writer releases its run,
+and a failed reader leaves cleanup to the run or statement owner.
 Empty records/runs are valid. The private version 3 format has a 32-byte header on each
 8192-byte page. It contains the magic, version, page ordinal, used payload length at
 bytes 16..17, first record-header offset at bytes 18..19, random 64-bit run identity

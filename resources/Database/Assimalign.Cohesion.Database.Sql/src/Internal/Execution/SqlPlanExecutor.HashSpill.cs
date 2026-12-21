@@ -282,11 +282,10 @@ internal sealed partial class SqlPlanExecutor
             visited++;
             var values = row[start..];
             long grant = Math.Min(int.MaxValue, _definitions.StatementMemoryBudget - _metrics!.HashMemoryBytes);
-            long bound = (grant - 32768) / 16 - 8192;
-            if (grant < 65536 || !SqlTempRowCodec.TryGetLength(values, out int length) || length + 16L > bound)
+            if (grant < 65536 || SqlTempSort.Bound(grant) < 16 || !SqlTempRowCodec.TryGetSpillLength(values, _metrics, _definitions.StatementMemoryBudget, out int length))
             { throw SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget); }
             long decoded = SqlTempRowCodec.DecodedBytes(values);
-            long scratch = StorageTempSpace.PageSize + length + decoded;
+            long scratch = StorageTempSpace.PageSize + (long)length + decoded;
             _metrics!.ReservePlainSelectMemory(scratch, _definitions.StatementMemoryBudget);
             try
             {
@@ -372,9 +371,9 @@ internal sealed partial class SqlPlanExecutor
             _budget = executor._definitions.StatementMemoryBudget;
             // Handoff happens with live groups: validate against the eventual whole grant.
             long grant = Math.Min(int.MaxValue, _budget);
-            long bound = (grant - 32768) / 16 - 8192;
+            int bound = SqlTempSort.Bound(grant);
             if (grant < 65536 || bound < 16) { throw SqlExecutionException.StatementMemoryBudget(_budget); }
-            _bound = (int)Math.Min(16384, bound);
+            _bound = SqlTempSort.Bound(grant, 2);
             _comparer = new GroupKeyComparer(collations);
             _partitionHash = HashSpillPartitionHash;
             _families = new byte[collations.Length];
@@ -408,7 +407,7 @@ internal sealed partial class SqlPlanExecutor
 
         internal void Validate(object?[] key)
         {
-            if (!SqlTempRowCodec.TryGetLength(key, out int size) || size + 24L > _bound)
+            if (!SqlTempRowCodec.TryGetSpillLength(key, _executor._metrics!, _budget, out int size) || size + 24L > _bound)
             { throw SqlExecutionException.StatementMemoryBudget(_budget); }
             for (int i = 0; i < key.Length; i++)
             {
@@ -426,7 +425,7 @@ internal sealed partial class SqlPlanExecutor
             RememberTypes(values, _inputTypes);
             var row = new object?[1 + key.Length + values.Length]; row[0] = ordinal;
             key.CopyTo(row, 1); values.CopyTo(row, 1 + key.Length);
-            if (_stage) { _maximumInputDecoded = Math.Max(_maximumInputDecoded, SqlTempRowCodec.DecodedBytes(row)); }
+            _maximumInputDecoded = Math.Max(_maximumInputDecoded, SqlTempRowCodec.DecodedBytes(row));
             AppendPartition(_partitions, row, key, 0, token);
             ObserveHashSpill?.Invoke("input", ordinal);
         }
@@ -471,7 +470,9 @@ internal sealed partial class SqlPlanExecutor
             long scratch = hashReaderObjectBytes + StorageTempSpace.PageSize + _outputs.MaximumRecordLength + 2 * MaximumDecodedBytes;
             System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_executor._metrics!)?.HasOptionalArenas != true);
             long grant = Math.Min(int.MaxValue, _budget - _executor._metrics!.HashMemoryBytes - scratch);
-            int bound = (int)((grant - 32768) / 16 - 8192);
+            // The ordinal is a nine-byte Int64 cell on input and an eight-byte key
+            // plus sixteen bytes of sort framing on output.
+            int bound = SqlTempSort.Admit(grant, SqlTempSort.Bound(grant), _outputs.MaximumRecordLength + 15L, _budget);
             if (grant < 65536 || bound < 16) { throw SqlExecutionException.StatementMemoryBudget(_budget); }
             _executor._metrics.ReservePlainSelectMemory(grant + scratch, _budget);
             StorageTempSorter? sorter = null;
@@ -527,7 +528,7 @@ internal sealed partial class SqlPlanExecutor
                 Exception? failure = null;
                 try
                 {
-                    if (_stage)
+                    if (_stage || run.MaximumRecordLength > SqlTempRowCodec.InitialBufferBytes)
                     {
                         long workspace = partitions * 8704L + hashReaderObjectBytes + StorageTempSpace.PageSize
                             + run.MaximumRecordLength + 2 * _maximumInputDecoded;
@@ -591,7 +592,7 @@ internal sealed partial class SqlPlanExecutor
                     if (next is not null)
                     {
                         next.Seal(token);
-                        if (_stage)
+                        if (stageIo != 0)
                         {
                             const long metadata = partitions * 512L;
                             _executor._metrics!.ReleasePlainSelectMemory(stageIo - metadata); stageIo = metadata;
@@ -612,7 +613,7 @@ internal sealed partial class SqlPlanExecutor
 
         private byte[] Encode(object?[] row)
         {
-            if (!SqlTempRowCodec.TryGetLength(row, out int size) || size + 24L > _bound || !SqlTempRowCodec.TryEncode(row, out var bytes))
+            if (!SqlTempRowCodec.TryGetSpillLength(row, _executor._metrics!, _budget, out int size) || size + 24L > _bound || !SqlTempRowCodec.TryEncode(row, out var bytes))
             { throw SqlExecutionException.StatementMemoryBudget(_budget); }
             return bytes;
         }

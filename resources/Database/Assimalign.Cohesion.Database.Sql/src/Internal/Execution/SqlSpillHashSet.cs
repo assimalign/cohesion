@@ -18,7 +18,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlSpillHashSet : IDisposable, IComparer<(uint Hash, long Position)>
 {
     private const int entryBytes = sizeof(uint) + sizeof(long);
-    private const int maximumRecord = 16384;
     private readonly StorageTempStatement _statement;
     private readonly SqlStatementMetrics _metrics;
     private readonly IEqualityComparer<object?[]> _comparer;
@@ -142,7 +141,7 @@ internal sealed partial class SqlSpillHashSet : IDisposable, IComparer<(uint Has
 
     private void Append(object?[] row, uint key)
     {
-        if (!SqlTempRowCodec.TryGetLength(row, out int length) || length > maximumRecord)
+        if (!SqlTempRowCodec.TryGetSpillLength(row, _metrics, _budget, out int length))
         { throw SqlExecutionException.StatementMemoryBudget(_budget); }
         long decoded = SqlTempRowCodec.DecodedBytes(row);
         if (decoded > _maxDecoded)

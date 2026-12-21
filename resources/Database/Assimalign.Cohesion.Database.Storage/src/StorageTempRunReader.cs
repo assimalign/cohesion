@@ -160,7 +160,15 @@ public sealed class StorageTempRunReader : IDisposable
                 int size = BinaryPrimitives.ReadInt32LittleEndian(header);
                 if (size < 0 || size > maximum || _prefixLength >= 0 && size > _prefixLength - _nextPosition - sizeof(int))
                 { throw StorageTempException.Damage(); }
-                Read(destination[..size], cancellationToken);
+                // Reassemble straight into the caller's one charged destination.
+                // Only publish the length once every fragment has passed page validation.
+                var record = destination[..size];
+                while (record.Length > StorageTempRun.FragmentSize)
+                {
+                    Read(record[..StorageTempRun.FragmentSize], cancellationToken);
+                    record = record[StorageTempRun.FragmentSize..];
+                }
+                Read(record, cancellationToken);
                 if (_prefixLength >= 0) { _nextPosition += sizeof(int) + (long)size; }
                 _records++;
                 length = size; return true;

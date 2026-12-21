@@ -27,6 +27,92 @@ public sealed class StorageTempSpaceTests : IDisposable
     private StorageTempSpace Create(long quota = 16 * 1024 * 1024)
         => StorageTempSpace.CreateCore(_directory, quota, () => 0, () => long.MaxValue);
 
+    [Theory(DisplayName = "Cohesion Test [Storage] - Temp runs reassemble the last record at fragment and page boundaries (#1875)")]
+    [InlineData(16383)]
+    [InlineData(16384)]
+    [InlineData(16385)]
+    [InlineData(32768)]
+    [InlineData(65536)]
+    [InlineData(1000000)]
+    [InlineData(4 * StorageTempRun.PayloadSize - 11)]
+    [InlineData(4 * StorageTempRun.PayloadSize - 10)]
+    public void TryRead_ChainedTail_ShouldRoundTripAfterSeekAndSeal(int size)
+    {
+        // Arrange. The first record and the second length occupy eleven payload bytes.
+        using var space = Create();
+        using var statement = space.CreateStatement(2 * 1024 * 1024);
+        using var run = statement.CreateRun();
+        byte[] record = new byte[size];
+        new Random(1875).NextBytes(record);
+        run.Append([1, 2, 3]);
+        long start = run.Position;
+        run.AppendParts(record.AsSpan(0, 13), record.AsSpan(13, 8192), record.AsSpan(8205), CancellationToken.None);
+        var destination = new byte[run.MaximumRecordLength];
+
+        // Act
+        using var prefix = run.OpenPrefixReader(StorageTempSpace.PageSize);
+        prefix.Seek(start);
+        CheckTail(prefix);
+        run.Seal();
+        using var reader = run.OpenReader(StorageTempSpace.PageSize);
+
+        // Assert
+        run.RecordCount.ShouldBe(2);
+        run.MaximumRecordLength.ShouldBe(size);
+        long pages = (size + 11L + StorageTempRun.PayloadSize - 1) / StorageTempRun.PayloadSize;
+        statement.PhysicalBytes.ShouldBe(pages * StorageTempSpace.PageSize);
+        reader.TryRead(destination, out int first).ShouldBeTrue();
+        destination.AsSpan(0, first).SequenceEqual(new byte[] { 1, 2, 3 }).ShouldBeTrue();
+        CheckTail(reader);
+        reader.Seek(start);
+        CheckTail(reader);
+
+        void CheckTail(StorageTempRunReader cursor)
+        {
+            Array.Clear(destination);
+            cursor.TryRead(destination, out int length).ShouldBeTrue();
+            length.ShouldBe(size);
+            destination.AsSpan().SequenceEqual(record).ShouldBeTrue();
+            cursor.TryRead(destination, out _).ShouldBeFalse();
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Mid-chain cancellation releases every statement page (#1875)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Run_CancelMidChain_ShouldReleaseAllPages(bool reading)
+    {
+        // Arrange
+        using var space = Create();
+        using var cancellation = new CancellationTokenSource();
+        int pages = 0;
+        void Cancel() { if (++pages == 4) { cancellation.Cancel(); } }
+        byte[] bytes = new byte[65536];
+        using (var statement = space.CreateStatement(1024 * 1024))
+        {
+            var run = statement.CreateRun();
+            // Act
+            if (reading)
+            {
+                run.Append(bytes);
+                run.Seal();
+                space.BeforePageRead = Cancel;
+                using var reader = run.OpenReader(StorageTempSpace.PageSize);
+                Should.Throw<OperationCanceledException>(() => reader.TryRead(bytes, out _, cancellation.Token));
+            }
+            else
+            {
+                space.BeforePageWrite = Cancel;
+                Should.Throw<OperationCanceledException>(() => run.Append(bytes, cancellation.Token));
+                statement.PhysicalBytes.ShouldBe(0);
+            }
+        }
+        // Assert
+        pages.ShouldBe(4);
+        space.Bytes.ShouldBe(0);
+        Directory.GetFiles(_directory, "*.ctmp").ShouldBeEmpty();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Storage] - Temp volume: an unavailable ancestor refuses rather than looping")]
     public async Task AvailableBytes_MissingAncestor_ShouldRefuseWithoutLooping()
     {

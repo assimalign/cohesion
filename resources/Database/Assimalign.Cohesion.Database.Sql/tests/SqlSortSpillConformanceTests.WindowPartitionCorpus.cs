@@ -75,7 +75,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 var actual = await ProbeWindowPartitionAsync(shape, grant, quota);
 
                 // Assert
-                if (grant == partitionGrant && (quota is 0 or 430080 || shape is 11 or 12 or 18 or 19))
+                if (grant == partitionGrant && (quota is 0 or 430080 || shape is 11 or 19))
                 {
                     actual.Code.ShouldBe(refusalCode);
                     actual.Message.ShouldBe(refusalMessage);
@@ -83,7 +83,7 @@ public sealed partial class SqlSortSpillConformanceTests
                     // The correlated subquery gate refuses before opening a window spool.
                     actual.HasSpillFailure.ShouldBe(shape != 19);
                     if (shape is 0 or 6 && quota is 0 or 430080) { actual.SpillCause.ShouldBe("CK05002"); }
-                    if (shape is 11 or 12 or 18 && quota != 0) { actual.SpillCause.ShouldBe("CS05067"); }
+                    if (shape == 11 && quota != 0) { actual.SpillCause.ShouldBe("CS05067"); }
                     if (shape == 11 && quota != 0) { actual.HasCodecFailure.ShouldBeTrue(); }
                     actual.Rows.ShouldBe(0);
                     actual.Calls.ShouldBe(0);

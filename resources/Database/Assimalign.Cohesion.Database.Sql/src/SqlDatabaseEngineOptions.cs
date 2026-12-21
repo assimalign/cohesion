@@ -71,9 +71,10 @@ public sealed class SqlDatabaseEngineOptions
     /// A 100,000-row chain needs about 84 MB and a larger StatementMemoryBudget.
     /// Budget exhaustion refuses the statement unless an eligible root hash join, ORDER BY, DISTINCT or fixed-state GROUP BY, including a permitted CTAS source root, hands off to configured temporary space.
     /// Nested plans, window/recursive/DML sources, grouping sets and ordered sequence deferral retain their current memory policy.
-    /// Spill requires fixed ordering collations, supported codecs and a remaining grant whose bound (grant - 32768) / 16 - 8192 holds each encoded record.
-    /// Hash joins require at least 262144 bytes; each original build row plus 48 bytes must fit
-    /// min(16384, (min(StatementMemoryBudget, Int32.MaxValue) - 32768) / 16 - 8192), and each build row's decoded record plus 152 B of chunk overhead must fit one quarter of the grant.
+    /// Spill requires fixed ordering collations, supported codecs and enough memory for complete logical records.
+    /// Each merge head uses one page plus the largest framed record. A sort can reduce fan-in to two.
+    /// Hash joins require at least 262144 bytes. Their merge allowance includes 48 bytes of framing per build row,
+    /// and each decoded build record plus 152 bytes of chunk overhead must fit one quarter of the grant.
     /// CTAS publishes only after all copying succeeds.</remarks>
     public long StatementMemoryBudget { get; set; } = 64L * 1024 * 1024;
 

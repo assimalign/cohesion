@@ -450,9 +450,11 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("FULL", true)]
     public async Task ExecuteAsync_JoinFix2Staging_ShouldAddCapability(string kind, bool throws)
     {
-        foreach (var (count, budget, refuses) in new[] { (400, 262144L, true), (16, 262144L, false), (400, 2097152L, false) })
+        foreach (var (count, budget) in new[] { (400, 262144L), (16, 262144L), (400, 2097152L) })
         {
-            // Arrange: the 400-row/256 KiB setup also refuses on b5602544d.
+            // Arrange. At 256 KiB the archive's 787-byte staged row bound
+            // stopped INNER and LEFT. RIGHT and FULL still need more workspace.
+            bool refuses = count == 400 && budget == 262144 && kind is "RIGHT" or "FULL";
             var calls = new List<long>();
             await using var engine = await CreateFix2($"staging-{count}-{budget}", budget, calls);
             await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
@@ -494,7 +496,7 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("RIGHT", false)]
     public async Task ExecuteAsync_JoinFix2Probe_ShouldPreserveFittingRows(string kind, bool key)
     {
-        foreach (var (count, budget, refuses) in new[] { (400, 262144L, true), (40, 262144L, false), (400, 2097152L, false) })
+        foreach (var (count, budget) in new[] { (400, 262144L), (40, 262144L), (400, 2097152L) })
         {
             // Arrange
             await using var engine = await CreateFix2($"probe-{count}-{budget}", budget);
@@ -511,23 +513,14 @@ public sealed partial class SqlSortSpillConformanceTests
             string sql = $"SELECT l.id,r.id FROM jl l {kind} JOIN jr r ON l.id=r.id";
             await using var expected = (DatabaseResultSet)await a.ExecuteAsync(sql);
             // Act / Assert
-            if (refuses)
+            await using (var actual = (DatabaseResultSet)await b.ExecuteAsync(sql))
             {
-                var failure = await Should.ThrowAsync<DatabaseException>(async () => await b.ExecuteAsync(sql));
-                failure.Diagnostics[0].Code.ShouldBe("CS05067");
+                var rows = await Rows(actual);
+                rows.ShouldBe(await Rows(expected));
+                _output.WriteLine($"FIX2_PROBE|{kind}|key={key}|grant={budget}|rows={count}|digest={Fix2Fingerprint(rows)}");
             }
-            else
-            {
-                var actual = (DatabaseResultSet)await b.ExecuteAsync(sql);
-                try
-                {
-                    var rows = await Rows(actual); rows.ShouldBe(await Rows(expected));
-                    _output.WriteLine($"FIX2_PROBE|{kind}|key={key}|grant={budget}|rows={count}|digest={Fix2Fingerprint(rows)}");
-                }
-                finally { await actual.DisposeAsync(); }
-                b.LastStatementMetrics!.JoinCandidatePairs.ShouldBe(a.LastStatementMetrics!.JoinCandidatePairs);
-                b.LastStatementMetrics.RecordsExamined.ShouldBe(a.LastStatementMetrics.RecordsExamined);
-            }
+            b.LastStatementMetrics!.JoinCandidatePairs.ShouldBe(a.LastStatementMetrics!.JoinCandidatePairs);
+            b.LastStatementMetrics.RecordsExamined.ShouldBe(a.LastStatementMetrics.RecordsExamined);
             Statements(engine.TempSpace!).ShouldBeEmpty();
         }
     }

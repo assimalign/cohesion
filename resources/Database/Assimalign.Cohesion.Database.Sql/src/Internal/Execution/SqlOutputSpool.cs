@@ -16,13 +16,12 @@ internal sealed class SqlOutputSpool : IDisposable
 {
     private static ConditionalWeakTable<List<object?[]>, SqlOutputSpool>? _outputs;
     private const long writerBytes = StorageTempSpace.PageSize + 1792;
-    private const int maximumRecordBytes = 16384;
     private readonly SqlDatabaseSession _owner;
     private readonly SqlStatementMetrics _metrics;
     private readonly long _budget;
     private readonly StorageTempStatement _statement;
     private readonly StorageTempRun _run;
-    private byte[] _scratch = new byte[maximumRecordBytes];
+    private byte[]? _scratch = new byte[SqlTempRowCodec.InitialBufferBytes];
     private bool _shared;
     private long _reserved;
     private long _maximumDecoded;
@@ -79,7 +78,7 @@ internal sealed class SqlOutputSpool : IDisposable
                 metrics.ReleasePlainSelectMemory(bytes); memory.Bytes -= bytes;
             }
             rows.Clear(); rows.Capacity = 0; memory.Clear();
-            output._reserved = output.ReserveFixed(writerBytes + maximumRecordBytes + 24L);
+            output._reserved = output.ReserveFixed(writerBytes + output._scratch!.Length + 24L);
             SqlRowCollector.ObserveSpill?.Invoke("output-drained");
             output.Append(pending, token); LazyInitializer.EnsureInitialized(ref _outputs).Add(rows, output);
             return output;
@@ -103,9 +102,10 @@ internal sealed class SqlOutputSpool : IDisposable
 
     private int Encode(object?[] row, out long decoded)
     {
-        if (!SqlTempRowCodec.TryWrite(row, _scratch, out int length)) { Refuse(); }
-        decoded = SqlTempRowCodec.DecodedBytes(row);
-        if (writerBytes + length + 24L + 2 * decoded > _budget) { Refuse(); }
+        const long extra = writerBytes + 24 - StorageTempSpace.PageSize - 256;
+        int previous = _scratch!.Length;
+        int length = SqlTempRowCodec.WriteSpillRow(row, ref _scratch, _metrics, _budget, out decoded, extra, reserveGrowth: _reserved != 0);
+        if (_reserved != 0 && length > previous) { _reserved += length - previous; }
         return length;
     }
 
@@ -145,7 +145,7 @@ internal sealed class SqlOutputSpool : IDisposable
 
     private IEnumerable<object?[]> ReadRows(CancellationToken token)
     {
-        long bytes = StorageTempSpace.PageSize + _run.MaximumRecordLength + 256L + 2 * _maximumDecoded;
+        long bytes = SqlTempRowCodec.ReaderBytes(_run.MaximumRecordLength, _maximumDecoded);
         _metrics.ReservePlainSelectMemory(bytes, _budget);
         try
         {
@@ -184,13 +184,17 @@ internal sealed class SqlOutputSpool : IDisposable
     private void Release() { _metrics.ReleasePlainSelectMemory(_reserved); _reserved = 0; _scratch = []; }
     private long ReserveFixed(long bytes)
     {
+        if (bytes > writerBytes + SqlTempRowCodec.InitialBufferBytes + 24L)
+        {
+            _metrics.ReservePlainSelectMemory(bytes, _budget);
+            return bytes;
+        }
         if (bytes > _budget - _metrics.HashMemoryBytes && SqlHashSpillMetrics.For(_metrics)?.HasOptionalArenas != true)
         { return 0; }
         try { _metrics.ReservePlainSelectMemory(bytes, _budget); return bytes; }
         catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
         { return 0; } // At most one 8 KiB writer and one capped 16 KiB encoding beyond the grant.
     }
-    private void Refuse() => throw SqlExecutionException.StatementMemoryBudget(_budget);
     private void DisposeAfterFailure(Exception failure)
     {
         try { Dispose(); }

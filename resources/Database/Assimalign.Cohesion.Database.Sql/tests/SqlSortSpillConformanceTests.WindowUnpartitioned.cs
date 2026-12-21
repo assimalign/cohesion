@@ -58,7 +58,7 @@ public sealed partial class SqlSortSpillConformanceTests
 
         // At 256 KiB b135bfb6 refused both quotas with the scan or join code below.
         // A zero quota still stops at the same input row. Sufficient quota lets the
-        // stage read all input before discovering an unsupported or oversized result.
+        // stage read all input before discovering an unsupported result. Large values now span records.
         string refusal = shape == 7 ? "CS05067" : "CS05079";
         string message = shape == 7 ? "The statement memory budget of 262144 bytes was exceeded."
             : "Window state exceeds the statement memory budget of 262144 bytes.";
@@ -72,12 +72,12 @@ public sealed partial class SqlSortSpillConformanceTests
         if (shape < 8) { noSpace.SpillCause.ShouldBe("CK05002"); }
 
         var spilled = await ProbeWindowPartitionAsync(0, partitionGrant, partitionTempQuota, sql);
-        if (shape is 8 or 9)
+        if (shape == 9)
         {
             spilled.Code.ShouldBe(refusal);
             spilled.Message.ShouldBe(message);
             spilled.SpillCause.ShouldBe("CS05067");
-            spilled.HasCodecFailure.ShouldBe(shape == 9);
+            spilled.HasCodecFailure.ShouldBeTrue();
             spilled.Rows.ShouldBe(0);
             spilled.Examined.ShouldBe(examined);
         }
