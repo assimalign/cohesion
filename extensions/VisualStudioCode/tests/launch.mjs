@@ -76,8 +76,8 @@ const web = startFixture(webFixture, []);
 async function ready() {
     for await (const line of sample.lines) {
         if (line.startsWith("READY|")) {
-            if (!/^READY\|\d+\|\|$/.test(line)) {
-                throw new Error("SampleHost provisioning failed.");
+            if (!/^READY\|\d+$/.test(line)) {
+                throw new Error("Unexpected SampleHost handshake.");
             }
             const run = join(windows ? process.env.USERPROFILE : home, ".cohesion", "run");
             for (let attempt = 0; attempt < 100; attempt++) {
