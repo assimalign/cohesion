@@ -144,6 +144,9 @@ public sealed class SqlCatalogColumn
     // Derived output only. View binding recovers the type from the stored query.
     internal SqlSearchValue SearchValue { get; init; }
 
+    // Binding only. A view recovers this fact from its query on each rebind.
+    internal bool HasUnresolvedResult { get; init; }
+
     /// <summary>Gets the frozen ADD COLUMN value for physically absent fields, independent of the current insert default.</summary>
     public string? MissingValueLiteral { get; }
 

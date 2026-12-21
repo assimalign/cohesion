@@ -23,6 +23,7 @@ internal class SqlCorrelationScope
 
     internal IReadOnlyList<SqlRelationBinding>? Bindings { get; init; }
     internal int Id { get; }
+    internal bool IsWindowFilter { get; init; }
     internal SqlExpressionEvaluator Local { get; }
     internal SqlCorrelationScope? Parent { get; }
     internal IReadOnlyList<SqlExpression>? GroupBy => _groupBy is GroupingState grouping ? grouping.Keys : _groupBy as IReadOnlyList<SqlExpression>;
