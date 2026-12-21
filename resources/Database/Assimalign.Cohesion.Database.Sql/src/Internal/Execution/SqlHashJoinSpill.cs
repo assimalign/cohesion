@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Storage;
@@ -17,6 +18,8 @@ internal sealed class SqlHashJoinSpill : IDisposable
     internal const long OperatorBytes = 2048;
     internal const int DirectoryEntryBytes = 48;
     internal const long ReaderBytes = 8704;
+    private const int headerBytes = 13;
+    private const ulong hashSeed = 14695981039346656037UL;
     private const int maximumOpenBuildRuns = 32;
     internal static long DirectoryBytes(int capacity) => 24 + (long)DirectoryEntryBytes * capacity;
     internal static long BitmapBytes(long count) => 24 + (((count + 7) / 8 + 7) & ~7L);
@@ -40,7 +43,12 @@ internal sealed class SqlHashJoinSpill : IDisposable
     private Chunk[] _directory = [];
     private int _chunks;
     private byte[] _matched = [];
-    private readonly LinkedList<CachedChunk> _cache = new();
+    private StorageTempRunReader? _reader;
+    private byte[] _buffer = [];
+    private CachedChunk? _newest;
+    private CachedChunk? _oldest;
+    private int _currentEntry = -1;
+    private BuildRecord _current;
     private long _cacheBytes;
     private long _cacheGrant;
     private long _reserved;
@@ -53,7 +61,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
     private bool _disposed;
     private bool _charged;
     private bool _fullDebt;
-    private ulong _directoryHash = 14695981039346656037UL;
+    private ulong _directoryHash = hashSeed;
     private CancellationToken _buildToken;
     internal SqlHashJoinSpill? NextOptionalArena;
     internal long OptionalArenaBytes => _sorterGrant - BuildSorterGrant(_bound);
@@ -156,22 +164,17 @@ internal sealed class SqlHashJoinSpill : IDisposable
         while (start < end && row[start] is null) { start++; }
         while (end > start && row[end - 1] is null) { end--; }
         var value = Pack(Encode(row.AsSpan(start, end - start)));
-        var bytes = new byte[5 + value.Length];
-        bytes[0] = valid ? (byte)1 : (byte)0;
-        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(1), start);
-        value.CopyTo(bytes, 5);
-        Span<byte> key = stackalloc byte[8];
-        BinaryPrimitives.WriteUInt32BigEndian(key, unchecked((uint)hash));
-        BinaryPrimitives.WriteUInt32BigEndian(key[4..], (uint)_count++);
-        if (_charged) { _sorter!.Append(key, bytes, token); }
-        else { AppendIndexRecord(_prefix!, key, bytes, token); }
+        // The unique (hash, ordinal) prefix determines the entire ordering.
+        // Passing one key lets the sorter use the index frame on disk as well.
+        var bytes = new byte[headerBytes + value.Length];
+        BinaryPrimitives.WriteUInt32BigEndian(bytes, unchecked((uint)hash));
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(4), (uint)_count++);
+        bytes[8] = valid ? (byte)1 : (byte)0;
+        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(9), start);
+        value.CopyTo(bytes, headerBytes);
+        if (_charged) { _sorter!.Append(bytes, default, token); }
+        else { _prefix!.Append(bytes, token); }
         _observe?.Invoke("join-input", _count);
-    }
-
-    private static void AppendIndexRecord(StorageTempRun run, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value, CancellationToken token)
-    {
-        var bytes = new byte[key.Length + value.Length];
-        key.CopyTo(bytes); value.CopyTo(bytes.AsSpan(key.Length)); run.Append(bytes, token);
     }
 
     private static IEnumerable<(ReadOnlyMemory<byte> Key, ReadOnlyMemory<byte> Value)> ReadPrefix(StorageTempRun run, CancellationToken token)
@@ -180,8 +183,8 @@ internal sealed class SqlHashJoinSpill : IDisposable
         var bytes = new byte[run.MaximumRecordLength];
         while (reader.TryRead(bytes, out int size, token))
         {
-            if (size < 8) { Damage(); }
-            yield return (bytes.AsMemory(0, 8), bytes.AsMemory(8, size - 8));
+            if (size <= headerBytes) { Damage(); }
+            yield return (bytes.AsMemory(0, size), default);
         }
     }
 
@@ -194,7 +197,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
         using (var sorted = _sorter!.Complete(token))
         {
             SqlHashSpillMetrics.Sort(_metrics, _statement, _sorter);
-            while (sorted.MoveNext(token)) { AppendIndexRecord(run, sorted.Key.Span, sorted.Value.Span, token); }
+            while (sorted.MoveNext(token)) { run.Append(sorted.Key.Span, token); }
         }
         _sorter.Dispose(); _sorter = null; run.Seal(token);
         Release(SorterCharge(_sorterGrant)); _sorterGrant = BuildSorterGrant(_bound);
@@ -209,6 +212,12 @@ internal sealed class SqlHashJoinSpill : IDisposable
     internal void Seal(CancellationToken token)
     {
         if (_sealed) { return; }
+        try { BuildIndex(token); }
+        catch { Dispose(); throw; }
+    }
+
+    private void BuildIndex(CancellationToken token)
+    {
         _observe?.Invoke("join-seal", _sorterGrant);
         _counters.RemoveOptionalArena(this);
         long decodedTarget = Math.Min(_budget / 4, BuildSorterGrant(_bound) + 32768 + _bound - ReaderBytes);
@@ -219,26 +228,28 @@ internal sealed class SqlHashJoinSpill : IDisposable
             SqlHashSpillMetrics.Sort(_metrics, _statement, _sorter);
             int size = 0, count = 0, first = 0;
             uint firstHash = 0, lastHash = 0;
-            long position = 0, decoded = 24, firstOrdinal = 0, lastOrdinal = -1;
+            long position = 0, decoded = 24, lastOrdinal = -1;
+            ulong checksum = hashSeed;
             while (sorted.MoveNext(token))
             {
-                if (sorted.Key.Length != 8) { Damage(); }
-                var encoded = new byte[8 + sorted.Value.Length];
-                sorted.Key.Span.CopyTo(encoded); sorted.Value.Span.CopyTo(encoded.AsSpan(8));
+                var encoded = sorted.Key.Span;
+                // Verify every record once while the merge already has to decode
+                // it to preserve the original chunk boundaries and admission.
                 var record = Decode(encoded);
                 uint hash = unchecked((uint)record.Hash);
                 if (first + count != 0 && (hash < lastHash || hash == lastHash && record.Ordinal <= lastOrdinal)) { Damage(); }
                 long bytes = CachedRecordBytes(record.Row);
-                if (count != 0 && (size + encoded.Length + 4 > ChunkBytes || decoded + bytes + 128 > decodedTarget))
+                if (count != 0 && (size + encoded.Length + 4L > ChunkBytes || decoded + bytes + 128 > decodedTarget))
                 {
-                    WriteChunk(directory, new(firstHash, lastHash, position, first, count, firstOrdinal, lastOrdinal), decoded, token);
-                    first += count; count = 0; size = 0; decoded = 24;
+                    WriteChunk(directory, firstHash, lastHash, position, first, count, size, decoded, checksum, token);
+                    first += count; count = 0; size = 0; decoded = 24; checksum = hashSeed;
                 }
-                if (count == 0) { position = _index.Position; firstHash = hash; firstOrdinal = record.Ordinal; }
+                if (count == 0) { position = _index.Position; firstHash = hash; }
                 lastHash = hash; lastOrdinal = record.Ordinal; count++; size += encoded.Length + 4; decoded += bytes;
+                checksum = HashRecord(checksum, encoded);
                 _index.Append(encoded, token);
             }
-            if (count != 0) { WriteChunk(directory, new(firstHash, lastHash, position, first, count, firstOrdinal, lastOrdinal), decoded, token); }
+            if (count != 0) { WriteChunk(directory, firstHash, lastHash, position, first, count, size, decoded, checksum, token); }
         }
         _sorter.Dispose(); _sorter = null;
         _index.Seal(token); directory.Seal(token);
@@ -257,21 +268,23 @@ internal sealed class SqlHashJoinSpill : IDisposable
         {
             Span<byte> bytes = stackalloc byte[48];
             int first = 0;
-            ulong directoryHash = 14695981039346656037UL;
+            long position = 0;
+            ulong directoryHash = hashSeed;
             while (reader.TryRead(bytes, out int size, token))
             {
                 if (size != 48) { Damage(); }
-                directoryHash = HashDirectoryEntry(directoryHash, bytes);
+                directoryHash = HashBytes(directoryHash, bytes);
                 var chunk = new Chunk(BinaryPrimitives.ReadUInt32LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]),
                     BinaryPrimitives.ReadInt64LittleEndian(bytes[8..]), BinaryPrimitives.ReadInt32LittleEndian(bytes[16..]),
-                    BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]), BinaryPrimitives.ReadInt64LittleEndian(bytes[24..]),
-                    BinaryPrimitives.ReadInt64LittleEndian(bytes[32..]));
-                long decoded = BinaryPrimitives.ReadInt64LittleEndian(bytes[40..]);
-                if (chunk.First != first || chunk.Count <= 0 || chunk.Count > _count - first || decoded < 24 || decoded > _budget / 4 - 128 ||
-                    chunk.FirstHash > chunk.LastHash || chunk.Position < 0 || chunk.Position >= _index.Position) { Damage(); }
-                AddChunk(chunk, decoded); first += chunk.Count;
+                    BinaryPrimitives.ReadUInt16LittleEndian(bytes[20..]), BinaryPrimitives.ReadUInt16LittleEndian(bytes[22..]),
+                    BinaryPrimitives.ReadInt64LittleEndian(bytes[24..]), BinaryPrimitives.ReadUInt64LittleEndian(bytes[32..]));
+                if (chunk.First != first || chunk.Count == 0 || chunk.Count > _count - first ||
+                    chunk.Decoded < 24 || chunk.Decoded > _budget / 4 - 128 || chunk.FirstHash > chunk.LastHash ||
+                    chunk.Position != position || chunk.Position >= _index.Position) { Damage(); }
+                position = BinaryPrimitives.ReadInt64LittleEndian(bytes[40..]);
+                AddChunk(chunk); first += chunk.Count;
             }
-            if (first != _count || directoryHash != _directoryHash) { Damage(); }
+            if (first != _count || position != _index.Position || directoryHash != _directoryHash) { Damage(); }
         }
         _cacheGrant = Math.Min(_budget / 4, _metrics.RemainingHashMemory(_budget, _maximumChunk + 128));
         if (_cacheGrant < _maximumChunk + 128) { Refuse(); }
@@ -282,24 +295,32 @@ internal sealed class SqlHashJoinSpill : IDisposable
         _observe?.Invoke("join-partitioned", _count);
     }
 
-    private void WriteChunk(StorageTempRun run, Chunk chunk, long decoded, CancellationToken token)
+    private void WriteChunk(StorageTempRun run, uint firstHash, uint lastHash, long position, int first,
+        int count, int size, long decoded, ulong checksum, CancellationToken token)
     {
         Span<byte> bytes = stackalloc byte[48];
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes, chunk.FirstHash); BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], chunk.LastHash);
-        BinaryPrimitives.WriteInt64LittleEndian(bytes[8..], chunk.Position); BinaryPrimitives.WriteInt32LittleEndian(bytes[16..], chunk.First);
-        BinaryPrimitives.WriteInt32LittleEndian(bytes[20..], chunk.Count); BinaryPrimitives.WriteInt64LittleEndian(bytes[24..], chunk.FirstOrdinal);
-        BinaryPrimitives.WriteInt64LittleEndian(bytes[32..], chunk.LastOrdinal); BinaryPrimitives.WriteInt64LittleEndian(bytes[40..], decoded);
-        _directoryHash = HashDirectoryEntry(_directoryHash, bytes);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes, firstHash); BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], lastHash);
+        BinaryPrimitives.WriteInt64LittleEndian(bytes[8..], position); BinaryPrimitives.WriteInt32LittleEndian(bytes[16..], first);
+        // Multi-record chunks fit in 8 KiB. A singleton takes its size from the first read.
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes[20..], checked((ushort)count));
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes[22..], count == 1 ? (ushort)0 : checked((ushort)size));
+        BinaryPrimitives.WriteInt64LittleEndian(bytes[24..], decoded);
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes[32..], checksum);
+        BinaryPrimitives.WriteInt64LittleEndian(bytes[40..], _index!.Position);
+        _directoryHash = HashBytes(_directoryHash, bytes);
         run.Append(bytes, token);
     }
 
-    private static ulong HashDirectoryEntry(ulong hash, ReadOnlySpan<byte> bytes)
+    private static ulong HashRecord(ulong hash, ReadOnlySpan<byte> bytes)
+        => HashBytes(unchecked((hash ^ (uint)bytes.Length) * 1099511628211UL), bytes);
+
+    private static ulong HashBytes(ulong hash, ReadOnlySpan<byte> bytes)
     {
         foreach (byte value in bytes) { hash = unchecked((hash ^ value) * 1099511628211UL); }
         return hash;
     }
 
-    private void AddChunk(Chunk chunk, long bytes)
+    private void AddChunk(Chunk chunk)
     {
         if (_chunks == _directory.Length)
         {
@@ -310,7 +331,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
             if (_directory.Length != 0) { Release(DirectoryBytes(_directory.Length)); }
             _directory = directory;
         }
-        _directory[_chunks++] = chunk; _maximumChunk = Math.Max(_maximumChunk, bytes);
+        _directory[_chunks++] = chunk; _maximumChunk = Math.Max(_maximumChunk, chunk.Decoded);
     }
 
     internal IEnumerable<int> Probe(object?[] outer, CancellationToken token)
@@ -331,64 +352,143 @@ internal sealed class SqlHashJoinSpill : IDisposable
             }
             for (int chunk = low - 1; chunk >= 0 && _directory[chunk].LastHash >= hash; chunk--)
             {
-                var rows = Load(chunk, token);
-                for (int i = rows.Length - 1; i >= 0; i--)
+                Load(chunk, token);
+                for (int i = _directory[chunk].Count - 1; i >= 0; i--)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (unchecked((uint)rows[i].Hash) == hash && rows[i].Valid &&
-                        (!_keys.Computed || _keys.EqualKeys(outer, rows[i].Row))) { yield return _directory[chunk].First + i; }
+                    var cached = _directory[chunk].Cached ?? Load(chunk, token);
+                    if (!cached.Matches(i, hash)) { continue; }
+                    _current = ReadCandidate(cached, i, token);
+                    if (!_keys.Computed || _keys.EqualKeys(outer, _current.Row))
+                    {
+                        _currentEntry = _directory[chunk].First + i;
+                        yield return _currentEntry;
+                    }
+                    ClearCandidate();
                 }
-                rows = []; // An evicted chunk must not survive across the next allocation.
             }
         }
         finally
         {
+            ClearCandidate();
             if (_keys.OuterExpressions is not null) { SqlHashJoinTable.ReleaseProbe(_keys, outer, _metrics); }
         }
     }
 
-    private BuildRecord[] Load(int at, CancellationToken token)
+    private void ClearCandidate()
     {
-        for (var node = _cache.First; node is not null; node = node.Next)
-        {
-            if (node.Value.Index != at) { continue; }
-            _cache.Remove(node); _cache.AddFirst(node); return node.Value.Rows;
-        }
-        // Evict before allocating; the reservation covers the maximum decoded chunk,
-        // its two LRU objects and all retained cached chunks, including array headers.
-        long needed = _maximumChunk + 128;
-        while (_cache.Last is not null && _cacheBytes + needed > _cacheGrant) { EvictLast(); }
-        var chunk = _directory[at];
-        using var reader = _index!.OpenReader(StorageTempSpace.PageSize, chunk.Position);
-        var buffer = new byte[_index.MaximumRecordLength];
-        var rows = new BuildRecord[chunk.Count];
-        uint previous = 0; long ordinal = -1, bytes = 24 + 128;
-        for (int i = 0; i < rows.Length; i++)
-        {
-            if (!reader.TryRead(buffer, out int size, token)) { Damage(); }
-            _counters.ProbeBytesRead += size + 4L;
-            var record = Decode(buffer.AsSpan(0, size));
-            uint hash = unchecked((uint)record.Hash);
-            if (i == 0 ? hash != chunk.FirstHash || record.Ordinal != chunk.FirstOrdinal
-                : hash < previous || hash == previous && record.Ordinal <= ordinal) { Damage(); }
-            previous = hash; ordinal = record.Ordinal; rows[i] = record;
-            bytes += CachedRecordBytes(record.Row);
-        }
-        if (previous != chunk.LastHash || ordinal != chunk.LastOrdinal || bytes > _cacheGrant) { Damage(); }
-        _cache.AddFirst(new CachedChunk(at, rows, bytes)); _cacheBytes += bytes;
-        _counters.ReadJoinChunk();
-        _observe?.Invoke("join-batch-live", chunk.Count);
-        return rows;
+        _currentEntry = -1;
+        _current = default;
     }
 
-    private void EvictLast()
+    private ReadOnlySpan<byte> ReadRecord(CancellationToken token)
     {
-        // Keep the removed node out of Load's frame, including unoptimized builds.
-        _cacheBytes -= _cache.Last!.Value.Bytes; _cache.RemoveLast();
+        if (!_reader!.TryRead(_buffer, out int size, token) || size <= headerBytes) { Damage(); }
+        _counters.ProbeBytesRead += size + 4L;
+        return _buffer.AsSpan(0, size);
+    }
+
+    private CachedChunk Load(int at, CancellationToken token)
+    {
+        ref var chunk = ref _directory[at];
+        if (chunk.Cached is { } hit)
+        {
+            if (hit != _newest) { Unlink(hit); Prepend(hit); }
+            return hit;
+        }
+        if (_reader is null)
+        {
+            _reader = _index!.OpenReader(StorageTempSpace.PageSize);
+            _buffer = new byte[_bound];
+            _observe?.Invoke("join-reader", 1);
+        }
+        _reader.Seek(chunk.Position);
+        var record = ReadRecord(token);
+        int size = chunk.Count == 1 ? record.Length + 4 : chunk.Size;
+        // UTF-8 can be larger than the charged UTF-16 row. In that case keep
+        // just headers and per-record checksums and seek again on a match.
+        bool headersOnly = size > chunk.Decoded;
+        int capacity = headersOnly ? chunk.Count * (4 + headerBytes + sizeof(ulong)) : size;
+        if (capacity > chunk.Decoded) { Damage(); }
+        var cached = TakeBuffer(at, capacity, headersOnly);
+        ulong checksum = hashSeed;
+        uint previous = 0;
+        long ordinal = -1;
+        int end = 4 * (chunk.Count + 1);
+        for (int i = 0; i < chunk.Count; i++)
+        {
+            if (i != 0) { record = ReadRecord(token); }
+            uint hash = BinaryPrimitives.ReadUInt32BigEndian(record);
+            long next = BinaryPrimitives.ReadUInt32BigEndian(record[4..]);
+            int start = BinaryPrimitives.ReadInt32BigEndian(record[9..]);
+            if (next >= _count || record[8] > 1 || start < 0 || start > _width ||
+                (i == 0 ? hash != chunk.FirstHash : hash < previous || hash == previous && next <= ordinal)) { Damage(); }
+            checksum = HashRecord(checksum, record);
+            previous = hash; ordinal = next;
+            end = cached.Store(i, end, record);
+        }
+        if (previous != chunk.LastHash || end != capacity + 4 || checksum != chunk.Checksum) { Damage(); }
+        chunk.Cached = cached;
+        Prepend(cached);
+        _cacheBytes += chunk.Decoded + 128;
+        _counters.ReadJoinChunk();
+        _observe?.Invoke("join-batch-live", chunk.Count);
+        return cached;
+    }
+
+    private CachedChunk TakeBuffer(int at, int capacity, bool headersOnly)
+    {
+        // Keep the same eviction thresholds as the decoded cache. Recycle an
+        // evicted node and its array only within the incoming chunk's charge.
+        CachedChunk? reuse = null;
+        while (_cacheBytes + _maximumChunk + 128 > _cacheGrant)
+        {
+            var tail = _oldest!;
+            Unlink(tail);
+            ref var evicted = ref _directory[tail.Index];
+            evicted.Cached = null;
+            _cacheBytes -= evicted.Decoded + 128;
+            reuse = tail;
+        }
+        var result = reuse ?? new CachedChunk();
+        result.Reset(at, capacity, _directory[at].Decoded, headersOnly);
+        return result;
+    }
+
+    private void Prepend(CachedChunk node)
+    {
+        node.Next = _newest;
+        if (_newest is null) { _oldest = node; }
+        else { _newest.Previous = node; }
+        _newest = node;
+    }
+
+    private void Unlink(CachedChunk node)
+    {
+        if (node.Previous is null) { _newest = node.Next; }
+        else { node.Previous.Next = node.Next; }
+        if (node.Next is null) { _oldest = node.Previous; }
+        else { node.Next.Previous = node.Previous; }
+        node.Next = node.Previous = null;
+    }
+
+    private BuildRecord ReadCandidate(CachedChunk chunk, int index, CancellationToken token)
+    {
+        var record = chunk.Record(index);
+        if (chunk.HeadersOnly)
+        {
+            _reader!.Seek(_directory[chunk.Index].Position);
+            for (int i = 0; i < index; i++) { ReadRecord(token); }
+            var bytes = ReadRecord(token);
+            if (HashRecord(hashSeed, bytes) != BinaryPrimitives.ReadUInt64LittleEndian(record[headerBytes..])) { Damage(); }
+            record = bytes;
+        }
+        return Decode(record);
     }
 
     private BuildRecord Entry(int entry)
     {
+        if (entry >= 0 && _currentEntry == entry) { return _current; }
         int low = 0, high = _chunks;
         while (low < high)
         {
@@ -397,7 +497,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
         }
         int chunk = low - 1;
         if (chunk < 0 || entry >= _directory[chunk].First + _directory[chunk].Count) { Damage(); }
-        return Load(chunk, CancellationToken.None)[entry - _directory[chunk].First];
+        return ReadCandidate(Load(chunk, CancellationToken.None), entry - _directory[chunk].First, CancellationToken.None);
     }
     internal object?[] RowAt(int entry) => Entry(entry).Row;
     internal IEnumerable<object?[]> ProbeRows(object?[] outer, CancellationToken token)
@@ -408,7 +508,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
     internal IEnumerable<object?[]> Unmatched(CancellationToken token)
     {
         Seal(token);
-        _cache.Clear(); _cacheBytes = 0; Release(_cacheGrant + _scratch); _cacheGrant = 0; _scratch = 0;
+        CloseCache(); _cacheBytes = 0; Release(_cacheGrant + _scratch); _cacheGrant = 0; _scratch = 0;
         if (_directory.Length != 0) { Release(DirectoryBytes(_directory.Length)); _directory = []; _chunks = 0; }
         // An ordinal sort avoids retaining a second copy of the entire build on disk.
         long readerBytes = ReaderBytes + _bound + 2 * _maximumDecoded;
@@ -456,9 +556,17 @@ internal sealed class SqlHashJoinSpill : IDisposable
         finally { Release(grant + readerBytes); }
     }
 
+    private void CloseCache()
+    {
+        ClearCandidate();
+        _reader?.Dispose(); _reader = null; _buffer = [];
+        _oldest = _newest = null;
+    }
+
     private BuildRecord Decode(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < 14 || !SqlTempRowCodec.TryDecode(Unpack(bytes[13..]), out var cells))
+        if (_reader is not null) { _observe?.Invoke("join-probe-decode", 1); }
+        if (bytes.Length <= headerBytes || !SqlTempRowCodec.TryDecode(Unpack(bytes[headerBytes..]), out var cells))
         { Damage(); return default; }
         long ordinal = BinaryPrimitives.ReadUInt32BigEndian(bytes[4..]);
         int storedHash = BinaryPrimitives.ReadInt32BigEndian(bytes);
@@ -483,8 +591,8 @@ internal sealed class SqlHashJoinSpill : IDisposable
 
     // Private managed framing compresses repeated four-byte patterns (not SQL values).
     // This keeps booleans and padded normalized frames within the same physical quota
-    // while the sorter's inputs coexist with the indexed output. Raw frames gain one
-    // marker byte; B is still checked on the original exact row codec before packing.
+    // across sort and probe. Raw frames gain one marker byte. Admission checks
+    // the original exact row codec before packing.
     private static byte[] Pack(byte[] value)
     {
         var scratch = new byte[2 * value.Length + 1]; scratch[0] = 1;
@@ -530,7 +638,11 @@ internal sealed class SqlHashJoinSpill : IDisposable
             }
             if (length > _bound) { Damage(); }
         }
-        var output = new byte[length]; int used = 0;
+        // A resident frame can unpack into the idle read destination. During
+        // seal, FULL replay or a header-only re-read the source needs its own space.
+        Span<byte> output = _buffer.Length >= length && !bytes.Overlaps(_buffer)
+            ? _buffer.AsSpan(0, length) : new byte[length];
+        int used = 0;
         for (int at = 1; at < bytes.Length;)
         {
             byte next = bytes[at++];
@@ -547,10 +659,10 @@ internal sealed class SqlHashJoinSpill : IDisposable
                 output[used++] = 255; continue;
             }
             if (count < 2 || bytes.Length - at < 4 || output.Length - used < 4 * count) { Damage(); }
-            for (int i = 0; i < count; i++) { bytes.Slice(at, 4).CopyTo(output.AsSpan(used)); used += 4; }
+            for (int i = 0; i < count; i++) { bytes.Slice(at, 4).CopyTo(output[used..]); used += 4; }
             at += 4;
         }
-        return output.AsSpan(0, used);
+        return output[..used];
     }
     private void ValidateKeys(object?[] row, int[] ordinals)
     {
@@ -574,7 +686,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
         _disposed = true;
         _counters.RemoveOptionalArena(this);
         SqlHashSpillMetrics.RefreshJoin(_metrics, _statement);
-        _cache.Clear(); _directory = []; _matched = [];
+        CloseCache(); _directory = []; _matched = [];
         _metrics.ReleaseHashMemory(_reserved); _reserved = 0;
         ReleaseFullDebt();
         try { _sorter?.Dispose(); }
@@ -585,16 +697,62 @@ internal sealed class SqlHashJoinSpill : IDisposable
         catch (StorageTempException error) { SqlHashSpillMetrics.JoinCleanup(_metrics, error); }
         SqlHashSpillMetrics.RefreshJoin(_metrics, _statement);
     }
-    internal readonly record struct Chunk(uint FirstHash, uint LastHash, long Position, int First, int Count, long FirstOrdinal, long LastOrdinal);
+    internal record struct Chunk(uint FirstHash, uint LastHash, long Position, int First, ushort Count,
+        ushort Size, long Decoded, ulong Checksum)
+    {
+        [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
+        internal CachedChunk? Cached;
+    }
     internal readonly record struct BuildRecord(int Hash, long Ordinal, bool Valid, object?[] Row);
+
     [System.Diagnostics.DebuggerDisplay("Cached join chunk")]
     [System.Diagnostics.DebuggerTypeProxy(typeof(CachedChunk.DebugView))]
     internal sealed class CachedChunk
     {
-        internal readonly int Index;
-        internal readonly BuildRecord[] Rows;
-        internal readonly long Bytes;
-        internal CachedChunk(int index, BuildRecord[] rows, long bytes) { Index = index; Rows = rows; Bytes = bytes; }
+        internal int Index;
+        internal CachedChunk? Previous;
+        internal CachedChunk? Next;
+        internal bool HeadersOnly;
+        private byte[] _data = [];
+
+        internal void Reset(int index, int capacity, long charge, bool headersOnly)
+        {
+            Index = index; HeadersOnly = headersOnly;
+            if (_data.Length < capacity + 4 || _data.Length > charge + 4)
+            {
+                _data = []; // Release the evicted buffer before spending the incoming charge.
+                _data = new byte[capacity + 4];
+            }
+        }
+
+        // Replace the run lengths with start offsets and one end sentinel.
+        private Span<int> Offsets => MemoryMarshal.Cast<byte, int>(_data);
+        internal int Store(int index, int at, ReadOnlySpan<byte> record)
+        {
+            int size = HeadersOnly ? headerBytes + sizeof(ulong) : record.Length;
+            if (size > _data.Length - at) { Damage(); }
+            Offsets[index] = at;
+            if (HeadersOnly)
+            {
+                record[..headerBytes].CopyTo(_data.AsSpan(at));
+                BinaryPrimitives.WriteUInt64LittleEndian(_data.AsSpan(at + headerBytes), HashRecord(hashSeed, record));
+            }
+            else { record.CopyTo(_data.AsSpan(at)); }
+            Offsets[index + 1] = at + size;
+            return at + size;
+        }
+
+        internal ReadOnlySpan<byte> Record(int index)
+        {
+            int start = Offsets[index];
+            return _data.AsSpan(start, Offsets[index + 1] - start);
+        }
+
+        internal bool Matches(int index, uint hash)
+        {
+            int start = Offsets[index];
+            return _data[start + 8] == 1 && BinaryPrimitives.ReadUInt32BigEndian(_data.AsSpan(start)) == hash;
+        }
         private sealed class DebugView { public DebugView(CachedChunk target) { } }
     }
     private sealed class DebugView { public DebugView(SqlHashJoinSpill target) { } }

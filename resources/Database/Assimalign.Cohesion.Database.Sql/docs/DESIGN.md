@@ -1011,7 +1011,7 @@ Windows process exit deletes delete-on-close runs; OS backups of RootPath can ca
 No durable data, catalog, journal, record-space or wire format changes.
 
 
-## Indexed hash join spilling (#1789, SQ-L3b, #1850)
+## Indexed hash join spilling (#1789, SQ-L3b, #1850, #1851)
 
 An eligible root hash build hands off on its original CS05067 reservation boundary,
 including exhaustion of the grant remaining after other operators. Fitting tables retain
@@ -1052,43 +1052,74 @@ terms, so a hash collision cannot create a match or repeat a call.
 
 Every build record, including the resident prefix and FULL NULL keys, enters SQ-L2's
 external sorter in ordinal order. The prefix first drains to an input run, releasing
-the retiring table before the arena is allocated. The sort key is the unsigned 32-bit
-composed hash followed by its 32-bit build ordinal, both big-endian. The sorter stores
-these only in its key. Indexed records use a 13-byte header containing the hash
-and ordinal, a one-byte key-valid flag and the four-byte leading NULL count.
-The exact SQ-L2 row codec carries the frame including computed values. Decode
-restores omitted leading and trailing NULLs. Key bytes count toward retained row
-and active probe memory, encoded width, decode scratch, cache occupancy and physical
-temp pages. Records wider than 16,384 bytes use the same chained storage as column keys.
-A managed byte frame packs repeated four-byte patterns, escaping its marker and using raw
-bytes when packing would grow the record. Decode is bounded by B and validates commands
-before decoding the exact row codec. Packing helps compressible frames. During Seal the
-sorter's runs and the index coexist: a spilled build needs up to about twice its packed
-size of temporary space, plus page framing, a small chunk-metadata run and any staged probe-side input of the statement. With the default
-quota of four grants, an incompressible build larger than about two grants refuses located
-CK05002 at Seal. Probe-heavy joins use less temporary space than partitioned probe spooling.
-A yield's consolidation can also raise CK05002. In a nested FULL tree the yield temporarily retains the parent's old build runs, its consolidated run, the child's index and any staged left inputs; that yield can be the statement's temp peak. Build-heavy incompressible joins have about half that former build capacity.
-Sorted output is written
-once to one indexed run. A charged directory records each chunk's first/last hash, opaque
-start position, sorted range and first/last ordinal. Chunks target 8,192 encoded bytes,
-also bounded by the decoded cache target. One large record occupies its own chunk.
-Chunk metadata saves positions from Position while writing the index. Its bounded writer
-uses the released sorter's overhead. The charged directory grows after the sorter and its
-final reader retire, paying for both old and new arrays.
+the retiring table before the arena is allocated. The entire packed record is a sort
+key with an empty value. Its unique first eight bytes determine the order, an unsigned
+32-bit composed hash followed by a 32-bit build ordinal, both big-endian. A one-byte
+key-valid flag and the four-byte leading NULL count complete the 13-byte header.
+The exact SQ-L2 row codec carries the frame including computed values. Decode restores
+omitted leading and trailing NULLs. Key bytes count toward retained row and active probe
+memory, encoded width, decode scratch, cache occupancy and physical temp pages.
+Records wider than 16,384 bytes use the same chained storage as column keys.
+A managed byte frame packs repeated four-byte patterns, escaping its marker and using
+raw bytes when packing would grow the record. Decode bounds expansion by B and
+validates commands before decoding the exact row codec.
 
-A probe never writes to temp. Binary search locates only chunks covering its hash. A
-charged LRU cache decodes those chunks. Groups spanning several chunks stream backwards,
-with descending ordinal order inside each chunk. Evicted arrays are dropped before the
-next allocation. The caller evaluates residual ON terms, WHERE and projections and
-counts each candidate once, preserving streaming call interleaving and the first
-error. Joins have no repartitioning, depth limit or skew refusal. Aggregation
-retains its eight-level limit.
+### Sealing and temporary space
 
-Decoded chunks validate that the width fits; omitted trailing cells restore as NULL.
-Page CRCs detect truncation. An operator-held hash of all 48-byte directory entries is compared before probing,
-including ranges for chunks no probe loads. The readers also validate ordinal range, non-decreasing unsigned hashes, increasing
-ordinals within each hash, directory endpoints, key families, recomputed hash and NULL
-flag. Damage retains located CK05004. Quotas, the free-space floor and I/O retain CK0500x.
+The sorter's key-only runs use the same four-byte length and packed bytes as the index.
+The arena still uses its original stride and the merge schedule still uses framed widths.
+Exclusive intermediate and final merges release consumed input pages as they advance.
+Storage fills a consumed slot from the file tail and truncates the file before crediting
+the quota. Each input needs only its existing reader page for this operation.
+The final merge writes one indexed run. It fully decodes and verifies every record while
+calculating the original decoded chunk charge. Chunks target 8,192 framed bytes and
+also respect the decoded target. A larger record occupies its own chunk.
+
+Let P be the packed index page count and C the chunk count. P is the ceiling of
+the sum of packed lengths including four bytes per record divided by 8,160.
+**Seal uses at most P + 32 + 16 + ceil(52 × C / 8,160) pages** for this build.
+The unread input and the output together represent at most one copy. Allow one
+rounding page for each of at most 32 files including the merge output, plus one
+partly consumed page for each of at most 16 active inputs. The final term covers
+the directory run, with a 48-byte entry and four-byte frame per chunk. For an
+admitted build, C cannot exceed floor(G / 48) for statement grant G. Directory
+arrays grow after the sorter and final reader retire, charging both old and new arrays.
+Other owners, including staged probe inputs, count separately against the same quota.
+Prefix handoff, an earlier arena resize and FULL unmatched sorting are separate phases
+that can set the statement peak. Failures release the build's runs and reservations.
+The engine sweeps abandoned temp files on reopen.
+
+### Probing and verification
+
+Binary search locates the last chunk whose first hash is at most the probe hash.
+Overlapping chunks and their entries stream backwards, preserving descending build
+ordinal for ties. A directory slot points directly at its resident chunk. An intrusive
+doubly linked list promotes hits and removes its least recently used tail in constant
+time per operation. A load seeks one reusable reader to the saved run position and
+copies records through one reusable destination. The cache keeps packed bytes with
+four-byte start offsets and an end sentinel. An evicted node and its buffer can
+serve the next load within that chunk's charge.
+
+Each probe, including a repeat, checks hash and validity before unpacking a record.
+An in-range miss allocates no row or cell. A matching header triggers a full decode
+and verification of width, key families, recomputed hash and NULL flag. Computed
+keys then pass through SqlHashJoinPath.EqualKeys. Only the active candidate survives
+across a yield so RowAt and FULL match marking can share it. The caller evaluates
+residual ON terms, WHERE and projections and counts each candidate once, preserving
+call interleaving and the first error. Probes never write to temp.
+
+Storage verifies framing, page identity, CRC and file length. Seal checks global
+hash and ordinal order and computes a checksum over the lengths and bytes in each
+chunk. An operator-held hash covers the directory, including those checksums and
+all ranges, before probing. Every load checks the entire chunk against its checksum,
+including skipped payloads, and validates header ranges, order and hash endpoints.
+A changed hash or flag therefore cannot silently hide a row even with a repaired
+page CRC. Skipped cells get no new semantic decode. An untouched chunk has already
+passed seal verification and is read again only if requested or scanned by FULL.
+Damage retains located CK05004. Quotas, the free-space floor and I/O retain CK0500x.
+Joins have no repartitioning, depth limit or skew refusal. Aggregation retains its
+eight-level limit.
+
 An eligible computed join without a configured temp directory reports CK05002
 at handoff. A build record too large for the cache still reports CS05067.
 Correlated/lateral inputs, deferred collations, SQL/JSON,
@@ -1112,6 +1143,8 @@ unmatched grant is released or the join is disposed. Buffer spills never change 
 Deferred mode lasts while any debt remains, ending on the next append after the count reaches
 zero, or at completion when no further output arrives. Neither sort calls an expression.
 
+### Memory and metrics
+
 The minimum statement grant is 262,144 B. The build width B starts at the smaller of
 16,384 and the sixteen-way sort bound. B grows to cover the largest original row plus
 48 bytes. A wider suffix drains the existing sorter before resizing the arena.
@@ -1134,15 +1167,25 @@ cannot trigger a yield, and arena ordering is immaterial.
 Admission checks the complete original build row plus 48 B before NULL trimming or
 packing. Admission also refuses CS05067 immediately if that decoded record plus its
 per-chunk overhead can never fit the largest possible cache G/4.
-Build codec scratch charges 32,768 + 2B + 2D; D bounds a decoded build row. Probe reader
-and decode overlap charge 8,704 + B + 2D. Decoded chunks, including LRU objects, target
-min(G/4, M + 24,064 + B). A larger admissible record occupies its own chunk. The FULL bitmap
-and old/new directory arrays also consume the available grant; the target alone does not
-guarantee that a chunk can be admitted after these charges. Their minimum working set must fit.
-The cache targets G/4, reduced by other operators'
-reservations, and must admit one decoded chunk with its LRU objects. Its reservation stays
-live through probes so downstream sorting leaves room for the next probe. Directory slots
-charge 48 B (actual struct 40 B), plus array headers. Per-operator objects, small arrays,
+Build codec scratch charges 32,768 + 2B + 2D, where D bounds a decoded build row.
+The probe reserves 8,704 + B + 2D once for its reader and page, reusable record
+destination and decode overlap. A cached frame can unpack into the idle destination.
+
+The cache keeps the original reservation and eviction thresholds. Each chunk costs
+128 + L bytes, where L = 24 + sum(32 + SqlTempRowCodec.DecodedBytes(row)).
+The 128 bytes cover the intrusive node, array header, alignment and offset sentinel.
+The other L bytes bound the packed records and offsets. When an encoding exceeds
+L (for example, three-byte UTF-8 characters), the cache keeps only a header,
+eight-byte checksum and offset per row. Matching candidates seek back and validate
+the selected bytes against that checksum before decoding. This preserves admission
+and cache residency even for a wide singleton.
+
+Chunks target min(G/4, M + 24,064 + B). A larger admissible record occupies its
+own chunk. The cache targets G/4, reduced by other reservations, and must admit
+the largest chunk. Its reservation stays live through probes so downstream sorting
+leaves room for the next probe. The FULL bitmap and old/new directory arrays must
+also fit. Directory slots charge 48 B including the cache reference, plus array
+headers. Per-operator objects, small arrays,
 file and owner residue are charged separately; the original table keeps its 104 B charge. Staged sources sharing the join statement charge 1,280 B of fixed
 objects; collectors using that statement or deferring charge 1,280 B plus their actual ordering-column and family arrays.
 Staged sources (including GROUP BY inputs) outside the join statement, and non-deferred
@@ -1165,9 +1208,9 @@ are charged. Combined joins, GROUP BY and ORDER BY use G plus this single allowa
 
 EXPLAIN ANALYZE reports spilled_bytes (largest physical snapshot), spill_peak_bytes (owner
 high-water mark), spill_runs (sorter runs written, including a consolidated prefix after the arena gives way), spill_merge_passes (sum of sorter merge
-depths) and hash_join_probe_chunk_reads (decoded cache misses during probes, excluding build
+depths) and hash_join_probe_chunk_reads (chunk loads during probes, excluding build
 and unmatched scans). With separate sort metrics, hash owner byte/run/merge names have a
-hash_ prefix. Internal ProbeBytesRead counts encoded bytes and framing decoded by probes.
+hash_ prefix. Internal ProbeBytesRead counts encoded bytes and framing read by probes.
 Physical fields are not cumulative I/O. Joins never increment hash_spill_batches or
 hash_spill_passes; these keep aggregation's meanings when aggregation also spills.
 

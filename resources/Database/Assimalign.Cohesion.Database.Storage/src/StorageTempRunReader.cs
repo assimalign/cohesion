@@ -26,6 +26,8 @@ public sealed class StorageTempRunReader : IDisposable
     private int _seekOffset;
     private bool _seeked;
     private bool _checkBoundary;
+    internal bool ConsumePages { get; init; }
+    internal long RecordsRead => _records;
     private readonly long _prefixLength = -1;
     private readonly long _prefixCount;
     private readonly long _prefixStride;
@@ -186,7 +188,8 @@ public sealed class StorageTempRunReader : IDisposable
             if (_position == _used)
             {
                 if (_pageIndex >= _run.PageCount) { throw StorageTempException.Damage(); }
-                _run.ReadPage(_pageIndex, _page.Span);
+                if (ConsumePages) { _run.ReadMergePage(_pageIndex, _page.Span, token); }
+                else { _run.ReadPage(_pageIndex, _page.Span); }
                 token.ThrowIfCancellationRequested();
                 var page = _page.Span;
                 int used = BinaryPrimitives.ReadUInt16LittleEndian(page[16..]);

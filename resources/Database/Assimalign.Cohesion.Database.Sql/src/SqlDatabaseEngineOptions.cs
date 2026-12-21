@@ -107,15 +107,17 @@ public sealed class SqlDatabaseEngineOptions
     /// Zero refuses all growth. Must be nonnegative. The live free-space floor always applies.</summary>
     public long? TempSpaceQuota { get; set; }
 
-    /// <summary>Gets or sets the statement's physical temporary-byte quota. Null uses four times
+    /// <summary>
+    /// Gets or sets the statement's physical temporary-byte quota. Null uses four times
     /// StatementMemoryBudget, saturating at Int64.MaxValue. Zero refuses growth. Must be nonnegative.
     /// Eligible root SELECT and CTAS source-root sorts, plain fixed-state hash aggregation, unordered hash DISTINCT,
     /// hash joins and retained normalized join buffers spill. Their source, partition, index and sort files share this quota.
-    /// At Seal a join's sorted build and index coexist, needing about twice the packed build size plus framing,
-    /// chunk metadata and any staged probe-side input of the statement; other SQL buffers retain their existing memory-budget policy.</summary>
-    /// <remarks>A yield's consolidation can raise CK05002 and, in nested FULL trees, can be the statement's temp peak:
-    /// the old build runs, consolidated run and child index coexist. Optional arenas yield only if their total extra
-    /// plus free memory can satisfy the reservation; hopeless requests retain CS05067 without temp writes.</remarks>
+    /// Sealing a hash join releases consumed input pages as the packed index grows. Allow up to 48 additional
+    /// pages for merge inputs and rounding, plus the chunk directory and any staged inputs of the statement.
+    /// </summary>
+    /// <remarks>Arena consolidation can raise CK05002 and can set the statement's peak in nested FULL joins.
+    /// Optional arenas yield only if their total extra plus free memory can satisfy the reservation.
+    /// An impossible reservation retains CS05067 without temp writes.</remarks>
     public long? StatementTempSpaceQuota { get; set; }
 
     /// <summary>

@@ -190,15 +190,10 @@ public sealed partial class SqlSortSpillConformanceTests
                 }
                 else if (component == "cache")
                 {
-                    var rows = new SqlHashJoinSpill.BuildRecord[16];
-                    unit = 24 + 128;
-                    for (int row = 0; row < 16; row++)
-                    {
-                        object?[] values = [row, new string('x', 128)];
-                        rows[row] = new(0, row, true, values); unit += SqlHashJoinSpill.CachedRecordBytes(values);
-                    }
-                    var chunk = new SqlHashJoinSpill.CachedChunk(0, rows, unit);
-                    roots[i] = new LinkedListNode<SqlHashJoinSpill.CachedChunk>(chunk);
+                    var chunk = new SqlHashJoinSpill.CachedChunk();
+                    chunk.Reset(i, SqlHashJoinSpill.ChunkBytes, SqlHashJoinSpill.ChunkBytes, headersOnly: false);
+                    roots[i] = chunk;
+                    unit = SqlHashJoinSpill.ChunkBytes + 128;
                 }
                 else if (component == "sorter")
                 {

@@ -27,6 +27,7 @@ public sealed class StorageTempSorter : IDisposable
     private readonly Comparison<int> _compareOffsets;
     private readonly int _arenaSize;
     private readonly int _maximumRecordLength;
+    private int _maximumFramedLength = 16;
     private int _runCount;
     private int _used;
     private int _count;
@@ -35,6 +36,7 @@ public sealed class StorageTempSorter : IDisposable
     private long _keyComparisons;
     private bool _completed;
     private bool _disposed;
+    private bool _hasValues;
 
     private StorageTempSorter(StorageTempStatement statement, int grant, int maximumRecordLength, int fanIn, int maximumOpenRuns)
     {
@@ -127,10 +129,13 @@ public sealed class StorageTempSorter : IDisposable
         try
         {
             long ordinal = 0;
+            int maximumFramedLength = 16;
             WritePrefix();
             cancellationToken.ThrowIfCancellationRequested();
             var sorter = Create(statement, memoryGrant, maximumRecordLength, maximumOpenRuns);
             sorter._ordinal = ordinal;
+            sorter._hasValues = run.BareKeys != ordinal;
+            sorter._maximumFramedLength = maximumFramedLength;
             sorter.Push(run, cancellationToken); sorter.RunsCreated = 1; sorter.RecordsWritten = ordinal;
             return sorter;
 
@@ -150,6 +155,13 @@ public sealed class StorageTempSorter : IDisposable
                     long length = 16L + key.Length + value.Length;
                     if (length > maximumRecordLength)
                     { StorageEventSource.Log.TempRefused(StorageTempException.RecordTooLargeCode); throw new StorageTempException(StorageTempException.RecordTooLargeCode, ErrorMessages.TempSortRecordLarge); }
+                    maximumFramedLength = Math.Max(maximumFramedLength, (int)length);
+                    if (value.IsEmpty && run.BareKeys == ordinal)
+                    {
+                        run.Append(key.Span, cancellationToken);
+                        run.BareKeys++; ordinal++;
+                        continue;
+                    }
                     BinaryPrimitives.WriteInt32LittleEndian(header, key.Length);
                     BinaryPrimitives.WriteInt32LittleEndian(header[4..], value.Length);
                     BinaryPrimitives.WriteInt64LittleEndian(header[8..], ordinal++);
@@ -200,6 +212,8 @@ public sealed class StorageTempSorter : IDisposable
                 throw new StorageTempException(StorageTempException.RecordTooLargeCode, ErrorMessages.TempSortRecordLarge);
             }
             if (_used + size > _arenaSize || _count == (_workspace.Length - _arenaSize) / 4) { Flush(cancellationToken); }
+            _hasValues |= !value.IsEmpty;
+            _maximumFramedLength = Math.Max(_maximumFramedLength, (int)size);
             var row = _workspace.AsSpan(_used, (int)size);
             BinaryPrimitives.WriteInt32LittleEndian(row, key.Length);
             BinaryPrimitives.WriteInt32LittleEndian(row[4..], value.Length);
@@ -224,7 +238,11 @@ public sealed class StorageTempSorter : IDisposable
                 token.ThrowIfCancellationRequested();
                 var row = _workspace.AsSpan(offset);
                 int length = 16 + BinaryPrimitives.ReadInt32LittleEndian(row) + BinaryPrimitives.ReadInt32LittleEndian(row[4..]);
-                run.Append(row[..length], token); RecordsWritten++;
+                // Equal bare keys are indistinguishable and precede any later
+                // value-bearing tie. Keep arena and fan-in sizing unchanged.
+                if (!_hasValues) { run.Append(row[16..length], token); run.BareKeys++; }
+                else { run.Append(row[..length], token); }
+                RecordsWritten++;
             }
             run.Seal(token); RunsCreated++;
         }
@@ -244,7 +262,7 @@ public sealed class StorageTempSorter : IDisposable
     private void MergeSmallest(int count, CancellationToken token)
     {
         Array.Sort(_levels, _depths, 0, _runCount,
-            Comparer<StorageTempRun?>.Create((left, right) => left!.PageCount.CompareTo(right!.PageCount)));
+            Comparer<StorageTempRun?>.Create((left, right) => left!.SortPages.CompareTo(right!.SortPages)));
         var inputs = new StorageTempRun[count]; int depth = 0;
         for (int i = 0; i < count; i++) { inputs[i] = _levels[i]!; depth = Math.Max(depth, _depths[i]); }
         var output = Merge(inputs, token);
@@ -261,7 +279,12 @@ public sealed class StorageTempSorter : IDisposable
         var output = _statement.CreateRun(token); output.UsePage(_outputPage);
         try
         {
-            while (reader.MoveNext(token)) { output.Append(reader.Record, token); RecordsWritten++; }
+            while (reader.MoveNext(token))
+            {
+                if (!_hasValues) { output.Append(reader.Key.Span, token); output.BareKeys++; }
+                else { output.Append(reader.Record, token); }
+                RecordsWritten++;
+            }
             _keyComparisons += reader.KeyComparisons;
             output.Seal(token);
             foreach (var input in inputs) { input.Dispose(); }
@@ -284,9 +307,8 @@ public sealed class StorageTempSorter : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested(); Flush(cancellationToken);
             // Wide final records need room for one decoded consumer row as well as read heads.
-            int actualMaximum = 16;
-            for (int i = 0; i < _runCount; i++) { actualMaximum = Math.Max(actualMaximum, _levels[i]!.MaximumRecordLength); }
-            int finalFanIn = actualMaximum > MemoryGrant / 64 ? Math.Min(FanIn, 8) : FanIn;
+            // Use the original framed lengths even if only part of a prefix was compacted.
+            int finalFanIn = _maximumFramedLength > MemoryGrant / 64 ? Math.Min(FanIn, 8) : FanIn;
             // Merge the partial group first, so later groups all use FanIn inputs.
             while (_runCount > finalFanIn)
             { MergeSmallest(2 + (_runCount - finalFanIn - 1) % (FanIn - 1), cancellationToken); }
@@ -296,12 +318,9 @@ public sealed class StorageTempSorter : IDisposable
                 runs[i] = _levels[i]!;
                 MergePasses = Math.Max(MergePasses, _depths[i] + (runs.Length > 1 ? 1 : 0));
             }
-            // The declared bound fixes fan-in; final readers only need the actual maximum.
-            int finalMaximum = 16;
-            foreach (var run in runs) { finalMaximum = Math.Max(finalMaximum, run.MaximumRecordLength); }
             _workspace = []; _outputPage = [];
-            _finalReader = new StorageTempSortReader(_statement, runs, finalMaximum,
-                new byte[runs.Length * (StorageTempSpace.PageSize + finalMaximum)], true);
+            _finalReader = new StorageTempSortReader(_statement, runs, _maximumFramedLength,
+                new byte[runs.Length * (StorageTempSpace.PageSize + _maximumFramedLength)], true);
             Array.Clear(_levels); _runCount = 0; _completed = true;
             return _finalReader;
         }
