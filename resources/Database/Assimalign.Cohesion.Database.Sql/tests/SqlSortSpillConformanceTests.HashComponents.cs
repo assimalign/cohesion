@@ -270,7 +270,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 return measured;
             }));
         }
-        long charged = GroupStateBytes(null!, []);
+        long charged = SqlPlanExecutor.GroupStateBytes([]);
         batch.Check(() => [Ceiling("group header bytes", rounds.Min(x => x.Value) / 3072, charged, Term.Maximum(rounds) / 3072)], () =>
         {
             long live = rounds.Min(x => x.Value);
@@ -297,5 +297,5 @@ public sealed partial class SqlSortSpillConformanceTests
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     [return: UnsafeAccessorType("Assimalign.Cohesion.Database.Sql.Internal.SqlPlanExecutor+HashSpillEntry, Assimalign.Cohesion.Database.Sql")]
-    private static extern object NewHashEntry([UnsafeAccessorType("Assimalign.Cohesion.Database.Sql.Internal.SqlPlanExecutor+GroupAggregateState[], Assimalign.Cohesion.Database.Sql")] object states, long ordinal);
+    private static extern object NewHashEntry(SqlPlanExecutor.GroupAggregateSlot[] states, long ordinal);
 }

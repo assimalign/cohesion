@@ -1241,15 +1241,20 @@ differential corpus exercises these cases and the NUMERIC result check. Expressi
 CS05067 boundary at the same budget, rather than promising that an unsupported small grant
 reaches the error observed with a fitting large grant.
 
-The capacity contract is by live row and state shape. The in-memory phase retains the original
-accounting: live heap per aggregate is SUM/AVG 136 B, MIN/MAX 224–232 B and COUNT 112 B,
-against 128 B charged. This known under-charge preserves fitting capability;
-the live ≤ G + 262,144 bound holds from the handoff onward, when measured replay charges apply:
+Group admission and hash replay use the same `GroupStateBytes` calculation. The group
+costs 128 B plus 128 B per aggregate slot, including FILTER calls. A DISTINCT or ordered
+call adds 192 B once, plus 128 B per ordering key and 32 B per argument collation.
+The retained key, variable data, output and the replay entry have separate reservations.
+Recursive scratch keeps its existing fixed group and slot allowance and accounts for
+input buffers separately.
+For example, one INT key and one INT aggregate input with both result columns cost
+96 + 128 + 128 + 136 = 488 B per completed group. A 64 MiB grant holds 137,518
+such groups without temp space.
 
 | Shape | Admission and spill capacity |
 | --- | --- |
 | One scalar group key, COUNT(*) | 96 B key + 128 B group + 128 B accumulator = 352 B per live group; 8,000 groups are 2,816,000 B, over ten 262,144 B grants |
-| K fixed scalar keys, A ordinary native aggregates | 56 + 40K B key and 128 B group overhead plus 128 B per plain aggregate in memory, before variable payloads; replay alone charges 256 B per MIN/MAX, 144 B per SUM/AVG and 128 B per other plain aggregate, plus a 32 B replay entry |
+| K fixed scalar keys, A ordinary native aggregates | 56 + 40K B key and 128 + 128A B group state in both phases, plus a 32 B entry on replay |
 | COUNT, floating or bounded exact SUM/AVG, fixed-width MIN/MAX, native BOOL_AND/BOOL_OR/EVERY | Fixed native state; MIN/MAX admit only numeric, temporal, boolean and UUID families (or constant NULL). Text/CHAR and binary extrema keep CS05067. COUNT(x) partitions only a NULL/non-NULL flag after evaluating/coercing x at input |
 | Streamed scan/system-view unordered hash DISTINCT | Original seen entry and output row each pay their existing charge; the first row/spelling survives. Replayed keys pay their key plus a 64 B entry allowance. Join-output DISTINCT retains its existing refusal |
 | Rows in partitions or ordinal spool | Logical records include the ordinal. A chained partition reader reserves its page, largest record, decoded overlap and repartitioning workspace. The ordinal merge accounts for replacing a nine-byte cell with an eight-byte key and sixteen bytes of sort framing. |
@@ -1299,18 +1304,52 @@ frame of at most 16,360 B, and an 8,192 B final-run writer page account for at m
 objects use the remainder. Partition writer pages are released at Seal, so a fresh set
 is live for only one active repartitioning level at a time. The live-heap test samples input,
 batch entry, populated replay batches and ordered output at 12,000 and 24,000 rows with
-128-character keys. Both populations force one first-level partition and must repartition, so both fill a replay batch. Each population's peak from the handoff through ordered output must fit a 1 MiB grant plus that allowance; the replay peaks (batch entry, populated batches and ordered output) may differ by at most 131,072 B (128 KiB). Each execution uses its pre-run baseline, and each population takes the minimum of three executions: reclaiming pre-existing pooled buffers must not increase the measured replay. ArrayPool rent, allocation, trim and drop events accompany every execution. Mutants retaining a 1,024 B payload or a 64 B object per input row must fail the absolute or growth guard respectively; the smaller mutant must fail in all three paired executions. Fitting representation and allocations are retained. Replay state charges
-include the executor wrapper, accumulator, retained scalar box and group-array slot; MIN/MAX
-also retain the executor's mirrored value. SqlFunctionContext is a ref struct and is not retained.
-Marginal forced-GC tests at two populations bound every spillable native kind and value family,
-key rows and identity maps, replay dictionaries, DISTINCT representatives and ordinal source readers.
-They compare marginal live bytes per entry, rounded down, with the per-entry charge.
+128-character keys. Both populations force one first-level partition and must repartition, so both fill a replay batch. Each population's peak from the handoff through ordered output must fit a 1 MiB grant plus that allowance; the replay peaks (batch entry, populated batches and ordered output) may differ by at most 131,072 B (128 KiB). Each execution uses its pre-run baseline, and each population takes the minimum of three executions: reclaiming pre-existing pooled buffers must not increase the measured replay. ArrayPool rent, allocation, trim and drop events accompany every execution. Mutants retaining a 1,024 B payload or a 64 B object per input row must fail the absolute or growth guard respectively; the smaller mutant must fail in all three paired executions.
+
+A plain group slot holds its accumulator directly. The attached function supplies its
+name and options. The MIN/MAX accumulator owns the sole winning value. The executor
+keeps a wrapper only for buffered calls and shares the bound ordering across groups.
+With no explicit ordering keys the DISTINCT tuple doubles as its representative.
+Only an explicit ordering can require replacing that representative.
+Exact statistics store the scale-28 sum and sum of squares in 32 and 56 inline bytes.
+Even at BIGINT's maximum row count, a scaled decimal below 2^190 needs at most
+254 signed bits for the sum and 443 magnitude bits for the sum of squares.
+`BigInteger` intermediates do not survive a transition. STRING_AGG retains a string
+and a short append buffer with at most three spare characters.
+
+The following marginal live sizes include the slot and any retained scalar box.
+Separate ledger reservations for payloads, collection builders and input rows are
+deducted. The Release x64 probe warms 1,024 groups, replaces 100,000 empty slot arrays
+with populated ones and measures the difference across blocking full collections.
+It takes the lowest of three rounds in an isolated process with pool trimming checked,
+rounded to the nearest byte. The array header belongs to the fixed group cost.
+
+| Built-in call | Live B per call | State charge in B |
+| --- | ---: | ---: |
+| COUNT(*) and COUNT(value) | 40 | 128 |
+| SUM, AVG | 56 exact, 48 floating | 128 |
+| MIN, MAX | 104–112 for fixed-width winners, 112 for text or binary, 80 for NULL only | 128 |
+| BOOL_AND, BOOL_OR, EVERY | 56 | 128 |
+| STDDEV, STDDEV_SAMP, STDDEV_POP, VARIANCE, VAR_SAMP, VAR_POP | 128 exact, 56 floating | 128 |
+| STRING_AGG | 88 for one 32-character value, 118 for two with a comma | 128 |
+| LISTAGG with one required ordering key | 184 | 448 |
+| ARRAY_AGG | 72–80 | 128 |
+| JSONB_AGG, JSONB_OBJECT_AGG, JSON_ARRAYAGG, JSON_OBJECTAGG | 32 | 128 |
+
+COUNT plus filtered SUM measure 96 B against 256 B. COUNT, MIN and MAX together
+measure 248 B against 384 B. With one input tuple per group and the input reservation
+deducted, exact STDDEV(DISTINCT id) measures 344 B against 352 B. Adding ORDER BY id
+measures 320 B against 480 B because the ordered input has its own reservation.
+The same measurements for MIN are 288 B and 240 B. Ordered MIN without DISTINCT
+measures 160 B against 448 B. These allowances do not change which calls can spill.
+
+Marginal heap tests also cover key rows and identity maps, replay dictionaries,
+DISTINCT representatives and ordinal source readers.
 The replay entry object itself has a 32 B charge. Its synchronous construction loop keeps
 all 3,072 new entries in preallocated slots, so the allocating thread's byte count measures
 their retained size exactly. Each round must fit 98,304 B. A padded entry with one additional
 8 B field must exceed that bound in every round.
-The seeded corpus replays and samples phase changes at 1 and 2 MiB in CI, each in two statement-range shards ([0,128) and [128,256)); at 4 MiB every statement fits under the original charges, so that unsharded case pins fitting equivalence and the absence of a handoff and has nothing to sample. The extended run uses 2,000 statements at 1, 2, 4 and 16 MiB. Near-budget aggregates complete wherever the original charges complete at the same grant and quota. Only replay charges the measured state; an input handoff occurs
-only at the original refusal boundary. Decoded hash records validate their ordinal, key families,
+The seeded corpus replays and samples phase changes at 1 and 2 MiB in CI, each in two statement-range shards ([0,128) and [128,256)); at 4 MiB every statement fits under the original charges, so that unsharded case pins fitting equivalence and the absence of a handoff and has nothing to sample. The extended run uses 2,000 statements at 1, 2, 4 and 16 MiB. Near-budget aggregates complete wherever the original charges complete at the same grant and quota. The common state charge preserves the input handoff boundary. Decoded hash records validate their ordinal, key families,
 acceptance flags and state types before use; mismatched tags retain located CK05004.
 
 EXPLAIN ANALYZE reports hash_spill_batches and hash_spill_passes, and the existing
@@ -3819,7 +3858,7 @@ Aggregate maps span every group at the same aggregate position: DISTINCT tuples,
 inputs and native extrema each have an owner, so group count does not multiply one shared
 payload. Extrema preserve the fixed state's existing 32-byte value-ABI allowance; narrow extrema
 allocate no identity-owner array. STRING_AGG
-builder growth represents real copies and keeps its existing charge. All-distinct wide values
+reserves two bytes per retained character, including delimiters after the first value. All-distinct wide values
 add 64 B per identity, which can reduce capacity at an admission boundary.
 
 The group post-input body deliberately duplicates the base body, and `PrepareJoinInputsAsync`
@@ -12655,11 +12694,13 @@ boxed/text/binary cells, including both padded CHAR payloads and trimmed compari
 Plain SELECT uses per-buffer reservations and lazy wide-cell identity maps, without lending or eviction.
 Before wide-cell deduplication, a retained row R costs 32 + SqlHashJoinTable.RowBytes(R): a fixed list slot plus
 its array and conservative boxed/text/binary/CHAR payload. DISTINCT/seen/count entries cost
-64 + RowBytes(key). A group costs 128 plus its retained key and 128 per ordinary
-aggregate; each DISTINCT or ordered aggregate instead costs 320 + 128 per ordering key +
-32 per argument collation, matching the grouping-set per-aggregate allowance;
-aggregate DISTINCT tuples and ordered inputs reserve their own rows and entry slots. Native
-variable-width extrema and string aggregate state also charge retained payload growth.
+64 + RowBytes(key). Both fitting and replay reserve the retained key and the same
+`GroupStateBytes` amount described above. Grouping sets buffer all calls and reserve
+eight more bytes per grouping key. Aggregate DISTINCT tuples and ordered inputs
+reserve their own rows and entry slots. `AdmitNativeAggregateState` reserves the
+excess of a retained MIN/MAX value over its 32 B scalar allowance and credits a
+displaced winner. Wide cells use the position's shared identity map. String aggregates
+reserve character growth separately, and array and JSON builders keep their own ledger.
 A collector entry costs 32 + RowBytes(output) + RowBytes(keys), including bounded top-N heaps;
 its slot covers kept output through Finish, without a second row charge. Full SortRows key
 scratch costs 64 + RowBytes(keys) per row, plus 32 + RowBytes(row) for its sorted list. Each concurrently retained

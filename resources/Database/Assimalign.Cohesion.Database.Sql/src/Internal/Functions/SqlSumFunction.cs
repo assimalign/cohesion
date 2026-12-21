@@ -29,41 +29,36 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
     protected override SqlAggregateAccumulator CreateAccumulatorCore(scoped in SqlFunctionContext context)
         => ReturnType.Storage.Type switch
         {
-            DatabaseType.Float32 => new FloatingAccumulator<float>(_average),
-            DatabaseType.Float64 => new FloatingAccumulator<double>(_average),
-            _ => new Accumulator(Name, _average),
+            DatabaseType.Float32 => new FloatingAccumulator<float>(),
+            DatabaseType.Float64 => new FloatingAccumulator<double>(),
+            _ => new Accumulator(),
         };
 
     [System.Diagnostics.DebuggerDisplay("FloatingAccumulator")]
     [System.Diagnostics.DebuggerTypeProxy(typeof(FloatingAccumulator<>.DebugView))]
     private sealed class FloatingAccumulator<T> : SqlAggregateAccumulator where T : struct, IFloatingPointIeee754<T>
     {
-        private readonly bool _average;
-        private long _count;
         private T _sum;
 
-        internal FloatingAccumulator(bool average)
-        {
-            _average = average;
-        }
+        private bool Average => ((SqlSumFunction)Function)._average;
 
         protected override void AddCore(scoped in SqlArguments arguments)
         {
             var value = arguments[0];
             T number = value.Type == DatabaseType.Float32 ? T.CreateChecked(value.AsSingle()) : T.CreateChecked(value.AsDouble());
             // The first input supplies the sign of zero for SUM. AVG starts with a zero double sum.
-            T next = _count == 0 && !_average ? number : _sum + number;
+            T next = RowCount == 0 && !Average ? number : _sum + number;
             if (T.IsInfinity(next) && T.IsFinite(_sum) && T.IsFinite(number))
             {
                 throw SqlEvaluationException.NumericValueOutOfRange(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    ErrorMessages.FloatingAggregateOverflow, _average ? "AVG" : "SUM", SqlValueConverter<T>.Type.Name));
+                    ErrorMessages.FloatingAggregateOverflow, Function.Name, SqlValueConverter<T>.Type.Name));
             }
             _sum = next;
-            _count = checked(_count + 1);
+            CountRow();
         }
 
         protected override SqlValue FinishCore()
-            => _count == 0 ? SqlValue.Null : SqlValueConverter<T>.ToValue(_average ? _sum / T.CreateChecked(_count) : _sum);
+            => RowCount == 0 ? SqlValue.Null : SqlValueConverter<T>.ToValue(Average ? _sum / T.CreateChecked(RowCount) : _sum);
 
         private sealed class DebugView
         {
@@ -76,16 +71,9 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlSumFunction.Accumulator.DebugView))]
     private sealed class Accumulator : SqlAggregateAccumulator
     {
-        private readonly string _name;
-        private readonly bool _average;
-        private long _count;
         private decimal _sum;
 
-        internal Accumulator(string name, bool average)
-        {
-            _name = name;
-            _average = average;
-        }
+        private bool Average => ((SqlSumFunction)Function)._average;
 
         /// <inheritdoc />
         /// <exception cref="SqlEvaluationException">The sum or the count overflowed (<c>CS02002</c>).</exception>
@@ -95,7 +83,7 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
             var value = arguments[0];
             try
             {
-                _count = checked(_count + 1);
+                CountRow();
                 decimal number = value.Type switch
                 {
                     DatabaseType.Int8 => value.AsSByte(),
@@ -103,21 +91,21 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
                     DatabaseType.Int32 => value.AsInt32(),
                     DatabaseType.Int64 => value.AsInt64(),
                     DatabaseType.Decimal => value.AsDecimal(),
-                    _ => throw DatabaseException.CreateEngineFailure(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreDatabase, _name)),
+                    _ => throw DatabaseException.CreateEngineFailure(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreDatabase, Function.Name)),
                 };
                 _sum = checked(_sum + number);
             }
             catch (OverflowException exception)
             {
                 throw SqlEvaluationException.NumericValueOutOfRange(
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreSqlEvaluation2, _name), exception);
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreSqlEvaluation2, Function.Name), exception);
             }
         }
 
         /// <summary>Decimal division keeps a fractional mean, rounding to even at the last digit.</summary>
         /// <returns>The sum or the mean; NULL for a group without a non-NULL value.</returns>
         protected override SqlValue FinishCore()
-            => _count == 0 ? SqlValue.Null : SqlValue.FromDecimal(_average ? _sum / _count : _sum);
+            => RowCount == 0 ? SqlValue.Null : SqlValue.FromDecimal(Average ? _sum / RowCount : _sum);
 
         private sealed class DebugView
         {

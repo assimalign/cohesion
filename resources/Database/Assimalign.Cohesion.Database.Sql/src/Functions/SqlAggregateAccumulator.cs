@@ -34,7 +34,13 @@ namespace Assimalign.Cohesion.Database.Sql;
 public abstract class SqlAggregateAccumulator
 {
     private SqlAggregateFunction? _function;
-    private bool _finished;
+    // Native calls can use the low 63 bits of the lifecycle word for their checked
+    // row count. Finish sets the sign bit before entering any user code, even on failure.
+    private long _countAndFinished;
+
+    internal SqlAggregateFunction Function => _function!;
+    internal long RowCount => _countAndFinished & long.MaxValue;
+    internal void CountRow() => _countAndFinished = checked(_countAndFinished + 1);
 
     /// <summary>Initializes an accumulator; its function attaches when the engine receives it.</summary>
     protected SqlAggregateAccumulator()
@@ -53,7 +59,7 @@ public abstract class SqlAggregateAccumulator
     {
         var function = _function
             ?? throw new InvalidOperationException(ErrorMessages.SqlAggregateAccumulatorAddFailure);
-        if (_finished)
+        if (_countAndFinished < 0)
         {
             throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlAggregateAccumulatorAddFailure2, function.Name));
         }
@@ -197,12 +203,12 @@ public abstract class SqlAggregateAccumulator
     {
         var function = _function
             ?? throw new InvalidOperationException(ErrorMessages.SqlAggregateAccumulatorAddFailure);
-        if (_finished)
+        if (_countAndFinished < 0)
         {
             throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlAggregateAccumulatorFinishFailure, function.Name));
         }
 
-        _finished = true;
+        _countAndFinished |= long.MinValue;
         SqlValue result;
         try
         {

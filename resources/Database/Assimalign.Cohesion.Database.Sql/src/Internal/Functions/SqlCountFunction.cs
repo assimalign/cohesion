@@ -28,15 +28,13 @@ internal sealed class SqlCountFunction : SqlAggregateFunction
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlCountFunction.Accumulator.DebugView))]
     private sealed class Accumulator : SqlAggregateAccumulator
     {
-        private long _count;
-
         /// <inheritdoc />
         /// <exception cref="SqlEvaluationException">The count passed BIGINT (<c>CS02002</c>).</exception>
         protected override void AddCore(scoped in SqlArguments arguments)
         {
             try
             {
-                _count = checked(_count + 1);
+                CountRow();
             }
             catch (OverflowException exception)
             {
@@ -46,7 +44,7 @@ internal sealed class SqlCountFunction : SqlAggregateFunction
         }
 
         /// <inheritdoc />
-        protected override SqlValue FinishCore() => SqlValue.FromInt64(_count);
+        protected override SqlValue FinishCore() => SqlValue.FromInt64(RowCount);
 
         private sealed class DebugView
         {
