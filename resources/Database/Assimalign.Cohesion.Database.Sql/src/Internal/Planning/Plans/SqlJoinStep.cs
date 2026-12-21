@@ -9,6 +9,8 @@ internal record SqlJoinStep(int Binding, SqlJoinType Kind, SqlBoundExpression? C
 {
     internal SqlHashJoinPath? Hash { get; init; }
 
+    internal SqlBoundExpression? Residual => Hash is SqlComputedHashJoinPath keys ? keys.Residual : Condition;
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Sql.Internal.SqlJoinStep _target;

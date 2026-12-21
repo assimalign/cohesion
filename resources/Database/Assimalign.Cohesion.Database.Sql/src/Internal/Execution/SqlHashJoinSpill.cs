@@ -8,7 +8,7 @@ using Assimalign.Cohesion.Database.Storage;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 // The build is indexed once. A probe visits only its hash's chunks, backwards, and
-// leaves expression evaluation and candidate accounting at the original caller boundary.
+// leaves residual evaluation and candidate accounting at the original caller boundary.
 [System.Diagnostics.DebuggerDisplay("SQL indexed hash join spill")]
 [System.Diagnostics.DebuggerTypeProxy(typeof(SqlHashJoinSpill.DebugView))]
 internal sealed class SqlHashJoinSpill : IDisposable
@@ -21,6 +21,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
     internal static long DirectoryBytes(int capacity) => 24 + (long)DirectoryEntryBytes * capacity;
     internal static long BitmapBytes(long count) => 24 + (((count + 7) / 8 + 7) & ~7L);
     internal static long CachedRecordBytes(object?[] row) => 32 + SqlTempRowCodec.DecodedBytes(row);
+    internal static bool FitsCache(object?[] row, long budget) => CachedRecordBytes(row) + 152 <= budget / 4;
     internal static long BuildSorterGrant(int bound) => Math.Max(65536, 32768 + 2L * (8192 + bound));
     internal static long SorterCharge(long grant) => grant;
     private readonly SqlHashJoinPath _keys;
@@ -57,11 +58,14 @@ internal sealed class SqlHashJoinSpill : IDisposable
     internal SqlHashJoinSpill? NextOptionalArena;
     internal long OptionalArenaBytes => _sorterGrant - BuildSorterGrant(_bound);
 
+    internal SqlExpressionEvaluator? Evaluator { get; }
+
     internal SqlHashJoinSpill(SqlDatabaseSession owner, SqlHashJoinPath keys,
-        SqlStatementMetrics metrics, long budget, bool trackUnmatched)
+        SqlStatementMetrics metrics, long budget, bool trackUnmatched, SqlExpressionEvaluator? evaluator = null)
     {
-        if (keys.InnerExpressions is not null || keys.OuterExpressions is not null || budget < 262144)
+        if (budget < 262144)
         { throw SqlExecutionException.StatementMemoryBudget(budget); }
+        Evaluator = evaluator;
         _keys = keys; _metrics = metrics; _budget = budget; _trackUnmatched = trackUnmatched;
         _bound = Math.Min(SqlTempRowCodec.InitialBufferBytes, SqlTempSort.Bound(budget));
         _sorterGrant = BuildSorterGrant(_bound);
@@ -76,9 +80,10 @@ internal sealed class SqlHashJoinSpill : IDisposable
         if (trackUnmatched) { _counters.BeginFullJoin(); _fullDebt = true; }
     }
 
-    internal void AdoptBuild(SqlHashJoinTable owner, CancellationToken token)
+    internal void AdoptBuild(SqlHashJoinTable owner, CancellationToken token, long probeBytes = 0)
     {
-        owner.ExportSpillPrefix(this, token);
+        owner.ExportSpillPrefix(this, token, probing: probeBytes != 0);
+        if (probeBytes != 0) { Reserve(probeBytes); }
         _scratch = 32768 + 2L * _bound + 2 * _maximumDecoded;
         long minimum = OperatorBytes + _families.Length + BuildSorterGrant(_bound) + _scratch;
         long available = _metrics.RemainingHashMemory(_budget, minimum);
@@ -97,11 +102,26 @@ internal sealed class SqlHashJoinSpill : IDisposable
             System.Diagnostics.Debug.Assert(!_counters.HasOptionalArenas);
             _counters.AddOptionalArena(this);
         }
+        if (probeBytes != 0)
+        {
+            // Size the sorter and cache with the active key still charged.
+            // The probe iterator takes over the reservation at its first move.
+            Seal(token);
+            Release(probeBytes);
+        }
+    }
+
+    internal void ImportMatches(bool[] matched)
+    {
+        Reserve(BitmapBytes(_count));
+        _matched = new byte[(_count + 7L) / 8];
+        for (int i = 0; i < _count; i++)
+        { if (matched[i]) { _matched[i / 8] |= (byte)(1 << (i % 8)); } }
     }
 
     internal void Add(object?[] row, CancellationToken token)
     {
-        bool valid = Hash(row, _keys.InnerOrdinals, out int hash);
+        bool valid = _keys.TryHash(row, _keys.InnerOrdinals, out int hash);
         if (valid || _trackUnmatched) { AddHashed(row, valid, hash, token); }
     }
 
@@ -114,7 +134,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
         // Charge the original width, including framing. The packed index may
         // be much smaller but FULL must still be able to sort unpacked rows.
         if (!SqlTempRowCodec.TryGetSpillLength(row, _metrics, _budget, out int originalLength)) { Refuse(); }
-        if (CachedRecordBytes(row) + 152 > _budget / 4) { throw SqlExecutionException.SpillRowBudget(originalLength, _budget); }
+        if (!FitsCache(row, _budget)) { throw SqlExecutionException.SpillRowBudget(originalLength, _budget); }
         if (originalLength + 48L > _bound)
         {
             _bound = SqlTempSort.Admit(_budget, _bound, originalLength + 48L, _budget);
@@ -186,7 +206,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
 
     internal void YieldOptionalArena() => ResizeBuildSorter(_buildToken);
 
-    private void Seal(CancellationToken token)
+    internal void Seal(CancellationToken token)
     {
         if (_sealed) { return; }
         _observe?.Invoke("join-seal", _sorterGrant);
@@ -223,7 +243,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
         _sorter.Dispose(); _sorter = null;
         _index.Seal(token); directory.Seal(token);
         Release(SorterCharge(_sorterGrant) + _scratch); _scratch = 0;
-        if (_trackUnmatched)
+        if (_trackUnmatched && _matched.Length == 0)
         {
             long bytes = BitmapBytes(_count);
             Reserve(bytes); _matched = new byte[(_count + 7L) / 8];
@@ -296,24 +316,34 @@ internal sealed class SqlHashJoinSpill : IDisposable
     internal IEnumerable<int> Probe(object?[] outer, CancellationToken token)
     {
         Seal(token);
-        ValidateKeys(outer, _keys.OuterOrdinals);
-        if (!Hash(outer, _keys.OuterOrdinals, out int composed)) { yield break; }
-        uint hash = unchecked((uint)composed);
-        int low = 0, high = _chunks;
-        while (low < high)
+        if (_keys.OuterExpressions is not null)
+        { SqlHashJoinTable.ReserveProbe(_keys, outer, _metrics, _budget); }
+        try
         {
-            int middle = low + (high - low) / 2;
-            if (_directory[middle].FirstHash <= hash) { low = middle + 1; } else { high = middle; }
-        }
-        for (int chunk = low - 1; chunk >= 0 && _directory[chunk].LastHash >= hash; chunk--)
-        {
-            var rows = Load(chunk, token);
-            for (int i = rows.Length - 1; i >= 0; i--)
+            ValidateKeys(outer, _keys.OuterOrdinals);
+            if (!_keys.TryHash(outer, _keys.OuterOrdinals, out int composed)) { yield break; }
+            uint hash = unchecked((uint)composed);
+            int low = 0, high = _chunks;
+            while (low < high)
             {
-                token.ThrowIfCancellationRequested();
-                if (unchecked((uint)rows[i].Hash) == hash && rows[i].Valid) { yield return _directory[chunk].First + i; }
+                int middle = low + (high - low) / 2;
+                if (_directory[middle].FirstHash <= hash) { low = middle + 1; } else { high = middle; }
             }
-            rows = []; // An evicted chunk must not survive across the next allocation.
+            for (int chunk = low - 1; chunk >= 0 && _directory[chunk].LastHash >= hash; chunk--)
+            {
+                var rows = Load(chunk, token);
+                for (int i = rows.Length - 1; i >= 0; i--)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (unchecked((uint)rows[i].Hash) == hash && rows[i].Valid &&
+                        (!_keys.Computed || _keys.EqualKeys(outer, rows[i].Row))) { yield return _directory[chunk].First + i; }
+                }
+                rows = []; // An evicted chunk must not survive across the next allocation.
+            }
+        }
+        finally
+        {
+            if (_keys.OuterExpressions is not null) { SqlHashJoinTable.ReleaseProbe(_keys, outer, _metrics); }
         }
     }
 
@@ -420,7 +450,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
             {
                 if (!SqlTempRowCodec.TryDecode(bytes.AsSpan(0, size), out var row) || row.Length != _width) { Damage(); yield break; }
                 if ((emitted++ & 1023) == 0) { _observe?.Invoke("join-unmatched-live", emitted); }
-                yield return row;
+                yield return _keys.UnmatchedRow(row);
             }
         }
         finally { Release(grant + readerBytes); }
@@ -437,10 +467,10 @@ internal sealed class SqlHashJoinSpill : IDisposable
         var row = new object?[_width]; cells.CopyTo(row, start);
         for (int i = 0; i < _keys.InnerOrdinals.Length; i++)
         {
-            int at = _keys.InnerOrdinals[i];
+            int at = SqlHashJoinPath.Slot(_keys.InnerOrdinals[i], row.Length);
             if (at < 0 || at >= row.Length || row[at] is { } value && SqlValueComparer.ComparisonFamily(value) != _families[i]) { Damage(); }
         }
-        bool valid = Hash(row, _keys.InnerOrdinals, out int hash);
+        bool valid = _keys.TryHash(row, _keys.InnerOrdinals, out int hash);
         if (valid != (bytes[8] == 1) || hash != storedHash) { Damage(); }
         return new(hash, ordinal, valid, row);
     }
@@ -526,21 +556,11 @@ internal sealed class SqlHashJoinSpill : IDisposable
     {
         for (int i = 0; i < ordinals.Length; i++)
         {
-            if (row[ordinals[i]] is not { } value) { continue; }
+            if (row[SqlHashJoinPath.Slot(ordinals[i], row.Length)] is not { } value) { continue; }
             byte family = SqlValueComparer.ComparisonFamily(value);
             if (family == 0 || _families[i] != 0 && _families[i] != family) { Refuse(); }
             _families[i] = family;
         }
-    }
-    private bool Hash(object?[] row, int[] ordinals, out int result)
-    {
-        var hash = new HashCode();
-        for (int i = 0; i < ordinals.Length; i++)
-        {
-            if (row[ordinals[i]] is not { } value) { result = 0; return false; }
-            hash.Add(SqlValueComparer.GetHashCode(value, _keys.Collations[i]));
-        }
-        result = hash.ToHashCode(); return true;
     }
     private void Reserve(long bytes) { _metrics.ReserveHashMemory(bytes, _budget); _reserved += bytes; }
     private void Release(long bytes) { _metrics.ReleaseHashMemory(bytes); _reserved -= bytes; }

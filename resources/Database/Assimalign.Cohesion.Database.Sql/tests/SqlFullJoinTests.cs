@@ -340,7 +340,10 @@ public sealed class SqlFullJoinTests
             plain.Single(row => Equals(row[2], "JoinStep"))[5]!.ToString()!.ShouldContain("FullHashJoin; unmatched=both", Case.Sensitive);
             session.LastStatementMetrics!.RecordsExamined.ShouldBe(0);
             (await RowsAsync(session, $"SELECT a.id,b.id FROM a{count} a LEFT JOIN b{count} b ON a.id + 0 = b.id")).Count.ShouldBe(count);
-            session.LastStatementMetrics!.JoinCandidatePairs.ShouldBe((long)count * count);
+            session.LastStatementMetrics!.JoinCandidatePairs.ShouldBe(count);
+            // Keep a Cartesian control now that arithmetic equality is a hash key.
+            (await RowsAsync(session, $"SELECT a.id,b.id FROM a{count} a LEFT JOIN b{count} b ON a.id=b.id OR FALSE")).Count.ShouldBe(count);
+            session.LastStatementMetrics.JoinCandidatePairs.ShouldBe((long)count * count);
             (await RowsAsync(session, query)).Count.ShouldBe(count);
             session.LastStatementMetrics!.JoinCandidatePairs.ShouldBe(count);
             session.LastStatementMetrics.RecordsExamined.ShouldBe(2L * count);

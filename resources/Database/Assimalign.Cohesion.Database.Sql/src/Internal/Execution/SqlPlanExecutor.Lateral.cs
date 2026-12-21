@@ -137,8 +137,8 @@ internal sealed partial class SqlPlanExecutor
                         Array.Copy(right, rightStart, joined, rightStart, rightEnd - rightStart);
                         (plan as SqlLockJoinPlan)?.MergeMarks(joined, right);
                     }
-                    await PrepareSubqueriesAsync(step.Condition, joined, statement, token).ConfigureAwait(false);
-                    if (!evaluator.Matches(step.Condition, joined)) { return false; }
+                    await PrepareSubqueriesAsync(step.Residual, joined, statement, token).ConfigureAwait(false);
+                    if (!evaluator.Matches(step.Residual, joined)) { return false; }
                     destination.Add(joined);
                     return true;
                 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -37,11 +38,21 @@ internal sealed class SqlHashJoinTable : IDisposable
         Reserve(104); // aligned object, including tracking/evaluator fields
     }
 
+    private SqlExpressionEvaluator Evaluator => _state is SqlHashJoinSpill spill
+        ? spill.Evaluator! : (SqlExpressionEvaluator)_state!;
+
+    internal object?[] PrepareBuild(object?[] row, bool borrowed = false)
+        => _keys.InnerExpressions is { } expressions
+            ? SqlHashJoinPath.Materialize(row, _keys.InnerOrdinals, expressions, Evaluator, borrowed) : row;
+
     internal void Add(object?[] row, CancellationToken cancellationToken)
+        => AddPrepared(PrepareBuild(row), cancellationToken);
+
+    internal void AddPrepared(object?[] row, CancellationToken cancellationToken)
     {
-        if (_state is SqlHashJoinSpill spill) { spill.Add(row, cancellationToken); return; }
         cancellationToken.ThrowIfCancellationRequested();
-        bool hasKey = TryHash(row, _keys.InnerOrdinals, _keys.InnerExpressions, out int hash);
+        if (_state is SqlHashJoinSpill spill) { spill.Add(row, cancellationToken); return; }
+        bool hasKey = _keys.TryHash(row, _keys.InnerOrdinals, out int hash);
         AddHashed(row, hasKey, hash, cancellationToken);
     }
 
@@ -63,21 +74,33 @@ internal sealed class SqlHashJoinTable : IDisposable
         _buckets[bucket] = ++_count;
     }
 
-    internal IEnumerable<object?[]> Probe(object?[] outer, CancellationToken cancellationToken)
-        => _state is SqlHashJoinSpill spill ? spill.ProbeRows(outer, cancellationToken) : ProbeMemory(outer, cancellationToken);
+    internal IEnumerable<object?[]> Probe(object?[] outer, CancellationToken cancellationToken,
+        SqlDatabaseSession? owner = null, SqlJoinStep? step = null)
+    {
+        if (_keys.OuterExpressions is not null) { outer = PrepareProbe(outer, owner, step, cancellationToken); }
+        return _state is SqlHashJoinSpill spill ? spill.ProbeRows(outer, cancellationToken) : ProbeMemory(outer, cancellationToken);
+    }
 
     private IEnumerable<object?[]> ProbeMemory(object?[] outer, CancellationToken cancellationToken)
     {
         // Keep the ordinary flat-join row iterator allocation unchanged. FULL's caller
         // uses entry ordinals below so ON success can mark an individual duplicate.
-        if (_count == 0 || !TryHash(outer, _keys.OuterOrdinals, _keys.OuterExpressions, out int hash)) { yield break; }
-        int at = _buckets[(int)((uint)hash % (uint)_buckets.Length)] - 1;
-        while (at >= 0)
+        if (_keys.OuterExpressions is not null) { ReserveProbe(_keys, outer, _metrics, _budget); }
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var entry = _entries[at];
-            if (entry.Hash == hash) { yield return entry.Row; }
-            at = entry.Next;
+            if (_count == 0 || !_keys.TryHash(outer, _keys.OuterOrdinals, out int hash)) { yield break; }
+            int at = _buckets[(int)((uint)hash % (uint)_buckets.Length)] - 1;
+            while (at >= 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entry = _entries[at];
+                if (entry.Hash == hash && (!_keys.Computed || _keys.EqualKeys(outer, entry.Row))) { yield return entry.Row; }
+                at = entry.Next;
+            }
+        }
+        finally
+        {
+            if (_keys.OuterExpressions is not null) { ReleaseProbe(_keys, outer, _metrics); }
         }
     }
 
@@ -109,36 +132,96 @@ internal sealed class SqlHashJoinTable : IDisposable
         for (int i = 0; i < _count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_matched[i]) { yield return _entries[i].Row; }
+            if (!_matched[i]) { yield return _keys.UnmatchedRow(_entries[i].Row); }
         }
     }
 
-    internal IEnumerable<int> ProbeEntries(object?[] outer, CancellationToken cancellationToken)
-        => _state is SqlHashJoinSpill spill ? spill.Probe(outer, cancellationToken) : ProbeMemoryEntries(outer, cancellationToken);
+    internal IEnumerable<int> ProbeEntries(object?[] outer, CancellationToken cancellationToken,
+        SqlDatabaseSession? owner = null, SqlJoinStep? step = null)
+    {
+        if (_keys.OuterExpressions is not null) { outer = PrepareProbe(outer, owner, step, cancellationToken); }
+        return _state is SqlHashJoinSpill spill ? spill.Probe(outer, cancellationToken) : ProbeMemoryEntries(outer, cancellationToken);
+    }
 
     private IEnumerable<int> ProbeMemoryEntries(object?[] outer, CancellationToken cancellationToken)
     {
-        if (_count == 0 || !TryHash(outer, _keys.OuterOrdinals, _keys.OuterExpressions, out int hash)) { yield break; }
-        int at = _buckets[(int)((uint)hash % (uint)_buckets.Length)] - 1;
-        while (at >= 0)
+        if (_keys.OuterExpressions is not null) { ReserveProbe(_keys, outer, _metrics, _budget); }
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var entry = _entries[at];
-            if (entry.Hash == hash) { yield return at; }
-            at = entry.Next;
+            if (_count == 0 || !_keys.TryHash(outer, _keys.OuterOrdinals, out int hash)) { yield break; }
+            int at = _buckets[(int)((uint)hash % (uint)_buckets.Length)] - 1;
+            while (at >= 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var entry = _entries[at];
+                if (entry.Hash == hash && (!_keys.Computed || _keys.EqualKeys(outer, entry.Row))) { yield return at; }
+                at = entry.Next;
+            }
+        }
+        finally
+        {
+            if (_keys.OuterExpressions is not null) { ReleaseProbe(_keys, outer, _metrics); }
         }
     }
 
-    internal bool TryHash(object?[] row, int[] ordinals, SqlBoundExpression[]? expressions, out int result)
+    // The first wide probe may cross the grant after a fitting build and
+    // earlier matches. Choose the iterator only after that possible handoff.
+    private object?[] PrepareProbe(object?[] outer, SqlDatabaseSession? owner, SqlJoinStep? step, CancellationToken token)
     {
-        var hash = new HashCode();
-        for (int i = 0; i < ordinals.Length; i++)
+        if (_state is SqlHashJoinSpill spill) { spill.Seal(token); }
+        try
         {
-            if ((expressions is null ? row[ordinals[i]] : ((SqlExpressionEvaluator)_state!).Evaluate(expressions[i], row)) is not { } value) { result = 0; return false; }
-            hash.Add(SqlValueComparer.GetHashCode(value, _keys.Collations[i]));
+            var probe = SqlHashJoinPath.Materialize(outer, _keys.OuterOrdinals, _keys.OuterExpressions!, Evaluator);
+            if (owner is not null && _count != 0 && _budget >= 262144)
+            {
+                long bytes = ProbeBytes(_keys, probe);
+                if (bytes <= _budget && bytes > _metrics.RemainingHashMemory(_budget, bytes))
+                {
+                    if (owner.Database.Engine.TempSpace is null)
+                    { throw new SqlExecutionException(StorageTempException.StatementQuotaCode, ErrorMessages.ComputedJoinTempUnavailable); }
+                    Spill(owner, null, token, probeBytes: bytes);
+                    if (_metrics.IsAnalyzing && step is not null) { _metrics.RecordHashSpillStatus(step, true); }
+                }
+            }
+            return probe;
         }
-        result = hash.ToHashCode();
-        return true;
+        catch
+        {
+            // Normalized inputs are also owned by the select buffer. Restore
+            // its original cells before the buffer releases their charges.
+            SqlHashJoinPath.ClearKeys(outer, _keys.OuterOrdinals, _keys.OuterExpressions!);
+            throw;
+        }
+    }
+
+    internal static void ReserveProbe(SqlHashJoinPath keys, object?[] probe, SqlStatementMetrics metrics, long budget)
+    {
+        try { metrics.ReserveHashMemory(ProbeBytes(keys, probe), budget); }
+        catch
+        {
+            SqlHashJoinPath.ClearKeys(probe, keys.OuterOrdinals, keys.OuterExpressions!);
+            throw;
+        }
+    }
+
+    internal static void ReleaseProbe(SqlHashJoinPath keys, object?[] probe, SqlStatementMetrics metrics)
+    {
+        metrics.ReleaseHashMemory(ProbeBytes(keys, probe));
+        SqlHashJoinPath.ClearKeys(probe, keys.OuterOrdinals, keys.OuterExpressions!);
+    }
+
+    private static long ProbeBytes(SqlHashJoinPath keys, object?[] probe)
+    {
+        long bytes = 0;
+        bool expanded = false;
+        for (int i = 0; i < keys.OuterOrdinals.Length; i++)
+        {
+            if (keys.OuterExpressions![i] is SqlBoundColumn) { continue; }
+            int ordinal = keys.OuterOrdinals[i];
+            expanded |= ordinal < 0;
+            bytes += ValueBytes(probe[SqlHashJoinPath.Slot(ordinal, probe.Length)]);
+        }
+        return bytes + (expanded ? 24 + 8L * probe.Length : 0);
     }
 
     private void Grow(CancellationToken cancellationToken)
@@ -217,24 +300,25 @@ internal sealed class SqlHashJoinTable : IDisposable
         _count = 0;
     }
 
-    internal void Spill(SqlDatabaseSession owner, object?[] current, CancellationToken token, SqlExecutionException? cause = null)
+    internal void Spill(SqlDatabaseSession owner, object?[]? current, CancellationToken token,
+        SqlExecutionException? cause = null, long probeBytes = 0)
     {
         if (_state is SqlHashJoinSpill)
         {
             if (cause is not null) { ExceptionDispatchInfo.Throw(cause); }
             throw SqlExecutionException.StatementMemoryBudget(_budget);
         }
-        var spill = new SqlHashJoinSpill(owner, _keys, _metrics, _budget, _trackUnmatched);
+        var spill = new SqlHashJoinSpill(owner, _keys, _metrics, _budget, _trackUnmatched, _state as SqlExpressionEvaluator);
         try
         {
-            spill.AdoptBuild(this, token);
+            spill.AdoptBuild(this, token, probeBytes);
             _state = spill;
-            spill.Add(current, token);
+            if (current is not null) { spill.Add(current, token); }
         }
         catch { spill.Dispose(); throw; }
     }
 
-    internal void ExportSpillPrefix(SqlHashJoinSpill spill, CancellationToken token)
+    internal void ExportSpillPrefix(SqlHashJoinSpill spill, CancellationToken token, bool probing)
     {
         for (int i = 0; i < _count; i++)
         {
@@ -243,6 +327,7 @@ internal sealed class SqlHashJoinTable : IDisposable
             _metrics.ReleaseHashMemory(RowBytes(entry.Row));
             _reserved -= RowBytes(entry.Row); _entries[i] = default;
         }
+        if (probing && _trackUnmatched) { spill.ImportMatches(_matched); }
         if (_entries.Length != 0)
         {
             long arrays = ArrayBytes(_entries.Length);

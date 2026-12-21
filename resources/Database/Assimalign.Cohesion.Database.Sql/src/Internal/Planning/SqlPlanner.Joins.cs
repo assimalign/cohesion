@@ -339,7 +339,8 @@ internal sealed partial class SqlPlanner
                 var step = new SqlJoinStep(rightIndex, kind, condition, access);
                 if (!metadataOnly && kind == SqlJoinType.FullOuter)
                 {
-                    var keys = HashKeys(condition, bindings, allColumns, rightIndex, bindings.Count - 1, fullFrame: true)
+                    var keys = HashKeys(condition, bindings, allColumns, rightIndex, bindings.Count - 1,
+                        fullFrame: true, allowFallibleKeys: queryOwner is not null)
                         ?? FullVirtualKey(condition, bindings, allColumns, rightIndex);
                     if (keys is null)
                     {

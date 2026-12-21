@@ -105,8 +105,8 @@ internal sealed partial class SqlPlanExecutor
                 token.ThrowIfCancellationRequested();
                 statement.Metrics.RecordJoinCandidate();
                 if (statement.Metrics.Analysis(step) is { } work) { work.Candidates++; }
-                await PrepareSubqueriesAsync(step.Condition, pair, statement, token).ConfigureAwait(false);
-                return evaluator.Matches(step.Condition, pair);
+                await PrepareSubqueriesAsync(step.Residual, pair, statement, token).ConfigureAwait(false);
+                return evaluator.Matches(step.Residual, pair);
             }
         }
     }

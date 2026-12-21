@@ -284,21 +284,32 @@ internal sealed partial class SqlPlanExecutor
                             {
                                 // Publish before reading: cancellation, decode and budget failures all
                                 // release every reservation in the enclosing finally.
-                                var table = new SqlHashJoinTable(hashKeys, statement.Metrics, _definitions.StatementMemoryBudget);
+                                var table = new SqlHashJoinTable(hashKeys, statement.Metrics, _definitions.StatementMemoryBudget,
+                                    evaluator: evaluator);
                                 hashes[level] = table;
                                 foreach (var item in ReadInput(innerBinding))
                                 {
-                                    try { table.Add(item, cancellationToken); }
+                                    var build = item;
+                                    if (hashKeys.Computed)
+                                    {
+                                        build = new object?[plan.Columns.Count];
+                                        item.CopyTo(build, inner.Offset);
+                                        build = table.PrepareBuild(build);
+                                    }
+                                    try { table.AddPrepared(build, cancellationToken); }
                                     catch (SqlExecutionException error) when (CanSpillJoinBuild(plan, hashKeys, spillOwner, error))
                                     {
                                         if (statement.Metrics.IsStageResult || !CanSpillJoinRows(plan, spillOwner)) { SqlOperatorSpillRefusal.Record(statement.Metrics, error); }
-                                        table.Spill(spillOwner!, item, cancellationToken, error);
+                                        table.Spill(spillOwner!, build, cancellationToken, error);
                                     }
+                                    catch (SqlExecutionException error) when (MissingJoinTemp(plan, statement, build, error))
+                                    { throw JoinTempUnavailable(error); }
                                 }
                                 if (statement.Metrics.IsAnalyzing)
                                 { statement.Metrics.RecordHashSpillStatus(plan.Steps[level], table.IsSpilled); }
                             }
-                            candidates = hashes[level]!.Probe(outer, cancellationToken);
+                            candidates = hashes[level]!.Probe(outer, cancellationToken,
+                                hashKeys.OuterExpressions is null ? null : ProbeSpillOwner(plan, statement, spillOwner), plan.Steps[level]);
                         }
                         else if (inner.Source.Derived?.Query is SqlRowScanPlan { StreamsRows: true })
                         { candidates = ReadInput(innerBinding); }
@@ -338,10 +349,14 @@ internal sealed partial class SqlPlanExecutor
                         statement.Metrics.RecordJoinCandidate();
                         if (statement.Metrics.Analysis(plan.Steps[level]) is { } work) { work.Candidates++; }
                         var joined = (object?[])outer.Clone();
-                        cursors[level]!.Current.CopyTo(joined, inner.Offset);
+                        if (plan.Steps[level].Hash is { Computed: true })
+                        {
+                            Array.Copy(cursors[level]!.Current, inner.Offset, joined, inner.Offset, inner.Source.Columns.Count);
+                        }
+                        else { cursors[level]!.Current.CopyTo(joined, inner.Offset); }
                         if (dmlTarget?.Binding == innerBinding) { joined[^1] = cursors[level]!.Current; }
-                        await PrepareSubqueriesAsync(plan.Steps[level].Condition, joined, statement, cancellationToken).ConfigureAwait(false);
-                        if (evaluator.Matches(plan.Steps[level].Condition, joined))
+                        await PrepareSubqueriesAsync(plan.Steps[level].Residual, joined, statement, cancellationToken).ConfigureAwait(false);
+                        if (evaluator.Matches(plan.Steps[level].Residual, joined))
                         {
                             matched[level] = true;
                             rows[++level] = joined;

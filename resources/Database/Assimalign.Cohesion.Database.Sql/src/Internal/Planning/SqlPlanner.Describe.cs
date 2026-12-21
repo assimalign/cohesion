@@ -128,7 +128,7 @@ internal sealed partial class SqlPlanner
             bool eligible = metrics is not null ? metrics.AllowsHashSpill(step)
                 : allowHashSpill && !recursiveDemand && !join.IsDistinct
                 && join.Bindings.All(binding => binding.Source.Derived is not { IsCorrelated: true })
-                && join.Steps.All(candidate => candidate.Hash is { InnerExpressions: null, OuterExpressions: null });
+                && join.Steps.All(candidate => candidate.Hash is not null);
             return "; hash_budget=" + (eligible || spilled ? metrics is null ? "spill_on_refusal_if_eligible" : "spill_on_refusal" : "no_spill")
                 + (metrics is null ? "" : "; hash_status=" + (spilled ? "spilled" : "fitting"));
         }
