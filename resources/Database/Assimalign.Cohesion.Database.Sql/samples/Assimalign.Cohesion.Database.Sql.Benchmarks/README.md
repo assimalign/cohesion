@@ -28,18 +28,12 @@ the complete engine `BuildAsync`: declare and compile the schema, create the eng
 recover the database, bind its persisted definitions, and provision the already-applied schema.
 Engine disposal is outside the timed region.
 
-Q8 also reports Q8P separately. Q8P times `SqlDatabase.ApplySchemaAsync` immediately after each
-Build, over that already-open database and the same precompiled schema reused across iterations.
-Its schema has the same canonical identity as the declaration passed to Build. Compilation and
-initial hash computation happen before measurement; Q8P excludes engine creation, opening,
-recovery, and binding. It exercises the same provisioning entry point that Build uses, but its
-reported duration is an isolated already-applied apply measurement, not a timed segment captured
-inside Build. Q8 remains the complete Build measurement. Each report keeps its own GC counts.
+Q8 seeds ten tables per declaration to stay within the format-50 receipt limit.
+`--cases Q8C` adds an immutable registered-function CHECK to every table.
+Q8D reports complete Build time with a DROP and the data file size.
 
-`--cases Q8C` adds an immutable registered-function CHECK to every table and reports the
-corresponding Q8CP apply measurement. `SqlBenchmarkBaseline=true` compiles out the E2-only
-function cases so the shared harness can also run against pre-E2 baselines; B2's base already
-contains E2 and does not need that property.
+The measurements below describe historical builds. The isolated apply and worker
+measurements and their instrumentation apply only to the archived revisions.
 
 ## B2 measurements (#1355, 2026-10-11)
 

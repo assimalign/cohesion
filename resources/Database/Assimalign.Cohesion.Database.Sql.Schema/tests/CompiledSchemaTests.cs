@@ -98,19 +98,6 @@ public class CompiledSchemaTests
             .Errors.ShouldHaveSingleItem().Declaration.ShouldBe("schema.format");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Schema migration result: retains the outcome of an apply")]
-    public void SqlSchemaMigrationResult_ShouldRetainTheOutcome()
-    {
-        var result = new SqlSchemaMigrationResult("before", "after", 2, false);
-        var (fromHash, toHash, operationCount, wasAlreadyApplied) = result;
-
-        fromHash.ShouldBe("before");
-        toHash.ShouldBe("after");
-        operationCount.ShouldBe(2);
-        wasAlreadyApplied.ShouldBeFalse();
-        result.ShouldBe(new SqlSchemaMigrationResult("before", "after", 2, false));
-    }
-
     [Fact(DisplayName = "Cohesion Test [Database] - Schema compiler: declaration ordering does not change the content hash")]
     public void Compile_WithEquivalentDeclarationOrder_ShouldKeepHashStable()
     {

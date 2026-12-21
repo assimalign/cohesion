@@ -10,7 +10,6 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -61,40 +60,6 @@ public sealed class SqlReferentialActionTests
         await session.ExecuteAsync("DELETE FROM p WHERE id = 1", cancellationToken: CancellationToken.None);
         (await Rows(session, "SELECT id FROM c")).Single()[0].ShouldBe(2);
         (await Rows(session, "SELECT id FROM p WHERE id = 1")).ShouldBeEmpty();
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - Compiled schemas preserve NO ACTION and refuse unsupported delete actions")]
-    [InlineData(SqlCatalogReferentialAction.NoAction)]
-    [InlineData(SqlCatalogReferentialAction.SetNull)]
-    [InlineData(SqlCatalogReferentialAction.SetDefault)]
-    public async Task ApplySchema_DefaultDeleteAction_ShouldMatchOnlyNoAction(SqlCatalogReferentialAction action)
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("compiled-actions", new());
-        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "db", false, [],
-        [
-            new CompiledSchemaTable("p", "P", [new CompiledSchemaColumn("id", DatabaseType.Int32, IsNullable: false)], new CompiledSchemaKey("pk_p", ["id"]), [], []),
-            new CompiledSchemaTable("c", "C", [new CompiledSchemaColumn("pid", DatabaseType.Int32, IsNullable: true)], null, [],
-                [new CompiledSchemaConstraint("fk_c", CompiledSchemaConstraintKind.Reference, ["pid"], "p", ["id"]) ]),
-        ], []);
-        await database.ApplySchemaAsync(schema, CancellationToken.None);
-        database.Catalog.TryGetTable("dbo", "c", out var table).ShouldBeTrue();
-        table.Constraints.Single().OnDelete.ShouldBe(SqlCatalogReferentialAction.NoAction);
-        var changed = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, table.Columns, table.PrimaryKeyColumns,
-            table.Owner, table.OwningSchema,
-            [new SqlCatalogConstraint("fk_c", SqlCatalogConstraintKind.Reference, ["pid"], "dbo", "p", ["id"], onDelete: action)], table.DroppedColumnOrdinals);
-        await database.Catalog.PublishTableAsync(changed, [], [], replaceExisting: true, cancellationToken: CancellationToken.None);
-
-        // Act / Assert
-        if (action == SqlCatalogReferentialAction.NoAction)
-        {
-            var result = await database.ApplySchemaAsync(schema, CancellationToken.None);
-            result.OperationCount.ShouldBe(0);
-            return;
-        }
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(() => database.ApplySchemaAsync(schema, CancellationToken.None).AsTask());
-        failure.Message.ShouldContain("NO ACTION, RESTRICT and CASCADE", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - SET NULL: composite references preserve snapshots and index versions")]

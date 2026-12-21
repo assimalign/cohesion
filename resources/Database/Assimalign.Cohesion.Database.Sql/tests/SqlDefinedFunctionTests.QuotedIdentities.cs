@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Security.Cryptography;
 using System.Text;
@@ -38,7 +39,7 @@ public sealed partial class SqlDefinedFunctionTests
         // Assert
         result.Catalog.TryGetTable("DBO", "SCRIPT.ROWS:ONE", out var table).ShouldBeTrue();
         result.Catalog.TryGetIndex(table.ObjectId, "IX.ID:ONE", out _).ShouldBeTrue();
-        result.Catalog.Scripts.ShouldHaveSingleItem().Objects.ShouldBe(["T:\"dbo\".\"script.rows:one\"", "I:\"dbo\".\"script.rows:one\".\"ix.id:one\""]);
+        result.Catalog.Scripts.Single(script => script.Name == "001").Objects.ShouldBe(["T:\"dbo\".\"script.rows:one\"", "I:\"dbo\".\"script.rows:one\".\"ix.id:one\""]);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Cold Apply and Verify refuse receipts for colliding quoted object names")]
@@ -67,7 +68,7 @@ public sealed partial class SqlDefinedFunctionTests
             var database = await engine.OpenDatabaseAsync("functions", CancellationToken.None);
             ulong generation = database.Catalog.DdlGeneration;
             string json = $$"""
-                {"Name":"001","ContentHash":"{{hash}}","StatementCount":1,"CompletedStatements":1,"BaseGeneration":{{generation}},"Generation":{{generation}},"SchemaHash":null,"Objects":["{{target}}"],"StatementObjects":["{{target}}"]}
+                {"Name":"001","ContentHash":"{{hash}}","StatementCount":1,"CompletedStatements":1,"BaseGeneration":{{generation}},"Generation":{{generation}},"Objects":["{{target}}"],"StatementObjects":["{{target}}"]}
                 """;
             var record = new DatabaseKeyWriter().AppendInt32(12).AppendString(json, Collation.Binary).ToArray();
             using var transaction = database.CatalogStorage.BeginTransaction();

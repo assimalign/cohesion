@@ -11,37 +11,13 @@ using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Language.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 
 public sealed class SqlTypeModifierWireTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql.Client] - Raw decimal metadata: omitted scale applies and reports zero over the wire")]
-    public async Task QueryAsync_OmittedDecimalScale_ShouldReportAppliedMetadata()
-    {
-        // Arrange
-        await using var harness = await SqlClientTestHarness.StartAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var database = await harness.Engine.OpenDatabaseAsync("app", timeout.Token);
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", false, [],
-            [new CompiledSchemaTable("items", "Row", [new CompiledSchemaColumn("value", DatabaseType.Decimal, true, Precision: 3)], null, [], [])], []);
-
-        // Act
-        await database.ApplySchemaAsync(schema, timeout.Token);
-        (await database.ApplySchemaAsync(schema, timeout.Token)).WasAlreadyApplied.ShouldBeTrue();
-        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
-        await connection.ExecuteAsync("INSERT INTO items VALUES (12.4)", cancellationToken: timeout.Token);
-        var metadata = await connection.QueryAsync("SELECT NUMERIC_PRECISION, NUMERIC_SCALE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'items'",
-            cancellationToken: timeout.Token);
-
-        // Assert
-        var row = metadata.ShouldHaveSingleItem();
-        row["NUMERIC_PRECISION"].ShouldBe(3L);
-        row["NUMERIC_SCALE"].ShouldBe(0L);
-        (await connection.QueryAsync("SELECT value FROM items", cancellationToken: timeout.Token)).ShouldHaveSingleItem()["value"].ShouldBe(12m);
-    }
-
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - Temporal modifiers: every site reports unsupported and keeps the connection usable")]
     [MemberData(nameof(SqlTypeModifierCases.UnsupportedTemporal), MemberType = typeof(SqlTypeModifierCases))]
     public async Task ExecuteAsync_TemporalModifiers_ShouldPreserveCodeAndObject(string type, string member)

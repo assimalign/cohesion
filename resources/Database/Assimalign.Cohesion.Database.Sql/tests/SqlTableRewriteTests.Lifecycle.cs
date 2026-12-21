@@ -7,7 +7,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
@@ -363,26 +362,5 @@ public sealed partial class SqlTableRewriteTests
         database.DataStorage.HasOwnerPages(cancel ? preparedOwner : previous.ObjectId).ShouldBeFalse();
         database.DataStorage.HasOwnerPages(Table(database).ObjectId).ShouldBeTrue();
         database.IndexManager.ExportRegistrations().ShouldAllBe(index => index.ObjectId == Table(database).ObjectId);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Rewrite: physical maintenance preserves compiled-schema verification and ownership")]
-    public async Task RewriteTableAsync_SchemaOwnedTable_ShouldPreserveAppliedState()
-    {
-        // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await using var engine = SqlDatabaseEngine.Create("rewrite-schema", new());
-        var database = await engine.CreateDatabaseAsync("db", timeout.Token);
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "db", false, [],
-            [new CompiledSchemaTable("t", "Tests.Row", [new CompiledSchemaColumn("id", DatabaseType.Int32, true)], null, [], [])], []);
-        await database.ApplySchemaAsync(schema, timeout.Token);
-        var previous = Table(database);
-
-        // Act
-        await database.RewriteTableAsync(previous, timeout.Token);
-
-        // Assert
-        Table(database).Owner.ShouldBe(DatabaseObjectOwner.Schema);
-        Table(database).OwningSchema.ShouldBe(previous.OwningSchema);
-        (await database.ApplySchemaAsync(schema, timeout.Token)).WasAlreadyApplied.ShouldBeTrue();
     }
 }

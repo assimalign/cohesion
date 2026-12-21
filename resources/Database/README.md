@@ -5,8 +5,8 @@ Five independent Cohesion database engines — **SQL**, **Documents**, **Graph**
 A model server requires a configured listener. For TCP, configure it with Database.Tcp's
 `Listen(Uri)`. Enable HTTP health with `builder.AddHealthEndpoint(uri)`.
 Hosting's health observations cover each engine and database, plus the database.accepting host
-accept gate. Offline databases are Unhealthy; provisioning and held schemas are Degraded with
-their existing refusal details. Each check evaluates only its engine, or the host accept gate,
+accept gate. Offline databases are Unhealthy. Active maintenance can report Degraded with
+progress details. Each check evaluates only its engine, or the host accept gate,
 without opening or waiting for databases. Stored databases never attempted by this process are
 absent from health in every model. Failed stored opens remain Unhealthy through immutable
 DatabaseEngine.FailedOpens snapshots until successful open/create/drop, absence or disposal clears
@@ -49,9 +49,9 @@ its provisioning vocabulary. [Database.Sql.Schema](Assimalign.Cohesion.Database.
 supplies SQL declarations, compilation, canonical serialization and migration
 planning. The SDK build task uses it without referencing the SQL engine or transports.
 
-`DatabaseObjectOwner` distinguishes code-first `Schema` objects from `Adhoc`
-objects. SQL persists ownership and refuses direct ad-hoc changes to
-schema-owned definitions. The [system-view matrix](Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1)
+`DatabaseObjectOwner` distinguishes `Schema` objects from `Adhoc` objects. SQL
+uses `Schema` for objects created by static and supplied scripts, including scripts
+from the add-on. SQL refuses direct ad-hoc changes to those definitions. The [system-view matrix](Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1)
 describes how to inspect ownership and how the check applies to dependent objects.
 
 ## Project map
@@ -157,11 +157,11 @@ architecture test is deferred until implementation.
 
 | Model | Root project | Notes |
 |---|---|---|
-| SQL | `Assimalign.Cohesion.Database.Sql` | Ships the SQL engine, compiled-schema migration renderer/provisioner, the model's wire-protocol server (`SqlDatabaseServer`), its model builder verbs and a reference to Sql.Protocol for the protocol family; declared dialect in `Sql.Language`; includes its Catalog and Storage components |
+| SQL | `Assimalign.Cohesion.Database.Sql` | Ships the SQL engine, declared scripts and recovery, the model's wire-protocol server (`SqlDatabaseServer`), its model builder verbs and a reference to Sql.Protocol for the protocol family; declared dialect in `Sql.Language`; includes its Catalog and Storage components |
 | SQL client | `Assimalign.Cohesion.Database.Sql.Client` | SQL commands, typed result sets and affected counts |
 | SQL language | `Assimalign.Cohesion.Database.Sql.Language` | [Declared SQL dialect](Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md), parser, AST and diagnostics |
 | TCP composition | `Assimalign.Cohesion.Database.Tcp` | Generic `Listen(Uri)` for all five model options; references Database and Connections.Tcp while engines stay transport-independent |
-| SQL schema | `Assimalign.Cohesion.Database.Sql.Schema` | Thin SQL schema declarations, compiled relational object shapes, canonical serialization, validation, and migration planning; shared by SQL and SDK Tasks, with direct references only to the area root, `Database.Sql.Language` (parsing stored DEFAULT text) and `Database.Types` |
+| SQL schema | `Assimalign.Cohesion.Database.Sql.Schema` | Thin SQL schema declarations, compiled relational object shapes, canonical serialization, validation, and migration planning; shared by the migrations add-on and SDK Tasks, with direct references only to the area root, `Database.Sql.Language` (parsing stored DEFAULT text) and `Database.Types` |
 | SQL schema migrations | `Assimalign.Cohesion.Database.Sql.Schema.Migrations` | [Builder extensions](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md) that apply compiled schemas through SQL scripts and record each applied document |
 | Documents | `Assimalign.Cohesion.Database.Documents` | Session-bound JSON document engine, OQL query/index-DDL planning and execution, collection ownership, transactional index management and a database-bound wire server; includes its Catalog and Storage components |
 | Documents client | `Assimalign.Cohesion.Database.Documents.Client` | NuGet-only pooled OQL rows/documents, versioned CRUD, collection commands and coded diagnostics |
@@ -204,7 +204,7 @@ Each implemented remote client references its model Protocol and shared Client/P
 | `Assimalign.Cohesion.Database.Security` | Child root — the authentication contract (`DatabaseAuthenticator`, an abstract base the application implements, and its `AllowAll`) |
 | `Assimalign.Cohesion.Database.Hosting` | Composes `Host<TContext>` through `DatabaseApplication.CreateBuilder(args)`. Engine Build opens and provisions declared databases before servers accept. Lifecycle services registered through `builder.Services` start before the optional health listener, reopen service and servers. Servers drain first. The internal admin service privately hosts Web health routes. |
 | `Assimalign.Cohesion.Database.Testing` | The area's sole hosting-isolation exemption holder; `DatabaseApplicationTestFactory.FromProgram<Program>()` runs the resource's real entry point |
-| `resources/Database/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost` | Non-packable `Sdk.Database` executable with build-time schema compilation; composes a SQL table/index schema and the TCP server in `Program.cs` and provisions that compiled schema before accept |
+| `resources/Database/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost` | Non-packable `Sdk.Database` executable with build-time schema compilation; composes a SQL table/index schema and the TCP server in `Program.cs` and runs the schema add-on before accept |
 | `Assimalign.Cohesion.Database.Embedded` | In-process consumption facade — how other platform resources embed their data layer |
 
 ## Dependencies on other areas

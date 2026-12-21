@@ -8,7 +8,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -99,43 +98,6 @@ public sealed partial class SqlScalarCatalogTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - A compiled CHECK keeps its text signature when the result narrows")]
-    public async Task Build_NarrowerTextResult_ShouldReuseCompiledCheck()
-    {
-        string root = Directory.CreateTempSubdirectory().FullName;
-        try
-        {
-            // Arrange
-            var schema = SqlSchema.Create("db", builder => builder.Table<Measurement>("t", table =>
-            {
-                table.Key(row => row.N);
-                table.Column(row => row.S, "TEXT");
-                table.Check("ck", "CHAR_LENGTH(S) < 3");
-            }));
-            await using (var writer = CreateWriter(root, new BigIntResult("CHAR_LENGTH")))
-            {
-                var database = await writer.CreateDatabaseAsync("db");
-                await database.ApplySchemaAsync(schema.Compile());
-            }
-
-            // Act
-            var builder = SqlDatabaseEngine.CreateBuilder("scalar-reader");
-            builder.Options.RootPath = root;
-            builder.AddDatabase(schema);
-            await using var reader = await builder.BuildAsync();
-            var reopened = await reader.OpenDatabaseAsync("db");
-
-            // Assert
-            var applied = reader.FindDeclaration(reopened.Name).ShouldNotBeNull().Result.ShouldNotBeNull();
-            applied.WasAlreadyApplied.ShouldBeTrue();
-            applied.OperationCount.ShouldBe(0);
-            await using var session = await reopened.CreateSessionAsync();
-            await session.ExecuteAsync("INSERT INTO t(N,S) VALUES (1,'😀b')");
-            (await ExecuteAsync(session, "INSERT INTO t(N,S) VALUES (2,'😀bc')", "")).ShouldBe("CS03038");
-        }
-        finally { Directory.Delete(root, recursive: true); }
-    }
-
     [Theory(DisplayName = "Cohesion Test [Sql] - An unavailable ABS signature permits reads and refuses dependent writes")]
     [InlineData("CREATE TABLE t(n INT, CHECK (ABS(n) < 5))")]
     [InlineData("CREATE TABLE t(n INT, d BIGINT DEFAULT ABS(1))")]
@@ -219,37 +181,6 @@ public sealed partial class SqlScalarCatalogTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - A compiled CHECK binds the stored function identity on reopen")]
-    public async Task Build_MissingCompiledCheckSignature_ShouldRefuseDeclaration()
-    {
-        string root = Directory.CreateTempSubdirectory().FullName;
-        try
-        {
-            // Arrange
-            var schema = SqlSchema.Create("db", builder => builder.Table<Measurement>("t", table =>
-            {
-                table.Key(row => row.N);
-                table.Check("ck", "ABS(N) < 5");
-            }));
-            await using (var writer = CreateWriter(root, new PolymorphicMagnitude()))
-            {
-                var database = await writer.CreateDatabaseAsync("db");
-                await database.ApplySchemaAsync(schema.Compile());
-            }
-
-            // Act
-            var builder = SqlDatabaseEngine.CreateBuilder("scalar-reader");
-            builder.Options.RootPath = root;
-            builder.AddDatabase(schema);
-            var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync());
-
-            // Assert
-            failure.Diagnostics.ShouldContain(d => d.Code == "CS01009");
-            failure.Message.ShouldContain("ABS(\"ANYELEMENT\")", Case.Sensitive);
-        }
-        finally { Directory.Delete(root, recursive: true); }
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sql] - Concrete scalar signatures survive file reopen and preserve enforcement")]
     public async Task Open_ConcreteSignatures_ShouldPreserveContracts()
     {
@@ -289,12 +220,6 @@ public sealed partial class SqlScalarCatalogTests
             (await ExecuteAsync(reopened, "SELECT c FROM t ORDER BY n", "")).ShouldBe("Int64=2,1");
         }
         finally { Directory.Delete(root, recursive: true); }
-    }
-
-    private sealed class Measurement
-    {
-        public int N { get; set; }
-        public string? S { get; set; }
     }
 
     // Preserve the built-in's inputs and Unicode behavior while writing a BIGINT result.

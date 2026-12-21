@@ -46,7 +46,7 @@ public sealed class DatabaseJournalAdmissionHealthTests
         if ((conditions & 1) != 0) { await unavailable.DisposeAsync(); }
         if ((conditions & 2) != 0) { worker.Failure = new IOException("private path"); worker.RunIteration(guard.Token); }
         if ((conditions & 4) != 0) { engine.Offline = ["paused"]; }
-        if ((conditions & 16) != 0) { database.HoldSchema(); }
+        if ((conditions & 16) != 0) { database.ReportMaintenanceFailure(); }
         using var bracket = storage.BeginTransaction("OutsideTest");
         if ((conditions & 8) != 0)
         {
@@ -87,7 +87,7 @@ public sealed class DatabaseJournalAdmissionHealthTests
         await using var database = new HealthDatabase(engine);
         engine.Instances = [database];
         engine.ConfigureAdmission(database, storage);
-        database.HoldSchema();
+        database.ReportMaintenanceFailure();
         var builder = DatabaseApplication.CreateBuilder();
         builder.AddEngine(engine);
         await using var application = builder.Build();
@@ -103,7 +103,7 @@ public sealed class DatabaseJournalAdmissionHealthTests
         // Assert
         component.Status.ShouldBe(DatabaseHealthStatus.Degraded);
         component.Data["journalAdmissionPauseCode"].ShouldBe("CK06006");
-        component.Data["failureCode"].ShouldBe("CS03105");
+        component.Data["failureCode"].ShouldBe("TEST001");
         component.Description.ShouldNotBeNull().ShouldStartWith("CK06006:");
         all.Single(value => value.Name == component.Name).Description.ShouldBe(component.Description);
     }

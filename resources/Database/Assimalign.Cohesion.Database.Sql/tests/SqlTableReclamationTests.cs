@@ -17,7 +17,6 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -519,68 +518,10 @@ public sealed partial class SqlTableReclamationTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - DROP coexists with deferred provisioning and waits for the same table")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task DropTable_PendingProvisioning_ShouldRespectTableReservation(bool sameTable)
-    {
-        // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
-        using var release = new ManualResetEventSlim();
-        using var entered = new ManualResetEventSlim();
-        await using var engine = SqlDatabaseEngine.Create("provision-and-reclaim", new());
-        var database = await engine.CreateDatabaseAsync("db", timeout.Token);
-        SqlSchema Definition(bool index) => SqlSchema.Create("db", schema => schema.Table<Item>("items", table =>
-        {
-            table.Column(row => row.Id);
-            table.Column(row => row.Payload);
-            if (index) { table.Index(row => row.Id); }
-        }));
-        await database.ApplySchemaAsync(Definition(false).Compile(), timeout.Token);
-        await using var session = await database.CreateSessionAsync(timeout.Token);
-        await FillAsync(session, "items", 100, timeout.Token);
-        await SeedAsync(session, "retired", 100, timeout.Token);
-        await session.ExecuteAsync("CREATE TABLE other (id INT)", cancellationToken: timeout.Token);
-        ulong owner = TableId(database, sameTable ? "items" : "retired");
-        database.SchemaProvisioner.BeforeDeferredStep = (_, token) => { entered.Set(); release.Wait(token); };
-        await database.SchemaProvisioner.ApplyAsync(Definition(true).Compile(), timeout.Token, deferDataScalingSteps: true);
-        entered.Wait(timeout.Token);
-        await using var dropper = sameTable ? database.CreateSchemaSession("db", timeout.Token) : await database.CreateSessionAsync(timeout.Token);
-
-        // Act: the reserved table waits in the lock manager; an unrelated drop unpublishes immediately.
-        Task<DatabaseResult> dropping = dropper.ExecuteAsync(sameTable ? "DROP TABLE items" : "DROP TABLE retired", cancellationToken: timeout.Token).AsTask();
-        int writes = 0;
-        var elapsed = Stopwatch.StartNew();
-        try
-        {
-            if (!sameTable) { await dropping; }
-            do
-            {
-                await session.ExecuteAsync("INSERT INTO other VALUES (1)", cancellationToken: timeout.Token);
-                if (sameTable) { dropping.IsCompleted.ShouldBeFalse(); }
-                database.TableReclamation.RunBatch(timeout.Token);
-                writes++;
-                timeout.Token.ThrowIfCancellationRequested();
-            } while (elapsed.Elapsed < TimeSpan.FromMilliseconds(100) || writes < 10);
-            database.TableReclamation.ReclaimedPages.ShouldBe(0);
-        }
-        finally { release.Set(); }
-        await dropping;
-        await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
-
-        // Assert
-        writes.ShouldBeGreaterThanOrEqualTo(10);
-        database.Catalog.TryGetTable("dbo", sameTable ? "items" : "retired", out _).ShouldBeFalse();
-        database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(0);
-        (await CountAsync(session, "other", timeout.Token)).ShouldBe(writes);
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Build drops typed and scripted tables without reclaiming any pages")]
-    [InlineData(false, 0)]
-    [InlineData(false, 300)]
-    [InlineData(true, 0)]
-    [InlineData(true, 300)]
-    public async Task BuildAsync_DeclaredDrop_ShouldDoNoPageReclamation(bool scripted, int rows)
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Build drops scripted tables without reclaiming any pages")]
+    [InlineData(0)]
+    [InlineData(300)]
+    public async Task BuildAsync_DeclaredDrop_ShouldDoNoPageReclamation(int rows)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
@@ -591,20 +532,8 @@ public sealed partial class SqlTableReclamationTests
         await using (var engine = await Builder(strategy).BuildAsync(timeout.Token))
         {
             var database = await engine.CreateDatabaseAsync("db", timeout.Token);
-            if (scripted)
-            {
-                await using var schemaSession = database.CreateSchemaSession("db", timeout.Token);
-                await schemaSession.ExecuteAsync("CREATE TABLE t (Id INT, Payload VARCHAR(2000))", cancellationToken: timeout.Token);
-            }
-            else
-            {
-                var original = SqlSchema.Create("db", schema => schema.Table<Item>("t", table =>
-                {
-                    table.Column(row => row.Id);
-                    table.Column(row => row.Payload);
-                }));
-                await database.ApplySchemaAsync(original.Compile(), timeout.Token);
-            }
+            await using var schemaSession = database.CreateSchemaSession("db", timeout.Token);
+            await schemaSession.ExecuteAsync("CREATE TABLE t (Id INT, Payload VARCHAR(2000))", cancellationToken: timeout.Token);
             await using var session = await database.CreateSessionAsync(timeout.Token);
             await FillAsync(session, "t", rows, timeout.Token);
             retired = TableId(database, "t");
@@ -614,25 +543,17 @@ public sealed partial class SqlTableReclamationTests
         }
         using var pause = new ManualResetEventSlim();
         var builder = Builder(strategy);
-        int insideBuild = 0;
         builder.AddWorker(engine =>
         {
             engine.BeforeProvisioning = database =>
             {
                 database.TableReclamation.BeforeBatch = (_, token) => pause.Wait(token);
-                database.SchemaProvisioner.BeforeJointPublication = _ =>
-                {
-                    database.TableReclamation.RunBatch(timeout.Token);
-                    database.TableReclamation.ReclaimedPages.ShouldBe(0);
-                    Interlocked.Increment(ref insideBuild);
-                };
             };
             return new RecordingWorker(engine);
         });
         builder.AddDatabase("db", database =>
         {
-            if (scripted) { database.Script("drop", "DROP TABLE t"); }
-            else { database.Schema(SqlSchema.Create("db", schema => schema.AllowDestructiveChanges())); }
+            database.Script("drop", "DROP TABLE t");
         });
 
         // Act
@@ -644,7 +565,6 @@ public sealed partial class SqlTableReclamationTests
         result.TableReclamation.ReclaimedPages.ShouldBe(0);
         result.DataStorage.GetOwnerPages(retired).Count.ShouldBe(ownedPages);
         result.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(freePages);
-        if (!scripted) { insideBuild.ShouldBeGreaterThan(0); }
         pause.Set();
         await ReclamationWait.WaitDoneAsync(result, [retired], timeout.Token);
     }

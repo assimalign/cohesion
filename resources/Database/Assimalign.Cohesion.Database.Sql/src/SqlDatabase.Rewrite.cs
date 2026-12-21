@@ -19,7 +19,7 @@ public sealed partial class SqlDatabase
     /// <exception cref="ObjectDisposedException">The database is closed.</exception>
     /// <exception cref="OperationCanceledException">Preparation was canceled.</exception>
     /// <exception cref="DatabaseOfflineException">The database is offline.</exception>
-    /// <exception cref="DatabaseObjectLockedException">Session DDL, schema application or another maintenance operation owns admission.</exception>
+    /// <exception cref="DatabaseObjectLockedException">Session DDL, a declared script or another maintenance operation owns admission.</exception>
     /// <exception cref="SqlCatalogException">The table is missing or its description changed while acquiring its exclusive lock.</exception>
     /// <exception cref="SqlTimeoutException">The engine's configured lock timeout expired before the table lock was granted (CS04044).</exception>
     /// <remarks>

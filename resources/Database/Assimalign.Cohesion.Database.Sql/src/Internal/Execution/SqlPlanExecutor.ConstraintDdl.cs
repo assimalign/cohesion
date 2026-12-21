@@ -51,10 +51,10 @@ internal sealed partial class SqlPlanExecutor
             var previous = expected.Previous!;
             ulong reservedGeneration = checked(expected.ExpectedGeneration + 1);
             var reserved = new SqlCatalogScript(previous.Name, previous.ContentHash, previous.StatementCount,
-                previous.CompletedStatements, previous.BaseGeneration, reservedGeneration, previous.SchemaHash,
+                previous.CompletedStatements, previous.BaseGeneration, reservedGeneration,
                 previous.Objects, previous.StatementObjects, previous.StatementParameterTypes);
             publication = new SqlCatalogScriptPublication(expected.Name, expected.ContentHash, expected.StatementCount,
-                reserved, reservedGeneration, expected.SchemaHash, expected.ExpectedObject);
+                reserved, reservedGeneration, expected.ExpectedObject);
         }
 
         try
@@ -148,7 +148,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 foreach (var metadata in indexes)
                 {
-                    await BuildDeferredIndexAsync(table, new IndexDefinition(metadata.Name, IndexKind.BTree, true),
+                    await BuildIndexAsync(table, new IndexDefinition(metadata.Name, IndexKind.BTree, true),
                         metadata.ColumnNames.Select(column => FindColumnOrdinal(table, column)).ToArray(), statement,
                         () => created.Add(metadata.Name), cancellationToken, retryRootAdmission: created.Count > 0).ConfigureAwait(false);
                 }

@@ -10,10 +10,10 @@ both paths (#1629).
 SqlDatabaseSession.CopyToAsync exports a physical table or query result as snapshot-consistent
 UTF-8 text or CSV. Remote clients use CopyTo for bounded delivery.
 
-Typed migrations containing TYPE rewrites prepare the entire target unpublished and publish
-it in one catalog commit. Failed preparation leaves the old schema online and available to
-a rolled-back application. Earlier applied declarations refuse unsafe rollback regardless of
-their opt-in; Build holds online with CS03405 and explicit apply throws CS03105 (#1779).
+[Sql.Schema.Migrations](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
+adds typed declarations through a script supplier. Each statement commits independently.
+After interruption, supply the same declaration to resume after the committed prefix.
+Returning to an earlier document goes through the same destructive-change gate.
 
 Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1787).
 Typed declarations of deferrable foreign keys are not available yet.
@@ -63,11 +63,8 @@ Reference-observing application catalogs keep the existing owner. DESIGN.md reco
 
 ALTER COLUMN TYPE with optional COLLATE and USING converts original-row values through the
 shared exclusive rewrite, rechecks defaults/constraints/FKs and atomically replaces rows/indexes
-(#1447). Typed migrations use joint unpublished preparation and one-commit publication,
-deferred on populated tables and inline for explicit ApplySchemaAsync, RunMigrationsInline or
-a declaration containing any script. VARCHAR narrowing also uses this assignment rewrite.
-Worker admission measures actual encoded bytes; a per-bracket volume watchdog stops expanding
-copies online with the old schema intact. Copy-owned WAL triggers bounded, retryable checkpoints.
+(#1447). VARCHAR narrowing also uses this assignment path. Copy-owned WAL triggers
+bounded, retryable checkpoints.
 
 TRUNCATE table lists execute through atomic storage replacement, with recursive FK closure,
 identity restart/continuation and deferred reclamation that preserves older snapshots (#1716).
@@ -118,29 +115,10 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
   catalog; SQL cannot switch databases or manage the server. Conformance tests
   keep identically named tables in two databases isolated and reject attempts
   to select another database or create/drop databases through a session.
-- **Declared databases and provisioning** — the engine builder compiles declarations before I/O,
-  then opens/creates their databases and runs data-independent steps. On populated tables, indexes,
-  constraints, backfills and validation-only tightening prepare the complete target unpublished
-  on the provisioning worker. Pending tables are locked before Build returns; independent tables serve
-  throughout, and health reports the job and row progress. Every deferred plan publishes in one
-  catalog commit; column additions retain declaration order. `RunMigrationsInline = true` keeps all
-  steps in Build per database. Build/BuildAsync accept cancellation, including recovery.
-  `ApplySchemaAsync(SqlCompiledSchema)` remains inline. Both paths use the same DDL planner and
-  B2's complete catalog snapshot, typed defaults and crash convergence. Format 9 adds ordered
-  pending intent to the generation-stamped applied document. An unchanged applied hash/generation
-  with no pending intent still skips in constant time. Every deferred preparation failure reports
-  `CS03402`, discards its intent and keeps the old schema
-  online unless an unsafe-storage latch fired. Inline and deferred applications both prepare unpublished work and publish once.
-  Build checks a metadata-only space floor before intent save;
-  the worker measures rewritten heap/index pages and bounded copy-WAL growth before prepared writes.
-  Untouched tables never change the need. Refusals report needed/available bytes online; precise
-  refusals discard the intent, while a floor refusal leaves a kept crash intent unchanged.
-  Unconfirmed publication uses `CS03403`; recovery decides old/new and retains the new trees.
-  Definition DDL is excluded database-wide from Build through queue time and worker completion; DML on untouched tables proceeds.
-  Pending names refuse relation creation/table rename (`CS03404`); planning and publication
-  check the table/view/sequence namespace. A successful apply or skip clears an earlier failure. Default-only changes publish jointly with destructive opt-in; without it they refuse `CS03105`.
-  Verify drift is coded and identifies the first difference. The engine refuses to drop a declared
-  database or apply a different schema than its declaration.
+- **Declared databases** — the engine builder parses fixed scripts, opens or creates each
+  database and expands suppliers before any script runs on that database. Apply runs each
+  missing statement in order. Verify checks completed receipts without executing SQL.
+  DropDatabaseAsync refuses to drop a declared database.
 - **Bounded DDL workspace** — validation streams rows; uniqueness compares adjacent live keys
   in a bounded cursor. The #1444 guard attributes surviving row/key workspace and charges the
   full pool, so unrelated runtime retention cannot decide its bound (DESIGN, bounded build validation).
@@ -178,9 +156,7 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
   what a function throws, or a result of another type than it declares, fails the statement as
   `CS05007`. One function instance serves every session, so it must be thread-safe. A
   `SELECT` without `FROM` returns one row, so `SELECT f(x)` tries a function directly (#1373). A compiled schema's
-  `table.Check(name, sql)` binds to the frozen catalog before the build touches any file
-  (`CS03101` when it does not). Both applied and new schemas require valid CHECK
-  qualifiers. A stored CHECK whose function a later build no longer
+  CHECK expressions bind when their DDL executes. A stored CHECK whose function a later build no longer
   registers, or registers with a result that no longer fits, does not stop its database from
   opening: its reads proceed, each write that would
   evaluate it fails with `CS01009`, and an engine that declares the database fails its build
@@ -211,11 +187,11 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
   ownership, script receipts and table reclamation intents persist in the catalog (format 50).
   Declare fixed SQL with `database.Script(name, sql)` or compute scripts from database state
   with `database.Scripts(supply)`. Build calls each supplier after opening the database and
-  before applying the typed schema or running any script. Use the borrowed session for reads
+  before running any script. Use the borrowed session for reads
   only. The engine closes it when the callback finishes. The receipt list includes earlier
   builds' scripts in ordinal name order. An incomplete receipt can have zero committed statements.
   Each returned list runs at the supplier's position among static scripts. Build checks the
-  expanded declaration before execution. Apply runs scripts inline after the typed schema.
+  expanded declaration before execution. Apply runs scripts inside Build.
   Returning the same name and body resumes after the committed prefix. Verify invokes suppliers
   and checks completed receipts without running scripts. Only static declarations use the
   constant-time script-set marker. See [Supplying scripts during the engine build](DESIGN.md#supplying-scripts-during-the-engine-build).
@@ -261,8 +237,9 @@ await session.ExecuteAsync(SqlQueryRequest.FromSql(
 
 `AddSqlEngine` captures engine intent through the area root's dependency-free builder
 contract, under the engine name it reserves at the call. The application builds and owns
-the engine; its declared databases are provisioned while it is built, and its optional
-server belongs to it. The callback and nested factories execute during Build:
+the engine. Its declared databases are provisioned while it is built, and its optional
+server belongs to it. The callback and nested factories execute during Build. Both examples use the
+optional `Assimalign.Cohesion.Database.Sql.Schema.Migrations` package and namespace.
 
 ```csharp
 builder.AddSqlEngine("orders", sql =>
@@ -290,7 +267,7 @@ sql.Functions.Add(SqlScalarFunction.Create("slugify",
     static (string text) => text.ToLowerInvariant().Replace(' ', '-'), SqlFunctionVolatility.Immutable));
 sql.AddDatabase(SalesSchema.Declaration);                        // a reusable SqlSchema value whose
                                                                  // table.Check("ck_sku", "slugify(Sku) <> ''")
-                                                                 // binds to slugify before any file
+                                                                 // binds to slugify during CREATE TABLE
 await using SqlDatabaseEngine engine = await sql.BuildAsync(cancellationToken);
 SqlDatabase sales = await engine.OpenDatabaseAsync("sales", cancellationToken);
 ```
@@ -346,7 +323,7 @@ physical index registrations exported by `Database.Indexing`.
 - **SQL namespaces** — immutable `SqlCatalogNamespace` descriptions persist empty namespaces
   and join statement catalog snapshots. CREATE SCHEMA and DROP SCHEMA are durable catalog
   publications; CASCADE removes contained tables/indexes and external incoming foreign keys
-  atomically. Namespace ownership is separate from compiled-schema identity.
+  atomically. The database name identifies the owner of script-created namespaces.
 
 - **Fixed-length characters** — columns retain Character identity and length; domains and
   function signatures retain CHAR(n). The [current record-space format](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#execution-model)
@@ -369,11 +346,8 @@ physical index registrations exported by `Database.Indexing`.
   in root headers; these registrations alone cannot re-attach trees safely. SQL reads those owners
   before attaching trees on reopen;
   checkpoint and shutdown cannot replace it with an independently captured snapshot.
-- **Applied-schema state** — `SchemaState` / `SaveSchemaStateAsync` atomically
-  retain the canonical `SqlCompiledSchema` document, deterministic hash and DDL
-  generation used for constant-time already-applied checks. Every committed catalog
-  change advances `DdlGeneration` in its own transaction, so interrupted provisioning
-  and later DDL trigger live-catalog reconciliation.
+- **Record admission** — format 50 rejects unknown kinds, including 3, 6 and 9, with
+  CS06059. DDL generation advances in the transaction that publishes the catalog change.
 
 - **SQL definitions and scripts** — the current format retains format 10's function bodies, domains, dependencies,
   ownership, statement-prefix script receipts and a script-set reconciliation marker. Catalog

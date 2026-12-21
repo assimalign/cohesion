@@ -137,16 +137,13 @@ public sealed partial class SqlCatalog
     // locks in ascending identity order, then enter this metadata lock. No data apply gate
     // or tree/page latch is held here. Catalog storage brackets are strictly innermost.
     internal SqlCatalogTable[] ReserveStorageReplacement(IReadOnlyList<SqlCatalogTable> expected,
-        IReadOnlyList<SqlCatalogTable>? named, Func<SqlCatalogTable, ulong, SqlCatalogTable>? describe, CancellationToken cancellationToken,
-        bool newTable = false)
+        IReadOnlyList<SqlCatalogTable>? named, Func<SqlCatalogTable, ulong, SqlCatalogTable>? describe, CancellationToken cancellationToken)
     {
         lock (_sync)
         {
             ThrowIfOffline();
             cancellationToken.ThrowIfCancellationRequested();
-            if (!newTable) { ValidateStorageReplacement(expected, named); }
-            else if (expected.Any(table => RelationExists(table.Schema, table.Name)))
-            { throw new SqlCatalogException("CS04064", ErrorMessages.CatalogSaveSchemaDocumentSqlCatalog); }
+            ValidateStorageReplacement(expected, named);
             ulong next = _nextObjectId;
             var replacements = expected.Select(table => describe is not null ? describe(table, checked(next++)) : new SqlCatalogTable(checked(next++), table.Schema, table.Name,
                 table.Columns, table.PrimaryKeyColumns, table.Owner, table.OwningSchema, table.Constraints,
@@ -196,44 +193,15 @@ public sealed partial class SqlCatalog
         IReadOnlyList<SqlCatalogTable> replacements, IReadOnlyList<SqlCatalogIndex> indexes,
         IReadOnlyList<BTreeIndexRegistration> registrations, Dictionary<SqlCatalogIndex, BTreeIndex> retiredIndexes,
         bool restartIdentity, TransactionSequence marker, string actualObject, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken,
-        bool definitionChange = false, SqlCatalogSchemaState? appliedSchema = null,
-        IReadOnlyList<SqlCatalogTable>? dropped = null, Action? beforeTransaction = null,
-        IReadOnlyList<SqlCatalogTable>? kept = null, IReadOnlyList<ulong>? treeOwners = null, Action? publishTrees = null,
-        IReadOnlyList<SqlCatalogTable>? expectedKept = null)
+        bool definitionChange = false)
     {
+        ulong[] treeOwners;
         lock (_sync)
         {
             ThrowIfOffline();
             cancellationToken.ThrowIfCancellationRequested();
             ValidateStorageReplacement(expected, named);
-            ValidateStorageReplacement(expectedKept ?? [], null);
-            dropped ??= [];
-            kept ??= [];
-            foreach (var table in kept)
-            {
-                var previous = _tables[(table.Schema, table.Name)].Table;
-                string? mismatch = previous.ObjectId != table.ObjectId ? nameof(SqlCatalogTable.ObjectId)
-                    : null;
-                for (int ordinal = 0; mismatch is null && ordinal < previous.Columns.Count; ordinal++)
-                {
-                    var column = previous.Columns[ordinal];
-                    var keptColumn = table.FindColumn(column.Name);
-                    if (keptColumn is null) { continue; }
-                    mismatch = column.Type.Type != keptColumn.Type.Type || column.Type.Scale != keptColumn.Type.Scale ||
-                        column.Type.Type == DatabaseType.Character && column.Type.MaxLength != keptColumn.Type.MaxLength ||
-                        column.Type.Type == DatabaseType.String && keptColumn.Type.MaxLength is { } length &&
-                            (column.Type.MaxLength is null || length < column.Type.MaxLength) ? nameof(SqlCatalogColumn.Type)
-                        : column.Collation != keptColumn.Collation ? nameof(SqlCatalogColumn.Collation)
-                        : !string.Equals(column.DomainName, keptColumn.DomainName, StringComparison.OrdinalIgnoreCase) ? nameof(SqlCatalogColumn.DomainName) : null;
-                    if (mismatch is not null) { mismatch = nameof(SqlCatalogTable.Columns) + "[" + column.Name + "]." + mismatch; }
-                }
-                if (mismatch is not null)
-                { throw new SqlCatalogException("CS05060", string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.KeptTableShapeMismatch, table.Schema, table.Name, mismatch)); }
-                EnsurePhysicalLayoutKept(previous, table, keptTable: true);
-            }
-            var allReplacements = replacements.Concat(kept).ToArray();
-            foreach (var table in allReplacements)
+            foreach (var table in replacements)
             {
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var index in indexes.Where(index => index.TableObjectId == table.ObjectId))
@@ -243,7 +211,6 @@ public sealed partial class SqlCatalog
                         ErrorMessages.PublishTableCoreAsyncSqlCatalog4, index.Name, table.Schema, table.Name)); }
                 }
             }
-            ValidateStorageReplacement(dropped, null);
             foreach (var table in replacements)
             {
                 // Use the same namespace as Load's view/sequence directory validators.
@@ -252,18 +219,15 @@ public sealed partial class SqlCatalog
                     SequenceNameExists(table.Schema, table.Name) ||
                     _tables.ContainsKey((table.Schema, table.Name)) &&
                     !expected.Any(old => TableNameComparer.Instance.Equals((old.Schema, old.Name), (table.Schema, table.Name))))
-                { throw new SqlCatalogException("CS04064", ErrorMessages.CatalogSaveSchemaDocumentSqlCatalog); }
+                { throw new SqlCatalogException("CS04064", ErrorMessages.ReplacementNameConflict); }
             }
-            var retiring = expected.Concat(dropped).ToArray();
             ulong bindingGeneration = checked(_storageBindingGeneration + 1);
-            var ids = retiring.Select(table => table.ObjectId).ToHashSet();
-            var keptIds = kept.Select(table => table.ObjectId).ToHashSet();
-            var changedIds = ids.Concat(keptIds).ToHashSet();
+            var ids = expected.Select(table => table.ObjectId).ToHashSet();
             var mapping = expected.Select((table, index) => (table.ObjectId, Replacement: replacements[index]))
                 .ToDictionary(pair => pair.ObjectId, pair => pair.Replacement);
             var published = PublishedTrees(registrations, indexes);
-            treeOwners = (treeOwners ?? []).Concat(published.Select(registration => IndexPageOwner?.Invoke(registration) ?? registration.ObjectId)
-                .Where(owner => _preparedTruncateOwners.Contains(owner))).Distinct().ToArray();
+            treeOwners = published.Select(registration => IndexPageOwner?.Invoke(registration) ?? registration.ObjectId)
+                .Where(owner => _preparedTruncateOwners.Contains(owner)).Distinct().ToArray();
             var columns = expected.SelectMany(table => table.Columns.Select(column =>
                 (Old: SqlObjectIdentity.Column(table.ObjectId, column.Name),
                  New: SqlObjectIdentity.Column(mapping[table.ObjectId].ObjectId, column.Name))))
@@ -281,38 +245,30 @@ public sealed partial class SqlCatalog
                 if (record.Length > SlottedPage.MaxRecordSize) { throw new SqlCatalogException("CS03033", ErrorMessages.ViewRecordTooLarge); }
                 return (pair.Key, Old: pair.Value, View: replacement, Record: record);
             }).ToArray();
-            var before = new SqlCatalogSnapshot(retiring, ids.SelectMany(GetIndexes),
+            var before = new SqlCatalogSnapshot(expected, ids.SelectMany(GetIndexes),
                 views: _views.Values.Select(slot => slot.Value).Where(view => view.TableDependencies.Any(ids.Contains)))
                 { Sequences = _sequences.Count == 0 ? [] : Array.AsReadOnly(_sequencesById.Values.Where(sequence => ids.Contains(sequence.OwnerTableId)).ToArray()) };
-            var tableRecords = allReplacements.Select(EncodeTable).ToArray();
+            var tableRecords = replacements.Select(EncodeTable).ToArray();
             var indexRecords = indexes.Select(EncodeIndex).ToArray();
-            beforeTransaction?.Invoke();
-            // Admission first: a canceled wait must not leave the kept-read markers behind.
             using var checkpointAdmission2 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            var addedReadVersions = PrepareKeptReadVersions(kept);
             bool committed = false;
             try
             {
                 using var transaction = _storage.BeginTransaction("SqlCatalog");
-                var tableSlots = allReplacements.Select((table, index) => new TableSlot(table,
+                var tableSlots = replacements.Select((table, index) => new TableSlot(table,
                     UpsertRecord(transaction, _tables.TryGetValue((table.Schema, table.Name), out var existing) ? existing.Location : null, tableRecords[index]))).ToArray();
-                foreach (var table in dropped)
-                {
-                    var location = _tables[(table.Schema, table.Name)].Location;
-                    _storage.DeleteRow(transaction, location.PageId, location.SlotIndex);
-                }
                 var indexSlots = indexes.Select((index, ordinal) => new IndexSlot(index,
                     _storage.InsertRow(transaction, indexRecords[ordinal]))).ToArray();
                 var viewSlots = views.Select(view => (view.Key, Slot: new DefinitionSlot<SqlCatalogView>(view.View,
                     UpsertRecord(transaction, view.Old.Location, view.Record)))).ToArray();
-                var oldIndexes = changedIds.SelectMany(IndexSlots).ToArray();
-                var publishRegistrations = StageRegistrations(transaction, oldIndexes, published, retiring.Length, marker);
+                var oldIndexes = ids.SelectMany(IndexSlots).ToArray();
+                var publishRegistrations = StageRegistrations(transaction, oldIndexes, published, expected.Count, marker);
                 foreach (var slot in oldIndexes) { _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex); }
-                var retired = retiring.Select(table => (table.ObjectId, Location: _storage.InsertRow(transaction, table.ObjectId,
+                var retired = expected.Select(table => (table.ObjectId, Location: _storage.InsertRow(transaction, table.ObjectId,
                     SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)))).ToArray();
                 ulong next = _nextObjectId;
-                Action[] owned = _sequences.Count == 0 ? [] : retiring.Select(table => StageOwnedSequences(transaction, table, mapping.GetValueOrDefault(table.ObjectId), ref next, restartIdentity))
-                    .Concat(replacements.Where(table => !mapping.Values.Contains(table)).Select(table => StageOwnedSequences(transaction, null, table, ref next))).ToArray();
+                Action[] owned = _sequences.Count == 0 ? [] : expected.Select(table =>
+                    StageOwnedSequences(transaction, table, mapping[table.ObjectId], ref next, restartIdentity)).ToArray();
                 foreach (var table in replacements)
                 {
                     var location = _pendingReclamations[table.ObjectId];
@@ -323,10 +279,6 @@ public sealed partial class SqlCatalog
                     var location = _pendingReclamations[owner];
                     _storage.DeleteRow(transaction, location.PageId, location.SlotIndex);
                 }
-                var stateLocations = appliedSchema is null ? null : StageJointSchemaState(transaction, appliedSchema);
-                var publishHistory = appliedSchema is null ? null : StageSchemaHistory(transaction, appliedSchema.ContentHash, checked(_ddlGeneration + 1));
-                var appliedState = appliedSchema is null ? null : new SqlCatalogSchemaState(appliedSchema.ContentHash,
-                    appliedSchema.CanonicalDocument, checked(_ddlGeneration + 1));
                 // Allocate every publication directory/vector before the irrevocable commit.
                 // The monitor excludes readers; the post-commit section only assigns/removes
                 // preconstructed entries, including during memory pressure.
@@ -335,17 +287,17 @@ public sealed partial class SqlCatalog
                     (Id: group.Key, Indexes: group.OrderBy(index =>
                         _registrations.GetValueOrDefault((group.Key, index.Name))?.Order ?? ulong.MaxValue).ToArray())).ToArray();
                 var retirements = retired.Select(item => new SqlReclamationIntent(item.Location.PageId, item.Location.SlotIndex)).ToArray();
-                var ordered = new (ulong ObjectId, ulong ReplacementObjectId, TransactionSequence Marker)[_orderedTruncations.Length + retiring.Length];
+                var ordered = new (ulong ObjectId, ulong ReplacementObjectId, TransactionSequence Marker)[_orderedTruncations.Length + expected.Count];
                 _orderedTruncations.CopyTo(ordered, 0);
-                for (int index = 0; index < retiring.Length; index++)
-                { ordered[_orderedTruncations.Length + index] = (retiring[index].ObjectId, mapping.GetValueOrDefault(retiring[index].ObjectId)?.ObjectId ?? 0, marker); }
+                for (int index = 0; index < expected.Count; index++)
+                { ordered[_orderedTruncations.Length + index] = (expected[index].ObjectId, mapping.GetValueOrDefault(expected[index].ObjectId)?.ObjectId ?? 0, marker); }
                 _tables.EnsureCapacity(_tables.Count + replacements.Count);
                 _indexes.EnsureCapacity(_indexes.Count + indexes.Count);
                 _tableIndexes.EnsureCapacity(_tableIndexes.Count + tableIndexes.Length);
                 _tableNames.EnsureCapacity(_tableNames.Count + replacements.Count);
-                _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + retiring.Length);
-                _truncateRetirementsPublishing.EnsureCapacity(_truncateRetirementsPublishing.Count + retiring.Length);
-                _truncatedTables.EnsureCapacity(_truncatedTables.Count + retiring.Length);
+                _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + expected.Count);
+                _truncateRetirementsPublishing.EnsureCapacity(_truncateRetirementsPublishing.Count + expected.Count);
+                _truncatedTables.EnsureCapacity(_truncatedTables.Count + expected.Count);
                 _truncatedIndexes.EnsureCapacity(_truncatedIndexes.Count + retiredIndexes.Count);
                 _identitySequences.EnsureCapacity(_identitySequences.Count + replacements.Count);
                 DefinitionSlot<SqlCatalogScript>? receipt = null;
@@ -358,25 +310,14 @@ public sealed partial class SqlCatalog
                 else { transaction.Commit(); }
                 committed = true;
                 publishRegistrations();
-                publishTrees?.Invoke();
                 if (receipt is not null) { _scripts[receipt.Value.Name] = receipt; }
-                foreach (var table in retiring) { _tableNames.Remove(table.ObjectId); }
+                foreach (var table in expected) { _tableNames.Remove(table.ObjectId); }
                 foreach (var slot in tableSlots)
                 {
                     _tables[(slot.Table.Schema, slot.Table.Name)] = slot;
                     _tableNames[slot.Table.ObjectId] = (slot.Table.Schema, slot.Table.Name);
                 }
-                for (int index = 0; index < dropped.Count; index++)
-                { _tables.Remove((dropped[index].Schema, dropped[index].Name)); }
-                if (appliedSchema is not null)
-                {
-                    publishHistory!();
-                    _schemaState = appliedState;
-                    _schemaStateLocations = stateLocations!;
-                    _pendingMigration = null;
-                    _pendingMigrationLocations = [];
-                }
-                foreach (ulong owner in changedIds) { RemoveTableIndexes(owner); }
+                foreach (ulong owner in ids) { RemoveTableIndexes(owner); }
                 foreach (var slot in indexSlots) { _indexes[(slot.Index.TableObjectId, slot.Index.Name)] = slot; }
                 foreach (var item in tableIndexes) { _tableIndexes[item.Id] = item.Indexes; }
                 foreach (var view in viewSlots) { _views[view.Key] = view.Slot; }
@@ -397,7 +338,7 @@ public sealed partial class SqlCatalog
                     _pendingReclamations.Add(retired[index].ObjectId, retirements[index]);
                     _truncateRetirementsPublishing.Add(retired[index].ObjectId);
                 }
-                foreach (var table in retiring) { _truncatedTables.Add(table.ObjectId, (mapping.GetValueOrDefault(table.ObjectId)?.ObjectId ?? 0, marker, before)); }
+                foreach (var table in expected) { _truncatedTables.Add(table.ObjectId, (mapping.GetValueOrDefault(table.ObjectId)?.ObjectId ?? 0, marker, before)); }
                 foreach (var pair in retiredIndexes) { _truncatedIndexes.Add(pair.Key, pair.Value); }
                 Volatile.Write(ref _orderedTruncations, ordered);
                 Volatile.Write(ref _storageBindingGeneration, bindingGeneration);
@@ -414,11 +355,6 @@ public sealed partial class SqlCatalog
                     Environment.FailFast(nameof(PublishStorageReplacementAsync), fence);
                 }
                 throw new TransactionCommitUnconfirmedException(ErrorMessages.StoragePublicationFailed, _storage.OfflineError ?? failure);
-            }
-            finally
-            {
-                if (!committed)
-                { foreach (var previous in addedReadVersions) { _keptReadVersions.Remove(previous); } }
             }
         }
         foreach (ulong owner in treeOwners) { EndIndexBuild(owner, true); }

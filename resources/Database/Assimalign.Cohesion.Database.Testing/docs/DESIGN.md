@@ -84,14 +84,14 @@ Database.Sql, Database.Sql.Schema, Database.Client, Database.Sql.Client or
 libraries/Connections change (`tooling-templates.yml`), so an API change those
 programs compose reaches template CI.
 
-## Applied-schema rollback SDK acceptance (#1779)
+## SDK startup acceptance
 
-The SampleHost supports an opt-in stdin READY/STOP handshake with a reserved loopback port in 20000-31999, retrying occupied/reserved candidates;
-its ordinary schema declaration and runtime builder are unchanged. The process acceptance test
-launches that packaged-SDK executable, stops it, publishes an additive schema through the engine,
-and launches the older executable again. It asserts CS03405 with the refused DropColumn, reads
-the newer value through TCP and inserts from the older application using the stored default.
-The main integration gate runs this suite after SDK packing; per-run worktrees do not repack
+The SampleHost supports an opt-in READY/STOP handshake on a reserved loopback port.
+The process test runs the packaged SDK executable and exercises the database over TCP.
+It then deploys an additive declaration with the schema add-on. Restarting the older
+executable would drop a column without opting in. Build fails with CS03105. Reopening
+the newer declaration in Verify mode confirms that the newer data survived.
+The main integration gate runs this suite after SDK packing. The fixture disables the RID output suffix so the tests' recursive copy
 the shared NuGet cache. The fixture disables the RID output suffix so the tests' recursive copy
 puts its apphost directly under SampleHost/, as the executable test requires.
 

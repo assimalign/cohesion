@@ -9,7 +9,7 @@ and destructive opt-in as `Plan`. It ignores changes to surviving column positio
 [SQL schema migrations add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md)
 records a new hash even for an empty operation list. Physical column positions determine
 `SELECT *` and `INSERT` without a column list. Specify the columns explicitly to keep fresh
-and upgraded installations equivalent. The joint path and SDK export still use `Plan`.
+and upgraded installations equivalent. SDK export uses `Plan`.
 
 The optional statement receiver keeps the source and desired hashes and ordered operations
 available as a normal migration plan. The renderer validates the entire plan before invoking
@@ -39,13 +39,9 @@ REAL to DOUBLE and same-type facets preserving the entire source range can be Sa
 length, precision or scale, rounding and every unproven conversion require destructive opt-in.
 Domain conversions remain conservative, including schema-declared domains: the engine can retain
 application casts that this assembly cannot inspect. Metadata-only changes keep their existing policy.
-The planner retains its destructive opt-in refusal. The joint engine path additionally classifies
-applied-schema history: an earlier FirstAppliedGeneration identifies a rollback, while a later
-one identifies a roll-forward under new-schema opt-in rules. A rollback holds with CS03405 on
-non-Safe steps, dropped-table/column re-creation or existing-data validation (including unique indexes). A rollback can rebuild a dropped non-unique, non-partial index whose keys are provably at most 1,024 B; that build is budgeted and can fail with CS03402.
-A never-seen destructive declaration without opt-in holds with CS03105. Explicit apply uses the
-same rollback rule and throws CS03105 regardless of the old opt-in. No held step runs (#1779).
-The engine's DESIGN and SQL DIALECT carry the complete step classification.
+The planner requires destructive-change opt-in for each transition under the same rules,
+including a return to a previously applied declaration. The add-on reports CS03105
+before supplying a refused script.
 The SDK and runtime use the same canonical schema format.
 
 ## Index key orders
@@ -69,8 +65,8 @@ metadata expresses composite/directed indexes.
 
 Format v10 introduced the optional CompiledSchemaIndex.Predicate SQL fragment. Null means
 an unconditional index. Predicate text participates in canonical JSON, schema identity and
-migration equality. The engine parses, validates and canonicalizes it before any schema
-application step and renders it safely in migration SQL. The schema retains the fragment
+migration equality. The portable renderer parses the predicate for script generation.
+The engine binds and canonicalizes it during DDL execution. The schema retains the fragment
 as authored, like CHECK declarations.
 The existing single-member typed Index builder remains unconditional; constructing compiled
 metadata can declare a partial index. Runtime and SDK reject v9 and every earlier document.
@@ -162,8 +158,7 @@ the first read costs only duplicate work). Dropping `Model` changed the document
 `cohesion/database-schema/v2` at the time (a `v1` document no longer deserialized, and a database
 whose recorded state was `v1` was replanned from its catalog snapshot). The format is now
 `v13`. Each constraint records both referential actions explicitly. Every
-earlier document — an SDK artifact, an applied marker or a pending migration target — is refused
-by the format check rather than replanned. The root's `SchemaMigrationResult` moved here as `SqlSchemaMigrationResult`.
+earlier document is refused by the format check.
 The C# lambda `Function<…>` and `Trigger<…>` declarations, the `Extension` value, their compiled
 records (`CompiledSchemaFunction`, `CompiledSchemaTrigger`, `CompiledSchemaExtension`,
 `CompiledSchemaParameter`), `SqlTriggerContext`, `SqlTriggerEvent` and the
@@ -195,8 +190,8 @@ reads do not serialize or hash again. These hooks add no public or protected sur
 `SqlSchemaMigrationPlanner` produces deterministic dependency-ordered operations
 and requires the declaration's destructive-change opt-in for data-losing steps.
 Unsupported metadata changes (principals) fail explicitly. SQL identifiers compare
-without case. Applying a plan is the SQL engine's (`Database.Sql`), which reports the outcome as a
-`SqlSchemaMigrationResult` (`FromHash`, `ToHash`, `OperationCount`, `WasAlreadyApplied`).
+without case. The schema add-on supplies forward SQL to the engine. Its script runner
+records the committed prefix.
 
 **Domains and column SQL types (E3, owner decision 68; format `v3`).** A declared type,
 `schema.Type<T>(t => t.Decimal(p, s))`, lowers to a domain of the SQL engine: the compiled
@@ -208,17 +203,16 @@ engine registers (`"email"`) or a built-in type name with its arguments (`"VARCH
 column keeps its member's storage type and the name as written, without length, precision or
 scale, and a member declared with two names is refused at the second. This package does not know
 the engine's domain registrations; it checks the built-in modifier ranges as well as the name's shape (an identifier or closed built-in multi-word name, optionally integer arguments or supported MAX; `CompiledSchemaTypeNames`), which also keeps the name safe to write
-into DDL; the SQL engine's build resolves it, built-in names first, and refuses an unknown name or
-a type not stored as the member is, before it touches any file. Because a declared type's name and
+into DDL. The engine resolves SQL type names when executing DDL. Because a declared
+type's name and a column's type changed meaning,
 a column's type changed meaning, E3 moved the document format to `cohesion/database-schema/v3`; a `v2`
 document no longer deserializes; recorded documents of earlier formats are refused at open. The
 validator accepts a column `CustomType` the schema does not declare when it has the shape (the
 engine's domain or a built-in name), and checks the storage type of one it declares. The planner
 plans `AddDomain` before the tables (so columns can be declared with the domain) and `DropDomain`
 after them, both safe and carrying the `CompiledSchemaType` (`SqlSchemaMigrationOperation.Domain`);
-a redefined domain is a drop and an add, and the columns declared with it change through their own
-`AlterColumn` steps. A domain is registered on the engine, not stored in the database, so a SQL
-engine renders no statement for either step.
+script planning refuses same-name redefinition. The add-on emits CREATE DOMAIN and DROP
+DOMAIN. The SDK file writer records domain changes as comments for host registration.
 
 **Column defaults (owner decision 74, 2026-10-11).**
 `table.Default<TValue>(selector, value)` declares a column's default from a CLR value, including
@@ -282,22 +276,18 @@ and migration baseline writer share the current v13 format with runtime schema c
 `NULL` text remains part of a declaration's identity even
 though SQL gives it the same database behavior as an absent default. Adding or removing a
 default changes column equivalence, so the planner carries both definitions in `AlterColumn`
-instead of reporting false convergence. The engine and SDK lower that operation through the
-shared MigrationLowering module described below.
-New tables and columns carry the default into their creation steps. The SQL provisioner can
-therefore reconstruct columns with defaults after a crash, preserving the declaration's spelling
-when it denotes the persisted literal, and plan only the remaining steps. Schema snapshots also
-retain domains and their bounds, keys, unique and ordinary indexes, references and checks; SQL
-owns their catalog reconstruction. Principals and grants remain explicitly unsupported.
+instead of reporting false convergence. The portable renderer and SDK lower that operation
+through the shared MigrationLowering module described below. New tables and columns carry
+the default into their creation steps. Recovery plans from the previous document, leaving
+committed statements to the script runner. Principals and grants remain unsupported.
 
 Foreign keys and checks are executable schema metadata. The planner first creates
 all tables and their indexes, then emits `AddConstraint` operations rendered as
 `ALTER TABLE ... ADD CONSTRAINT`. This permits references to tables that sort later,
 self-references, and cycles without temporarily disabling enforcement. Constraint
 replacement emits `DropConstraint` before removing dependent columns or indexes,
-then adds the replacement after structural changes. Both constraint operations have
-compensating statements, and the SQL provisioner includes their definitions when
-comparing or reconstructing the live catalog after a failed apply.
+then adds the replacement after structural changes. Each statement commits independently.
+A failed replacement can leave a constraint absent until the script resumes.
 
 `CompiledSchemaConstraint.OnDelete` defaults to `CompiledSchemaReferentialAction.NoAction`,
 as in SQL DDL. Foreign keys may also select `Restrict` or `Cascade`. Canonical JSON always
@@ -312,9 +302,8 @@ Foreign keys and checks remain `CompiledSchemaConstraint` values. For a check,
 the SQL parser and evaluator validate it at provisioning. "Canonical" here means
 the schema document's canonical JSON, not SQL spelling: the text stays as the
 author wrote it and feeds the hash. The SQL engine stores its own canonical SQL
-rendering of the parsed predicate in the catalog and compares the live catalog with
-a schema by that rendering, so reapplying an unchanged schema is a no-op whatever
-the predicate's spelling. Its optional `Columns`
+rendering of the parsed predicate in the catalog. The add-on compares document hashes.
+The optional `Columns`
 list is advisory and is not part of check equivalence, because table-level SQL
 checks derive their dependencies from the expression.
 
@@ -326,11 +315,8 @@ constraint whose `Expression.CanonicalText` is the text exactly as written and w
 v2 record already carried compiled checks; E3 later moved the format to `v3`, above). A CHECK's name shares the table's constraint
 and index name space, as in the SQL catalog: a name another constraint, the primary key
 (`PK_<table>`) or an index (`IX_<table>_<member>`) already has is `DuplicateDeclaration`.
-The schema package leaves CHECK predicates to the SQL engine. Its build parses the text
-as exactly one expression and binds
-it to its frozen function catalog and the table's declared columns before it touches any
-file, refusing an unknown column or function, a call no overload accepts, or a function that
-is not `IMMUTABLE` (`CS03101`). The arguments are meant to be constant strings, so the
+The script renderer parses a CHECK as a scalar expression. The SQL engine binds names,
+arity and volatility when the DDL runs. The arguments are meant to be constant strings, so the
 `Sdk.Database` build task extracts the same constraint without running the program and its
 document and hash equal the runtime compiler's.
 
@@ -397,11 +383,10 @@ creating another namespace does not redirect code-first objects. Shared SqlNames
 keeps runtime provisioning and SDK migration rendering on the same default. Namespace records
 and their SQL ownership are catalog metadata and add no members to the compiled document.
 
-SqlDatabaseBuilder.Script belongs to the database declaration after typed apply. SqlCompiledSchema
-uses v13 and typed defaults remain literal-only. Script history has its own ordered-set digest
-and catalog-generation marker, so unchanged reconciliation hashes nothing. Script-created tables
-and indexes are excluded from typed snapshot reconstruction; deleting script code undoes nothing.
-See Database.Sql's E4 section for recovery and the inline-execution/SDK owner-review decisions.
+SqlDatabaseBuilder.Script and Scripts belong to the database declaration. The add-on
+registers a supplier at the position of Schema. Manual scripts are independent of
+the v13 document. Omitting a script does not reverse its effects. See
+[script receipts](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#statement-receipts-and-recovery).
 
 ## Modifier validation (#1438)
 
@@ -422,8 +407,7 @@ also recognized solely to report CK00001. Integer arguments
 now use the parser's Int32 rule rather than the previous nine-digit shape check. DIALECT.md is the
 range contract. C# int/string parameters and the raw compiled
 records cannot express these ranges at compile time; runtime declaration validation and the SDK's
-COHDBSDK106 provide parity without new public signatures. The engine uses CS03201–CS03205
-for script history.
+COHDBSDK106 provide parity without new public signatures.
 
 Compiled table and schema snapshots normalize raw decimal columns and domains with a precision
 but no scale to scale zero, including records made with `with` and deserialized documents.
@@ -463,27 +447,26 @@ payloads or source hashes carry CS03106.
 
 ## Shared migration lowering
 
-Database.Sql.Schema, Database.Sql and Sdk.Database.Tasks compile `shared/MigrationLowering` and Sql.Language's
-shared Types module. Its Semantics folder holds built-in resolution, domain-name and cast
-rules, the persisted expression walk and the literal and sequence predicates.
+Database.Sql.Schema and Sdk.Database.Tasks compile `shared/MigrationLowering`. Both
+also compile Sql.Language's shared Types module with the engine. Its Semantics folder
+holds built-in resolution, domain-name and cast rules, expression traversal, and
+literal and sequence predicates.
 Sql.Schema and Sdk.Database.Tasks also compile the shared Defaults
 module for typed literal rendering. The SDK has no engine reference. Each consumer binds
 the diagnostic resources in its own assembly.
 
 `SqlMigrationLowering` owns ALTER COLUMN phase order, rewrite classification, identifier
-and type text, and the column definition used by the engine for CREATE TABLE, ADD COLUMN
+and type text, and the column definition used by the portable renderer for CREATE TABLE, ADD COLUMN
 and full ALTER COLUMN statements. The type resolver checks member storage and normalizes
 built-in modifiers. Portable scripts validate domain names and use the declared metadata.
-The engine supplies a live catalog lookup for domain identity, bounds and catalog errors.
 Domain registration and portable scripts use the same rules for native names.
 
 The validator and both ALTER writers use Sql.Language's scalar expression reader.
 `SqlMigrationDefaultLiteral` checks the declaration at the normal nesting limit and its
 parenthesized form at the higher ceiling. It checks for sequence operations before requiring
 a single literal, optionally negated for numbers. The persisted-node walk and literal test
-also serve engine binding and planning. The engine verifies a literal tree round trip.
-The SDK raises `DatabaseException` with SQL diagnostics and verifies a render fixed point
-after reparsing. Both consumers parse forward and rollback step text at the ceiling.
+also serve engine binding and planning. The SDK verifies a render fixed point and parses
+both forward and rollback text at the ceiling. The add-on registers forward SQL only.
 The shared-source guard checks module statelessness and explicit consumer opt-ins.
 
 Physical rewrites remove an existing default, emit TYPE without reverse compensation, restore
@@ -498,24 +481,19 @@ The rule compares storage types. It uses a domain's base type and ignores change
 It accepts identical storage and implicit or assignment casts. For two arrays it checks
 the element types. An array can also convert to TEXT or CHAR. Compiled schemas exclude arrays.
 Without an assignment path the writers report `CS02064`. They cannot supply a conversion
-expression. Joint publication checks the engine's catalog during preparation, so it can
-accept a change that requires an application cast. The engine validates stored values.
+expression. The engine validates stored values when executing each statement.
 
 The golden corpus pins forward and compensation SQL, refusals and non-ALTER DDL
-using the shared type and identifier renderer. SDK files contain
-forward statements only and explain joint typed publication in their header (#1778).
-Applied-history rollback classification remains an engine responsibility before rendering (#1779).
+using the shared type and identifier renderer. SDK files contain forward statements
+only and explain the statement commit boundary in their header.
 
 ## Temporal default text and schema identity (#1422)
 
 The canonical document advances from v7 to v8 with SQL catalog format 26. TimeSpan defaults
 now render as exact signed seconds, including TimeSpan.MinValue, instead of the CLR day-dot-clock
 spelling. This changes DefaultLiteral and therefore Hash for the same C# declaration.
-An existing application must rebuild its compiled artifact; applying or verifying an earlier
-artifact, applied marker or pending target is refused by InvalidDocument at schema.format
-before hashes are compared. Opening an earlier catalog is refused too: export with its writing
-engine, recreate, and reapply the rebuilt declaration. There is no upgrade or compatibility
-reader (#1152). Raw defaults and their typed equivalents share the v13 document and hash.
+Earlier artifacts are refused by InvalidDocument at schema.format. Raw defaults and
+their typed equivalents share the v13 document and hash.
 
 ## Sql diagnostic conventions (#1470)
 
@@ -547,8 +525,7 @@ format with the current culture. Successful type validation adds no resource loo
 ## Rules audit after main cleanup
 
 Assembly-local Defaults/Types resource bindings live under Internal while preserving their
-linked owning namespaces. SqlSchemaMigrationResult lives in ValueObjects with the same public
-namespace, positional properties and construction. Canonical documents, hashes and format
+linked owning namespaces. Canonical documents, hashes and format
 cohesion/database-schema/v13 are unchanged.
 
 ## Debugger inspection

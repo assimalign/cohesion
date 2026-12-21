@@ -53,7 +53,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
             if (index == 0)
             {
                 actual.ShouldBe(0);
-                record.Length.ShouldBe(129 + receipt.Name.Length + receipt.SchemaHash!.Length);
+                record.Length.ShouldBe(125 + receipt.Name.Length);
                 continue;
             }
             if (actual != section)
@@ -73,13 +73,13 @@ public sealed class SqlCatalogScriptReceiptCodecTests
     public void Encode_NoCommittedStatements_ShouldRoundTripTheIdentity()
     {
         // Arrange
-        var receipt = new SqlCatalogScript("first", new string('a', 64), 12, 0, 3, 4, null);
+        var receipt = new SqlCatalogScript("first", new string('a', 64), 12, 0, 3, 4);
 
         // Act
         var records = Codec.Encode(receipt);
 
         // Assert
-        records.ShouldHaveSingleItem().Length.ShouldBe(126 + receipt.Name.Length);
+        records.ShouldHaveSingleItem().Length.ShouldBe(125 + receipt.Name.Length);
         AssertEqual(receipt, Codec.Decode(records));
     }
 
@@ -159,7 +159,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         SqlCatalogScript Create(int length)
         {
             int count = parameters ? 1 : length;
-            return new SqlCatalogScript("s", new string('a', 64), count, count, 0, 0, null,
+            return new SqlCatalogScript("s", new string('a', 64), count, count, 0, 0,
                 statementObjects: Enumerable.Repeat(string.Empty, count).ToArray(),
                 statementParameterTypes: parameters ? [Enumerable.Repeat("x", length).ToArray()] : null);
         }
@@ -173,7 +173,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
     {
         // Arrange
         string name = new string('x', SlottedPage.MaxRecordSize * 2) + "\\\"雪";
-        var receipt = new SqlCatalogScript("é\0script", new string('B', 64), 1, 1, 0, ulong.MaxValue, null,
+        var receipt = new SqlCatalogScript("é\0script", new string('B', 64), 1, 1, 0, ulong.MaxValue,
             [name], [name], [[name, "\"X\"", "x"]]);
 
         // Act
@@ -239,7 +239,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
             else { targets[i] = string.Empty; }
         }
         return new SqlCatalogScript(name, new string('a', 64), 10_000, completed, 7, (ulong)completed + 7,
-            new string('B', 64), objects, targets, parameters);
+            objects, targets, parameters);
     }
 
     private static void AssertEqual(SqlCatalogScript expected, SqlCatalogScript actual)

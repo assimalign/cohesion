@@ -48,8 +48,7 @@ internal sealed partial class SqlPlanExecutor
         {
             throw new SqlPlanningException("CS03030", string.Format(CultureInfo.CurrentCulture, ErrorMessages.EngineNamespaceDependentObjects, plan.Name));
         }
-        // Definition DDL must never wait for transaction locks under its metadata lease:
-        // a deferred migration owns table reservations and waits for that lease between steps.
+        // Acquire each sequence lock before publishing the namespace change.
         foreach (var sequence in sequences)
         {
             BeforeSequenceDdlLock?.Invoke();

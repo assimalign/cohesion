@@ -15,35 +15,27 @@ internal sealed partial class SqlPlanExecutor
         bool catalogStorage, SqlStatementContext statement, CancellationToken token, Action? onRefusal = null,
         bool retryIndexAdmission = false)
     {
-        var admission = statement.CheckpointAdmission;
         while (true)
         {
             try { return await operation().ConfigureAwait(false); }
-            catch (TransactionAdmissionCanceledException) when (!token.IsCancellationRequested &&
-                (admission is not null || retryIndexAdmission))
+            catch (TransactionAdmissionCanceledException) when (!token.IsCancellationRequested && retryIndexAdmission)
             {
                 onRefusal?.Invoke();
-                if (admission is not null) { await admission(catalogStorage, token).ConfigureAwait(false); }
-                else
+                // The failed bracket unwound every apply/page gate. The logical
+                // writer lock survives while checkpoint admission waits here.
+                using var deadline = !catalogStorage || statement.MetadataLockTimeout == TimeSpan.Zero ? null
+                    : CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline?.CancelAfter(statement.MetadataLockTimeout);
+                var waitingToken = deadline?.Token ?? token;
+                try { await Task.Run(() =>
                 {
-                    // The failed bracket unwound every apply/page gate. The logical
-                    // writer lock survives while checkpoint admission waits here.
-                    using var deadline = !catalogStorage || statement.MetadataLockTimeout == TimeSpan.Zero ? null
-                        : CancellationTokenSource.CreateLinkedTokenSource(token);
-                    deadline?.CancelAfter(statement.MetadataLockTimeout);
-                    var waitingToken = deadline?.Token ?? token;
-                    try { await Task.Run(() =>
-                    {
-                        if (catalogStorage) { _catalog.WaitForIndexAdmission(waitingToken); return; }
-                        using var lease = TransactionCheckpointInterlock.ForStorage(_storage)
-                            .Enter("SqlIndexBuild", cancellationToken: waitingToken);
-                    }, CancellationToken.None).ConfigureAwait(false); }
-                    catch (OperationCanceledException failure) when (!token.IsCancellationRequested && deadline?.IsCancellationRequested == true)
-                    { throw SqlTimeoutException.Admission(failure); }
-                }
+                    if (catalogStorage) { _catalog.WaitForIndexAdmission(waitingToken); return; }
+                    using var lease = TransactionCheckpointInterlock.ForStorage(_storage)
+                        .Enter("SqlIndexBuild", cancellationToken: waitingToken);
+                }, CancellationToken.None).ConfigureAwait(false); }
+                catch (OperationCanceledException failure) when (!token.IsCancellationRequested && deadline?.IsCancellationRequested == true)
+                { throw SqlTimeoutException.Admission(failure); }
             }
-            catch (TransactionAdmissionCanceledException failure) when (admission is not null)
-            { onRefusal?.Invoke(); throw SqlTimeoutException.Statement(failure, null); }
         }
     }
 

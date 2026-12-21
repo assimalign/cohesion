@@ -319,9 +319,8 @@ internal sealed partial class SqlPlanner
     }
 
     /// <summary>
-    /// Checks every call of an expression no statement carries yet, a compiled schema's declared
-    /// CHECK, as the planner checks a statement's calls: an unknown name, and a count no overload
-    /// accepts (<c>CS01006</c>), fail here, so the engine's build reports them as the DDL would.
+    /// Checks the calls in a generated expression for unknown names and unsupported arities
+    /// (<c>CS01006</c>) before persisting the definition.
     /// </summary>
     /// <param name="expression">The expression.</param>
     /// <param name="catalog">The engine's function catalog.</param>

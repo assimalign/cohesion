@@ -166,7 +166,7 @@ internal static class Program
     {
         var schema = SqlSchema.Create("store", s => s.Table<Customer>("customers", table => table.Key(row => row.Id)));
         var builder = SqlDatabaseEngine.CreateBuilder("aot-migrations");
-        await using var engine = await SqlSchemaExtensions.AddDatabase(builder, schema).BuildAsync();
+        await using var engine = await builder.AddDatabase(schema).BuildAsync();
         var database = await engine.OpenDatabaseAsync("store");
         await using var session = await database.CreateSessionAsync();
         Check("schema script applied", await RowsAsync(session, "SELECT digest FROM dbo.__cohesion_schema WHERE part = 0"),
@@ -205,7 +205,7 @@ internal static class Program
             await listener.DisposeAsync();
             await RunScriptsAsync();
             await RunSchemaScriptsAsync();
-            await RunJointMigrationAsync();
+            await RunMigrationAsync();
             await RunTempSpaceAsync();
             await RunSpilledOrderAsync();
             Check("posting store: insert, read, delete and reopen", await PostingStoreSmoke.RunAsync(), true);
@@ -333,30 +333,54 @@ internal static class Program
         return Task.CompletedTask;
     }
 
-    private static async Task RunJointMigrationAsync()
+    private sealed record NarrowItem(int Value);
+    private sealed record WideItem(long Value);
+
+    private static async Task RunMigrationAsync()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        await using var engine = SqlDatabaseEngine.Create("joint-aot", new());
-        var database = await engine.CreateDatabaseAsync("joint", timeout.Token);
-        SqlCompiledSchema Declare(DatabaseType type, bool destructive) => new(SqlCompiledSchema.CurrentFormat,
-            "joint", destructive, [], [new("items", "aot-row", [new("v", type, false)], null, [], [])], []);
-        var source = Declare(DatabaseType.Int32, false);
-        await database.ApplySchemaAsync(source, timeout.Token);
-        await using var session = await database.CreateSessionAsync(timeout.Token);
-        await session.ExecuteAsync("INSERT INTO items VALUES(2000)", cancellationToken: timeout.Token);
+        string root = Directory.CreateTempSubdirectory("cohesion-migration-").FullName;
+        SqlDatabaseEngineBuilder Builder()
+        {
+            var sql = SqlDatabaseEngine.CreateBuilder("schema-aot");
+            sql.Options.RootPath = root;
+            return sql;
+        }
         try
         {
-            await database.ApplySchemaAsync(Declare(DatabaseType.Int8, true), timeout.Token);
-            Fail("joint failure", "expected conversion refusal");
+            var original = SqlSchema.Create("app", schema =>
+                schema.Table<NarrowItem>("items", table => table.Column(row => row.Value)));
+            var widened = SqlSchema.Create("app", schema =>
+                schema.Table<WideItem>("items", table => table.Column(row => row.Value)));
+            await using (var first = await Builder().AddDatabase(original).BuildAsync(timeout.Token))
+            {
+                var database = await first.OpenDatabaseAsync("app", timeout.Token);
+                await using var session = await database.CreateSessionAsync(timeout.Token);
+                await session.ExecuteAsync("INSERT INTO items VALUES(2000)", cancellationToken: timeout.Token);
+            }
+            await using (var second = await Builder().AddDatabase(widened).BuildAsync(timeout.Token))
+            {
+                var database = await second.OpenDatabaseAsync("app", timeout.Token);
+                await using var session = await database.CreateSessionAsync(timeout.Token);
+                Check("schema widening", await RowsAsync(session, "SELECT Value FROM items", timeout.Token), [[2000L]]);
+            }
+            try
+            {
+                await using var rejected = await Builder().AddDatabase(original).BuildAsync(timeout.Token);
+                Fail("destructive change", "expected a policy refusal");
+            }
+            catch (SqlSchemaMigrationException failure)
+            {
+                Check("destructive change", failure.Diagnostics[0].Code, "CS03105");
+            }
+            await using var verified = await Builder().AddDatabase("app", database =>
+            {
+                database.Schema(widened);
+                database.Provisioning = SqlProvisioningMode.Verify;
+            }).BuildAsync(timeout.Token);
+            Check("schema verifies", verified.TryGetDatabase("app", out _), true);
         }
-        catch (SqlSchemaMigrationException failure)
-        {
-            Check("joint failure code", failure.Diagnostics[0].Code, "CS03402");
-            Check("joint old layout", await RowsAsync(session, "SELECT v FROM items", timeout.Token), [[2000]]);
-        }
-        await database.ApplySchemaAsync(Declare(DatabaseType.Int64, false), timeout.Token);
-        Check("joint publication", await RowsAsync(session, "SELECT v FROM items", timeout.Token), [[2000L]]);
-        Check("joint progress cleared", database.Provisioning is null, true);
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     /// <summary>Builds the engine: the functions, the declared database with its CHECK, and a server on the in-memory driver.</summary>

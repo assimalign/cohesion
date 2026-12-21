@@ -56,7 +56,7 @@ public sealed partial class SqlSchemaMigrationTests
         var builder = Builder().AddDatabase("app", db =>
         {
             db.Script("earlier", "CREATE TABLE earlier (Id INT)");
-            SqlSchemaExtensions.Schema(db, schema);
+            db.Schema(schema);
         });
 
         // Act
@@ -89,7 +89,7 @@ public sealed partial class SqlSchemaMigrationTests
         var builder = Builder().AddDatabase("app", db =>
         {
             db.Script("earlier", "CREATE TABLE earlier (Id INT)");
-            SqlSchemaExtensions.Schema(db, desired);
+            db.Schema(desired);
         });
 
         // Act

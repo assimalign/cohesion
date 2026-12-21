@@ -480,14 +480,14 @@ internal sealed partial class SqlPlanExecutor
             .Select(c => (child, c)));
 
     private SqlConstraintLookup ConstraintLookup(SqlBoundConstraintKey key, SqlStatementContext statement,
-        IReadOnlyList<SqlCatalogIndex>? preparedIndexes = null)
+        IReadOnlyList<SqlCatalogIndex>? replacementIndexes = null)
     {
         var lookups = statement.References.Lookups;
         if (lookups.TryGetValue(key, out var lookup)) { return lookup; }
         SqlCatalogIndex? selected = null;
         int[] prefix = [], indexOrdinals = [];
         var bound = _definitions.Get(key.Table);
-        foreach (var metadata in preparedIndexes ?? _catalog.GetIndexes(key.Table.ObjectId))
+        foreach (var metadata in replacementIndexes ?? _catalog.GetIndexes(key.Table.ObjectId))
         {
             if (metadata.Posting is not null) { continue; }
             if (metadata.Predicate is not null)
@@ -511,7 +511,7 @@ internal sealed partial class SqlPlanExecutor
             }
         }
         BTreeIndex? index = null;
-        if (selected is not null && !(statement.CheckpointCopy && _indexManager.TryGetPrepared(key.Table.ObjectId, selected.Name, out index)) &&
+        if (selected is not null &&
             !_indexManager.TryGetIndex(key.Table.ObjectId, selected.Name, out index))
         {
             throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConstraintIndexUnavailable, selected.Name));
@@ -1269,13 +1269,11 @@ internal sealed partial class SqlPlanExecutor
         => SqlConstraintDeclaration.Name(table.Name, definition, ordinal);
 
     private IReadOnlyList<SqlCatalogConstraint> BindConstraints(SqlCatalogTable table, IReadOnlyList<SqlConstraintDefinition> definitions,
-        SortedDictionary<ulong, SqlCatalogTable>? parents = null,
-        IReadOnlyList<SqlCatalogTable>? preparedTables = null, IReadOnlyList<SqlCatalogIndex>? preparedIndexes = null)
+        SortedDictionary<ulong, SqlCatalogTable>? parents = null)
     {
         var result = new List<SqlCatalogConstraint>();
         var names = new HashSet<string>(table.Constraints.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
-        foreach (var index in preparedIndexes is null ? _catalog.GetIndexes(table.ObjectId)
-            : preparedIndexes.Where(index => index.TableObjectId == table.ObjectId && !index.IsPrimaryKey))
+        foreach (var index in _catalog.GetIndexes(table.ObjectId))
         {
             names.Add(index.Name);
         }
@@ -1334,9 +1332,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 parent = table;
             }
-            else if ((parent = preparedTables?.FirstOrDefault(value => value.Schema.Equals(schema, StringComparison.OrdinalIgnoreCase) &&
-                value.Name.Equals(referenced.TableName, StringComparison.OrdinalIgnoreCase))!) is null &&
-                (preparedTables is not null || !_catalog.TryGetTable(schema, referenced.TableName, out parent!)))
+            else if (!_catalog.TryGetTable(schema, referenced.TableName, out parent!))
             {
                 throw new SqlExecutionException(SqlExecutionException.UndefinedTableCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyTableMissing, schema, referenced.TableName));
             }
@@ -1364,7 +1360,7 @@ internal sealed partial class SqlPlanExecutor
                 ValidateReferenceTypes(table.Columns[childOrdinal], parent.Columns[parentOrdinal], name);
             }
             bool unique = (self && SameConstraintColumns(parent.PrimaryKeyColumns, definition.ReferencedColumns)) ||
-                (preparedIndexes is null ? _catalog.GetIndexes(parent.ObjectId) : preparedIndexes.Where(index => index.TableObjectId == parent.ObjectId)).Any(index => index.IsUnique && index.Predicate is null && SameConstraintColumns(index.ColumnNames, definition.ReferencedColumns)) ||
+                _catalog.GetIndexes(parent.ObjectId).Any(index => index.IsUnique && index.Predicate is null && SameConstraintColumns(index.ColumnNames, definition.ReferencedColumns)) ||
                 (self && definitions.Any(d => d.Kind is SqlConstraintKind.Unique or SqlConstraintKind.PrimaryKey && SameConstraintColumns(d.Columns, definition.ReferencedColumns)));
             if (!unique)
             {

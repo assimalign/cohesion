@@ -31,7 +31,7 @@ public sealed class SqlSchemaScriptRecoveryTests
             t.Index(row => row.Text);
         }));
         var seed = Builder(storage);
-        if (upgrade) { SqlSchemaExtensions.AddDatabase(seed, initial); }
+        if (upgrade) { seed.AddDatabase(initial); }
         else { seed.AddDatabase("app"); }
         await using (var engine = await seed.BuildAsync())
         {
@@ -45,7 +45,7 @@ public sealed class SqlSchemaScriptRecoveryTests
 
         storage = storage.CaptureDurableImages();
         using var recording = storage.RecordCrashPoints();
-        await using (var first = await SqlSchemaExtensions.AddDatabase(Builder(storage), desired).BuildAsync()) { }
+        await using (var first = await Builder(storage).AddDatabase(desired).BuildAsync()) { }
         recording.Dispose();
         recording.Count.ShouldBeGreaterThan(10);
         bool sawPrefix = false, sawLag = false;
@@ -74,7 +74,7 @@ public sealed class SqlSchemaScriptRecoveryTests
                     }
                     return [];
                 });
-                SqlSchemaExtensions.Schema(database, desired);
+                database.Schema(desired);
             });
             await using var recovered = await builder.BuildAsync();
             var database = await recovered.OpenDatabaseAsync("app");
@@ -88,20 +88,20 @@ public sealed class SqlSchemaScriptRecoveryTests
             if (!interrupted || (visible ? sawLag : sawPrefix)) { continue; }
             if (visible) { sawLag = true; } else { sawPrefix = true; }
 
-            var changed = SqlSchemaExtensions.AddDatabase(Builder(recording.Open(point)), initial);
+            var changed = Builder(recording.Open(point)).AddDatabase(initial);
             var refusal = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await changed.BuildAsync());
             refusal.Diagnostics[0].Code.ShouldBe("CS03202");
             refusal.Message.ShouldContain(name!);
             var verify = Builder(recording.Open(point)).AddDatabase("app", db =>
             {
-                SqlSchemaExtensions.Schema(db, desired);
+                db.Schema(desired);
                 db.Provisioning = SqlProvisioningMode.Verify;
             });
             (await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await verify.BuildAsync())).Diagnostics[0].Code.ShouldBe("CS03202");
 
             // Reopen the recovered image and verify completion through the public receipt snapshot.
             var image = recording.Open(point);
-            await using (var apply = await SqlSchemaExtensions.AddDatabase(Builder(image), desired).BuildAsync()) { }
+            await using (var apply = await Builder(image).AddDatabase(desired).BuildAsync()) { }
             await using var verified = await Builder(image.CaptureDurableImages()).AddDatabase("app", db =>
             {
                 db.Provisioning = SqlProvisioningMode.Verify;
@@ -111,7 +111,7 @@ public sealed class SqlSchemaScriptRecoveryTests
                     receipts.ShouldAllBe(receipt => receipt.IsComplete);
                     return ValueTask.FromResult<IReadOnlyList<SqlScript>>([]);
                 });
-                SqlSchemaExtensions.Schema(db, desired);
+                db.Schema(desired);
             }).BuildAsync();
         }
         sawPrefix.ShouldBeTrue();

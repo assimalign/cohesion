@@ -15,6 +15,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Schema.Internal;
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Sdk.Database.Tasks;
 using Assimalign.Cohesion.Testing;
@@ -37,12 +38,12 @@ public sealed class MigrationAlterColumnParityTests
             var desired = MigrationAlterColumnCases.Schema(item.Desired);
             var task = CreateTask(directory, log, current, desired);
             var plan = SqlSchemaMigrationPlanner.Plan(current, desired);
-            var expected = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(plan, current));
+            var expected = Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(current, desired));
 
             // Act
             bool created = task.Execute();
             var refusal = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationLowering.RenderAlterColumns(
-                plan.Operations.Single(), static (_, _, _) => { }, SqlMigrationDefaultLiteral.CanonicalDefault, SqlMigrationLowering.CanAssign));
+                plan.Operations.Single(), static (_, _, _) => { }, SqlMigrationDefaultLiteral.CanonicalDefault));
 
             // Assert
             created.ShouldBeFalse(item.Name);
@@ -161,9 +162,9 @@ public sealed class MigrationAlterColumnParityTests
             var engine = new RecordingBuildEngine();
             var task = CreateTask(directory, engine, current, desired);
             var plan = SqlSchemaMigrationPlanner.Plan(current, desired);
-            SqlMigrationScript? expected = null;
+            List<string>? expected = null;
             DatabaseException? refusal = null;
-            try { expected = SqlMigrationScriptGenerator.Generate(plan, current); }
+            try { expected = MigrationSql.Render(current, desired); }
             catch (DatabaseException failure) { refusal = failure; }
 
             // Act
@@ -185,9 +186,9 @@ public sealed class MigrationAlterColumnParityTests
             else
             {
                 created.ShouldBeTrue(item.Name + ": " + string.Join("; ", engine.Errors.Select(error => error.Message)));
-                Statements(task).ShouldBe(expected!.Steps.Select(step => step.StatementText), item.Name);
+                Statements(task).ShouldBe(expected!.ToArray(), item.Name);
                 File.ReadAllText(task.MigrationPath).ShouldContain(
-                    "-- Typed schema application publishes this migration jointly; this file applies per statement.\n", Case.Sensitive);
+                    "-- Each migration statement commits independently.\n", Case.Sensitive);
                 SqlCompiledSchemaSerializer.Read(task.BaselinePath).Hash.ShouldBe(desired.Hash, item.Name);
             }
             if (!created)
@@ -219,8 +220,8 @@ public sealed class MigrationAlterColumnParityTests
         Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - ALTER TABLE: metadata changes retain the engine per-step refusal")]
-    public void Execute_ReorderedColumns_ShouldMatchEngineRefusal()
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - ALTER TABLE: exports refuse column reordering while scripts ignore it")]
+    public void Execute_ReorderedColumns_ShouldRefuseOnlyTheExport()
     {
         // Arrange
         using var directory = new TemporaryDirectory();
@@ -230,8 +231,7 @@ public sealed class MigrationAlterColumnParityTests
             [new(table.Name, table.RowType, table.Columns.Reverse().ToArray(), table.PrimaryKey, [], [])], []);
         var engine = new RecordingBuildEngine();
         var task = CreateTask(directory, engine, current, desired);
-        var refusal = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(
-            SqlSchemaMigrationPlanner.Plan(current, desired), current));
+        SqlSchemaMigrationPlanner.PlanForScript(current, desired).IsEmpty.ShouldBeTrue();
 
         // Act
         bool created = task.Execute();
@@ -239,7 +239,7 @@ public sealed class MigrationAlterColumnParityTests
         // Assert
         created.ShouldBeFalse();
         engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("COHDBSDK206");
-        engine.Errors[0].Message.ShouldBe(refusal.Message);
+        engine.Errors[0].Message.ShouldBe("SQL migration operation 'AlterTable' for 'Orders' is unsupported: ALTER metadata is not implemented by the SQL DDL dialect.");
         Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
     }
 
@@ -265,8 +265,7 @@ public sealed class MigrationAlterColumnParityTests
         var desired = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true, DefaultLiteral: literal));
         var engine = new RecordingBuildEngine();
         var task = CreateTask(directory, engine, current, desired);
-        var refusal = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(
-            SqlSchemaMigrationPlanner.Plan(current, desired), current));
+        var refusal = Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(current, desired));
 
         // Act
         bool created = task.Execute();
@@ -302,14 +301,14 @@ public sealed class MigrationAlterColumnParityTests
                 // Act / Assert
                 if (supported)
                 {
-                    var expected = SqlMigrationScriptGenerator.Generate(plan, current);
+                    var expected = MigrationSql.Render(current, desired);
                     task.Execute().ShouldBeTrue();
-                    Statements(task).ShouldBe(expected.Steps.Select(step => step.StatementText));
+                    Statements(task).ShouldBe(expected);
                     Statements(task).ShouldBe(["ALTER TABLE dbo.Orders ALTER COLUMN Value SET DEFAULT 1;"]);
                 }
                 else
                 {
-                    var refusal = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(plan, current));
+                    var refusal = Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(current, desired));
                     task.Execute().ShouldBeFalse();
                     engine.Errors.ShouldHaveSingleItem().Message.ShouldBe(refusal.Message);
                     Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
@@ -326,19 +325,19 @@ public sealed class MigrationAlterColumnParityTests
         failure.ShouldBeNull();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - ALTER COLUMN: empty/populated files round-trip against inline/worker typed catalogs")]
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - ALTER COLUMN: empty/populated files round-trip against both add-on registration forms")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task Execute_TypeDefaultAndNullabilityChange_ShouldMatchTypedCatalog(bool populated, bool inline)
+    public async Task Execute_TypeDefaultAndNullabilityChange_ShouldMatchTypedCatalog(bool populated, bool registerSchema)
     {
         // Arrange
         using var directory = new TemporaryDirectory();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         SqlSchema previous = Declaration(wide: false);
         SqlSchema desired = Declaration(wide: true);
-        await using (var initial = await Builder(directory.File("typed"), previous, inline).BuildAsync(timeout.Token))
+        await using (var initial = await Builder(directory.File("typed"), previous, registerSchema).BuildAsync(timeout.Token))
         {
             if (populated)
             {
@@ -371,10 +370,9 @@ public sealed class MigrationAlterColumnParityTests
         }
         using var recorder = new EventSourceRecorder(EventSource.GetSources().Single(source =>
             source.Name == "Assimalign.Cohesion.Database.Sql"), EventLevel.Informational);
-        await using var typedEngine = await Builder(directory.File("typed"), desired, inline).BuildAsync(timeout.Token);
+        await using var typedEngine = await Builder(directory.File("typed"), desired, registerSchema).BuildAsync(timeout.Token);
         var typedDatabase = await typedEngine.OpenDatabaseAsync("orders", timeout.Token);
         await using var typedSession = await typedDatabase.CreateSessionAsync(timeout.Token);
-        // Session admission waits for the typed worker's recorded publication, without a timing assertion.
         await typedSession.ExecuteAsync("INSERT INTO Orders (Id) VALUES (2)", cancellationToken: timeout.Token);
         await sdkSession.ExecuteAsync("INSERT INTO Orders (Id) VALUES (2)", cancellationToken: timeout.Token);
 
@@ -391,27 +389,17 @@ public sealed class MigrationAlterColumnParityTests
         await Should.ThrowAsync<DatabaseException>(async () => await typedSession.ExecuteAsync(
             "INSERT INTO Orders (Id, Value) VALUES (3, NULL)", cancellationToken: timeout.Token));
         typedDatabase.Provisioning?.FailureCode.ShouldBeNull();
-        // DeferredStepBound also fires inline. The public Deferred outcome distinguishes the
-        // worker handoff; together these signals prove both handoff and execution entry.
-        recorder.Events.Any(item => item.EventName == "ProvisioningStop" &&
-            item.Payload is { Count: >= 6 } payload && (string?)payload[0] == "typed" &&
-            (string?)payload[1] == "orders" && (string?)payload[5] == "Deferred").ShouldBe(populated && !inline);
-        if (populated && !inline)
-        {
-            recorder.Events.Any(item => item.EventName == "DeferredStepBound" &&
-                item.Payload is { Count: >= 2 } payload && (string?)payload[0] == "typed" && (string?)payload[1] == "orders").ShouldBeTrue();
-        }
+        recorder.Events.Count(item => item.EventName == "ScriptApplied" &&
+            item.Payload is { Count: >= 3 } payload && (string?)payload[0] == "typed" &&
+            (string?)payload[1] == "orders" && ((string)payload[2]!).StartsWith("cs1.", StringComparison.Ordinal)).ShouldBe(1);
     }
 
-    private static SqlDatabaseEngineBuilder Builder(string root, SqlSchema schema, bool inline)
+    private static SqlDatabaseEngineBuilder Builder(string root, SqlSchema schema, bool registerSchema)
     {
         var builder = SqlDatabaseEngine.CreateBuilder("typed");
         builder.Options.RootPath = root;
-        builder.AddDatabase("orders", database =>
-        {
-            database.Schema(schema);
-            database.RunMigrationsInline = inline;
-        });
+        if (registerSchema) { builder.AddDatabase(schema); }
+        else { builder.AddDatabase("orders", database => database.Schema(schema)); }
         return builder;
     }
 

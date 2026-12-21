@@ -11,7 +11,6 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -115,27 +114,6 @@ public sealed class SqlOnUpdateTests : IDisposable
         (await RowsAsync(session, "SELECT pid FROM c")).ShouldBe(action == "CASCADE" ? [[2]] : [[null]]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - ON UPDATE: changing only compiled action metadata replaces the FK and reconciles (#1723)")]
-    public async Task ApplySchemaAsync_ChangedUpdateAction_ShouldReplaceConstraint()
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("on-update-migration", new());
-        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
-        await database.ApplySchemaAsync(Schema(CompiledSchemaReferentialAction.NoAction), CancellationToken.None);
-        var desired = Schema(CompiledSchemaReferentialAction.SetDefault);
-
-        // Act
-        var result = await database.ApplySchemaAsync(desired, CancellationToken.None);
-        await database.VerifySchemaAsync(desired, CancellationToken.None);
-        var repeat = await database.ApplySchemaAsync(desired, CancellationToken.None);
-
-        // Assert
-        result.OperationCount.ShouldBe(2);
-        repeat.WasAlreadyApplied.ShouldBeTrue();
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        (await RowsAsync(session, "SELECT UPDATE_RULE FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS")).ShouldBe([["SET DEFAULT"]]);
-    }
-
     [Theory(DisplayName = "Cohesion Test [Sql] - ON UPDATE: every action persists through rename, metadata views and reopen (#1723)")]
     [InlineData("CASCADE", SqlCatalogReferentialAction.Cascade)]
     [InlineData("SET NULL", SqlCatalogReferentialAction.SetNull)]
@@ -169,40 +147,6 @@ public sealed class SqlOnUpdateTests : IDisposable
         child.Constraints.Single().ReferencedTable.ShouldBe("parent");
         child.Constraints.Single().Columns.ShouldBe(["parent_id"]);
         (await RowsAsync(query, "SELECT UPDATE_RULE,DELETE_RULE FROM action_rules")).ShouldBe([[action, "SET NULL"]]);
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - ON UPDATE: compiled public declarations provision and survive reopen without drift (#1723)")]
-    [InlineData(CompiledSchemaReferentialAction.Restrict, "RESTRICT")]
-    [InlineData(CompiledSchemaReferentialAction.Cascade, "CASCADE")]
-    [InlineData(CompiledSchemaReferentialAction.NoAction, "NO ACTION")]
-    [InlineData(CompiledSchemaReferentialAction.SetNull, "SET NULL")]
-    [InlineData(CompiledSchemaReferentialAction.SetDefault, "SET DEFAULT")]
-    public async Task ApplySchemaAsync_UpdateAction_ShouldPersistAndVerify(CompiledSchemaReferentialAction action, string rule)
-    {
-        // Arrange
-        var schema = Schema(action);
-        string artifact = Path.Combine(_artifactPath, "schema.json");
-        await SqlCompiledSchemaSerializer.WriteAsync(artifact, schema, CancellationToken.None);
-        await using (var engine = CreateEngine())
-        {
-            var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
-            await database.ApplySchemaAsync(schema, CancellationToken.None);
-            await using var session = await database.CreateSessionAsync(CancellationToken.None);
-            (await RowsAsync(session, "SELECT UPDATE_RULE FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS")).ShouldBe([[rule]]);
-        }
-
-        // Act
-        var loaded = await SqlCompiledSchemaSerializer.ReadAsync(artifact, CancellationToken.None);
-        await using var reopened = CreateEngine();
-        var opened = await reopened.OpenDatabaseAsync("app", CancellationToken.None);
-        await opened.VerifySchemaAsync(loaded, CancellationToken.None);
-        var result = await opened.ApplySchemaAsync(loaded, CancellationToken.None);
-
-        // Assert
-        loaded.Tables[0].Constraints.Single().OnUpdate.ShouldBe(action);
-        loaded.Hash.ShouldBe(schema.Hash);
-        result.WasAlreadyApplied.ShouldBeTrue();
-        result.OperationCount.ShouldBe(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - ON UPDATE: declared scripts carry actions through persisted views and reconciliation (#1723)")]
@@ -289,74 +233,6 @@ public sealed class SqlOnUpdateTests : IDisposable
         Directory.GetFiles(_rootPath, "*", SearchOption.AllDirectories).ShouldBe(before.Keys, ignoreOrder: true);
         foreach (var file in before) { File.ReadAllBytes(file.Key).ShouldBe(file.Value); }
     }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - ON UPDATE: v8 FK applied and pending identities fail before apply, verify or open (#1723)")]
-    [InlineData(false, 0)]
-    [InlineData(false, 1)]
-    [InlineData(false, 2)]
-    [InlineData(true, 0)]
-    [InlineData(true, 1)]
-    [InlineData(true, 2)]
-    public async Task ProvisionAsync_Format8ForeignKey_ShouldRefuseBeforeIdentityComparison(bool pending, int path)
-    {
-        // Arrange
-        var schema = Schema(CompiledSchemaReferentialAction.NoAction);
-        string document = schema.CanonicalDocument.Replace(SqlCompiledSchema.CurrentFormat, "cohesion/database-schema/v8", StringComparison.Ordinal)
-            .Replace(",\"onUpdate\":2", "", StringComparison.Ordinal);
-        string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(document)));
-        await using (var engine = CreateEngine())
-        {
-            var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
-            await database.ApplySchemaAsync(schema, CancellationToken.None);
-            if (pending)
-            {
-                await database.Catalog.SavePendingMigrationAsync(new(hash, document,
-                    [new("AddIndex", "c", "ix_pid", 1)], 1), CancellationToken.None);
-            }
-            else
-            {
-                await database.Catalog.SaveSchemaStateAsync(new(hash, document, database.Catalog.DdlGeneration), CancellationToken.None);
-            }
-            ulong generation = database.Catalog.DdlGeneration;
-            if (path != 2)
-            {
-                // Act
-                var error = await Should.ThrowAsync<SqlSchemaValidationException>(async () =>
-                {
-                    if (path == 0) { await database.ApplySchemaAsync(schema, CancellationToken.None); }
-                    else { await database.VerifySchemaAsync(schema, CancellationToken.None); }
-                });
-
-                // Assert
-                AssertFormat8(error);
-                database.Catalog.DdlGeneration.ShouldBe(generation);
-                database.Catalog.Tables.Count.ShouldBe(2);
-            }
-        }
-        if (path == 2)
-        {
-            // Act
-            await using var reopened = CreateEngine();
-            var error = await Should.ThrowAsync<SqlSchemaValidationException>(async () => await reopened.OpenDatabaseAsync("app", CancellationToken.None));
-
-            // Assert
-            AssertFormat8(error);
-        }
-    }
-
-    private static void AssertFormat8(SqlSchemaValidationException error)
-    {
-        error.Errors.ShouldHaveSingleItem().Declaration.ShouldBe("schema.format");
-        error.Errors[0].Code.ShouldBe(SqlSchemaValidationErrorCode.InvalidDocument);
-        error.Message.ShouldContain("cohesion/database-schema/v8", Case.Sensitive);
-        error.Message.ShouldContain("cohesion/database-schema/v13", Case.Sensitive);
-        error.Message.ShouldContain("Rebuild", Case.Sensitive);
-    }
-
-    private static SqlCompiledSchema Schema(CompiledSchemaReferentialAction action) => new(SqlCompiledSchema.CurrentFormat, "app", false, [],
-        [new("c", "Child", [new("pid", DatabaseType.Int32, true)], null, [],
-            [new("fk", CompiledSchemaConstraintKind.Reference, ["pid"], "p", ["id"], OnUpdate: action)]),
-         new("p", "Parent", [new("id", DatabaseType.Int32, false)], new("pk", ["id"]), [], [])], []);
 
     private SqlDatabaseEngine CreateEngine() => SqlDatabaseEngine.Create("on-update", new() { RootPath = _rootPath });
     private static async Task ExecuteAsync(SqlDatabaseSession session, string sql)

@@ -12,7 +12,6 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Sql.Protocol;
@@ -21,30 +20,6 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlT1ScalarPositionsTests
 {
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - T1 scalar names: compiled schemas remain idempotent after names become functions")]
-    public async Task ApplySchema_NewBuiltinColumnNames_ShouldRemainANoOpOnReapply()
-    {
-        // Arrange
-        string[] names = ["char_length", "character_length", "concat_ws", "position", "strpos", "left", "right", "lpad", "rpad", "reverse", "ceil", "sign", "exp", "ln", "log10", "date_trunc", "gen_random_uuid"];
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "db", false, [],
-            [new CompiledSchemaTable("scalar_names", "Tests.ScalarNames",
-                names.Select(name => new CompiledSchemaColumn(name, DatabaseType.String, true)).ToArray(), null, [], [])], []);
-        await using var engine = SqlDatabaseEngine.Create("scalar-schema-identifiers", new());
-        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
-
-        // Act
-        (await database.ApplySchemaAsync(schema)).WasAlreadyApplied.ShouldBeFalse();
-        var reapplied = await database.ApplySchemaAsync(SqlCompiledSchemaSerializer.Deserialize(schema.CanonicalDocument));
-
-        // Assert
-        reapplied.WasAlreadyApplied.ShouldBeTrue();
-        reapplied.OperationCount.ShouldBe(0);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await session.ExecuteAsync("INSERT INTO scalar_names VALUES (" + string.Join(", ", names.Select(_ => "'value'")) + ");", cancellationToken: CancellationToken.None);
-        (await Rows(session, "SELECT " + string.Join(", ", names.Select(name => "\"" + name + "\"")) + " FROM scalar_names;"))
-            .ShouldBe([names.Select(_ => (object?)"value").ToArray()]);
-    }
-
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Applications cannot register built-in names at another arity")]
     public void Add_NewBuiltinName_ShouldRemainReservedAtEveryArity()
     {

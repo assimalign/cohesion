@@ -12,6 +12,7 @@ using Assimalign.Cohesion.Database;                      // GetEngine<TEngine>
 using Assimalign.Cohesion.Database.Hosting;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 using Assimalign.Cohesion.Hosting;
 
 var builder = DatabaseApplication.CreateBuilder(args);
@@ -23,7 +24,7 @@ builder.AddSqlEngine("orders-sql", sql =>                        // the engine n
     sql.AddServer(server => server.Listen(new Uri("cohesion-db://localhost:5740")));
 });
 
-await using var app = builder.Build();                     // engines built; deferred plan tables reserved
+await using var app = builder.Build();                     // declared scripts completed
 SqlDatabaseEngine orders = app.Context.GetEngine<SqlDatabaseEngine>("orders-sql");
 await app.RunAsync();                                      // services start, then servers accept
 ```
@@ -34,11 +35,9 @@ integrations, on its services (`builder.Services.AddSqlEngine(...)`). Either reg
 `DatabaseEngineRegistration` in `Services`, the one registry the builder keeps, as Web's does. Names
 are checked before factories run. Model builders
 declare servers, workers and databases; Build opens or creates the databases before servers accept.
-SQL defers the complete plan when any populated-table work needs its provisioning worker
-(#1778), reserving affected tables before returning. Health remains responsive during recovery and reports Degraded with the current step
-and row progress through the root instance's model-neutral observation. Failed joint preparation
-keeps the old schema online and reports CS03402; independent storage-safety latches still take
-the database offline. An inline failure disposes the already-built owned products.
+SQL executes declared scripts in Build. A failure disposes already-built owned products.
+Health observes model-neutral progress including physical SQL table rewrites. Independent
+storage-safety latches take the database offline.
 
 The concrete builder's `Build(CancellationToken)` passes its caller's shutdown token into SQL
 construction and recovery. The root `IDatabaseApplicationBuilder.Build()` remains parameterless

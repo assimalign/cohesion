@@ -8,11 +8,11 @@ internal sealed class HealthDatabase : DatabaseInstance
 {
     internal HealthDatabase(DatabaseEngine engine) : base("paused", engine) { }
 
-    internal void HoldSchema() => SetProvisioningProgress(new DatabaseProvisioningProgress("SchemaHeld", "items", 1, 1,
-        false, failureCode: "CS03105", detail: "DropColumn 'items.Added' refused"));
+    internal void ReportMaintenanceFailure() => SetProvisioningProgress(new DatabaseProvisioningProgress("RewriteTable", "items", 1, 1,
+        false, failureCode: "TEST001", detail: "Could not rewrite items"));
 
     internal void Provision(bool failed) => SetProvisioningProgress(new DatabaseProvisioningProgress(
-        "Joint/AddConstraint", "items", 1, 1, isRunning: !failed, failureCode: failed ? "CS03402" : null));
+        "RewriteTable", "items", 1, 1, isRunning: !failed, failureCode: failed ? "TEST002" : null));
 
     protected override ValueTask<DatabaseSession> CreateSessionCoreAsync(CancellationToken cancellationToken)
         => throw new NotSupportedException();

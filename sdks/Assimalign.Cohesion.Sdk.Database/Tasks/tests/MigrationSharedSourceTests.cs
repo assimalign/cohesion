@@ -35,7 +35,7 @@ public sealed class MigrationSharedSourceTests
         {
             IsLinkSafe(File.ReadAllText(file)).ShouldBeTrue(file);
         }
-        string[] consumers = module is "MigrationLowering" or "Types"
+        string[] consumers = module == "Types"
             ? ["resources/Database/Assimalign.Cohesion.Database.Sql/src/Assimalign.Cohesion.Database.Sql.csproj",
                "sdks/Assimalign.Cohesion.Sdk.Database/Tasks/src/Assimalign.Cohesion.Sdk.Database.Tasks.csproj"]
             : ["resources/Database/Assimalign.Cohesion.Database.Sql.Schema/src/Assimalign.Cohesion.Database.Sql.Schema.csproj",
@@ -153,20 +153,23 @@ public sealed class MigrationSharedSourceTests
                 attribute.Name.DescendantTokens().Any(token => initializers.Contains(token.ValueText))));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Migration resources: binding and task parse keys have identical engine and SDK text")]
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Migration resources: binding and task parse keys have identical owning package and SDK text")]
     public void ErrorMessages_MigrationBindings_ShouldMatchEngineResources()
     {
         // Arrange
         string root = RepositoryRoot();
         string engine = Path.Combine(root, "resources/Database/Assimalign.Cohesion.Database.Sql/src");
+        string schema = Path.Combine(root, "resources/Database/Assimalign.Cohesion.Database.Sql.Schema/src");
         string sdk = Path.Combine(root, "sdks/Assimalign.Cohesion.Sdk.Database/Tasks/src");
         var expected = XDocument.Load(Path.Combine(engine, "Properties/ErrorMessages.resx")).Descendants("data")
+            .ToDictionary(item => (string)item.Attribute("name")!, item => item.Element("value")!.Value);
+        var portable = XDocument.Load(Path.Combine(schema, "Properties/ErrorMessages.resx")).Descendants("data")
             .ToDictionary(item => (string)item.Attribute("name")!, item => item.Element("value")!.Value);
         var actual = XDocument.Load(Path.Combine(sdk, "Properties/ErrorMessages.resx")).Descendants("data")
             .ToDictionary(item => (string)item.Attribute("name")!, item => item.Element("value")!.Value);
 
         // Act: inspect both consumers so a new resource reference cannot escape the contract.
-        var bindingKeys = new[] { engine, sdk }.SelectMany(directory => new[] { "SqlMigrationLoweringErrorMessages", "SqlMigrationDefaultBindings", "SqlTypeModifierErrorMessages" }
+        var bindingKeys = new[] { schema, sdk }.SelectMany(directory => new[] { "SqlMigrationLoweringErrorMessages", "SqlMigrationDefaultBindings", "SqlTypeModifierErrorMessages" }
             .SelectMany(binding => Regex.Matches(File.ReadAllText(Path.Combine(directory, "Internal", binding + ".cs")),
                 @"ModelErrorMessages\.(\w+)").Select(match => match.Groups[1].Value)));
         var parse = Methods(Path.Combine(sdk, "Tasks/DatabaseTask.CreateMigration.cs"))
@@ -180,7 +183,7 @@ public sealed class MigrationSharedSourceTests
         foreach (string key in keys)
         {
             actual.ShouldContainKey(key);
-            actual[key].ShouldBe(expected[key], key);
+            actual[key].ShouldBe(parseKeys.Contains(key) ? expected[key] : portable[key], key);
         }
     }
 

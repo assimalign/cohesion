@@ -8,7 +8,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -41,35 +40,6 @@ public sealed class SqlConstraintTimingCatalogTests : IDisposable
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await writer.ExecuteAsync("COMMIT"));
         failure.Diagnostics.ShouldContain(error => error.Code == "CS03039");
         failure.Message.ShouldContain("fk_c");
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - Typed catalog reconstruction locates a deferrable SQL foreign key and refuses lossy lowering")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ApplySchemaAsync_DeferrableCatalogConstraint_ShouldLocateUnrepresentableObject(bool initiallyDeferred)
-    {
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", false, [],
-            [new("child", "Child", [new("pid", DatabaseType.Int32, true)], null, [],
-                [new("fk", CompiledSchemaConstraintKind.Reference, ["pid"], "parent", ["id"])]),
-             new("parent", "Parent", [new("id", DatabaseType.Int32, false)], new("pk_parent", ["id"]), [], [])], []);
-        await using var engine = SqlDatabaseEngine.Create("timing", new());
-        var database = await engine.CreateDatabaseAsync("app");
-        await database.ApplySchemaAsync(schema);
-        // Schema-owned tables reject session DDL. Replace the live constraint through
-        // the catalog fixture seam so its sole difference from the declaration is timing.
-        await database.Catalog.DropConstraintAsync("dbo", "child", "fk");
-        await database.Catalog.AddConstraintAsync("dbo", "child",
-            new SqlCatalogConstraint("fk", SqlCatalogConstraintKind.Reference, ["pid"], true, initiallyDeferred,
-                "dbo", "parent", ["id"]), CancellationToken.None);
-        var before = database.Catalog.DdlGeneration;
-
-        var drift = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await database.VerifySchemaAsync(schema, CancellationToken.None));
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await database.ApplySchemaAsync(schema));
-
-        drift.Message.ShouldContain("table 'child': constraint 'fk' differs from its declaration", Case.Sensitive);
-        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS03105" &&
-            diagnostic.Message!.Contains("dbo.child.fk", StringComparison.Ordinal));
-        database.Catalog.DdlGeneration.ShouldBe(before);
     }
 
     public void Dispose()

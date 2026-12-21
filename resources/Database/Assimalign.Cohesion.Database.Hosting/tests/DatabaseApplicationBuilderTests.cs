@@ -7,6 +7,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
 
@@ -232,7 +233,9 @@ public class DatabaseApplicationBuilderTests
         var failure = Should.Throw<SqlSchemaMigrationException>(() => builder.Build());
 
         // Assert
-        failure.Message.ShouldStartWith("CS03101: SQL engine 'refusing' cannot provision database 'orders'", Case.Sensitive);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03105");
+        failure.Message.ShouldStartWith("SQL engine 'refusing', database 'orders'", Case.Sensitive);
+        failure.Message.ShouldContain("reader", Case.Sensitive);
         earlier.DisposeCount.ShouldBe(1);
     }
 

@@ -74,7 +74,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private async Task BuildPostingsAsync(SqlCatalogTable table, SqlCatalogIndex metadata, PostingIndex posting,
-        int[] ordinals, SqlStatementContext statement, bool prepared, CancellationToken token)
+        int[] ordinals, SqlStatementContext statement, CancellationToken token)
     {
         // The DDL table lock excludes writers. Retain only the sorted build
         // streams, charging capacity, key and position bytes before retaining.
@@ -127,12 +127,8 @@ internal sealed partial class SqlPlanExecutor
             while (true)
             {
                 long start = _storage.JournalLength;
-                statement.ObserveCopyJournalStart(start);
-                statement.CheckCopySpace(128, 128);
-                long allocationStart = statement.CaptureCopyAllocations();
                 IndexBuildBoundary?.Invoke("chunk-start", 0, start);
                 bool more = build.MoveNext();
-                statement.AddCopyAllocations(allocationStart);
                 IndexBuildBoundary?.Invoke(more ? "chunk-committed" : "posting-installed", more ? build.Current : 0, _storage.JournalLength);
                 await CheckpointReplacementCopyAsync(statement, start, token).ConfigureAwait(false);
                 if (!more) { break; }
@@ -141,7 +137,7 @@ internal sealed partial class SqlPlanExecutor
             // Publication is a separate durable catalog commit. Its crash
             // recovery must never scrub a published build as an aborted writer.
             await statement.Coordinator.CommitAsync(builder, token).ConfigureAwait(false);
-            _indexManager.MarkPostingBuild(table.ObjectId, metadata.Name, prepared, builder.Sequence);
+            _indexManager.MarkPostingBuild(table.ObjectId, metadata.Name, builder.Sequence);
             statement.ProvisioningProgress?.Invoke(documents.Count, documents.Count);
         }
         finally

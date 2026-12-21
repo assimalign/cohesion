@@ -21,7 +21,6 @@ using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Transactions;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -309,11 +308,10 @@ public sealed class SqlTruncateTests
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await using var engine = SqlDatabaseEngine.Create("truncate-owned", new());
-        var database = await engine.CreateDatabaseAsync("owned", timeout.Token);
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "owned", false, [],
-            [new CompiledSchemaTable("t", "Tests.Truncate", [new CompiledSchemaColumn("id", DatabaseType.Int32, IsNullable: true)], null, [], [])], []);
-        await database.ApplySchemaAsync(schema, cancellationToken: timeout.Token);
+        await using var engine = await SqlDatabaseEngine.CreateBuilder("truncate-owned")
+            .AddDatabase("owned", builder => builder.Script("create", "CREATE TABLE t (id INT)"))
+            .BuildAsync(timeout.Token);
+        var database = await engine.OpenDatabaseAsync("owned", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
         await ExecAsync(session, "INSERT INTO t VALUES (1)", timeout.Token);
 
@@ -325,7 +323,7 @@ public sealed class SqlTruncateTests
         table.Owner.ShouldBe(DatabaseObjectOwner.Schema);
         table.OwningSchema.ShouldBe("owned");
         table.Columns.ShouldHaveSingleItem().Name.ShouldBe("id");
-        (await database.VerifySchemaAsync(schema, timeout.Token)).WasAlreadyApplied.ShouldBeTrue();
+        database.Catalog.Scripts.ShouldHaveSingleItem().CompletedStatements.ShouldBe(1);
         (await RowsAsync(session, "SELECT * FROM t", timeout.Token)).ShouldBeEmpty();
         await Should.ThrowAsync<DatabaseObjectLockedException>(() => ExecAsync(session, "DROP TABLE t", timeout.Token));
     }

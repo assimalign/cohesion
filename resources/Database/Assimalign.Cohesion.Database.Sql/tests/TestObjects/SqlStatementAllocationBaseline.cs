@@ -52,11 +52,6 @@ internal sealed class SqlStatementAllocationBaseline
         long readerEpoch = _session.Database.TableReclamation.EnterStatement();
         try
         {
-            if (ProvisioningSchema(_session) is null && _session.Database.SchemaProvisioner.Deferred is not null)
-            {
-                await _session.Database.SchemaProvisioner.WaitForTablesAsync(request, cancellationToken).ConfigureAwait(false);
-                _session.Database.ThrowIfOffline();
-            }
             using var ddl = ProvisioningSchema(_session) is null && IsSelfCommitting(null, request)
                 ? _session.Database.DdlInterlock.EnterStatement(_session.Database.Name.ToString()) : null;
             return await ExecuteStatementAsync(_session, request, cancellationToken, scriptReceipt).ConfigureAwait(false);

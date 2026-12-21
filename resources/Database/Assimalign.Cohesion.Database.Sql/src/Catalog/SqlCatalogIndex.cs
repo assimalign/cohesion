@@ -25,8 +25,8 @@ public sealed class SqlCatalogIndex
     /// <param name="name">The index name, unique within its table.</param>
     /// <param name="columnNames">The ordered key column names.</param>
     /// <param name="isUnique">Whether the index enforces key uniqueness.</param>
-    /// <param name="owner">Whether a compiled schema or an ad-hoc statement created the index.</param>
-    /// <param name="owningSchema">The compiled schema that provisioned the index, or null for an ad-hoc index.</param>
+    /// <param name="owner">Whether a declared script or an ad-hoc statement created the index.</param>
+    /// <param name="owningSchema">The database whose scripts provisioned the index, or null for an ad-hoc index.</param>
     /// <param name="predicate">Canonical predicate text, or null for an unconditional index.</param>
     /// <param name="predicateColumns">The columns referenced by the predicate.</param>
     /// <param name="predicateFunctionCalls">Resolved function identities in predicate preorder.</param>
@@ -166,13 +166,13 @@ public sealed class SqlCatalogIndex
     public IReadOnlyList<string> PredicateFunctionCalls { get; }
 
     /// <summary>
-    /// Gets what created this index. Code-first schema indexes can only be changed by
-    /// schema application; indexes created by ad-hoc statements remain mutable by those statements.
+    /// Gets what created this index. Script-owned indexes can only be changed by
+    /// declared scripts. Ad-hoc indexes remain mutable through sessions.
     /// </summary>
     public DatabaseObjectOwner Owner { get; }
 
     /// <summary>
-    /// Gets the compiled schema that provisioned this index, or null for an ad-hoc index.
+    /// Gets the database whose scripts provisioned this index, or null for an ad-hoc index.
     /// This is ownership metadata, not the SQL namespace of the index's table.
     /// </summary>
     public string? OwningSchema { get; }

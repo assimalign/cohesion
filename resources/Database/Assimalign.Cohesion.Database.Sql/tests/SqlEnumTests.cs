@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
@@ -519,75 +518,6 @@ public sealed class SqlEnumTests
         await ExecuteAsync(session, create);
         await ExecuteAsync(session, "CREATE TABLE t(v mood,s TEXT)");
         await RefusesAsync(session, sql, code);
-    }
-
-    private enum State { Active = 7 }
-    private sealed record Item(int Id, State Status);
-    private sealed record Extra(int Id);
-
-    private static SqlSchema Items(string type, bool additionalTable = false)
-        => SqlSchema.Create("app", schema =>
-        {
-            schema.AllowDestructiveChanges();
-            if (additionalTable) { schema.Table<Extra>("extra", table => table.Key(row => row.Id)); }
-            schema.Table<Item>("items", table =>
-            {
-                table.Key(row => row.Id);
-                table.Column(row => row.Status, type);
-            });
-        });
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - CLR enums retain their numeric storage over domains and built-in types")]
-    [InlineData("status_code")]
-    [InlineData("INTEGER")]
-    public async Task Build_ClrEnum_ShouldProvisionNumericType(string type)
-    {
-        var builder = SqlDatabaseEngine.CreateBuilder("enum");
-        builder.Types.Add(SqlType.CreateDomain("status_code", SqlType.Integer));
-        builder.AddDatabase(Items(type));
-        await using var engine = await builder.BuildAsync();
-        var db = await engine.OpenDatabaseAsync("app");
-        await using var session = await db.CreateSessionAsync();
-        await ExecuteAsync(session, "INSERT INTO items(Id,Status) VALUES (1,7)");
-        (await RowsAsync(session, "SELECT Status FROM items")).Single()[0].ShouldBe((int)State.Active);
-        db.Catalog.TryGetTable("dbo", "items", out var table).ShouldBeTrue();
-        table.FindColumn("Status")!.DomainName.ShouldBe(type == "status_code" ? type : null);
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - Schema apply rejects an enum before creating or altering any table")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ApplySchema_NamedEnum_ShouldRefuseBeforeDdl(bool migrate)
-    {
-        await using var engine = SqlDatabaseEngine.Create("enum", new());
-        var db = await engine.CreateDatabaseAsync("app");
-        await using var session = await db.CreateSessionAsync();
-        await ExecuteAsync(session, create);
-        if (migrate)
-        {
-            await db.ApplySchemaAsync(Items("INTEGER").Compile());
-            await ExecuteAsync(session, "INSERT INTO items(Id,Status) VALUES (1,7)");
-        }
-        var marker = db.Catalog.SchemaState;
-        var generation = db.Catalog.DdlGeneration;
-        var desired = Items("mood", additionalTable: true).Compile();
-        var error = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await db.ApplySchemaAsync(desired));
-        error.Diagnostics.Single().Code.ShouldBe("CS05057");
-        db.Catalog.SchemaState.ShouldBe(marker);
-        db.Catalog.DdlGeneration.ShouldBe(generation);
-        db.Catalog.TryGetTable("dbo", "extra", out _).ShouldBeFalse();
-        db.Catalog.TryGetTable("dbo", "items", out _).ShouldBe(migrate);
-        if (migrate) { (await RowsAsync(session, "SELECT Status FROM items")).Single()[0].ShouldBe(7); }
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - A compiled column cannot adopt a SQL enum through a custom type name")]
-    public void ResolveColumnType_CompiledEnum_ShouldRefuse()
-    {
-        var type = SqlType.CreateEnum(SqlEnumDefinition.Create("mood", ["red"]));
-        var types = new SqlTypeCatalog([type], []);
-        var column = new Schema.CompiledSchemaColumn("v", DatabaseType.String, true, CustomType: "mood");
-        var failure = Should.Throw<DatabaseException>(() => SqlSchemaProvisioner.ResolveColumnType(column, types, out _));
-        failure.Diagnostics.Single().Code.ShouldBe("CS05057");
     }
 
     internal static async Task<DatabaseException> RefusesAsync(SqlDatabaseSession session, string sql, string code)

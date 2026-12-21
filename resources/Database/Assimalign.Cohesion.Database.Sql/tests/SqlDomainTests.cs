@@ -10,7 +10,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -273,7 +272,7 @@ public sealed class SqlDomainTests
             var declaring = SqlDatabaseEngine.CreateBuilder("sql-domains");
             declaring.Options.RootPath = root;
             declaring.AddDatabase("crm");
-            var refused = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await declaring.BuildAsync());
+            var refused = await Should.ThrowAsync<DatabaseException>(async () => await declaring.BuildAsync());
             refused.ShouldStartWithMessage($"{unregisteredType}: SQL engine 'sql-domains', database 'crm': Column 'email' of table 'dbo.contacts' " +
                 "is of domain 'email', which this engine does not register.", Case.Sensitive);
         }
@@ -354,143 +353,6 @@ public sealed class SqlDomainTests
         await (await builder.BuildAsync()).DisposeAsync();
         Should.Throw<InvalidOperationException>(() => types.Add(SqlType.CreateDomain("late", SqlType.Text)));
         Should.Throw<InvalidOperationException>(() => types.AddCast(SqlCast.Create<string, string>(email, SqlType.Text, static value => value, SqlCastContext.Explicit)));
-    }
-
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Domains: a typed schema declares domains and columns of named types, provisioned and applied once")]
-    public async Task DeclaredSchema_WithDomains_ShouldProvisionTheColumnsAndSkipOnReopen()
-    {
-        string root = Path.Combine(Path.GetTempPath(), "cohesion-sql-domain-schema", Guid.NewGuid().ToString("N"));
-        try
-        {
-            // Act 1
-            await using (var engine = await DeclareAsync(root))
-            {
-                var database = await engine.OpenDatabaseAsync("shop");
-                database.Catalog.TryGetTable("dbo", "customers", out var table).ShouldBeTrue();
-                table.Columns.Select(column => (column.Name, column.DomainName, column.Type.Type, column.Type.MaxLength, column.Type.Precision))
-                    .ShouldBe([
-                        ("Id", null, DatabaseType.Int64, null, null),
-                        ("Email", "email", DatabaseType.String, 320, null),
-                        ("Code", null, DatabaseType.String, 16, null),
-                        ("Balance", "Money", DatabaseType.Decimal, null, 18),
-                    ]);
-                engine.Types.Find("money").ShouldNotBeNull().BaseType!.Storage.Scale.ShouldBe(2);
-                await using var session = await database.CreateSessionAsync(CancellationToken.None);
-                await SqlConstraintAssertions.ThrowAsync(() =>
-                    ExecuteAsync(session, "INSERT INTO customers VALUES (1, 'nobody', 'A', 1.5)"));
-                await ExecuteAsync(session, "INSERT INTO customers VALUES (1, 'ann@example.com', 'A', 1.5)");
-            }
-
-            // Act 2: the same declaration again is already applied.
-            await using (var engine = await DeclareAsync(root))
-            {
-                var database = await engine.OpenDatabaseAsync("shop");
-                await using var session = await database.CreateSessionAsync(CancellationToken.None);
-                (await RowsAsync(session, "SELECT Email, Balance FROM customers")).ShouldBe([["ann@example.com", 1.5m]]);
-                engine.FindDeclaration(database.Name)!.Result.ShouldNotBeNull().WasAlreadyApplied.ShouldBeTrue();
-            }
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
-
-        static Task<SqlDatabaseEngine> DeclareAsync(string root)
-        {
-            var builder = SqlDatabaseEngine.CreateBuilder("sql-domain-schema");
-            builder.Options.RootPath = root;
-            builder.Types.Add(Email());
-            builder.AddDatabase("shop", database => database.Schema(schema =>
-            {
-                schema.Type<Money>(type => type.Decimal(18, 2));
-                schema.Table<Customer>("customers", table =>
-                {
-                    table.Key(customer => customer.Id);
-                    table.Column(customer => customer.Email, "email");
-                    table.Column(customer => customer.Code, "VARCHAR(16)");
-                    table.Column(customer => customer.Balance);
-                });
-            }));
-            return builder.BuildAsync().AsTask();
-        }
-    }
-
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Domains: declaration or build refuses a column type it cannot provision before touching any file")]
-    [InlineData("nosuch", "CS02010: Column 'Email': type 'nosuch' does not exist")]
-    [InlineData("BIGINT", "Column 'Email' is declared with type 'BIGINT', which is stored as BIGINT, but its member is stored as TEXT")]
-    [InlineData("email(3)", "This type does not accept type arguments")]
-    public async Task DeclaredSchema_WithAColumnTypeTheEngineCannotProvision_ShouldBeRefused(string sqlType, string reason)
-    {
-        // Arrange
-        string root = Path.Combine(Path.GetTempPath(), "cohesion-sql-domain-refused", Guid.NewGuid().ToString("N"));
-        var builder = SqlDatabaseEngine.CreateBuilder("sql-domain-refused");
-        builder.Options.RootPath = root;
-        builder.Types.Add(Email());
-        Action declare = () => builder.AddDatabase("shop", database => database.Schema(schema => schema.Table<Customer>("customers", table =>
-        {
-            table.Key(customer => customer.Id);
-            table.Column(customer => customer.Email, sqlType);
-        })));
-
-        // Act
-        if (sqlType == "email(3)")
-        {
-            var invalid = Should.Throw<SqlSchemaValidationException>(declare);
-
-            // Assert: invalid modifiers are rejected by the declaration, before engine preflight.
-            var error = invalid.Errors.ShouldHaveSingleItem();
-            error.Code.ShouldBe(SqlSchemaValidationErrorCode.UnsupportedType);
-            error.Declaration.ShouldBe("customers.Email");
-            invalid.ShouldContainMessage(reason, Case.Sensitive);
-            Directory.Exists(root).ShouldBeFalse();
-            return;
-        }
-        declare();
-        var refused = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync());
-
-        // Assert
-        refused.Message.ShouldStartWith("CS03101: SQL engine 'sql-domain-refused' cannot provision database 'shop': ", Case.Sensitive);
-        refused.ShouldContainMessage(reason, Case.Sensitive);
-        refused.Message.ShouldEndWith("Nothing was opened or written.", Case.Sensitive);
-        Directory.Exists(root).ShouldBeFalse();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Domains: a schema domain that conflicts with a registered type is refused, and an imperative apply needs the engine's domains")]
-    public async Task SchemaDomains_ConflictOrMissing_ShouldBeRefused()
-    {
-        // Arrange
-        var conflicting = SqlDatabaseEngine.CreateBuilder("sql-domain-conflict");
-        conflicting.Types.Add(SqlType.CreateDomain("Money", SqlType.Decimal(10, 2)));
-        conflicting.AddDatabase("shop", database => database.Schema(schema =>
-        {
-            schema.Type<Money>(type => type.Decimal(18, 2));
-            schema.Table<Customer>("customers", table => table.Key(customer => customer.Id));
-        }));
-        SqlCompiledSchema compiled = SqlSchema.Compile("shop", schema =>
-        {
-            schema.Type<Money>(type => type.Decimal(18, 2));
-            schema.Table<Customer>("customers", table =>
-            {
-                table.Key(customer => customer.Id);
-                table.Column(customer => customer.Balance);
-            });
-        });
-
-        // Act
-        var conflict = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await conflicting.BuildAsync());
-        await using var plain = SqlDatabaseEngine.Create("sql-domain-plain", new SqlDatabaseEngineOptions());
-        var database = await plain.CreateDatabaseAsync("shop");
-        var missing = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await database.ApplySchemaAsync(compiled));
-
-        // Assert
-        conflict.Message.ShouldContain("its schema conflicts with the engine's types: it declares domain 'Money' over NUMERIC(18, 2), " +
-            "but the engine registers domain 'Money' over NUMERIC(10, 2).", Case.Sensitive);
-        missing.Message.ShouldStartWith("CS03105: SQL engine 'sql-domain-plain', database 'shop': SQL schema 'shop': The schema declares domain 'Money' " +
-            "over NUMERIC(18, 2), which this engine does not register with that base type", Case.Sensitive);
-        database.Catalog.Tables.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Domains: an application registers a cast between built-in types the standard library leaves out, through the same AddCast")]
@@ -794,7 +656,4 @@ public sealed class SqlDomainTests
         }
         return rows;
     }
-
-    private readonly record struct Money(decimal Amount);
-    private sealed record Customer(long Id, string Email, string Code, Money Balance);
 }

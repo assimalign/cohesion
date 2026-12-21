@@ -328,27 +328,6 @@ public sealed class SqlScriptSupplierTests
         await AssertUnstartedAsync(storage);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Ownership applies to scripts returned after the database opens")]
-    [InlineData("DROP SCHEMA dbo CASCADE")]
-    [InlineData("DROP TABLE owned")]
-    public async Task BuildAsync_SuppliedOwnershipConflict_ShouldPrecedeTypedApply(string sql)
-    {
-        // Arrange
-        var storage = new CrashCaptureSqlStorageStrategy();
-        var builder = Builder(storage).AddDatabase("app", db => db
-            .Schema(schema => schema.Table<Row>("owned", table => table.Key(row => row.Id)))
-            .Script("seed", create)
-            .Scripts((_, _, _) => Batch(new SqlScript("drop", sql))));
-
-        // Act
-        var failure = await Should.ThrowAsync<SqlScriptException>(async () => await builder.BuildAsync());
-
-        // Assert
-        failure.Diagnostics[0].Code.ShouldBe("CS03205");
-        failure.Message.ShouldContain("No declared script ran", Case.Sensitive);
-        await AssertUnstartedAsync(storage);
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sql] - Script supplier registration rejects null and freezes with the builder")]
     public async Task Scripts_BuilderLifecycle_ShouldCheckNullLengthAndFreeze()
     {
@@ -478,7 +457,6 @@ public sealed class SqlScriptSupplierTests
         var database = await engine.OpenDatabaseAsync("app");
         database.Catalog.Tables.ShouldBeEmpty();
         database.Catalog.Scripts.ShouldBeEmpty();
-        database.Catalog.SchemaState.ShouldBeNull();
         database.Catalog.ScriptState.ShouldBeNull();
     }
 
@@ -488,10 +466,5 @@ public sealed class SqlScriptSupplierTests
         var values = new List<T>();
         await foreach (var row in result.GetRowsAsync(token)) { values.Add(row.GetValue(0).ShouldBeOfType<T>()); }
         return values;
-    }
-
-    private sealed class Row
-    {
-        public int Id { get; set; }
     }
 }

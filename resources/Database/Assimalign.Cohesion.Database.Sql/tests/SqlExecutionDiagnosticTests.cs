@@ -14,7 +14,6 @@ using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -106,8 +105,6 @@ public sealed class SqlExecutionDiagnosticTests
             if (entry.Key is not string name || entry.Value is not string message) { continue; }
             string? scriptCode = name switch
             {
-                nameof(ErrorMessages.ScriptNamespaceTypedObjects) => "CS03205",
-                nameof(ErrorMessages.ValidateScriptOwnershipFailure) => "CS03205",
                 nameof(ErrorMessages.DatabaseValidateScriptsAsyncFailure) => "CS03201",
                 nameof(ErrorMessages.DatabaseValidateScriptsAsyncFailure2) => "CS03201",
                 nameof(ErrorMessages.DatabaseValidateScriptsAsyncFailure3) => "CS03201",
@@ -130,26 +127,6 @@ public sealed class SqlExecutionDiagnosticTests
                 Regex.IsMatch(message, @"^(?:COH[A-Z]+\d+|C[KSDBGVC]\d{5}):\s").ShouldBeFalse(name);
             }
         }
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Provisioning: synthetic CHECK locations never escape schema validation (#1653)")]
-    public void BindDeclaredChecks_InvalidPredicate_ShouldDiscardCarrierLocations()
-    {
-        // Arrange
-        var schema = SqlSchema.Compile("app", builder => builder.Table<ProvisionedRow>("t",
-            table => { table.Column(row => row.Value); table.Check("ck", "1 IS TRUE"); }));
-
-        // Act
-        var failure = Should.Throw<DatabaseException>(() => SqlSchemaProvisioner.BindDeclaredChecks(schema,
-            Collation.Binary, SqlFunctionEnvironment.Standard, new SqlQueryParserOptions()));
-
-        // Assert
-        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
-        diagnostic.Code.ShouldBe("CS02003");
-        diagnostic.Start.ShouldBeNull();
-        diagnostic.End.ShouldBeNull();
-        diagnostic.Location.ShouldBeNull();
-        diagnostic.Line.ShouldBe(1);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - View reload: new rendering is an invariant failure; loaded text is corruption (#1653)")]
@@ -406,6 +383,4 @@ public sealed class SqlExecutionDiagnosticTests
         remote.Message.ShouldBe(failure.Message);
         remote.ConnectionUsable.ShouldBeTrue();
     }
-
-    private sealed record ProvisionedRow(int Value);
 }

@@ -9,7 +9,6 @@ using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -19,8 +18,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 
 /// <summary>
 /// A SQL-model database: relational tables and their indexes, queried and changed through the
-/// sessions it creates (<see cref="CreateSessionAsync"/>), and provisioned from a compiled schema
-/// (<see cref="ApplySchemaAsync"/>).
+/// sessions it creates (<see cref="CreateSessionAsync"/>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -29,11 +27,8 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// composition (transaction manager, lock manager, version store) every session binds to.
 /// </para>
 /// <para>
-/// <b>Schema provisioning</b> belongs to the SQL model (owner decisions 50 and 53 of 2026-10-09).
-/// The engine's builder reserves every table in a deferred plan before returning; its worker
-/// prepares and publishes the complete target jointly. <see cref="ApplySchemaAsync"/> applies a
-/// compiled schema inline for tools, Studio and tests. The root <see cref="DatabaseInstance"/>
-/// exposes model-neutral progress without a schema capability API.
+/// The engine builder runs declared scripts before returning. Physical table rewrites
+/// report progress through <see cref="DatabaseInstance.Provisioning"/>.
 /// </para>
 /// <para>
 /// <b>Closed by its holder.</b> Disposing the database closes it for every session. Once the
@@ -65,57 +60,10 @@ public sealed partial class SqlDatabase : DatabaseInstance
     private readonly SqlCatalog _catalog;
     private readonly TransactionCoordinator _coordinator;
     private readonly SqlIndexManager _indexManager;
-    private readonly SqlSchemaProvisioner _schemaProvisioner;
-
-    // Internal diagnostics/fault-injection seam for this project's own tests.
-    internal SqlSchemaProvisioner SchemaProvisioner => _schemaProvisioner;
     internal SqlDdlInterlock DdlInterlock { get; } = new();
     internal SqlTableMaintenance Maintenance { get; }
     internal SqlTableReclamation TableReclamation { get; }
     internal void ReportProvisioning(DatabaseProvisioningProgress? progress) => SetProvisioningProgress(progress);
-    internal void RestoreProvisioningProgress() => ReportProvisioning(HeldProvisioning);
-    internal DatabaseProvisioningProgress? HeldProvisioning
-    {
-        get
-        {
-            if (_engine.FindDeclaration(Name) is not { HeldProgress: { } held } declaration) { return null; }
-            try { return declaration.GetHeldProgress(_catalog.SchemaState?.ContentHash); }
-            catch (StorageOfflineException)
-            {
-                // Cleanup must release admission even when either file set just latched.
-                // Offline health takes precedence; reopen checks the recovered hash again.
-                return held;
-            }
-        }
-    }
-
-    internal async ValueTask ResumeProvisioningAsync(CancellationToken cancellationToken)
-    {
-        if (_catalog.PendingMigration is not { } pending)
-        {
-            if (HeldProvisioning is { } held)
-            {
-                ReportProvisioning(held);
-                return;
-            }
-            // A completed Build cannot schedule work on reopen. A prior job may have
-            // failed and discarded its intent before an independent storage latch.
-            if (_engine.ProvisioningBuildComplete && _engine.FindDeclaration(Name)?.Schema is { } target &&
-                !string.Equals(target.Hash, _catalog.SchemaState?.ContentHash, StringComparison.Ordinal))
-            {
-                ReportProvisioning(new DatabaseProvisioningProgress("JointMigration", Name.ToString(), 1, 1,
-                    false, failureCode: SqlProvisioningCodes.JointFailed));
-            }
-            return;
-        }
-        // The sole production intent writer records Joint/ kinds. Preparation checks
-        // their classifications against the current plan before resuming work.
-        // Only a Build declaring the same target may resume unpublished work.
-        var targetSchema = _engine.FindDeclaration(Name)?.Schema;
-        if (_engine.ProvisioningBuildComplete || targetSchema is null ||
-            !string.Equals(targetSchema.Hash, pending.ContentHash, StringComparison.Ordinal))
-        { await _schemaProvisioner.DiscardUnpublishedIntentAsync(targetSchema, cancellationToken).ConfigureAwait(false); }
-    }
     private readonly SqlBoundTableCache _definitions;
     private readonly SqlDatabaseEngine _engine;
 
@@ -254,7 +202,6 @@ public sealed partial class SqlDatabase : DatabaseInstance
         _catalog.IndexBuildStarted = owner => SqlDatabaseEventSource.Log.IndexBuildBegan(engine.Name, _storage, owner);
         _catalog.IndexBuildFinished = (owner, succeeded) => SqlDatabaseEventSource.Log.IndexBuildEnded(engine.Name, _storage, owner, succeeded);
         Maintenance = new SqlTableMaintenance(this);
-        _schemaProvisioner = new SqlSchemaProvisioner(this, _catalog);
         engine.BeforeProvisioning?.Invoke(this);
 
         if (recover)
@@ -309,7 +256,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
                 ulong owner = root.Page.OwnerId;
                 if (owner != catalog.PhysicalIndexOwner(registration) || owner == 0 || owner >= catalog.NextReservedIdentity ||
                     forbidden.Contains(owner) || !owners.Add(owner))
-                { throw new StorageCorruptionException(root.Id, ErrorMessages.JointIndexShapeInvalid); }
+                { throw new StorageCorruptionException(root.Id, ErrorMessages.IndexShapeInvalid); }
             }
         }
         catch (IndexFormatException exception)
@@ -622,7 +569,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     }
 
     /// <summary>
-    /// Creates the provisioner's private session. Only this path stamps schema ownership
+    /// Creates the script runner's private session. Only this path stamps ownership
     /// and authorizes schema-owned DDL; ordinary sessions have no ownership bypass.
     /// </summary>
     internal SqlDatabaseSession CreateSchemaSession(string provisioningSchema, CancellationToken cancellationToken,
@@ -640,105 +587,12 @@ public sealed partial class SqlDatabase : DatabaseInstance
         };
     }
 
-    /// <summary>
-    /// Diffs the database against a compiled schema and applies the difference: the schema's
-    /// tables, columns, keys, indexes and constraints, stamped
-    /// <see cref="DatabaseObjectOwner.Schema"/>-owned, and the schema's hash and canonical document.
-    /// Every plan prepares all changes unpublished and publishes them together.
-    /// </summary>
-    /// <param name="schema">The desired schema; its name must be the database's.</param>
-    /// <param name="cancellationToken">Observed before anything runs and between steps.</param>
-    /// <returns>The migration result; <see cref="SqlSchemaMigrationResult.WasAlreadyApplied"/> when nothing ran.</returns>
-    /// <exception cref="ObjectDisposedException">The database has been disposed.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="schema"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    /// <exception cref="SqlTimeoutException">A migration's checkpoint-admission wait was canceled or reached the engine lock timeout (<c>CK04014</c>).</exception>
-    /// <exception cref="DatabaseOfflineException">The database is offline (<c>CS04004</c>, #1243).</exception>
-    /// <exception cref="DatabaseObjectLockedException">
-    /// The engine's builder declared the database with another schema: the declaration owns the
-    /// database (owner decision 56 of 2026-10-09), so its schema changes through the declaration.
-    /// Also thrown before changes when an ordinary session DDL statement, another apply,
-    /// verification or deferred provisioning worker already owns admission. Admission contention
-    /// refuses immediately; table reservations may wait under the engine's lock timeout.
-    /// </exception>
-    /// <exception cref="SqlSchemaMigrationException">
-    /// The schema targets another database, declares what the engine has no DDL for (principals),
-    /// declares a domain the engine does not register with that base type (<c>CS03105</c>: an
-    /// imperative apply cannot add to the engine's frozen type catalog), would adopt an ad-hoc object
-    /// (<c>CS03105</c>), needs a destructive step it does not allow or an unsafe rollback (<c>CS03105</c>), or unpublished
-    /// joint preparation failed (<c>CS03402</c>, with the old schema retained online
-    /// unless a storage latch fired), or publication is unconfirmed (<c>CS03403</c>:
-    /// recovery determines the committed schema).
-    /// </exception>
-    /// <exception cref="SqlSchemaValidationException">A recorded schema document uses an unsupported format.</exception>
-    /// <remarks>
-    /// Kept public on the sealed leaf for tools, Studio and tests (owner decision 53 of
-    /// 2026-10-09). An engine's builder applies each declared database's schema through the same
-    /// provisioner while it builds. A database the builder declared with a schema accepts only that
-    /// schema here: another one would be planned away, or refused as destructive, by the engine's
-    /// next build. A database declared without a schema, and one the builder did not declare, accept
-    /// any schema. The checks run in the order the root base's members use: disposal, the schema,
-    /// the token, then the offline refusal, then the declaration.
-    /// New declarations and roll-forwards require destructive-change opt-in for potentially lossy
-    /// steps. An earlier applied declaration uses the rollback policy regardless of its opt-in:
-    /// re-creating dropped objects, data validation and non-Safe steps refuse with CS03105,
-    /// naming the refused steps and changing nothing. Build holds the same refusal online,
-    /// reporting the stored schema and refused steps through Provisioning.
-    /// Readers, writers and session DDL naming a touched table wait through the joint job before
-    /// binding the published schema. The engine's configured LockTimeout bounds reservation;
-    /// zero waits without a timeout. Imperative cancellation or reservation timeout clears the
-    /// provisioning observation because this caller receives the exception; an existing schema hold is restored.
-    /// A transient checkpoint-admission refusal waits outside the physical and publication gates,
-    /// then resumes the same prepared job with completed copy and index work retained.
-    /// </remarks>
-    public ValueTask<SqlSchemaMigrationResult> ApplySchemaAsync(SqlCompiledSchema schema, CancellationToken cancellationToken = default)
-    {
-        ThrowIfDisposed();
-        ArgumentNullException.ThrowIfNull(schema);
-        cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfOffline();
-        if (_engine.FindDeclaration(Name) is { Schema: { } declared } &&
-            !string.Equals(declared.Hash, schema.Hash, StringComparison.Ordinal))
-        {
-            throw new DatabaseObjectLockedException(
-                Name,
-                Name,
-                "APPLY SCHEMA",
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDatabaseApplySchemaAsyncFailure, _engine.Name, Name));
-        }
-
-        return ApplySchemaCoreAsync(schema, cancellationToken);
-    }
-
-    private async ValueTask<SqlSchemaMigrationResult> ApplySchemaCoreAsync(SqlCompiledSchema schema, CancellationToken cancellationToken)
-        => (await _schemaProvisioner.ApplyAsync(schema, cancellationToken).ConfigureAwait(false)).Migration;
-
-    /// <summary>
-    /// Verifies, without running any DDL, that a compiled schema is the one applied: the recorded
-    /// hash and canonical document and the live schema-owned catalog all match it. The builder's
-    /// <see cref="SqlProvisioningMode.Verify"/> path.
-    /// </summary>
-    /// <param name="schema">The declared schema.</param>
-    /// <param name="cancellationToken">Observed before the comparison.</param>
-    /// <returns>The result, which is always already applied.</returns>
-    /// <exception cref="SqlSchemaMigrationException">The database drifted from the schema (<c>CS03103</c>).</exception>
-    /// <exception cref="SqlSchemaValidationException">A recorded schema document uses an unsupported format.</exception>
-    internal ValueTask<SqlSchemaMigrationResult> VerifySchemaAsync(SqlCompiledSchema schema, CancellationToken cancellationToken)
-    {
-        ThrowIfDisposed();
-        ArgumentNullException.ThrowIfNull(schema);
-        cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfOffline();
-        return _schemaProvisioner.VerifyAsync(schema, cancellationToken);
-    }
-
     /// <inheritdoc />
     protected override void DisposeCore()
     {
         _catalog.CloseAllocation();
         TableReclamation.Stop();
         Maintenance.StopRewriteAsync().AsTask().GetAwaiter().GetResult();
-        _schemaProvisioner.StopDeferredAsync().AsTask().GetAwaiter().GetResult();
         // An offline database closes without writing anything (#1243): both file sets are
         // taken offline, so the coordinator's aborts undo nothing and neither storage
         // flushes at its close.
@@ -774,7 +628,6 @@ public sealed partial class SqlDatabase : DatabaseInstance
         _catalog.CloseAllocation();
         TableReclamation.Stop();
         await Maintenance.StopRewriteAsync().ConfigureAwait(false);
-        await _schemaProvisioner.StopDeferredAsync().ConfigureAwait(false);
         // See DisposeCore: an offline database closes without writing anything (#1243).
         try
         {

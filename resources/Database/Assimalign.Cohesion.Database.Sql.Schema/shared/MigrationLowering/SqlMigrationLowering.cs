@@ -11,20 +11,18 @@ using Assimalign.Cohesion.Database.Types;
 using ErrorMessages = Assimalign.Cohesion.Database.Sql.Schema.Internal.SqlMigrationLoweringErrorMessages;
 
 // Deviates from the repo RootNamespace rule per shared-source design: stateless migration
-// lowering keeps its owning schema namespace in the engine and SDK task assemblies.
+// lowering keeps its owning schema namespace in the schema and SDK task assemblies.
 namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
 /// <summary>
-/// Column definitions and ALTER COLUMN lowering shared by the SQL engine and the SDK.
+/// Column definitions and ALTER COLUMN lowering shared by the schema package and the SDK.
 /// </summary>
 internal static partial class SqlMigrationLowering
 {
-    // Joint publication leaves assignment to the planner with the engine's full cast catalog.
     internal static void RenderAlterColumns(SqlSchemaMigrationOperation operation,
-        Action<SqlSchemaMigrationOperation, string, string?> emit, Func<string?, string?> canonicalDefault,
-        Func<DatabaseTypeInfo, DatabaseTypeInfo, bool>? canAssign = null)
+        Action<SqlSchemaMigrationOperation, string, string?> emit, Func<string?, string?> canonicalDefault)
     {
-        try { RenderAlterColumnsCore(operation, emit, canonicalDefault, canAssign); }
+        try { RenderAlterColumnsCore(operation, emit, canonicalDefault); }
         catch (SqlSchemaMigrationException) { throw; }
         catch (Exception exception) when (exception is DatabaseException or ArgumentException)
         {
@@ -37,8 +35,7 @@ internal static partial class SqlMigrationLowering
     }
 
     private static void RenderAlterColumnsCore(SqlSchemaMigrationOperation operation,
-        Action<SqlSchemaMigrationOperation, string, string?> emit, Func<string?, string?> canonicalDefault,
-        Func<DatabaseTypeInfo, DatabaseTypeInfo, bool>? canAssign)
+        Action<SqlSchemaMigrationOperation, string, string?> emit, Func<string?, string?> canonicalDefault)
     {
         if (operation.Column is not { } column || operation.PreviousColumn is not { } previous)
         {
@@ -63,11 +60,11 @@ internal static partial class SqlMigrationLowering
         // A portable AlterColumn already carries both typed definitions. Lower its TYPE
         // before any nullability change; both retain their place in declaration order.
         // Reverse conversion can lose data even when an assignment cast exists, so
-        // TYPE has no compensating SQL. Joint execution consumes the complete plan.
+        // TYPE has no compensating SQL.
         var typed = column with { IsNullable = previous.IsNullable, DefaultLiteral = null };
         if (rewrite)
         {
-            if (canAssign is not null && !canAssign(previousType, type))
+            if (!CanAssign(previousType, type))
             {
                 throw InvalidDefinition("CS02064", string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.MigrationAssignmentCastMissing, column.Name,
@@ -103,7 +100,7 @@ internal static partial class SqlMigrationLowering
             // The declaration's explicit default is authoritative afterwards (for example 1.234 declared
             // on NUMERIC(8,2) is stored as that expression, while TYPE folds it to 1.23).
             // A separate existing DDL action keeps the exported statement sequence
-            // faithful to that declaration. Joint publication includes the final default.
+            // faithful to that declaration.
             var defaultOperation = new SqlSchemaMigrationOperation(operation.Kind, operation.Safety,
                 operation.ObjectName, operation.ParentName, column: column with { IsNullable = previous.IsNullable }, previousColumn: typed);
             emit(defaultOperation, SetDefault(table, column, canonicalDefault),
@@ -146,9 +143,7 @@ internal static partial class SqlMigrationLowering
         => emit(operation, AlterColumn(RequireParent(operation), operation.Column!, canonicalDefault),
             AlterColumn(RequireParent(operation), operation.PreviousColumn!, canonicalDefault));
 
-    internal static DatabaseTypeInfo ResolveColumnType(CompiledSchemaColumn column, out string? domain,
-        Func<string, (DatabaseTypeInfo Storage, string? Domain)>? resolveDeclared = null,
-        Func<DatabaseType, string>? diagnosticName = null)
+    internal static DatabaseTypeInfo ResolveColumnType(CompiledSchemaColumn column, out string? domain)
     {
         domain = null;
         RefuseUnsupportedColumn(column);
@@ -159,18 +154,14 @@ internal static partial class SqlMigrationLowering
         }
 
         DatabaseTypeInfo storage;
-        if (resolveDeclared is not null)
-        {
-            (storage, domain) = resolveDeclared(declared);
-        }
-        else if (SqlTypeResolution.ResolveBuiltIn(declared, out _, out _) is { } builtIn)
+        if (SqlTypeResolution.ResolveBuiltIn(declared, out _, out _) is { } builtIn)
         {
             storage = builtIn;
         }
         else
         {
             // A script has no catalog. A valid domain name carries the declaration's own
-            // spelling and bounds until provisioning binds it to a registered type.
+            // spelling and bounds until the engine binds the generated SQL.
             if (!SqlTypeModifiers.TrySplit(declared, out string name, out int? first, out _) || first is not null)
             {
                 throw InvalidDefinition("CS03105", string.Format(CultureInfo.CurrentCulture,
@@ -183,10 +174,9 @@ internal static partial class SqlMigrationLowering
 
         if (storage.Type != column.Type && !(storage.Type == DatabaseType.Character && column.Type == DatabaseType.String))
         {
-            diagnosticName ??= DiagnosticTypeName;
             throw InvalidDefinition("CS02055", string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.ProvisionerResolveColumnTypeDatabase2, column.Name, declared,
-                diagnosticName(storage.Type), diagnosticName(column.Type)));
+                DiagnosticTypeName(storage.Type), DiagnosticTypeName(column.Type)));
         }
         return storage;
     }

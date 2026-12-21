@@ -16,7 +16,7 @@ public sealed class SqlCatalogCommitFailureTests
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Unconfirmed catalog commit: both database file sets stay offline until recovery")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Commit_CatalogDurabilityWaitFails_ShouldFenceDatabaseAndRecover(bool schemaState)
+    public async Task Commit_CatalogDurabilityWaitFails_ShouldFenceDatabaseAndRecover(bool scriptState)
     {
         // Arrange: the grouped callback runs only after the commit record is appended.
         // Keep its bytes to exercise recovery's committed outcome deterministically.
@@ -29,7 +29,7 @@ public sealed class SqlCatalogCommitFailureTests
         var database = await engine.CreateDatabaseAsync("catalog-failure", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         ulong generation = database.Catalog.DdlGeneration;
-        var target = new SqlCatalogSchemaState("target", new string('x', 20_000), generation);
+        var target = new SqlCatalogScriptState(new string('b', 64), generation);
         int pending = 0;
         database.CatalogStorage.OnCommitPending = () =>
         {
@@ -39,10 +39,10 @@ public sealed class SqlCatalogCommitFailureTests
         };
 
         // Act
-        if (schemaState)
+        if (scriptState)
         {
             (await Should.ThrowAsync<StorageOfflineException>(async () =>
-                await database.Catalog.SaveSchemaStateAsync(target, CancellationToken.None)))
+                await database.Catalog.SaveScriptStateAsync(target, CancellationToken.None)))
                 .CommitRecordWritten.ShouldBeTrue();
         }
         else
@@ -63,12 +63,12 @@ public sealed class SqlCatalogCommitFailureTests
         // Act / Assert: reopen recovers the actual catalog before accepting another DDL.
         var reopened = await engine.OpenDatabaseAsync("catalog-failure", CancellationToken.None);
         reopened.IsOffline.ShouldBeFalse();
-        reopened.Catalog.DdlGeneration.ShouldBe(generation + (schemaState ? 0UL : 2UL));
-        if (schemaState)
+        reopened.Catalog.DdlGeneration.ShouldBe(generation + (scriptState ? 0UL : 2UL));
+        if (scriptState)
         {
-            reopened.Catalog.SchemaState.ShouldNotBeNull().CanonicalDocument.ShouldBe(target.CanonicalDocument);
-            await reopened.Catalog.SaveSchemaStateAsync(new SqlCatalogSchemaState("next", "next", generation), CancellationToken.None);
-            SqlCatalog.Open(reopened.CatalogStorage).SchemaState.ShouldNotBeNull().ContentHash.ShouldBe("next");
+            reopened.Catalog.ScriptState.ShouldNotBeNull().ContentHash.ShouldBe(target.ContentHash);
+            await reopened.Catalog.SaveScriptStateAsync(new SqlCatalogScriptState(new string('c', 64), generation), CancellationToken.None);
+            SqlCatalog.Open(reopened.CatalogStorage).ScriptState.ShouldNotBeNull().ContentHash.ShouldBe(new string('c', 64));
         }
         else
         {

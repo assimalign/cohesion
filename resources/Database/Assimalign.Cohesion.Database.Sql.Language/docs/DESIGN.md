@@ -95,9 +95,7 @@ The language and engine conformance corpora and DIALECT specify PostgreSQL sourc
 formatting differences, parenthesized-only option grammar and deliberate refusals. CS01070 is an
 invalid option; CS01071 is an invalid output-column selection. No persisted syntax changes.
 The execution corpus also verifies table-scoped COPY scan cost, byte-sized delivery batches,
-deferred migration admission and shared embedded-session admission; DIALECT records these contracts.
-Every compiled-schema apply, including default-only, inline and empty-table paths, publishes
-jointly (#1778, SQ-A6); the engine conformance corpus covers SET/DROP DEFAULT and kept layouts.
+shared embedded-session admission and cancellation. DIALECT records these contracts.
 Numeric precision and VARBINARY tightening validate visible rows; obsolete historical literals
 decode without the new bound. DIALECT and the engine conformance corpus cover both outcomes (#1778).
 Deferred admission includes new table names before binding and reserves FK neighbours only when
@@ -430,14 +428,7 @@ ALTER TYPE renders this structured name with identifier escaping, so a decoded d
 beginning and ending in quote characters cannot be confused with SQL delimiters. Parser and
 direct-AST round trips cover both forms. DIALECT.md records TYPE's assignment-default casts,
 narrowing rewrites and persisted CHECK rules; the engine's live conformance corpus exercises them.
-Joint typed migrations share the catalog's table/view/sequence namespace. The live conformance
-corpus covers planning refusals, deferred name reservations and locked publication checks;
-these are engine admission rules and add no grammar or AST variant. The metadata lease includes
-engine-wide queue time. Stored-byte estimation, copy/publication probes and the engine reserve belong to the worker, while Build checks
-only its metadata floor, as SQL DESIGN and DIALECT.md specify.
-The owner-keeping conformance corpus (#1777) covers index/constraint-only tables within those
-plans: unpublished trees, current-row constraint checks and atomic mixed publication share the
-same executor in Build and ApplySchemaAsync. SQL format 35 fences physical tree ownership;
+SQL format 35 introduced separate physical ownership of index trees. The
 grammar, AST and compiled-schema v11 were unchanged.
 
 ## TRUNCATE (#1716, SQ-T1)
@@ -1252,8 +1243,7 @@ output (the rule is in [DIALECT.md](DIALECT.md#persisted-definitions-are-canonic
 
 - **The text is a function of the tree.** Keywords upper case, single spaces,
   `<>` for inequality, comments dropped, names and literal values as the tree holds
-  them. Two spellings of one predicate store the same text, which is what lets the
-  engine compare a compiled schema's CHECK with the catalog by canonical form.
+  them. Two spellings of one predicate store the same text.
 - **Parentheses follow the parser ladder and preserve conservative persisted grouping.** The
   renderer assigns each node the rung `SqlQueryParser.Expressions.cs` parses it at
   and parenthesizes an operand when its position parses a tighter rung, with

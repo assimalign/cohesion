@@ -148,10 +148,10 @@ public sealed class SqlSequenceEvaluationAndLockingTests
         rows.Select(r => r[1]).ShouldBe(new object?[] { 10, 20, 30 });
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Persisted sequences: domains and typed defaults retain CS03074")]
-    [InlineData("nextval('s')", false)][InlineData("NEXT VALUE FOR s", false)]
-    [InlineData("nextval('s')", true)][InlineData("NEXT VALUE FOR s", true)]
-    public async Task Plan_PersistedSequence_ShouldRefuseBeforeLiteralAndCheckValidation(string expression, bool domain)
+    [Theory(DisplayName = "Cohesion Test [Sql] - Persisted sequences: domain checks retain CS03074")]
+    [InlineData("nextval('s')")]
+    [InlineData("NEXT VALUE FOR s")]
+    public async Task Plan_PersistedSequence_ShouldRefuseBeforeLiteralAndCheckValidation(string expression)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("sequence-fix", new());
@@ -159,9 +159,8 @@ public sealed class SqlSequenceEvaluationAndLockingTests
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
 
         // Act / Assert
-        var error = domain
-            ? await Should.ThrowAsync<DatabaseException>(() => session.ExecuteAsync("CREATE DOMAIN d AS BIGINT CHECK (" + expression + " > 0)", cancellationToken: CancellationToken.None).AsTask())
-            : Should.Throw<DatabaseException>(() => SqlSchemaProvisioner.CanonicalDefault(expression));
+        var error = await Should.ThrowAsync<DatabaseException>(() =>
+            session.ExecuteAsync("CREATE DOMAIN d AS BIGINT CHECK (" + expression + " > 0)", cancellationToken: CancellationToken.None).AsTask());
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03074");
     }
 

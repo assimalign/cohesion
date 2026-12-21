@@ -151,31 +151,6 @@ public sealed class SqlTypeCollection : IReadOnlyCollection<SqlType>
     /// <inheritdoc />
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    /// <summary>
-    /// Adds the domains a declared schema declares (<c>schema.Type&lt;T&gt;</c>), after the build began:
-    /// phase 2 of the engine's build, before it freezes the catalog. A domain the application
-    /// registered already, of the same name and base type, is the same domain and is kept.
-    /// </summary>
-    /// <param name="domain">The declared domain.</param>
-    /// <returns>Null when the domain was added or is registered already; otherwise why it conflicts.</returns>
-    internal string? AddDeclared(SqlType domain)
-    {
-        if (Find(domain.Name) is not { } registered)
-        {
-            _types.Add(domain);
-            SqlDatabaseEventSource.Log.ExtensionRegistered(domain);
-            return null;
-        }
-
-        return registered.IsDomain && registered.BaseType!.Storage.Type == domain.Storage.Type
-            && registered.Storage.MaxLength == domain.Storage.MaxLength
-            && registered.Storage.Precision == domain.Storage.Precision
-            && registered.Storage.Scale == domain.Storage.Scale
-                ? null
-                : string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeclaredDomainRegistrationConflict, domain.Name, domain.BaseType!.Name) +
-                  (registered.IsDomain ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RegisteredDomainDescription, registered.Name, registered.BaseType!.Name) : string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RegisteredBuiltInTypeDescription, registered.Name));
-    }
-
     /// <summary>Freezes the registrations into the catalog the engine executes; phase 2 of the build.</summary>
     /// <returns>The catalog.</returns>
     internal SqlTypeCatalog Freeze() => new(_types, _casts);

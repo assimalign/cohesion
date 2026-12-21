@@ -11,13 +11,14 @@ Each `CohesionSharedSource` declaration selects one named subfolder of its owner
 | `Database.Client` | `Diagnostics` | Client diagnostic snapshots |
 | `Database.Execution` | `Parameters` | Parameter name and binding normalization |
 | `Database.Graph.Protocol` | `Encoding` | Graph value encoding and local message contracts |
-| `Database.Sql.Language` | `Types` | SQL type modifiers, namespace names and temporal readers |
+| `Database.Sql.Language` | `Types` | SQL type resolution, cast rules, persisted expression walks, type modifiers, namespace names and temporal readers |
 | `Database.Sql.Schema` | `Defaults` | SQL default literal rendering |
+| `Database.Sql.Schema` | `MigrationLowering` | Portable column definitions and ALTER operations shared with the SDK |
 | `Database.Storage` | `JournalFormat` | Journal frame codec, CRC-32C and recovery analysis, compiled into Storage and the five model engines so each can pre-scan a journal before its format gate (#1744) |
 
 Owners use their full `Assimalign.Cohesion.` project names in declarations. The Database SDK
-also selects the `Types` and `Defaults` modules. Moving these files preserves their namespaces
-and source contents; the existing client/engine dependency guards still apply to module sources.
+selects `Types`, `Defaults` and `MigrationLowering`. The SQL engine consumes `Types` and
+no schema-owned module. The dependency guards also apply to shared sources.
 
 ## Remote client and model wire ownership
 
@@ -69,44 +70,23 @@ GitHub Project #13 tracks sequencing in its Priority and Wave fields. The issue 
 
 ### Provisioning state and Build cancellation (decision 49a)
 
-Owner decision 49a (2026-10-11) moves data-scaling migration steps to an engine worker and
-requires health to report their progress. A model publishes an immutable, nullable
+A model publishes an immutable, nullable
 `DatabaseProvisioningProgress` snapshot as `DatabaseInstance.Provisioning` through the protected
 `SetProvisioningProgress` method. Its vocabulary is operation,
 object name, position/total, running state, optional processed/total rows, failure code
 and model-supplied detail. It carries no SQL executor or schema interface. Hosting can
-report Degraded during deferred provisioning.
+report Degraded during a physical SQL table rewrite.
 
-SQL format 50 retains never-evicted hash-only applied-schema history (kind 3), written
-atomically with every current kind-6 marker. Format 38 introduced the history and was never released on its own. An applied declaration whose
-FirstAppliedGeneration precedes the stored schema's is a rollback; a later generation
-is a roll-forward under the declaration's normal opt-in rules. This history supplies the
-ordering that decision 73 (2026-10-09) originally left to the destructive-change gate.
-
-A rollback applies only Safe steps that neither re-create dropped tables or columns nor validate
-existing data. It can rebuild a dropped non-unique, non-partial index whose keys are provably
-at most 1,024 B; that build is budgeted and can fail with CS03402. One refused step holds the entire plan at the stored schema with
-CS03405, both hashes and refused steps. No migration step or declared script runs.
-Explicit ApplySchemaAsync uses the same history policy and throws CS03105 regardless
-of the earlier declaration's opt-in. Deliberately accepting loss requires a new
-declaration with its own opt-in. Never-seen destructive declarations without opt-in
-hold with CS03105; Verify remains strict with CS03103.
-
-The engine-lifetime declaration retains held progress across reopen, rewrite and
-explicit refusal while the stored hash remains unchanged. Restarting with the stored
-or successfully published newer declaration clears it. A held Build suspends owner
-decision 65's step-6 persisted function/domain validation; reads remain available and
-stored definitions govern writes. Script checksum validation still precedes planning.
+The schema add-on owns its history in dbo.__cohesion_schema. It evaluates any return
+to an earlier declaration against the last applied record with the usual destructive-change
+gate. Verify compares the declaration with that record. SQL catalog format 50 rejects
+unknown record kinds, including 3, 6 and 9, with CS06059.
 
 Provisioning.Detail retains full detail. Hosting event and health detail are capped at
 4,096 UTF-16 code units including ellipsis, without splitting surrogate pairs.
 
-Every SQL schema apply, including deferred work, `RunMigrationsInline`, empty-table Build and
-`ApplySchemaAsync`, publishes jointly in one catalog commit (#1778). A failure before publication
-leaves the database online at the old schema (`CS03402`) and discards the unpublished work. An
-unconfirmed publication reports `CS03403`. Recovery decides old or new.
-A migration that meets a journal admission pause
-(§3.6) waits outside its gates and resumes the same prepared work. Ordinary session catalog
+A schema supplier returns at most one script. Statements commit independently. Reopening
+with the same declaration resumes at the first uncommitted statement. Ordinary session catalog
 mutations refuse at once with CK04014; physical index-owner reservations release the catalog
 monitor, wait up to LockTimeout per refusal (zero is unlimited), and report CK04014 on expiry. `StorageOfflineCause.ProvisioningFailure` identifies a post-commit
 in-memory publication fault; `RecoveryInterrupted` fences a canceled recovery from shutdown writes.
@@ -410,13 +390,10 @@ path exercised by P7 (decision 72, 2026-10-09).
 
 Provisioning belongs to the model (owner decisions 49 to 58 of 2026-10-09).
 `sql.AddDatabase(name, database => ...)` declares a
-database on the SQL engine builder, with its default collation, its typed schema and its
-provisioning mode (`Apply` or `Verify`). The engine's build compiles every declaration before any
-file is touched (a principal, or a column type the engine does not resolve, is refused there), creates and composes the engine,
-then opens each declared database. Apply may create a missing database. Verify requires it to
-exist. The declared collation must match. Before servers start, Build completes inline work or
-reserves the tables of a deferred migration. A rollback hold preserves the stored schema.
-The [SQL provisioning contract](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#compiled-schema-provisioning)
+database on the SQL engine builder with its default collation, scripts and provisioning
+mode. Apply may create a missing database. Verify requires it to exist. The declared
+collation must match. Suppliers run after open and before any script in that database.
+The [SQL provisioning contract](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#provisioning-with-declared-scripts)
 covers admission and recovery. The engine refuses to drop a database
 its builder declared. The former `builder.Provision(...)`, `builder.AddDatabase(engine, name,
 schema)` and the `DefaultDatabaseProvisioner` host service are deleted.
@@ -426,11 +403,11 @@ their disposal, preserving the embedded/hosted equivalence from R10.
 SQL compilation lives in `Database.Sql.Schema`: `SqlSchema.Compile` declares and
 compiles the C# schema in one step, while the public `SqlSchema.Create` and its instance
 `Compile()` remain available for separately retained declarations (`SqlSchemaCompiler` is
-internal since phase 4 of the concrete-types plan). Its tables,
-indexes, and constraints carry schema ownership. The SQL catalog durably records
-ownership and the owning compiled schema's name. Session `DROP TABLE`, `ALTER TABLE`,
+internal since phase 4 of the concrete-types plan). The `Database.Sql.Schema.Migrations`
+extensions register the computed script. The SQL catalog durably records ownership
+and the database name for script-created objects. Session `DROP TABLE`, `ALTER TABLE`,
 and `DROP INDEX` refuse schema-owned targets with `DatabaseObjectLockedException`;
-the owning schema can change them during provisioning. A table and its secondary
+later declared scripts can change them. A table and its secondary
 indexes can have different owners. The [ownership rules](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1)
 distinguish a direct index drop from the effects of changing its table.
 
@@ -471,7 +448,7 @@ lifetime details.
 Spilling only adds capability: a statement that completes at the prior statement grant and temp
 quota still completes there, with the same rows, CLR types and metadata (#1789). Charging DML
 sources to the shared grant can refuse statements that completed before #1828. EXPLAIN output differs only in the hash_budget value and the added hash_status field. Index builds also charge
-their build workspace (#1808), so a build whose chunk does not fit the grant refuses CS05067 (schema apply reports CS03402 with that cause).
+their build workspace (#1808), so a build whose chunk does not fit the grant refuses CS05067.
 Result corrections are recorded under their own issue, including ungrouped typed-NULL
 CASE/COALESCE refusing CS02011 instead of returning text under Int64 metadata (#1788).
 CASE/COALESCE follow PostgreSQL common-type resolution with the recorded numeric and CHAR departures, including persisted expressions (#1788).
@@ -542,8 +519,8 @@ The integration architecture, in the order the work items landed:
   source carries. Engine observations retain state, workers and counts. Offline databases and
   pending reopens are Unhealthy: a database a failed fsync, journal drain or header slot write
   took offline stays unhealthy until it is reopened, and every lock wait on it ends with the coded
-  refusal (`TransactionCoordinator.AbandonLockWaits`). Journal admission pauses, provisioning and
-  held schemas are Degraded with their existing codes and bounded detail. Health reads
+  refusal (`TransactionCoordinator.AbandonLockWaits`). Journal admission pauses and physical
+  rewrite progress are Degraded with their existing codes and bounded detail. Health reads
   `OpenDatabases`, pending reopens and `FailedOpens` from immutable snapshots without opening,
   reopening, waiting for databases or taking engine lifecycle locks. Create, open and drop
   lifecycle calls take the engine's completion gate; success publishes its clear in the core's
@@ -792,7 +769,7 @@ B1–B3 identify builder phases in #1353 and provider batches in #1343.
 | Name as cited | Work item | Labels in use | Where the contract lives now |
 |---|---|---|---|
 | Concrete-types plan | #1255, phases #1256–#1264 | P0 rules, P1 unused seams, P2 kernel, P3 root bases, P4 model leaves, P5 clients, P6 composition, P7 Studio and former ApplicationModel, P8 row and parser bases. D1 concrete-first, D2 area scope, D3 surviving interfaces, D4 `DatabaseInstance`, D5 sealed builders, D6 retired pipelines and placeholders, D7 row access, D8 session-bound operations, D9 internal strategies, D10 journal fix before P2, D11 preview break, D12 non-null collections. | [Owner decisions](#concrete-first-owner-decisions), [type shape](../../../.claude/rules/database-area.md#type-shape), [row and language bases](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#shared-row-and-language-bases-1264) |
-| Engine extensibility design | #1353 | B1 model provisioning and builders, B2 provisioning hardening, B3 other four model builders, E1 bound expressions, E2 function ABI and built-ins, E3 domains and casts, E4 SQL-defined functions, domains and scripts, P7 Studio typed fields and former ApplicationModel verification. | [Provisioning](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#compiled-schema-provisioning), [model builders and Studio](#35-hosting-and-orchestration), [bound expressions](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#bound-expressions-e1), [functions](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#functions-e2), [domains](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#types-domains-and-casts-e3), [SQL definitions and scripts](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#sql-defined-functions-domains-and-declared-scripts-e4) |
+| Engine extensibility design | #1353 | B1 model provisioning and builders, B2 provisioning hardening, B3 other four model builders, E1 bound expressions, E2 function ABI and built-ins, E3 domains and casts, E4 SQL-defined functions, domains and scripts, P7 Studio typed fields and former ApplicationModel verification. | [Provisioning](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#provisioning-with-declared-scripts), [model builders and Studio](#35-hosting-and-orchestration), [bound expressions](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#bound-expressions-e1), [functions](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#functions-e2), [domains](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#types-domains-and-casts-e3), [SQL definitions and scripts](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#sql-defined-functions-domains-and-declared-scripts-e4) |
 | Database event-sources plan | #1343 | D1 emitting assembly, D2 private providers, D3 levels, D4 activity pairs, D5 disabled-path cost, D6 counters, D7 thresholds, D8 payloads, D9 swallowed faults. Q1 statement failure level, Q2 slow thresholds, Q3 sensitive data, Q4 principals, Q5 NativeAOT default, Q6 SQL index-read failures. B1 root, B2 Storage, B3 Transactions and Indexing, B4 wire and clients, B5 model servers and recovery, D post-redesign Hosting and SQL diagnostics. | [Area Diagnostics](#diagnostics-one-event-source-per-assembly), [provider catalog](../../EVENT_SOURCES.md#cohesion-event-sources), [NativeAOT](../../EVENT_SOURCES.md#nativeaot), [SQL row-read errors](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#error-model) |
 
 Section numbers in these citations, such as §6.4, refer to the retired files in Git history.

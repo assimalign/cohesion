@@ -9,7 +9,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -24,119 +23,6 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 public sealed partial class SqlFunctionExtensibilityTests
 {
     private const string unregisteredFunction = "CS01009";
-
-    /// <summary>
-    /// A declared CHECK over a registered immutable function provisions as a schema-owned constraint,
-    /// is enforced, and reopens: the next build over the same files binds it again and skips the
-    /// applied schema.
-    /// </summary>
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: a declared table.Check over a registered function provisions, enforces and reopens")]
-    public async Task Build_DeclaredCheckOverRegisteredFunction_ShouldProvisionEnforceAndReopen()
-    {
-        string root = NewRoot();
-        try
-        {
-            // Arrange
-            await using (var first = await DeclaringBuilder(root, "is_email(Email) AND LENGTH(Email) < 100").BuildAsync())
-            {
-                first.TryGetDatabase("shop", out SqlDatabase? created).ShouldBeTrue();
-                await using var session = await created!.CreateSessionAsync(CancellationToken.None);
-                await ExecuteAsync(session, "INSERT INTO customers (Id, Email) VALUES (1, 'ann@example.com')");
-                await SqlConstraintAssertions.ThrowAsync(() =>
-                    ExecuteAsync(session, "INSERT INTO customers (Id, Email) VALUES (2, 'nobody')"));
-            }
-
-            // Act
-            await using var second = await DeclaringBuilder(root, "is_email(Email) AND LENGTH(Email) < 100").BuildAsync();
-            second.TryGetDatabase("shop", out SqlDatabase? shop).ShouldBeTrue();
-            await using var again = await shop!.CreateSessionAsync(CancellationToken.None);
-            var violation = await SqlConstraintAssertions.ThrowAsync(() =>
-                ExecuteAsync(again, "INSERT INTO customers (Id, Email) VALUES (3, 'still-nobody')"));
-            var volatileRefusal = await Should.ThrowAsync<DatabaseException>(() =>
-                ExecuteAsync(again, "CREATE TABLE notes (body TEXT, CONSTRAINT ck CHECK (is_email_volatile(body)))"));
-            await ExecuteAsync(again, "CREATE TABLE notes (body TEXT)");
-            var volatileAddition = await Should.ThrowAsync<DatabaseException>(() =>
-                ExecuteAsync(again, "ALTER TABLE notes ADD CONSTRAINT ck CHECK (is_email_volatile(body))"));
-
-            // Assert
-            violation.ShouldNotBeNull();
-            second.DeclaredDatabases.ShouldHaveSingleItem().Result.ShouldNotBeNull().WasAlreadyApplied.ShouldBeTrue();
-            shop.Catalog.TryGetTable("dbo", "customers", out var customers).ShouldBeTrue();
-            var check = customers.Constraints.ShouldHaveSingleItem();
-            check.Name.ShouldBe("ck_email");
-            check.CheckExpression.ShouldBe("is_email(Email) AND LENGTH(Email) < 100");
-            customers.Owner.ShouldBe(DatabaseObjectOwner.Schema);
-            volatileRefusal.Message.ShouldStartWith("Function 'is_email_volatile' is VOLATILE, and a CHECK admits only IMMUTABLE functions.", Case.Sensitive);
-            volatileAddition.Message.ShouldBe(volatileRefusal.Message);
-            (await RowsAsync(again, "SELECT Id FROM customers")).ShouldBe([[1L]]);
-        }
-        finally
-        {
-            DeleteRoot(root);
-        }
-    }
-
-    /// <summary>
-    /// The build binds every declared CHECK to the frozen catalog in phase 3 and refuses one that does
-    /// not bind with <c>CS03101</c>, naming the engine, the database, the table and the constraint,
-    /// before the engine exists, so no file is touched.
-    /// </summary>
-    /// <param name="predicate">The declared predicate.</param>
-    /// <param name="reason">The start of the reason the refusal gives.</param>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Functions: a declared CHECK that does not bind is refused in phase 3, before any file")]
-    [InlineData("slugify(Email) <> ''",
-        "Unknown function 'slugify'. Register it on the engine's builder (SqlDatabaseEngineBuilder.Functions) before Build.")]
-    [InlineData("Email <> '' -- not empty", "its SQL text 'Email <> '' -- not empty' is not exactly one SQL expression (")]
-    [InlineData("Email <> '' /* not empty", "its SQL text 'Email <> '' /* not empty' is not exactly one SQL expression (")]
-    [InlineData("is_email(Email) + 1 > 0", "Function 'is_email' returns BOOLEAN, where the CHECK needs a number.")]
-    [InlineData("is_email(Email) = 1", "Function 'is_email' returns BOOLEAN, where the CHECK needs a value that compares with INTEGER.")]
-    [InlineData("is_email_volatile(Email)",
-        "Function 'is_email_volatile' is VOLATILE, and a CHECK admits only IMMUTABLE functions. Register the function as " +
-        "SqlFunctionVolatility.Immutable if its result depends on nothing but its arguments.")]
-    [InlineData("is_email(Email, 1)",
-        "CS01006: Function 'is_email' takes exactly 1 argument but was called with 2. Accepted: is_email(TEXT).")]
-    [InlineData("is_email(Id)",
-        "CS01006: Function 'is_email' has no overload that accepts argument types (BIGINT). Accepted: is_email(TEXT).")]
-    [InlineData("Id > 0) OR (1 = 1", "its SQL text 'Id > 0) OR (1 = 1' is not exactly one SQL expression (")]
-    [InlineData("Id > 0 ORDER BY Id", "its SQL text 'Id > 0 ORDER BY Id' is not exactly one SQL expression (")]
-    [InlineData("COUNT(Id) > 0", "Function 'COUNT' is not supported in CHECK.")]
-    public async Task Build_DeclaredCheckThatDoesNotBind_ShouldBeRefusedBeforeAnyFile(string predicate, string reason)
-    {
-        string root = NewRoot();
-        try
-        {
-            // Arrange
-            SqlDatabaseEngine? product = null;
-            var builder = DeclaringBuilder(root, predicate);
-            builder.AddWorker(engine =>
-            {
-                product = engine;
-                throw new InvalidOperationException("The engine must not be created.");
-            });
-
-            // Act
-            var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync());
-
-            // Assert
-            if (reason.StartsWith("CS01006: ", StringComparison.Ordinal))
-            {
-                failure.ShouldHaveDiagnostic("CS01006");
-                reason = reason["CS01006: ".Length..];
-            }
-
-            failure.Message.ShouldStartWith(
-                "CS03101: SQL engine 'sql-functions' cannot provision database 'shop': CHECK constraint 'ck_email' on table " +
-                $"'customers' does not bind: {reason}", Case.Sensitive);
-            failure.Message.ShouldEndWith(" Nothing was opened or written.", Case.Sensitive);
-            failure.InnerException.ShouldBeAssignableTo<DatabaseException>();
-            product.ShouldBeNull();
-            Directory.Exists(root).ShouldBeFalse();
-        }
-        finally
-        {
-            DeleteRoot(root);
-        }
-    }
 
     /// <summary>
     /// A stored CHECK whose function the opening engine does not resolve binds as unresolved (owner
@@ -274,7 +160,7 @@ public sealed partial class SqlFunctionExtensibilityTests
             builder.AddDatabase("shop");
 
             // Act
-            var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync());
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await builder.BuildAsync());
 
             // Assert
             failure.ShouldStartWithMessage(
@@ -400,7 +286,7 @@ public sealed partial class SqlFunctionExtensibilityTests
             builder.AddDatabase("shop");
 
             // Act
-            var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync());
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await builder.BuildAsync());
             await using var repaired = await BuildAsync(RegisterIsEmail, root, declare: "shop");
 
             // Assert
@@ -419,34 +305,6 @@ public sealed partial class SqlFunctionExtensibilityTests
         {
             DeleteRoot(root);
         }
-    }
-
-    /// <summary>
-    /// The imperative apply binds a schema's declared CHECKs before any step runs, as the build does,
-    /// and refuses one that does not bind with <c>CS03105</c>.
-    /// </summary>
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: an imperative apply refuses a declared CHECK that does not bind before any step")]
-    public async Task ApplySchemaAsync_CheckThatDoesNotBind_ShouldBeRefusedBeforeAnyStep()
-    {
-        // Arrange
-        await using var engine = await BuildAsync(RegisterIsEmail);
-        var shop = await engine.CreateDatabaseAsync("shop");
-        var schema = SqlSchema.Compile("shop", declaration => declaration.Table<Customer>("customers", table =>
-        {
-            table.Key(customer => customer.Id);
-            table.Column(customer => customer.Email);
-            table.Check("ck_email", "is_email_volatile(Email)");
-        }));
-
-        // Act
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await shop.ApplySchemaAsync(schema));
-
-        // Assert
-        failure.Message.ShouldStartWith(
-            "CS03105: SQL engine 'sql-functions', database 'shop': SQL schema 'shop': CHECK constraint 'ck_email' on table " +
-            "'customers' does not bind: Function 'is_email_volatile' is VOLATILE", Case.Sensitive);
-        failure.Message.ShouldEndWith(" Nothing was changed.", Case.Sensitive);
-        shop.Catalog.Tables.ShouldBeEmpty();
     }
 
     /// <summary>
@@ -558,20 +416,6 @@ public sealed partial class SqlFunctionExtensibilityTests
         protected override SqlValue InvokeCore(scoped in SqlArguments arguments) => arguments[0];
     }
 
-    private static SqlDatabaseEngineBuilder DeclaringBuilder(string root, string predicate)
-    {
-        var builder = SqlDatabaseEngine.CreateBuilder("sql-functions");
-        builder.Options.RootPath = root;
-        RegisterIsEmail(builder.Functions);
-        builder.AddDatabase("shop", database => database.Schema(schema => schema.Table<Customer>("customers", table =>
-        {
-            table.Key(customer => customer.Id);
-            table.Column(customer => customer.Email);
-            table.Check("ck_email", predicate);
-        })));
-        return builder;
-    }
-
     private static void RegisterIsEmail(SqlFunctionCollection functions)
         => functions
             .Add(SqlScalarFunction.Create("is_email", static (string value) => value.Contains('@'), SqlFunctionVolatility.Immutable))
@@ -594,6 +438,4 @@ public sealed partial class SqlFunctionExtensibilityTests
             }
         }
     }
-
-    private sealed record Customer(long Id, string Email);
 }

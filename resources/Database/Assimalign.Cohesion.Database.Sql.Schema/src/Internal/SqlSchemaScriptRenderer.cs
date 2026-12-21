@@ -28,7 +28,7 @@ internal static class SqlSchemaScriptRenderer
                 if (op.Kind == Kind.AlterColumn)
                 {
                     RenderAlterColumns(op, (step, sql, _) => statements.Add((step, sql)),
-                        SqlMigrationDefaultLiteral.CanonicalDefault, CanAssign);
+                        SqlMigrationDefaultLiteral.CanonicalDefault);
                 }
                 else { statements.Add((op, Statement(op))); }
             }

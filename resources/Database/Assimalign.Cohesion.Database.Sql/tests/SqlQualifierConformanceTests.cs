@@ -11,7 +11,6 @@ using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -99,66 +98,6 @@ public sealed class SqlQualifierConformanceTests
         await connection.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: TestTimeout.Token());
         (await connection.QueryAsync("SELECT id FROM t", cancellationToken: TestTimeout.Token())).ShouldHaveSingleItem()["id"].ShouldBe(1);
     }
-
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Qualifiers: a matching applied hash still requires valid CHECK qualifiers")]
-    [InlineData("apply")]
-    [InlineData("verify")]
-    [InlineData("imperative")]
-    public async Task BuildAsync_AppliedCheckWithUnknownQualifier_ShouldReject(string mode)
-    {
-        // Arrange: record the same hash the caller will supply.
-        string directory = Path.Combine(Path.GetTempPath(), "cohesion-schema-qualifier", Guid.NewGuid().ToString("N"));
-        var declaration = QualifierSchema();
-        var schema = declaration.Compile();
-        try
-        {
-            await using (var engine = SqlDatabaseEngine.Create("schema-check", new() { RootPath = directory }))
-            {
-                var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
-                await database.Catalog.SaveSchemaStateAsync(new SqlCatalogSchemaState(schema.Hash, schema.CanonicalDocument, database.Catalog.DdlGeneration), CancellationToken.None);
-            }
-
-            // Act
-            var builder = SqlDatabaseEngine.CreateBuilder("schema-check");
-            builder.Options.RootPath = directory;
-            if (mode != "imperative")
-            {
-                builder.AddDatabase("db", database =>
-                {
-                    database.Schema(declaration);
-                    database.Provisioning = mode == "verify" ? SqlProvisioningMode.Verify : SqlProvisioningMode.Apply;
-                });
-            }
-            SqlSchemaMigrationException refused;
-            if (mode == "imperative")
-            {
-                await using var reopenedEngine = await builder.BuildAsync(CancellationToken.None);
-                var reopened = await reopenedEngine.OpenDatabaseAsync("db", CancellationToken.None);
-                refused = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
-                    await reopened.ApplySchemaAsync(schema, CancellationToken.None));
-                reopened.Catalog.SchemaState.ShouldNotBeNull().ContentHash.ShouldBe(schema.Hash);
-            }
-            else
-            {
-                refused = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
-                    await builder.BuildAsync(CancellationToken.None));
-            }
-
-            refused.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS01015");
-            refused.Message.ShouldContain("nosuch.a", Case.Sensitive);
-        }
-        finally
-        {
-            if (Directory.Exists(directory)) { Directory.Delete(directory, recursive: true); }
-        }
-    }
-
-    private static SqlSchema QualifierSchema()
-        => SqlSchema.Create("db", schema => schema.Table<QualifierRow>("t", table =>
-        {
-            table.Column(row => row.A);
-            table.Check("ck_old", "nosuch.a > 0");
-        }));
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - An invalid stored CHECK qualifier refuses checked writes")]
     public async Task OpenDatabaseAsync_InvalidStoredCheckQualifier_ShouldRefuseCheckedWrites()

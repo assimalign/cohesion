@@ -23,6 +23,7 @@
 		     (SqlDatabaseServer, implemented inside Database.Sql) + a live SQL engine
 		     on the in-memory Connections driver (tests are exempt from area layering). -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Schema.Migrations" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Connections.InMemory" />
 		<!-- Dial-failure tests (owner decision 39): a refused TCP dial. -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Connections.Tcp" />

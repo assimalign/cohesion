@@ -7,7 +7,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerDisplay("SqlCatalogJsonContext")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogJsonContext.DebugView))]
 [JsonSourceGenerationOptions(UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
-[JsonSerializable(typeof(SqlCatalogPendingMigration))]
 [JsonSerializable(typeof(SqlCatalogScript))]
 [JsonSerializable(typeof(SqlCatalogFunction))]
 [JsonSerializable(typeof(SqlCatalogDomain))]

@@ -11,7 +11,6 @@ using Xunit;
 using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
@@ -203,54 +202,6 @@ public sealed class SqlCopyToAdmissionTests
         }
         finally { release.Set(); SqlQueryExecutor.BeforePlan = null; await executing.WaitAsync(timeout.Token); }
         (await session.CopyToAsync("COPY t TO STDOUT", Stream.Null, timeout.Token)).ShouldBe(1);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - COPY: deferred ADD waits before binding and snapshot capture")]
-    public async Task CopyToAsync_DeferredColumn_ShouldExportPublishedLayout()
-    {
-        // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using var release = new ManualResetEventSlim();
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var builder = SqlDatabaseEngine.CreateBuilder("copy-migration");
-        builder.Options.StorageStrategy = new CrashCaptureSqlStorageStrategy();
-        await using var engine = await builder.BuildAsync(timeout.Token);
-        var database = await engine.CreateDatabaseAsync("app", timeout.Token);
-        var items = new CompiledSchemaTable("items", "Item", [new("id", DatabaseType.Int32, false)], null, [], []);
-        await database.ApplySchemaAsync(new(SqlCompiledSchema.CurrentFormat, "app", false, [], [items], []), timeout.Token);
-        await using var session = await database.CreateSessionAsync(timeout.Token);
-        await session.ExecuteAsync("INSERT INTO items VALUES(1)", cancellationToken: timeout.Token);
-        var desired = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", true, [],
-            [new("items", "Item", [.. items.Columns, new("fresh", DatabaseType.Int32, false, DefaultLiteral: "7")], null, [], [])], []);
-        int steps = 0;
-        database.SchemaProvisioner.BeforeDeferredStep = (_, token) =>
-        {
-            Interlocked.Increment(ref steps);
-            entered.TrySetResult();
-            release.Wait(token);
-        };
-        try
-        {
-            await database.SchemaProvisioner.ApplyAsync(desired, timeout.Token, deferDataScalingSteps: true);
-            await entered.Task.WaitAsync(timeout.Token);
-            using var output = new MemoryStream();
-            // Act: admission reaches its real lock wait synchronously before yielding.
-            var copy = session.CopyToAsync("COPY items TO STDOUT (FORMAT csv, HEADER)", output, timeout.Token).AsTask();
-            try
-            {
-                steps.ShouldBe(1);
-                copy.IsCompleted.ShouldBeFalse();
-                output.Length.ShouldBe(0);
-            }
-            finally { release.Set(); }
-            // Assert
-            (await copy.WaitAsync(timeout.Token)).ShouldBe(1);
-            Encoding.UTF8.GetString(output.ToArray()).ShouldBe("id,fresh\n1,7\n");
-            while (database.SchemaProvisioner.Deferred is not null)
-            { await Task.Delay(1, timeout.Token); }
-            database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
-        }
-        finally { release.Set(); }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - COPY: a held BEGIN is identified as transaction control")]

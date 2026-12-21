@@ -67,7 +67,7 @@ internal sealed partial class SqlPlanExecutor
             previous.Type.MaxLength != column.Type.MaxLength)
         {
             // Character assignment may trim or pad. Keep that existing facet
-            // contract; joint character-width changes use physical replacement.
+            // contract. Explicit TYPE uses physical replacement.
             var frozen = new SqlCatalogColumn(column.Name, column.Type, true, missing, column.Collation) { Enum = column.Enum, Spatial = column.Spatial };
             try
             {

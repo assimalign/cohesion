@@ -9,8 +9,9 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -34,7 +35,7 @@ public sealed partial class SqlDefinedFunctionTests
                 await using var session = await database.CreateSessionAsync();
                 // Assert
                 (await RowsAsync(session, "SELECT inc(n), id FROM items")).ShouldBe([[4, 1]]);
-                database.Catalog.Scripts.ShouldHaveSingleItem().CompletedStatements.ShouldBe(5);
+                database.Catalog.Scripts.Single(script => script.Name == "001").CompletedStatements.ShouldBe(5);
                 await Should.ThrowAsync<DatabaseObjectLockedException>(() => ExecuteAsync(session, "DROP FUNCTION inc(INT)"));
                 await Should.ThrowAsync<DatabaseObjectLockedException>(() => ExecuteAsync(session, "DROP DOMAIN positive"));
                 (await RowsAsync(session, "SELECT IS_SQL_DEFINED FROM COHESION_SCHEMA.FUNCTIONS WHERE FUNCTION_NAME = 'inc'")).ShouldBe([["YES"]]);
@@ -71,7 +72,7 @@ public sealed partial class SqlDefinedFunctionTests
             var database = await engine.OpenDatabaseAsync("functions");
             await using var session = await database.CreateSessionAsync();
             (await RowsAsync(session, "SELECT inc(n), id FROM items")).ShouldBe([[4, 1]]);
-            database.Catalog.Scripts.ShouldHaveSingleItem().CompletedStatements.ShouldBe(5);
+            database.Catalog.Scripts.Single(script => script.Name == "001").CompletedStatements.ShouldBe(5);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }
     }
@@ -95,7 +96,7 @@ public sealed partial class SqlDefinedFunctionTests
             var database = await reopened.OpenDatabaseAsync("functions");
             await using var session = await database.CreateSessionAsync();
             (await RowsAsync(session, "SELECT inc(n), id FROM items")).ShouldBe([[4, 1]], $"crash point {point}");
-            database.Catalog.Scripts.ShouldHaveSingleItem().CompletedStatements.ShouldBe(5);
+            database.Catalog.Scripts.Single(script => script.Name == "001").CompletedStatements.ShouldBe(5);
         }
     }
 
@@ -197,7 +198,7 @@ public sealed partial class SqlDefinedFunctionTests
             await using var session = await database.CreateSessionAsync();
             // Assert
             (await RowsAsync(session, "SELECT inc(n), id FROM items")).ShouldBe([[4, 1]]);
-            database.Catalog.Scripts.ShouldHaveSingleItem().CompletedStatements.ShouldBe(5);
+            database.Catalog.Scripts.Single(script => script.Name == "001").CompletedStatements.ShouldBe(5);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }
     }
@@ -232,7 +233,7 @@ public sealed partial class SqlDefinedFunctionTests
         var declared = SqlDatabaseEngine.CreateBuilder("native-missing");
         declared.Options.StorageStrategy = images.CaptureDurableImages();
         declared.AddDatabase("functions");
-        (await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await declared.BuildAsync())).Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS01009");
+        (await Should.ThrowAsync<DatabaseException>(async () => await declared.BuildAsync())).Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS01009");
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Persisted SQL function domain signatures enforce argument and result constraints")]

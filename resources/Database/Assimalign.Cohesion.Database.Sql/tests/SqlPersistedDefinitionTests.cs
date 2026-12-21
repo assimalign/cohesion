@@ -10,7 +10,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -747,43 +746,6 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
         failure.Message.ShouldContain($"Column '{column}': DEFAULT value cannot be stored as", Case.Sensitive);
         database.Catalog.TryGetTable("dbo", "t", out _).ShouldBeFalse();
         (await session.ExecuteAsync("CREATE TABLE t (id INT, amount INT DEFAULT '7')")).Status.ShouldBe(DatabaseResultStatus.Success);
-    }
-
-    /// <summary>
-    /// A compiled schema's CHECK keeps its author's spelling, while the catalog holds the
-    /// canonical text; reapplying the same schema compares the canonical forms and is a no-op.
-    /// </summary>
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Persisted definitions: reapplying a compiled schema with a non-canonical CHECK is a no-op")]
-    public async Task CompiledSchema_NonCanonicalCheck_ShouldReapplyAsNoOp()
-    {
-        // Arrange
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", false, [],
-            [
-                new CompiledSchemaTable("items", "Tests.Item",
-                    [new("id", DatabaseType.Int32, false), new("qty", DatabaseType.Int32, false)],
-                    new CompiledSchemaKey("pk_items", ["id"]), [],
-                    [new CompiledSchemaConstraint("ck_qty", CompiledSchemaConstraintKind.Check,
-                        ["qty"], null, [], new CompiledSchemaExpression("QTY>0   AND qty<=100"))]),
-            ], []);
-
-        await using (var engine = CreateEngine("persisted-schema", _rootPath))
-        {
-            var database = await engine.CreateDatabaseAsync("app");
-
-            // Act
-            (await database.ApplySchemaAsync(schema)).WasAlreadyApplied.ShouldBeFalse();
-            var reapplied = await database.ApplySchemaAsync(schema);
-
-            // Assert
-            reapplied.WasAlreadyApplied.ShouldBeTrue();
-            Check(database, "items", "ck_qty").CheckExpression.ShouldBe("QTY > 0 AND qty <= 100");
-        }
-
-        await using var reopenedEngine = CreateEngine("persisted-schema", _rootPath);
-        var reopened = await reopenedEngine.OpenDatabaseAsync("app");
-        (await reopened.ApplySchemaAsync(schema)).WasAlreadyApplied.ShouldBeTrue();
-        await using var session = await reopened.CreateSessionAsync(CancellationToken.None);
-        await SqlConstraintAssertions.ThrowAsync(async () => await session.ExecuteAsync("INSERT INTO items VALUES (1, 101)"));
     }
 
     private static SqlCatalogTable Table(SqlDatabase database, string name)

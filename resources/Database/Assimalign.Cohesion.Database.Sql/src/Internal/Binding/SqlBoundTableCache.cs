@@ -7,7 +7,6 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -53,7 +52,6 @@ internal sealed class SqlBoundTableCache
     internal long StatementMemoryBudget { get; init; } = 64L * 1024 * 1024;
     private readonly SqlCatalog _catalog;
     private readonly SqlFunctionEnvironment _native;
-    private readonly SqlCompiledSchema? _appliedDeclaration;
     private readonly object _sync;
     private CacheState _state;
     private SqlBindingEntry<CacheState>? _pending;
@@ -75,18 +73,6 @@ internal sealed class SqlBoundTableCache
         _sync = new();
         _catalog = catalog;
         _native = functions ?? SqlFunctionEnvironment.Standard;
-        if (catalog.SchemaState is { } applied)
-        {
-            try
-            {
-                var declaration = SqlCompiledSchemaSerializer.Deserialize(applied.CanonicalDocument);
-                if (declaration.Hash == applied.ContentHash) { _appliedDeclaration = declaration; }
-            }
-            catch (Exception failure) when (failure is DatabaseException or System.Text.Json.JsonException or ArgumentException)
-            {
-                // A malformed marker is never authority for an old domain definition.
-            }
-        }
         _state = Load(cancellationToken);
         PrepareDefinitions(_state, cancellationToken);
     }
@@ -132,7 +118,6 @@ internal sealed class SqlBoundTableCache
         // Keep their lock and the database-wide binding counters shared.
         _sync = source._sync;
         _catalog = source._catalog;
-        _appliedDeclaration = source._appliedDeclaration;
         _native = source._native;
         _state = state;
         ExpressionNestingLimit = source.ExpressionNestingLimit;
@@ -380,7 +365,7 @@ internal sealed class SqlBoundTableCache
         }
     }
 
-    private Validation ValidateCatalog(CacheState state, CancellationToken cancellationToken, SqlJointMigrationPlan? preparation = null)
+    private Validation ValidateCatalog(CacheState state, CancellationToken cancellationToken)
     {
         SqlStoredDefinitionFailure? definition = null;
         SqlUnresolvedDomain? unresolvedDomain = null;
@@ -394,14 +379,7 @@ internal sealed class SqlBoundTableCache
         {
             if (type.Check is SqlExpressionFunction check) { definition ??= check.BindingFailure; }
         }
-        // A reserved joint job keeps its old definitions published. Build checks the
-        // complete target plus untouched objects; sessions still bind the live catalog.
-        // Never store target validation in the live-generation cache.
-        var tables = preparation is null ? _catalog.Tables : _catalog.Tables.Where(table =>
-            !preparation.Tables.Any(item => item.Previous?.ObjectId == table.ObjectId) &&
-            !preparation.Dropped.Any(dropped => dropped.ObjectId == table.ObjectId))
-            .Concat(preparation.Tables.Select(item => item.Shape));
-        foreach (var table in tables)
+        foreach (var table in _catalog.Tables)
         {
             var bound = state.Get(table, cancellationToken);
             // Use the binding that writes will evaluate. Replaying only the call lookup
@@ -422,8 +400,7 @@ internal sealed class SqlBoundTableCache
                     failedCheck = true;
                 }
             }
-            foreach (var index in preparation?.Tables.FirstOrDefault(item => ReferenceEquals(item.Shape, table))?.Indexes
-                ?? _catalog.GetIndexes(table.ObjectId))
+            foreach (var index in _catalog.GetIndexes(table.ObjectId))
             {
                 if (index.Predicate is not null && GetIndexPredicate(table, index, cancellationToken) is SqlBoundFailure failure)
                 {
@@ -437,15 +414,8 @@ internal sealed class SqlBoundTableCache
             }
         }
 
-        if (preparation is null) { Volatile.Write(ref state.HasUnresolvedPredicates, failedCheck || unresolvedIndexes is not null); }
+        Volatile.Write(ref state.HasUnresolvedPredicates, failedCheck || unresolvedIndexes is not null);
         return new Validation(definition, unresolvedDomain, unresolvedIndexes);
-    }
-
-    internal (SqlStoredDefinitionFailure? Definition, SqlUnresolvedDomain? Domain) FindUnresolvedPreparation(
-        SqlJointMigrationPlan preparation, CancellationToken cancellationToken)
-    {
-        var validation = ValidateCatalog(GetState(cancellationToken), cancellationToken, preparation);
-        return (validation.Definition, validation.Domain);
     }
 
     private Validation GetValidation(CancellationToken cancellationToken, bool countWalk = true)
@@ -569,16 +539,6 @@ internal sealed class SqlBoundTableCache
                 : null;
         if (reason is not null)
         {
-            // Compiled native domains carry no executable CHECK. Their applied
-            // declaration and persisted column facets retain the old write contract
-            // while a joint migration is unpublished (and after a failed attempt).
-            // External/SQL-defined domains still require their real registration.
-            var declared = table.Owner == DatabaseObjectOwner.Schema && _appliedDeclaration is { } applied &&
-                string.Equals(table.OwningSchema, applied.Name, StringComparison.OrdinalIgnoreCase)
-                ? applied.Types.FirstOrDefault(type => type.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) : null;
-            if (declared is not null && domain?.Check is null && declared.StorageType == column.Type.Type &&
-                declared.Precision == column.Type.Precision && declared.Scale == column.Type.Scale && column.Type.MaxLength is null)
-            { return new SqlBoundDomain(ordinal, name, null, null); }
             return new SqlBoundDomain(ordinal, name, null, new SqlUnresolvedDomain(tableName, column.Name, name, reason));
         }
 

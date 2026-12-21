@@ -10,7 +10,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -21,7 +20,6 @@ public sealed partial class SqlTableReclamationTests
 {
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - DROP INDEX keeps retirement atomic and recovers every write through the last page release (#1508)")]
     [InlineData("statement")]
-    [InlineData("schema")]
     [InlineData("script")]
     public async Task Reopen_IndexDrop_ShouldReclaimExactlyOnceAtEveryWrite(string source)
     {
@@ -37,23 +35,7 @@ public sealed partial class SqlTableReclamationTests
             var builder = Builder(storage);
             builder.AddDatabase("db", declaration =>
             {
-                if (source == "schema")
-                {
-                    declaration.Schema(schema =>
-                    {
-                        schema.AllowDestructiveChanges();
-                        schema.Table<Item>("t", table =>
-                        {
-                            table.Key(row => row.Id);
-                            table.Column(row => row.Payload, "VARCHAR(1000)");
-                            if (!dropping) { table.Index(row => row.Payload); }
-                        });
-                    });
-                }
-                else
-                {
-                    declaration.Script("table", "CREATE TABLE t (Id INT NOT NULL, Payload VARCHAR(1000), CONSTRAINT PK_t PRIMARY KEY (Id))");
-                }
+                declaration.Script("table", "CREATE TABLE t (Id INT NOT NULL, Payload VARCHAR(1000), CONSTRAINT PK_t PRIMARY KEY (Id))");
                 if (source == "script")
                 {
                     declaration.Script("create", create);

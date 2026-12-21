@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -524,32 +523,6 @@ public sealed class SqlSetOperationExecutionTests
         set.OutputProjections[0].ColumnOrdinal.ShouldBeNull();
         set.OutputProjections[0].Expression.ShouldBeNull();
         set.OutputProjections[0].Metadata!.SourceColumn.ShouldBeNull();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Set operations: old canonical keyword definitions reapply without catalog drift")]
-    public async Task ApplySchema_ExistingCanonicalVocabulary_ShouldRemainNoOp()
-    {
-        // Arrange
-        string[] names = ["union", "intersect", "except", "corresponding"];
-        string[] canonical = ["\"union\" >= 0", "\"intersect\" >= 0", "\"except\" >= 0", "corresponding >= 0"];
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "sets", false, [],
-            [new CompiledSchemaTable("identifiers", "Tests.Identifiers",
-                [new("id", DatabaseType.Int32, false), .. names.Select(name => new CompiledSchemaColumn(name, DatabaseType.Int32, false))],
-                new CompiledSchemaKey("pk_identifiers", ["id"]), [],
-                names.Select((name, i) => new CompiledSchemaConstraint("ck_" + name, CompiledSchemaConstraintKind.Check,
-                    [name], null, [], new CompiledSchemaExpression(canonical[i]))).ToArray())], []);
-        await using var engine = CreateEngine();
-        var database = await engine.CreateDatabaseAsync("sets");
-
-        // Act
-        (await database.ApplySchemaAsync(schema)).WasAlreadyApplied.ShouldBeFalse();
-        var reapplied = await database.ApplySchemaAsync(schema);
-
-        // Assert
-        reapplied.WasAlreadyApplied.ShouldBeTrue();
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var checks = await RowsAsync(session, "SELECT CHECK_CLAUSE FROM INFORMATION_SCHEMA.CHECK_CONSTRAINTS ORDER BY CONSTRAINT_NAME;");
-        checks.Select(row => row[0]).OrderBy(value => value).ShouldBe(canonical.Cast<object?>().OrderBy(value => value));
     }
 
     private static SqlDatabaseEngine CreateEngine() => SqlDatabaseEngine.Create("set-tests", new SqlDatabaseEngineOptions());

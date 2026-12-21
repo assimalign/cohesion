@@ -220,7 +220,7 @@ public sealed partial class SqlCatalog
                 string stem = updated.Name + "_" + column.Name + "_seq";
                 string name = stem;
                 int suffix = 0;
-                while (RelationExists(updated.Schema, name) || JointNameReserved(updated.Schema, name) || name.Equals(updated.Name, StringComparison.OrdinalIgnoreCase) || staged.Any(slot => slot.Value.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                while (RelationExists(updated.Schema, name) || name.Equals(updated.Name, StringComparison.OrdinalIgnoreCase) || staged.Any(slot => slot.Value.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 { name = stem + (++suffix).ToString(CultureInfo.InvariantCulture); }
                 var orphan = StageOrphanSequenceName(transaction, updated.Schema, name);
                 if (orphan is not null) { removed.Add(orphan); }

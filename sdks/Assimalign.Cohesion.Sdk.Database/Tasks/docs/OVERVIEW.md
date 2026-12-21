@@ -5,6 +5,8 @@ base Cohesion SDK. A database application keeps each database's schema in C# in 
 declared on the SQL engine builder that provisions it:
 
 ```csharp
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
+
 builder.AddSqlEngine("orders-sql", sql =>
 {
     sql.AddDatabase("sales", database => database.Schema(schema =>
@@ -75,8 +77,8 @@ literal defaults, matching runtime migrations.
 Column changes share the engine's ALTER COLUMN lowering: old-default removal before TYPE,
 the target default next, and nullability last. Compatible facets retain the engine's full-definition
 ALTER statement. Domain names stay declared names for engine validation. DEFAULT-only changes
-still require destructive-change opt-in. Each file explains in its header that typed schema
-application through the engine publishes jointly while the exported file applies per statement. Unsupported changes
+still require destructive-change opt-in. Each file explains in its header that statements
+commit independently. Unsupported changes
 fail before the SQL file or baseline is written, with COHDBSDK206 and the lowering refusal reason.
 Index migration SQL omits ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY defaults;
 explicit ASC NULLS LAST and DESC NULLS FIRST remain visible. Earlier artifacts and baselines are

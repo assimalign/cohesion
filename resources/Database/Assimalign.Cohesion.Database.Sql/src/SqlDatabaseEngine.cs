@@ -95,7 +95,6 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     private readonly int _bufferPoolPages;
     private readonly SqlStorageStrategy _strategy;
 
-    internal long GetAvailableMigrationBytes(string databaseName) => _strategy.GetAvailableMigrationBytes(databaseName);
     private readonly SqlQueryParserOptions _parserOptions;
 
     private SqlStorage[] _storageSnapshot = [];
@@ -262,15 +261,12 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// </summary>
     internal ManualResetEventSlim CheckpointNeededSignal => _checkpointNeededSignal;
 
-    internal bool SparseDataGrowth(string databaseName) => _strategy.SparseDataGrowth(databaseName);
-
     /// <summary>
     /// Gets the signal a database's coordinator sets when it defers an undo; the version-purge
     /// worker waits on it so the first retry runs about 100 ms later, not a maintenance interval.
     /// </summary>
     internal ManualResetEventSlim UndoDeferredSignal => _undoDeferredSignal;
 
-    internal void ScheduleProvisioning(SqlDeferredMigration migration) => _provisioningWorker.Enqueue(migration.Run);
     internal void ScheduleProvisioning(SqlTableRewrite rewrite) => _provisioningWorker.Enqueue(rewrite);
     internal void UnscheduleProvisioning(SqlTableRewrite rewrite) => _provisioningWorker.Remove(rewrite);
 
@@ -885,7 +881,6 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
                             {
                                 SqlDatabase.ThrowIfFormatIsNotCurrent(name, probeCatalog.RecordSpaceFormatVersion);
                                 if (creating) { throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseAlreadyExists, name)); }
-                                SqlSchemaProvisioner.ValidateRecordedFormats(probeCatalog);
                                 try
                                 {
                                     using var probeData = _strategy.OpenStorage(name, catalog: false, cancellationToken, readOnly: true);
@@ -915,7 +910,6 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
                     {
                         throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseAlreadyExists, name));
                     }
-                    SqlSchemaProvisioner.ValidateRecordedFormats(catalog);
                 }
 
                 if (interrupted && storage is null && (!creationPending || !IsEmptyDataProbe(name, dataProbe)))
@@ -953,7 +947,6 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
                 var database = new SqlDatabase(DatabaseFileNames.GetOpenedName(name, storage.Name), this, storage, catalogStorage, catalog, recover: true, cancellationToken);
                 try
                 {
-                    database.ResumeProvisioningAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
                     ConfigureJournalAdmission(database, JournalSizeLimit, storage, catalogStorage);
                 }
                 catch

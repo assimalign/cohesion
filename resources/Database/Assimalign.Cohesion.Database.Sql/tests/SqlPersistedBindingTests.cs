@@ -11,7 +11,6 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -278,7 +277,7 @@ public sealed class SqlPersistedBindingTests : IDisposable
         builder.AddDatabase("db");
 
         // Act
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync(CancellationToken.None));
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await builder.BuildAsync(CancellationToken.None));
 
         // Assert
         AssertDiagnostic(failure, code);

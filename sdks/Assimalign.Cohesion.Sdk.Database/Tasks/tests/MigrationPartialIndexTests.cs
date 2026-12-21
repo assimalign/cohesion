@@ -73,8 +73,8 @@ public sealed class MigrationPartialIndexTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         if (current is not null)
         {
-            foreach (var step in SqlMigrationScriptGenerator.Generate(SqlSchemaMigrationPlanner.Plan(null, current)).Steps)
-            { await session.ExecuteAsync(step.StatementText, cancellationToken: CancellationToken.None); }
+            foreach (var step in MigrationSql.Render(null, current))
+            { await session.ExecuteAsync(step, cancellationToken: CancellationToken.None); }
         }
 
         // Act
@@ -85,7 +85,7 @@ public sealed class MigrationPartialIndexTests
         await session.ExecuteAsync("INSERT INTO t VALUES" + values, cancellationToken: CancellationToken.None);
 
         // Assert
-        statements.ShouldBe(SqlMigrationScriptGenerator.Generate(SqlSchemaMigrationPlanner.Plan(current, desired), current).Steps.Select(step => step.StatementText));
+        statements.ShouldBe(MigrationSql.Render(current, desired));
         SqlCompiledSchemaSerializer.Read(task.BaselinePath).Hash.ShouldBe(desired.Hash);
     }
 

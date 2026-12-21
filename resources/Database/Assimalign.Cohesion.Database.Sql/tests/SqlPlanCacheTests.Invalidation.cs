@@ -10,7 +10,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -263,44 +262,6 @@ public sealed partial class SqlPlanCacheTests
             actual.Rows.Single().ShouldBe(new object?[] { expected, expected });
         }
     }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - A jointly migrated table has new types and ordinals (#1780)")]
-    public async Task ApplySchemaAsync_JointTypeChange_ShouldReplacePlan()
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("cache-joint", new());
-        var database = await engine.CreateDatabaseAsync("typed", CancellationToken.None);
-        var original = SqlSchema.Create("typed", schema =>
-        {
-            schema.AllowDestructiveChanges();
-            schema.Table<OldRow>("items", table => { table.Key(r => r.Id); table.Column(r => r.Value); });
-        });
-        var replacement = SqlSchema.Create("typed", schema =>
-        {
-            schema.AllowDestructiveChanges();
-            schema.Table<NewRow>("items", table => { table.Key(r => r.Id); table.Column(r => r.Value); table.Default(r => r.Added, 3); });
-        });
-        await database.ApplySchemaAsync(original.Compile(), CancellationToken.None);
-        const string sql = "SELECT * FROM items";
-        await using (var session = await database.CreateSessionAsync(CancellationToken.None))
-        {
-            await ExecuteAsync(session, "INSERT INTO items VALUES (1,10)");
-            await WarmAsync(session, sql);
-        }
-
-        // Act
-        await database.ApplySchemaAsync(replacement.Compile(), CancellationToken.None);
-
-        // Assert
-        database.SchemaProvisioner.JointMetrics!.SelfCommits.ShouldBe(1);
-        await using var reader = await database.CreateSessionAsync(CancellationToken.None);
-        var actual = await CheckChangeAsync(reader, sql);
-        actual.Columns[1].Type.ShouldBe(DatabaseType.Int64);
-        actual.Rows.Single().ShouldBe(new object?[] { 1, 10L, 3 });
-    }
-
-    private sealed record OldRow(int Id, int Value);
-    private sealed record NewRow(int Id, long Value, int Added);
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Cache ownership follows the open database instance (#1780)")]
     [InlineData("reopen")]

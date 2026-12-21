@@ -10,7 +10,6 @@ using Xunit;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -133,34 +132,6 @@ public sealed class SqlDirectedIndexTests
         await Execute(session, "DELETE FROM t");
         await InsertAsync(nan);
         await SqlConstraintAssertions.ThrowAsync(() => InsertAsync(otherNan));
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Directed compiled schema: direction changes rebuild and survive rename/rewrite (#1631)")]
-    public async Task ApplySchemaAsync_KeyOrderChange_ShouldRebuildAndRetainMetadata()
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("directed-schema", new());
-        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
-        SqlCompiledSchema Schema(CompiledSchemaIndexKeyOrder order) => new(SqlCompiledSchema.CurrentFormat, "app", true, [],
-            [new("t", "Tests:Row", [new("a", Types.DatabaseType.Int32, true)], null,
-                [new("ix", ["a"], KeyOrders: [order])], [])], []);
-        await database.ApplySchemaAsync(Schema(CompiledSchemaIndexKeyOrder.AscendingNullsLast), CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await Execute(session, "INSERT INTO t VALUES(1),(2),(NULL)");
-        var desired = Schema(CompiledSchemaIndexKeyOrder.DescendingNullsLast);
-
-        // Act
-        var result = await database.ApplySchemaAsync(desired, CancellationToken.None);
-        await database.VerifySchemaAsync(desired, CancellationToken.None);
-        var repeat = await database.ApplySchemaAsync(desired, CancellationToken.None);
-        await database.RewriteTableAsync("dbo", "t", cancellationToken: CancellationToken.None);
-
-        // Assert
-        result.OperationCount.ShouldBe(2);
-        repeat.WasAlreadyApplied.ShouldBeTrue();
-        database.Catalog.TryGetTable("dbo", "t", out var table).ShouldBeTrue();
-        database.Catalog.GetIndexes(table.ObjectId).ShouldHaveSingleItem().KeyOrders.ShouldBe([SqlCatalogIndexKeyOrder.DescendingNullsLast]);
-        (await Rows(session, "SELECT a FROM t WHERE a>0 ORDER BY a")).Select(row => row[0]).ShouldBe([1, 2]);
     }
 
     private static async Task Oracle(SqlDatabase database, SqlDatabaseSession session, string predicate)

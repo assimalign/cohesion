@@ -47,19 +47,4 @@ public sealed partial class SqlDefinedFunctionTests
         result.Catalog.TryGetTable("dbo", "typed_rows", out _).ShouldBeTrue();
         await Should.ThrowAsync<DatabaseObjectLockedException>(() => ExecuteAsync(reader, "DROP SCHEMA sales CASCADE"));
     }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Declared DROP SCHEMA CASCADE over typed tables is refused before opening storage")]
-    public async Task BuildAsync_NamespaceCascadeOverTypedObjects_ShouldFailAdmission()
-    {
-        // Arrange
-        var storage = new CrashCaptureSqlStorageStrategy();
-        var builder = TypedScriptBuilder(storage, sql: "DROP SCHEMA dbo CASCADE");
-
-        // Act
-        var failure = await Should.ThrowAsync<SqlScriptException>(async () => await builder.BuildAsync(CancellationToken.None));
-
-        // Assert
-        failure.Message.ShouldContain("CS03205");
-        failure.Message.ShouldContain("Nothing was opened or written");
-    }
 }

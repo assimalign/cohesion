@@ -79,32 +79,6 @@ public sealed partial class SqlIndexKeyEncodingTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Migration admission counts structural JSONB key and heap bytes independently")]
-    public void CountJointColumnBytes_JsonbIndex_ShouldMeasureTheActualKey()
-    {
-        var type = new DatabaseTypeInfo(DatabaseType.JsonBinary);
-        var stored = new SqlCatalogTable(1, "dbo", "t", [new SqlCatalogColumn("v", type)]);
-        var current = new SqlCatalogTable(1, "dbo", "t", [new SqlCatalogColumn("v", type), new SqlCatalogColumn("added", type)]);
-        var value = SqlJsonbValue.Normalize("[1.00, [2]]");
-        byte[] row = SqlRowCodec.Encode(stored, [value], default);
-        var writer = new DatabaseKeyWriter();
-        SqlRowCodec.AppendValue(writer, DatabaseType.JsonBinary, value);
-        int heapLength = writer.Length;
-        int keyLength = Encode(DatabaseType.JsonBinary, value, Collation.Binary, default).Length;
-        long[] heapBytes = [0, 0], keyBytes = [0, 0], nonNull = [0, 0];
-
-        CountJointColumnBytes(null!, row, current, heapBytes, keyBytes, [1, heapLength], nonNull, [1, keyLength]);
-
-        heapLength.ShouldNotBe(keyLength);
-        heapBytes.ShouldBe(new long[] { heapLength, heapLength });
-        keyBytes.ShouldBe(new long[] { keyLength, keyLength });
-        nonNull.ShouldBe(new long[] { 1, 1 });
-    }
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "CountJointColumnBytes")]
-    private static extern void CountJointColumnBytes(SqlSchemaProvisioner owner, ReadOnlySpan<byte> record, SqlCatalogTable table,
-        long[] totals, long[] keyTotals, int[] missingWidths, long[] nonNullRows, int[]? jsonbKeyWidths);
-
     private static byte[] Encode(DatabaseType type, object? value, Collation collation, SqlCatalogIndexKeyOrder order)
     {
         var writer = new DatabaseKeyWriter();

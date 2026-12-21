@@ -18,65 +18,6 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(nameof(SqlDatabaseEventSourceCollection))]
 public sealed class JournalAdmissionPauseTests
 {
-    private sealed record PendingRow(int Id);
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Caller cancellation translated during pending-intent reopen is excluded from failed opens (#1790)")]
-    public async Task OpenDatabaseAsync_CancelledProvisioningAdmission_ShouldNotRecordTimeout()
-    {
-        // Arrange: resume an unpublished intent through the real open and discard path.
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        using var caller = new CancellationTokenSource();
-        var strategy = new TestObjects.CrashCaptureSqlStorageStrategy();
-        TestObjects.CrashCaptureSqlStorageStrategy crash;
-        await using (var seed = SqlDatabaseEngine.Create("seed-cancel", new() { StorageStrategy = strategy }))
-        {
-            var database = await seed.CreateDatabaseAsync("pending", guard.Token);
-            await using var session = await database.CreateSessionAsync(guard.Token);
-            await session.ExecuteAsync("BEGIN", cancellationToken: guard.Token);
-            await session.ExecuteAsync("ROLLBACK", cancellationToken: guard.Token);
-            var target = Schema.SqlSchema.Create("pending", schema =>
-                schema.Table<PendingRow>("future", table => table.Key(row => row.Id))).Compile();
-            await database.Catalog.SavePendingMigrationAsync(new Catalog.SqlCatalogPendingMigration(
-                target.Hash, target.CanonicalDocument, [new("Joint/AddTable", "future", "future", 1)], 1), guard.Token);
-            crash = strategy.CaptureDurableImages();
-        }
-        await using var engine = SqlDatabaseEngine.Create("reopen-cancel", new()
-        { StorageStrategy = crash, CheckpointJournalSize = 0, CheckpointInterval = TimeSpan.FromHours(1) });
-        TransactionCheckpointInterlock? admission = null;
-        engine.BeforeProvisioning = database =>
-        {
-            using (var bracket = database.CatalogStorage.BeginTransaction()) { bracket.Commit(); }
-            database.CatalogStorage.CheckpointJournalSize = 1;
-            admission = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
-            admission.JournalSizeLimit = 2;
-            admission.ObserveAdmissionPause().ShouldBeTrue();
-        };
-        var source = EventSource.GetSources().Single(value => value.Name == "Assimalign.Cohesion.Database.Transactions");
-        using var recorder = new EventSourceRecorder(source, EventLevel.Verbose);
-        var opening = Task.Factory.StartNew(() => engine.OpenDatabaseAsync("pending", caller.Token).AsTask(),
-            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
-        try
-        {
-            while (!recorder.Events.Any(value => value.EventId == 25 && Equals(value.Payload?[1], "SqlMigration")))
-            { await Task.Delay(1, guard.Token); }
-
-            // Act: migration admission wraps the caller's cancellation as SqlTimeoutException.
-            caller.Cancel();
-            var failure = await Should.ThrowAsync<SqlTimeoutException>(async () => await opening.WaitAsync(guard.Token));
-
-            // Assert
-            failure.InnerException.ShouldBeAssignableTo<OperationCanceledException>();
-            engine.OpenDatabases.ShouldBeEmpty();
-            engine.FailedOpens.ShouldBeEmpty();
-        }
-        finally
-        {
-            caller.Cancel();
-            if (admission is not null) { admission.JournalSizeLimit = 0; }
-            engine.BeforeProvisioning = null;
-            try { await opening.WaitAsync(guard.Token); } catch (SqlTimeoutException) { }
-        }
-    }
 
     internal static async Task ReadRowsAsync(SqlDatabaseSession session, string sql, int expectedCount, CancellationToken token)
     {
@@ -130,34 +71,6 @@ public sealed class JournalAdmissionPauseTests
             worker.BeforeCheckpoint = null; gate.JournalSizeLimit = 0;
             database.CatalogStorage.CheckpointJournalSize = 0;
         }
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Reopen discards a pending joint intent before arming recovered catalog admission (#1283)")]
-    public async Task OpenDatabaseAsync_PendingIntentAndRecoveredCatalogPastHalfLimit_ShouldCompleteBeforeWorkerPublication()
-    {
-        // Arrange: retain crash images before orderly disposal truncates the journal.
-        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        var strategy = new TestObjects.CrashCaptureSqlStorageStrategy();
-        TestObjects.CrashCaptureSqlStorageStrategy crash;
-        await using (var seed = SqlDatabaseEngine.Create("seed-pending", new()
-        { StorageStrategy = strategy, CheckpointJournalSize = 0, CheckpointInterval = TimeSpan.FromHours(1) }))
-        {
-            var database = await seed.CreateDatabaseAsync("pending", ceiling.Token);
-            var target = Schema.SqlSchema.Create("pending", schema =>
-                schema.Table<PendingRow>("future", table => table.Key(row => row.Id))).Compile();
-            await database.Catalog.SavePendingMigrationAsync(new Catalog.SqlCatalogPendingMigration(
-                target.Hash, target.CanonicalDocument, [new("Joint/AddTable", "future", "future", 1)], 1), ceiling.Token);
-            database.CatalogStorage.JournalBytesSinceCheckpoint.ShouldBeGreaterThan(512);
-            crash = strategy.CaptureDurableImages();
-        }
-        await using var engine = SqlDatabaseEngine.Create("reopen-pending", new()
-        { StorageStrategy = crash, CheckpointJournalSize = 512, JournalSizeLimit = 1024, CheckpointInterval = TimeSpan.FromHours(1) });
-        // Act: there is no published instance for a worker to resume during this open.
-        var reopened = await engine.OpenDatabaseAsync("pending", ceiling.Token);
-        // Assert
-        reopened.Catalog.PendingMigration.ShouldBeNull();
-        reopened.IsOffline.ShouldBeFalse();
-        (await engine.CreateDatabaseAsync("unrelated", ceiling.Token)).IsOffline.ShouldBeFalse();
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Catalog pause leaves scans, seeks and BEGIN available while an identity INSERT waits (#1283)")]

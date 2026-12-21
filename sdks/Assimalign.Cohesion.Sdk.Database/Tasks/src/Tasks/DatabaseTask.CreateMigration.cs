@@ -316,7 +316,7 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
 
     internal static void ParseMigrationStatement(string text)
     {
-        // Match SqlMigrationScriptStep: validate both directions at the dialect's ceiling,
+        // Validate both directions at the dialect's ceiling,
         // even though a migration file carries forward statements only.
         var statement = new SqlQueryParser(new SqlQueryParserOptions
         {
@@ -340,7 +340,7 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
             builder.Append("-- Cohesion database migration ").Append(migrationName).Append('\n');
             builder.Append("-- Source schema: ").Append(plan.SourceHash ?? "<empty>").Append('\n');
             builder.Append("-- Target schema: ").Append(plan.TargetHash).Append('\n');
-            builder.Append("-- Typed schema application publishes this migration jointly; this file applies per statement.\n");
+            builder.Append("-- Each migration statement commits independently.\n");
             foreach (SqlSchemaMigrationOperation operation in plan.Operations)
             {
                 WriteOperation(builder, operation);
@@ -378,7 +378,7 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
                             ParseMigrationStatement(statement);
                             if (rollback is not null) { ParseMigrationStatement(rollback); }
                             builder.Append(statement).Append('\n');
-                        }, SqlMigrationDefaultLiteral.CanonicalDefault, SqlMigrationLowering.CanAssign);
+                        }, SqlMigrationDefaultLiteral.CanonicalDefault);
                     break;
                 case SqlSchemaMigrationOperationKind.DropColumn:
                     builder.Append("ALTER TABLE ").Append(QualifiedTable(Required(operation.ParentName, operation)))
@@ -394,11 +394,9 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
                 case SqlSchemaMigrationOperationKind.AlterTable:
                     throw Unsupported(operation, ErrorMessages.AlterMetadataUnsupported);
                 case SqlSchemaMigrationOperationKind.AddDomain or SqlSchemaMigrationOperationKind.DropDomain:
-                    // A SQL engine's domains are registered on the engine, not stored in the database
-                    // (phase E3): the step has no statement, and the engine that declares the database
-                    // registers the schema's domains when it builds.
+                    // Standalone exports rely on a host registration for each domain.
                     builder.Append("-- ").Append(operation.Kind == SqlSchemaMigrationOperationKind.AddDomain ? "Domain added: " : "Domain dropped: ")
-                        .Append(Identifier(operation.ObjectName)).Append(" (registered by the SQL engine; no statement)\n");
+                        .Append(Identifier(operation.ObjectName)).Append(" (requires host registration; no statement)\n");
                     break;
                 default:
                     throw Unsupported(operation, ErrorMessages.MigrationKindUnknown);

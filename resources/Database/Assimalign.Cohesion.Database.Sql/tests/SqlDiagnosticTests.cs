@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -82,29 +81,6 @@ public sealed class SqlDiagnosticTests
         failure.ShouldNotBeOfType<DatabaseParseException>();
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01016");
         failure.Message.ShouldBe("Unknown function 'FOO'.");
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Schema: recognized function identifiers quote, parse and reapply as a no-op")]
-    public async Task ApplySchema_FunctionNamedColumns_ShouldRemainNoOpAsync()
-    {
-        // Arrange
-        var columns = new[] { "rank", "current_date", "localtime", "localtimestamp", "position", "sign", "reverse", "ln", "exp", "concat_ws", "date_trunc", "gen_random_uuid" }
-            .Select(name => new CompiledSchemaColumn(name, DatabaseType.Int32, true)).ToArray();
-        var table = new CompiledSchemaTable("function_names", "Tests.FunctionNames", columns, null, [], []);
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "diagnostics", false, [], [table], []);
-        string rendered = SqlSchemaStatementRenderer.CreateTable(table);
-        foreach (var column in columns) { rendered.ShouldContain($"\"{column.Name}\"", Case.Sensitive); }
-        SqlQueryRequest.FromSql(rendered).Statement.Diagnostics.ShouldBeEmpty();
-        await using var engine = SqlDatabaseEngine.Create("diagnostics", new());
-        var database = await engine.CreateDatabaseAsync("diagnostics", CancellationToken.None);
-
-        // Act
-        await database.ApplySchemaAsync(schema, cancellationToken: CancellationToken.None);
-        var second = await database.ApplySchemaAsync(schema, cancellationToken: CancellationToken.None);
-
-        // Assert
-        second.WasAlreadyApplied.ShouldBeTrue();
-        second.OperationCount.ShouldBe(0);
     }
 
     private static object Value(Diagnostic diagnostic) =>

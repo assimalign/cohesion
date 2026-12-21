@@ -29,7 +29,7 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
     {
         var builder = Builder().AddDatabase("app", database =>
         {
-            SqlSchemaExtensions.Schema(database, schema).ShouldBeSameAs(database);
+            database.Schema(schema).ShouldBeSameAs(database);
             database.Provisioning = mode;
         });
         return await builder.BuildAsync();
@@ -63,9 +63,8 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
         // Arrange
         var builder = Builder();
         var schema = SqlSchema.Create("app", s => s.Table<Item>("items", t => t.Key(x => x.Id)));
-        SqlSchemaExtensions.AddDatabase(builder, schema).ShouldBeSameAs(builder);
-        builder.AddDatabase("other", db => SqlSchemaExtensions.Schema(db,
-            s => s.Table<Item>("other_items", t => t.Key(x => x.Id))));
+        builder.AddDatabase(schema).ShouldBeSameAs(builder);
+        builder.AddDatabase("other", db => db.Schema(s => s.Table<Item>("other_items", t => t.Key(x => x.Id))));
 
         // Act
         await using var engine = await builder.BuildAsync();

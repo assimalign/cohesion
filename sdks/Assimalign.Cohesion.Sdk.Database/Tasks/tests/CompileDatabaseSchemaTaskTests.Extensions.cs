@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 
-using Microsoft.Build.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -146,27 +145,6 @@ public partial class CompileDatabaseSchemaTaskTests
         var task = CreateTask(directory, path, "Sql", engine, framework);
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary);
-        if (block)
-        {
-            // Instance members win overload resolution today. Bind the real add-on metadata
-            // against just the surviving builder signatures to exercise extension syntax.
-            var identity = typeof(SqlDatabaseBuilder).Assembly.GetName();
-            string reference = directory.File(identity.Name + ".dll");
-            var builders = CSharpSyntaxTree.ParseText($$"""
-                [assembly: System.Reflection.AssemblyVersion("{{identity.Version}}")]
-                namespace Assimalign.Cohesion.Database.Sql;
-                public sealed class SqlDatabaseBuilder { }
-                public sealed class SqlDatabaseEngineBuilder
-                {
-                    public SqlDatabaseEngineBuilder AddDatabase(string name, System.Action<SqlDatabaseBuilder> configure) => this;
-                }
-                """, parseOptions);
-            var emit = CSharpCompilation.Create(identity.Name, [builders],
-                framework.Select(file => MetadataReference.CreateFromFile(file)), options).Emit(reference);
-            emit.Success.ShouldBeTrue(string.Join(Environment.NewLine, emit.Diagnostics));
-            task.ReferencePaths = task.ReferencePaths.Select(item =>
-                Path.GetFileName(item.ItemSpec) == Path.GetFileName(reference) ? new TaskItem(reference) : item).ToArray();
-        }
         var tree = CSharpSyntaxTree.ParseText(source, parseOptions);
         var consumer = CSharpCompilation.Create("Consumer", [tree],
             task.ReferencePaths.Select(item => MetadataReference.CreateFromFile(item.ItemSpec)), options);

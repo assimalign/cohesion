@@ -33,8 +33,6 @@ public sealed partial class SqlCatalog
             var metadata = Prefix(receipt.Name, receipt.ContentHash, header)
                 .AppendInt32(receipt.StatementCount).AppendInt32(receipt.CompletedStatements)
                 .AppendInt64((long)receipt.BaseGeneration).AppendInt64((long)receipt.Generation);
-            if (receipt.SchemaHash is null) { metadata.AppendNull(); }
-            else { metadata.AppendString(receipt.SchemaHash, Collation.Binary); }
             metadata.AppendInt32(claims.Length).AppendInt32(statements.Length).AppendInt32(types.Length);
             if (metadata.Length > SlottedPage.MaxRecordSize)
             {
@@ -88,9 +86,6 @@ public sealed partial class SqlCatalog
                 int completed = reader.ReadInt32();
                 ulong start = (ulong)reader.ReadInt64();
                 ulong generation = (ulong)reader.ReadInt64();
-                string? schemaHash = null;
-                if (reader.PeekType() == DatabaseType.Null) { reader.ReadNull(); }
-                else { schemaHash = ReadText(ref reader); }
                 int claimBytes = reader.ReadInt32();
                 int targetBytes = reader.ReadInt32();
                 int typeBytes = reader.ReadInt32();
@@ -102,7 +97,7 @@ public sealed partial class SqlCatalog
                 var statements = ReadList(targets, targetBytes, context.IReadOnlyListString);
                 var types = ReadList(parameters, typeBytes, context.IReadOnlyListIReadOnlyListString);
                 if (position != records.Count) { throw Malformed(); }
-                return new SqlCatalogScript(name, hash, count, completed, start, generation, schemaHash, claims, statements, types);
+                return new SqlCatalogScript(name, hash, count, completed, start, generation, claims, statements, types);
 
                 IReadOnlyList<T> ReadList<T>(int section, int remaining, JsonTypeInfo<IReadOnlyList<T>> type)
                 {

@@ -7,7 +7,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -159,31 +158,6 @@ public sealed class SqlPartialIndexEnforcementTests
         await using var cursor = index.OpenCursor(read.Context, Indexing.IndexKeyRange.All);
         (await cursor.MoveNextAsync(timeout.Token)).ShouldBeTrue();
         (await cursor.MoveNextAsync(timeout.Token)).ShouldBeFalse();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Partial indexes: compiled schema retypes predicate columns between index drop and add (#1630)")]
-    public async Task ApplySchemaAsync_PredicateColumnTypeChange_ShouldRebuildAroundAlter()
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("partial-retype-fix", new());
-        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
-        SqlCompiledSchema Schema(int length) => new(SqlCompiledSchema.CurrentFormat, "app", true, [],
-            [new("t", "Tests:Row", [new("k", DatabaseType.Int32, true), new("v", DatabaseType.String, true, MaxLength: length)], null,
-                [new("uq", ["k"], true, "v = 'yes'")], [])], []);
-        await database.ApplySchemaAsync(Schema(20), CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await SqlPartialIndexTests.Execute(session, "INSERT INTO t VALUES(7,'yes'),(7,'no'),(NULL,'yes'),(NULL,'yes')");
-        var desired = Schema(50);
-
-        // Act
-        var result = await database.ApplySchemaAsync(desired, CancellationToken.None);
-        await database.VerifySchemaAsync(desired, CancellationToken.None);
-
-        // Assert
-        result.OperationCount.ShouldBe(3);
-        (await SqlPartialIndexTests.Rows(session, "SELECT v FROM t WHERE k=7 ORDER BY v")).ShouldBe([["no"], ["yes"]]);
-        await SqlConstraintAssertions.ThrowAsync(async () => await SqlPartialIndexTests.Execute(session, "INSERT INTO t VALUES(7,'yes')"));
-        await SqlPartialIndexTests.Execute(session, "INSERT INTO t VALUES(7,'no')");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Conformance: predicate column widening consistently refuses CS03083 (#1630)")]

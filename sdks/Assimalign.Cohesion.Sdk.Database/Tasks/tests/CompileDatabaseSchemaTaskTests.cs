@@ -30,6 +30,7 @@ public partial class CompileDatabaseSchemaTaskTests
             : """database.Script("001", "CREATE FUNCTION answer() RETURNS INT RETURN 42");""";
         File.WriteAllText(sourcePath, $$"""
             using Assimalign.Cohesion.Database.Sql;
+            using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
             var builder = SqlDatabaseEngine.CreateBuilder("app");
             builder.AddDatabase("app", database => {
                 database.Schema(schema => schema.Table<Row>("rows", table => table.Key(row => row.Id)));
@@ -316,6 +317,7 @@ public partial class CompileDatabaseSchemaTaskTests
             using System;
             using Assimalign.Cohesion.Database.Sql;
             using Assimalign.Cohesion.Database.Sql.Schema;
+            using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
             namespace Assimalign.Cohesion.Sdk.Database.Tests
             {
@@ -385,6 +387,7 @@ public partial class CompileDatabaseSchemaTaskTests
             using System;
             using Assimalign.Cohesion.Database.Sql;
             using Assimalign.Cohesion.Database.Sql.Schema;
+            using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
             namespace Assimalign.Cohesion.Sdk.Database.Tests
             {
@@ -451,6 +454,7 @@ public partial class CompileDatabaseSchemaTaskTests
         File.WriteAllText(sourcePath, """
             using Assimalign.Cohesion.Database.Sql;
             using Assimalign.Cohesion.Database.Sql.Schema;
+            using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
             namespace Assimalign.Cohesion.Sdk.Database.Tests
             {
@@ -513,6 +517,7 @@ public partial class CompileDatabaseSchemaTaskTests
         File.WriteAllText(sourcePath, $$"""
             using System;
             using Assimalign.Cohesion.Database.Sql.Schema;
+            using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
             public sealed record SalesOrder(long Id, string Item);
 
@@ -598,6 +603,7 @@ public partial class CompileDatabaseSchemaTaskTests
         File.WriteAllText(sourcePath, $$"""
             using System;
             using Assimalign.Cohesion.Database.Sql.Schema;
+            using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
             public sealed record SalesOrder(long Id, string Item);
 
@@ -663,6 +669,7 @@ public partial class CompileDatabaseSchemaTaskTests
             using System;
             using Assimalign.Cohesion.Database.Sql;
             using Assimalign.Cohesion.Database.Sql.Schema;
+            using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
             public sealed record SalesOrder(long Id, string Item);
 
@@ -889,6 +896,7 @@ public partial class CompileDatabaseSchemaTaskTests
         using System;
         using Assimalign.Cohesion.Database;
         using Assimalign.Cohesion.Database.Sql.Schema;
+        using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
         public sealed record Order(
             long Id,
@@ -944,6 +952,7 @@ public partial class CompileDatabaseSchemaTaskTests
         using System;
         using Assimalign.Cohesion.Database;
         using Assimalign.Cohesion.Database.Sql.Schema;
+        using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
         namespace Assimalign.Cohesion.Sdk.Database.Tests
         {
@@ -975,6 +984,7 @@ public partial class CompileDatabaseSchemaTaskTests
         using System;
         using Assimalign.Cohesion.Database.Sql;
         using Assimalign.Cohesion.Database.Sql.Schema;
+        using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
         namespace Assimalign.Cohesion.Sdk.Database.Tests
         {
@@ -1018,6 +1028,7 @@ public partial class CompileDatabaseSchemaTaskTests
         using System;
         using Assimalign.Cohesion.Database;
         using Assimalign.Cohesion.Database.Sql;
+        using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
         public sealed record SampleOrder(long Id, string Item);
 
@@ -1048,6 +1059,7 @@ public partial class CompileDatabaseSchemaTaskTests
         using System;
         using Assimalign.Cohesion.Database;
         using Assimalign.Cohesion.Database.Sql.Schema;
+        using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
         public sealed record Order(long Id, long CustomerId);
         public sealed record OrderLine(long Id, long OrderId, decimal Total);

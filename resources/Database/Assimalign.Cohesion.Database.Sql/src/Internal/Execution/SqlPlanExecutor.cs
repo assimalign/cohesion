@@ -1413,15 +1413,6 @@ internal sealed partial class SqlPlanExecutor
         return writer.ToArray();
     }
 
-    // The two-byte payload length only exists on nonempty entries. Treating leaf
-    // widths as a separator bound is conservative: internal nodes carry no payload.
-    private int BuildEntryWidth(SqlCatalogTable table, SqlCatalogIndex? index, int[] keyOrdinals, object?[] values)
-    {
-        int size = BuildIndexKey(table, keyOrdinals, values, index?.KeyOrders).Length + 28;
-        if (index is null || index.IncludedColumns.Count == 0) { return size; }
-        return size + 2 + BuildIndexPayload(table, index, values).Length;
-    }
-
     /// <summary>
     /// Collects lock hashes for existing values without validating or building nonunique keys.
     /// </summary>
@@ -1983,7 +1974,7 @@ internal sealed partial class SqlPlanExecutor
         {
             // Table X precedes apply gate, index directory/tree latch and page pins.
             // X remains held through publication and all cleanup; session disposal releases it.
-            await BuildDeferredIndexAsync(plan.Table, definition, ordinals, statement,
+            await BuildIndexAsync(plan.Table, definition, ordinals, statement,
                 () => registered = true, cancellationToken, metadata).ConfigureAwait(false);
             // Metadata + registrations persist in ONE catalog self-commit: a crash
             // cannot leave a described index without a tree registration (or the

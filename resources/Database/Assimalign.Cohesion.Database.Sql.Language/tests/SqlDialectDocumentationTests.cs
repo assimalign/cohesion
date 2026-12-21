@@ -25,31 +25,23 @@ public sealed class SqlDialectDocumentationTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Rollback docs: Build holds at stored schema and Verify remains strict (#1779)")]
-    public void Documentation_SchemaRollback_ShouldDescribeHoldAndStrictPipeline()
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Script docs: returning to an earlier target and Verify use the add-on record")]
+    public void Documentation_SchemaRollback_ShouldDescribeRecordAndPolicy()
     {
         // Arrange
         string dialect = ReadDialect();
         string design = ReadDocumentation("Sql", "DESIGN.md");
 
         // Act / Assert
-        dialect.ShouldContain("Degraded with CS03405 and both hashes plus refused steps", Case.Sensitive);
-        dialect.ShouldContain("Verify (CS03103)", Case.Sensitive);
+        dialect.ShouldContain("An earlier target passes through the destructive-change gate (CS03105)", Case.Sensitive);
+        dialect.ShouldContain("Verify compares the target to the record (CS03103)", Case.Sensitive);
         dialect.ShouldContain("A different version reports CS06041 before any write", Case.Sensitive);
-        design.ShouldContain("86,320 bytes across 32 chunks", Case.Sensitive);
-        design.ShouldContain("the very same StorageTransaction", Case.Sensitive);
-        foreach (string documentation in new[] { design, dialect })
-        {
-            documentation.ShouldContain("FirstAppliedGeneration", Case.Sensitive);
-            foreach (string step in new[] { "AddColumn", "AddTable", "AddConstraint", "AddIndex: unique", "AddIndex: other non-unique" })
-            { documentation.ShouldContain("| " + step + " | Held |", Case.Sensitive); }
-            documentation.ShouldContain("| AddIndex: non-unique, no predicate, keys provably within limit | Applied |", Case.Sensitive);
-            documentation.ShouldContain("owner decision 65", Case.Sensitive);
-        }
+        design.ShouldContain("Kinds 3, 6 and 9 are unknown", Case.Sensitive);
+        design.ShouldContain("CS06059", Case.Sensitive);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Diagnostics distinguish target limits, admission pauses and schema publication failures")]
-    public void Documentation_Diagnostics_ShouldDistinguishAdmissionAndPublicationFailures()
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Diagnostics distinguish target limits, admission pauses and script failures")]
+    public void Documentation_Diagnostics_ShouldDistinguishAdmissionAndScriptFailures()
     {
         // Arrange
         string dialect = ReadDialect();
@@ -57,41 +49,35 @@ public sealed class SqlDialectDocumentationTests
         dialect.ShouldContain("| `CS05097` | Error |", Case.Sensitive);
         dialect.ShouldContain("| `CK04014` | Error |", Case.Sensitive);
         dialect.ShouldContain("Degraded health with CK06006", Case.Sensitive);
-        dialect.ShouldContain("CS03402 for failed preparation", Case.Sensitive);
-        dialect.ShouldContain("CS03403 for unconfirmed publication", Case.Sensitive);
+        dialect.ShouldContain("| CS03204 | A script statement failed", Case.Sensitive);
+        dialect.ShouldContain("| CS03206 | A script supplier", Case.Sensitive);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Joint deferred docs: every job publishes once, failures retain the old schema and default-only and inline paths have joint parity")]
-    public void Documentation_DeferredPublication_ShouldDescribeJointBoundary()
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Publication: scripts resume at the statement boundary")]
+    public void Documentation_StatementPublication_ShouldDescribeRecoveryBoundary()
     {
         // Arrange
         string dialect = ReadDialect();
         string design = ReadDocumentation("Sql", "DESIGN.md");
 
         // Act / Assert
-        dialect.ShouldContain("Every deferred plan publishes its", Case.Sensitive);
-        // #1778: only a declared different target replans; a no-target open has
-        // no declaration to report against, and successful Verify clears the report.
-        dialect.ShouldContain("different-target Build discards it and replans", Case.Sensitive);
-        dialect.ShouldContain("A no-target open discards without a provisioning report or trace", Case.Sensitive);
-        dialect.ShouldContain("successful Verify clears a declared discard observation", Case.Sensitive);
-        dialect.ShouldContain("Statements naming a new table in the plan also wait before binding", Case.Sensitive);
-        dialect.ShouldContain("Default-only changes publish jointly", Case.Sensitive);
-        dialect.ShouldContain("ApplySchemaAsync use the same joint executor inline", Case.Sensitive);
-        design.ShouldContain("SQL record-space format 37 required this joint kind-9 meaning", Case.Sensitive);
-        design.ShouldContain("prepared target plus untouched objects", Case.Sensitive);
+        dialect.ShouldContain("crash recovery resumes after its committed prefix, including DML", Case.Sensitive);
+        dialect.ShouldContain("A single ALTER COLUMN TYPE publishes its replacement atomically", Case.Sensitive);
+        design.ShouldContain("Each statement commits independently", Case.Sensitive);
+        design.ShouldContain("The first statement can fail after its receipt has been recorded", Case.Sensitive);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Joint Build documentation: scripts run inline and untouched availability means DML")]
-    public void Documentation_JointBuildClaims_ShouldDescribeScriptsAndDml()
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Build documentation: suppliers run before scripts and Verify checks receipts")]
+    public void Documentation_ScriptBuild_ShouldDescribeSuppliersAndVerify()
     {
         // Arrange
         string design = ReadDocumentation("Sql", "DESIGN.md");
+        string dialect = ReadDialect();
 
         // Act / Assert
         design.ShouldNotContain("Neither Build nor open scans data.", Case.Sensitive);
-        design.ShouldContain("any script force the typed migration inline", Case.Sensitive);
-        design.ShouldContain("DML on untouched tables remains available", Case.Sensitive);
+        dialect.ShouldContain("Build calls suppliers after opening the database and before running any script", Case.Sensitive);
+        dialect.ShouldContain("Verify checks completed receipts without executing scripts", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Language] - Memory contract describes membership and recursive spill admission (#1789)")]
@@ -173,16 +159,16 @@ public sealed class SqlDialectDocumentationTests
     [InlineData("Sql", "DESIGN.md", "SQL remains format 29. Failed preparation and crash recovery use kind 14 unchanged.")]
     [InlineData("Sql", "DESIGN.md", "SQL stays format 29: ordinary table records and kind 14")]
     [InlineData("Sql.Language", "DIALECT.md", "Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current")]
-    [InlineData("Sql.Language", "DIALECT.md", "Format 37 introduced mandatory joint publication for every deferred")]
+    [InlineData("Sql.Language", "DIALECT.md", "Current format 50 refuses record kinds 3, 6 and 9 with CS06059")]
     [InlineData("Sql", "DESIGN.md", "current format 50 retains index")]
-    [InlineData("Sql", "DESIGN.md", "SQL format 50 stores applied-schema history in kind 3")]
+    [InlineData("Sql", "DESIGN.md", "The current record-space format is 50")]
     [InlineData("Sql.Language", "DIALECT.md", "Current format 50")]
-    [InlineData("Sql.Language", "DIALECT.md", "stores history in kind 3 and one registration per index in kind 16")]
+    [InlineData("Sql.Language", "DIALECT.md", "registration per index in kind 16")]
     [InlineData("Sql", "DESIGN.md", "Current format 50 also requires extension 10's foreign-key timing byte")]
     [InlineData("Indexing", "DESIGN.md", "B-tree page format 2, but this engine supports only format 3")]
     [InlineData("Graph", "DESIGN.md", "catalog v3 and B-tree page format 2 therefore reports only CK06101")]
     [InlineData("Graph", "DESIGN.md", "and roots, and catalog v9 records including")]
-    [InlineData("Sql.Language", "DIALECT.md", "additive indexes and CHECK, NOT NULL, UNIQUE and foreign-key constraint")]
+    [InlineData("Sql.Language", "DIALECT.md", "The engine tracks only scripts.")]
     [InlineData("Sql", "DESIGN.md", "SQL remains format 29: ordinary dense table records")]
     public void Documentation_FormatHistory_ShouldDistinguishHistoricalAndCurrentVersions(string project, string file, string expected)
     {

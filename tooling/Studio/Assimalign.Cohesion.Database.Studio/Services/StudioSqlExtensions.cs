@@ -3,6 +3,7 @@ using System.Text;
 
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
 namespace Assimalign.Cohesion.Database.Studio;
 
