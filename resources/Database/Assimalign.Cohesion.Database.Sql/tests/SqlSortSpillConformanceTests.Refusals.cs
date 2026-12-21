@@ -54,18 +54,24 @@ public sealed partial class SqlSortSpillConformanceTests
         collector.Dispose(); metrics.HashMemoryBytes.ShouldBe(0); TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Spill DISTINCT: distinct representatives themselves remain bounded (#1789)")]
-    public async Task ExecuteAsync_DistinctSetExceedsGrant_ShouldRefuseAndRelease()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Ordered DISTINCT without temp space retains the statement refusal (#1873)")]
+    public async Task ExecuteAsync_OrderedDistinctWithoutTemp_ShouldKeepRefusal()
     {
         // Arrange
-        await using var engine = await Create("distinct-refusal", 262144);
+        var builder = SqlDatabaseEngine.CreateBuilder("distinct-no-temp");
+        builder.Options.StatementMemoryBudget = 262144;
+        await using var engine = await builder.BuildAsync();
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await Seed(session);
 
-        // Act / Assert
-        var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("SELECT DISTINCT id FROM t ORDER BY k"));
-        failure.Diagnostics[0].Code.ShouldBe("CS05067"); SqlSortSpillMetrics.For(session.LastStatementMetrics!).ShouldNotBeNull();
-        session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
-        TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+            await session.ExecuteAsync("SELECT DISTINCT id FROM t ORDER BY k"));
+
+        // Assert
+        failure.Diagnostics[0].Code.ShouldBe("CS05067");
+        SqlSortSpillMetrics.For(session.LastStatementMetrics!).ShouldBeNull();
+        session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+        session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
     }
 }

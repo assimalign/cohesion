@@ -53,6 +53,7 @@ internal sealed partial class SqlRowCollector : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
     }
 
+    internal bool HasOrderBy => _orderBy.Count != 0;
     internal bool IsComplete => _limit == 0 || _orderBy.Count == 0 && (_limit >= 0) && _visited >= Bound;
 
     internal int RetainedCount => _orderBy.Count == 0 ? _rows.Count : _ordered.Count;

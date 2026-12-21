@@ -926,9 +926,10 @@ internal sealed partial class SqlPlanExecutor
     /// <summary>Uses SQL comparison equality, with NULL keys in one group and binary values by content.</summary>
     [global::System.Diagnostics.DebuggerDisplay("GroupKeyComparer")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlanExecutor.GroupKeyComparer.DebugView))]
-    private sealed class GroupKeyComparer : IEqualityComparer<object?[]>
+    internal sealed class GroupKeyComparer : IEqualityComparer<object?[]>
     {
         private readonly IReadOnlyList<Collation> _collations;
+        internal IReadOnlyList<Collation> Collations => _collations;
         private readonly SqlStatementMetrics? _constraintMetrics;
 
         /// <summary>Initializes a new instance of the <see cref="GroupKeyComparer"/> class.</summary>

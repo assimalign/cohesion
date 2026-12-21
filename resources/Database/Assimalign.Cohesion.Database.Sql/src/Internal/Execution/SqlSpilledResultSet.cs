@@ -170,8 +170,35 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
         catch (AggregateException cleanup) { failure.Data[nameof(StorageTempStatement)] = TranslateCleanup(cleanup); }
     }
 
-    internal void Deduplicate(IEqualityComparer<object?[]> comparer, SqlStatementMetrics metrics, long budget, CancellationToken token)
+    internal void Deduplicate(SqlPlanExecutor.GroupKeyComparer comparer, SqlStatementMetrics metrics,
+        long budget, CancellationToken token, bool ordered = true)
     {
+        bool handedOff = false;
+        try
+        {
+            // The unordered output spool shares this pass but keeps its original refusal.
+            CollectDistinct(comparer, metrics, budget, token, ordered, out handedOff);
+            if (handedOff)
+            { SortDistinct(comparer.Collations, metrics, budget, token); }
+        }
+        catch (StorageTempException exception)
+        {
+            var failure = Translate(exception, Location);
+            if (handedOff && exception.Code == StorageTempException.StatementQuotaCode)
+            { failure.Data[nameof(Deduplicate)] = true; }
+            DisposeAfterFailure(failure);
+            throw failure;
+        }
+        catch (AggregateException exception) { var failure = TranslateCleanup(exception, Location); DisposeAfterFailure(failure); throw failure; }
+        catch (Exception exception) { DisposeAfterFailure(exception); throw; }
+    }
+
+    // Keep the set and wide-cell map local to this phase. Neither can root the prefix
+    // while an external sort owns the grant, even with extended local lifetimes.
+    private void CollectDistinct(IEqualityComparer<object?[]> comparer, SqlStatementMetrics metrics,
+        long budget, CancellationToken token, bool ordered, out bool handedOff)
+    {
+        handedOff = false;
         SqlSelectMemory seenMemory = default;
         long scratch = 0;
         try
@@ -179,7 +206,7 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
             SqlRowCollector.ObserveSpill?.Invoke("deduplicate");
             var seen = new HashSet<object?[]>(comparer);
             var original = _distinct;
-            long readerBytes = _sorted?.BufferBytes ?? StorageTempSpace.PageSize + (long)original!.MaximumRecordLength;
+            long readerBytes = WorkspaceBytes;
             metrics.ReservePlainSelectMemory(readerBytes + StorageTempSpace.PageSize, budget);
             scratch = readerBytes + StorageTempSpace.PageSize;
             using var reader = _sorted is not null ? new Cursor(_sorted.OpenReader()) : new Cursor(original!);
@@ -191,18 +218,24 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
                 var row = Decode(encoded.Span);
                 if (seen.Contains(row)) { continue; }
                 long bytes = seenMemory.RowBytes(row, out bool wide, overhead: 64);
+                if (ordered && bytes > metrics.RemainingHashMemory(budget, bytes))
+                {
+                    // The run already contains exactly the first arrivals of the prefix.
+                    // Dropping earlier duplicates only compresses the arrival ordinals.
+                    handedOff = true;
+                    SqlRowCollector.ObserveBuffer?.Invoke("distinct-handoff", _distinct);
+                    _distinct.Append(encoded.Span, token);
+                    while (reader.MoveNext(token, out encoded)) { _distinct.Append(encoded.Span, token); }
+                    break;
+                }
                 metrics.ReservePlainSelectMemory(bytes, budget); seenMemory.Bytes += bytes;
                 if (wide) { seenMemory.AddRow(row); }
                 seen.Add(row);
-                // Reuse the encoded output bytes; no sort key or output materialization is retained.
                 _distinct.Append(encoded.Span, token);
             }
             _distinct.Seal(token);
             _sorted?.Dispose(); _sorted = null; original?.Dispose();
         }
-        catch (StorageTempException exception) { var failure = Translate(exception, Location); DisposeAfterFailure(failure); throw failure; }
-        catch (AggregateException exception) { var failure = TranslateCleanup(exception, Location); DisposeAfterFailure(failure); throw failure; }
-        catch (Exception exception) { DisposeAfterFailure(exception); throw; }
         finally { metrics.ReleasePlainSelectMemory(seenMemory.Bytes + scratch); }
     }
 

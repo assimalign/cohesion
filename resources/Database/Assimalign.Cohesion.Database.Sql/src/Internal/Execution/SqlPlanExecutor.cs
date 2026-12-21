@@ -480,7 +480,7 @@ internal sealed partial class SqlPlanExecutor
                         for (int i = 0; i < collations.Length; i++)
                         { collations[i] = projections[i].Collation.Resolve(evaluator.SubqueryValues); }
                         result.Deduplicate(new GroupKeyComparer(collations),
-                            _metrics!, _definitions.StatementMemoryBudget, cancellationToken);
+                            _metrics!, _definitions.StatementMemoryBudget, cancellationToken, ordered: false);
                         result.CaptureMetrics(_metrics!);
                     }
                     spilled = result; return [];

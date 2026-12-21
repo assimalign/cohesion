@@ -632,8 +632,8 @@ ledger. Internal operand results share the statement temp owner and are register
 session/engine cleanup, but do not count toward the eight client results. The existing
 metrics catalog flag slot also holds the operand-result nesting depth, without increasing
 fitting objects. Final MaterializeSelect uses the owner, reusing existing ORDER BY,
-DISTINCT, LIMIT and output delivery, including CTAS and CTE consumers. Ordered DISTINCT's
-own seen set still must fit, as its existing contract states.
+DISTINCT, LIMIT and output delivery, including CTAS and CTE consumers. Ordered DISTINCT
+over a spilled result can also spill its seen set as described below.
 
 Flat inners spool their buffered prefix and remaining pushed-filter rows once, then seal
 and reread that run for each outer row. Every retained buffer of a normalized tree containing
@@ -1511,9 +1511,6 @@ leaves it intact. TCP exchange cancellation aborts the broken client transport, 
 server delivery to unwind before the client lease is disposed. A stalled, uncancelled delivery
 has no time bound: IdleTimeout applies only at the next-frame read; quotas bound retained
 temp bytes and MaxSessions bounds accepted sessions, until connection end or shutdown.
-Ordered plain DISTINCT uses the existing GroupKeyComparer across the whole sorted
-stream, retains the first representative, charges its seen set and refuses CS05067 if that
-set itself exceeds the grant. Its output is a rewindable run.
 
 CK05001 through CK05006 remain kernel identities carried by located SqlExecutionException.
 Temporary causes are retained in Exception.Data under StorageTempException, outside the
@@ -1533,6 +1530,51 @@ access work, covers owner/cancellation/I/O exits, and reuses VerifyEveryUnwind. 
 complete ten grants of 20- and 50-character ASCII output. Twenty three-byte characters fit
 six grants but seven refuse CK05002; payload capacity before rounding is 6.66 grants. The
 64 MiB collector acceptance also exercises ten grants without fixture table-write overhead.
+
+### Ordered DISTINCT over a spilled result (#1873)
+
+The pass receives projected rows in stable ORDER BY order. The collector breaks ties by
+source encounter ordinal. Its sorted prefix precedes later appends on equal keys, and
+StorageTempSorter preserves that order across merges. Staged sorts follow the same rule.
+A deferred projection runs once per sorted row before DISTINCT. The first arrival of each
+class wins even when its ORDER BY key is absent from the projection or differs from the
+keys of later duplicates. OFFSET and LIMIT apply only when reading the final result.
+
+SqlSpilledResultSet initially charges the same GroupKeyComparer set and appends each
+first arrival's encoded row to a run. When a new entry would exceed the grant, the pass
+appends that row and the unread suffix to the same run. Every omitted prefix duplicate
+already has an earlier representative there. Numbering the resulting run from zero
+therefore preserves both the winner of every class and the relative order of all winners.
+The merge reader, set and wide-cell map leave scope before either external sort starts.
+
+1. Decode the run sequentially and write each SQL comparison key followed by its
+   eight-byte big-endian ordinal. Sort these keys with StorageTempSorter. Emit just
+   the first ordinal of each group to a second run.
+2. Sort the winning ordinals and scan the payload run forward once, copying the selected
+   records byte for byte to the rewindable output. No projection, key expression or
+   application function runs again. The original columns and reader grant stay in place.
+
+GroupKeyComparer groups NULLs together and otherwise tests SqlValueComparer for zero at
+every position. The bounded sort-key writer uses the same component encodings as ORDER BY
+with NULLs first and the comparer's resolved projection collations. The components are
+prefix-free within each comparison family. Their concatenation therefore agrees exactly
+on equality, and the ordinal orders only ties. Signed numerics share the exact scaled
+representation described below, including one zero and one NaN class. Text uses the
+collation key of the string or trimmed CHAR text. Temporal values use the same tick
+identities, binary and JSONB use content and canonical keys respectively, and enum labels
+use their SQL comparison keys. Arrays encode the element type and count followed by the
+same scalar identities, one at a time. Array comparison puts NaNs last but groups them
+in the same way. Only the comparison key is normalized.
+
+Key generation finishes before allocating either sort arena. It charges two pages, the
+largest encoded and decoded row, fixed and per-column scratch, and one capped key buffer.
+Each sort charges its own reader and scratch plus an arena from the remaining statement
+grant, with at most 64 open sort runs. The first merge reuses its key buffer for the
+previous identity. The second reserves a payload reader and output page. No buffer grows
+with the number of distinct rows or the size of an equal group. Insufficient workspace
+for a single row, key or two merge heads retains CS05067, as does missing temp space.
+All intermediate runs use the same statement quota. Exhausting it after handoff reports
+CK05002 even inside a set operand. Unordered spools keep their existing policy.
 
 ### CTAS source sort spilling (#1789, SQ-L2c)
 
