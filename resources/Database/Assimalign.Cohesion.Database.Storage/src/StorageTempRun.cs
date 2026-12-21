@@ -20,6 +20,10 @@ public sealed class StorageTempRun : IDisposable
 {
     internal const int HeaderSize = 32;
     internal const int PayloadSize = StorageTempSpace.PageSize - HeaderSize;
+    // One length frames the whole chain. Full fragments have an implicit successor
+    // until the declared byte count is consumed. No padding, per-fragment length
+    // or extra page at an exact multiple, so positions and fixed strides are unchanged.
+    internal const int FragmentSize = 16 * 1024;
     internal const int Magic = 0x31504D54;
     private readonly StorageTempStatement _statement;
     private readonly FileStream _file;
@@ -76,24 +80,8 @@ public sealed class StorageTempRun : IDisposable
     /// <exception cref="OperationCanceledException">Cancellation was requested; the run is disposed.</exception>
     /// <remarks>Any append failure disposes the run and releases every page it reserved.</remarks>
     public void Append(ReadOnlySpan<byte> record, CancellationToken cancellationToken = default)
-    {
-        lock (Sync)
-        {
-            Check();
-            if (_sealed) { throw new InvalidOperationException(ErrorMessages.TempRunSealed); }
-            try
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                WriteRecordLength(record.Length, cancellationToken);
-                Write(record, cancellationToken);
-                RecordCount++; MaximumRecordLength = Math.Max(MaximumRecordLength, record.Length);
-                _length += 4L + record.Length;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            { DisposeAfterFailure(); throw StorageTempException.Unavailable(error); }
-            catch { DisposeAfterFailure(); throw; } // Quota, cancellation and test callback failures.
-        }
-    }
+        => AppendParts(record, default, default, cancellationToken);
+
     internal void UsePage(Memory<byte> page) { _page = page; }
     internal void AppendParts(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second, ReadOnlySpan<byte> third, CancellationToken token)
     {
@@ -106,7 +94,24 @@ public sealed class StorageTempRun : IDisposable
                 token.ThrowIfCancellationRequested();
                 int size = checked(first.Length + second.Length + third.Length);
                 WriteRecordLength(size, token);
-                Write(first, token); Write(second, token); Write(third, token);
+                if (size <= FragmentSize)
+                {
+                    Write(first, token); Write(second, token); Write(third, token);
+                }
+                else
+                {
+                    // Sorted prefixes supply three spans. A fragment may straddle
+                    // both joins and any number of physical page boundaries.
+                    int remaining = size;
+                    while (remaining != 0)
+                    {
+                        int fragment = Math.Min(FragmentSize, remaining);
+                        remaining -= fragment;
+                        WritePart(ref first, ref fragment, token);
+                        WritePart(ref second, ref fragment, token);
+                        WritePart(ref third, ref fragment, token);
+                    }
+                }
                 RecordCount++; MaximumRecordLength = Math.Max(MaximumRecordLength, size);
                 _length += 4L + size;
             }
@@ -115,6 +120,14 @@ public sealed class StorageTempRun : IDisposable
             catch { DisposeAfterFailure(); throw; }
         }
     }
+    private void WritePart(ref ReadOnlySpan<byte> source, ref int remaining, CancellationToken token)
+    {
+        int count = Math.Min(source.Length, remaining);
+        Write(source[..count], token);
+        source = source[count..];
+        remaining -= count;
+    }
+
     private void WriteRecordLength(int size, CancellationToken token)
     {
         if (_firstRecordOffset == ushort.MaxValue) { _firstRecordOffset = (ushort)_used; }

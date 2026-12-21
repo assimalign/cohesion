@@ -41,21 +41,28 @@ internal sealed partial class SqlRowCollector
         bool chargeResidue = deferred || joinStatement is not null && ReferenceEquals(statement, joinStatement);
         System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_metrics!)?.HasOptionalArenas != true);
         long grant = Math.Min(int.MaxValue, deferred ? _budget : _budget - (_metrics!.HashMemoryBytes - _memory.Bytes));
-        long bound = (grant - 32768) / 16 - 8192;
-        if (deferred) { bound = Math.Min(16384, bound); }
+        int bound = SqlTempSort.Bound(grant);
+        if (deferred) { bound = Math.Min(SqlTempRowCodec.InitialBufferBytes, bound); }
         if (chargeResidue) { grant -= SpillObjectCharge(_orderBy.Count); }
-        if (grant < 65536 || bound < 16) { return false; }
+        if (grant < 65536 || bound < 16)
+        {
+            // Even when there is no merge arena, distinguish a single row
+            // larger than the entire statement budget from a full collector.
+            if (SqlTempRowCodec.TryGetLength(pending.Output, out int length) && length > _budget)
+            { throw SqlExecutionException.SpillRowBudget(length, _budget); }
+            return false;
+        }
         var columns = new SqlTempSortKeyCodec.Column[_orderBy.Count];
         for (int i = 0; i < columns.Length; i++)
         { columns[i] = new(_orderBy[i].IsDescending, _orderBy[i].NullsFirst, _collations[i]); }
         if (_metrics?.IsInternalResult != true) { SqlSpillLifetime.CheckCapacity(owner); }
         SqlOperatorSpillRefusal.RecordOutputHandoff(_metrics!, refusal);
-        var state = new Spill(owner, space, columns, (int)bound, grant, statement);
+        var state = new Spill(owner, space, columns, bound, grant, statement);
         try
         {
             // Validate buffered rows as well as the refused row, before comparison or handoff.
-            foreach (var entry in _ordered) { state.Validate(entry.Output, entry.Keys, _budget); }
-            state.Validate(pending.Output, pending.Keys, _budget);
+            foreach (var entry in _ordered) { state.Validate(entry.Output, entry.Keys, _metrics!, _budget); }
+            state.Validate(pending.Output, pending.Keys, _metrics!, _budget);
             try { _ordered.Sort(Compare); }
             catch (InvalidOperationException exception) when (exception.InnerException is DatabaseException or OperationCanceledException)
             { ExceptionDispatchInfo.Throw(exception.InnerException); throw; }
@@ -75,7 +82,7 @@ internal sealed partial class SqlRowCollector
             // SQL object intent locks -> no page latch -> temp run lock -> probe gate -> space gate.
             // No temp call or user callback runs while a storage page latch is held.
             ObserveSpill?.Invoke("handoff");
-            state.Sorter = StorageTempSorter.CreateWithSortedPrefix(state.Statement, grant, (int)bound, Drain(), 64, _cancellationToken);
+            state.Sorter = StorageTempSorter.CreateWithSortedPrefix(state.Statement, grant, state.Bound, Drain(), 64, _cancellationToken);
             Reserve(grant); // the arena uses the statement's remaining grant, on the plain ledger
             _spills.Add(this, state);
             ObserveSpill?.Invoke("arena");
@@ -92,7 +99,7 @@ internal sealed partial class SqlRowCollector
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 var entry = _ordered[i];
-                var encoded = state.Encode(entry.Output, entry.Keys, _budget);
+                var encoded = state.Encode(entry.Output, entry.Keys, _metrics!, _budget);
                 _ordered[i] = default;
                 long bytes = _memory.RemoveRow(entry.Output) + _memory.RemoveRow(entry.Keys, 0);
                 Release(bytes);
@@ -111,10 +118,10 @@ internal sealed partial class SqlRowCollector
         if (state.Deferred is not null && SqlHashSpillMetrics.For(_metrics!)?.FullJoin != true) { SortDeferred(state); }
         try
         {
-            var encoded = state.Encode(output, keys, _budget);
+            var encoded = state.Encode(output, keys, _metrics!, _budget);
             ObserveSpill?.Invoke("append");
             if (state.Deferred is not null) { AppendDeferred(state, encoded.Key.Span, encoded.Value.Span); }
-            else { state.Sorter!.Append(encoded.Key.Span, encoded.Value.Span, _cancellationToken); }
+            else { SqlTempSort.Append(state.Statement, ref state.Sorter!, ref state.Bound, encoded.Key.Span, encoded.Value.Span, _budget, _cancellationToken); }
         }
         catch (StorageTempException exception) { var failure = SqlSpilledResultSet.Translate(exception); RevokeSpill(state, failure); throw failure; }
         catch (AggregateException exception) { var failure = SqlSpilledResultSet.TranslateCleanup(exception); RevokeSpill(state, failure); throw failure; }
@@ -131,7 +138,13 @@ internal sealed partial class SqlRowCollector
 
     private void AppendDeferred(Spill state, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
     {
-        var record = state.DeferredBuffer!.AsSpan(0, 4 + key.Length + value.Length);
+        int size = 4 + key.Length + value.Length;
+        if (size > state.DeferredBuffer!.Length)
+        {
+            Reserve(DeferredBufferBytes(size) - DeferredBufferBytes(state.DeferredBuffer.Length));
+            state.DeferredBuffer = new byte[size];
+        }
+        var record = state.DeferredBuffer.AsSpan(0, size);
         BinaryPrimitives.WriteInt32LittleEndian(record, key.Length);
         key.CopyTo(record[4..]); value.CopyTo(record[(4 + key.Length)..]);
         state.Deferred!.Append(record, _cancellationToken);
@@ -143,8 +156,8 @@ internal sealed partial class SqlRowCollector
         long scratch = hashDeferredReaderBytes + source.MaximumRecordLength;
         System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_metrics!)?.HasOptionalArenas != true);
         long grant = Math.Min(int.MaxValue, _budget - (_metrics!.HashMemoryBytes - _memory.Bytes) - scratch - SpillObjectCharge(state.Columns.Length));
-        int bound = (int)((grant - 32768) / 16 - 8192);
-        if (grant < 65536 || bound < 16 || source.MaximumRecordLength + 12L > bound)
+        int bound = SqlTempSort.Admit(grant, SqlTempSort.Bound(grant), source.MaximumRecordLength + 12L, _budget);
+        if (grant < 65536 || bound < 16)
         { throw SqlExecutionException.StatementMemoryBudget(_budget); }
         state.DeferredBuffer = null;
         Release(_memory.Bytes); _memory.Clear(); Reserve(SpillObjectCharge(state.Columns.Length));
@@ -214,17 +227,20 @@ internal sealed partial class SqlRowCollector
             _shared = shared is not null;
             Statement = shared ?? space.CreateStatement(owner.Database.Engine.StatementTempSpaceQuota);
         }
-        internal void Validate(object?[] output, object?[] keys, long budget)
+        internal void Validate(object?[] output, object?[] keys, SqlStatementMetrics metrics, long budget)
         {
             if (!SqlTempSortKeyCodec.TryEncode(keys, Columns, Families, out var key)
-                || !SqlTempRowCodec.TryGetLength(output, out int length) || 16L + key.Length + length > Bound)
+                || !SqlTempRowCodec.TryGetSpillLength(output, metrics, budget, out int length))
             { throw SqlExecutionException.StatementMemoryBudget(budget); }
+            Bound = SqlTempSort.Admit(Grant, Bound, 16L + key.Length + length, budget);
         }
-        internal (ReadOnlyMemory<byte> Key, ReadOnlyMemory<byte> Value) Encode(object?[] output, object?[] keys, long budget)
+        internal (ReadOnlyMemory<byte> Key, ReadOnlyMemory<byte> Value) Encode(object?[] output, object?[] keys, SqlStatementMetrics metrics, long budget)
         {
             if (!SqlTempSortKeyCodec.TryEncode(keys, Columns, Families, out var key)
-                || !SqlTempRowCodec.TryGetLength(output, out int length) || 16L + key.Length + length > Bound
-                || !SqlTempRowCodec.TryEncode(output, out var value))
+                || !SqlTempRowCodec.TryGetSpillLength(output, metrics, budget, out int length))
+            { throw SqlExecutionException.StatementMemoryBudget(budget); }
+            SqlTempSort.Admit(Grant, Bound, 16L + key.Length + length, budget);
+            if (!SqlTempRowCodec.TryEncode(output, out var value))
             { throw SqlExecutionException.StatementMemoryBudget(budget); }
             MaximumDecodedRowBytes = Math.Max(MaximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output));
             return (key, value);

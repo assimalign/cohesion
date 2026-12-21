@@ -180,9 +180,9 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
             var seen = new HashSet<object?[]>(comparer);
             var original = _distinct;
             long readerBytes = _sorted?.BufferBytes ?? StorageTempSpace.PageSize + (long)original!.MaximumRecordLength;
-            using var reader = _sorted is not null ? new Cursor(_sorted.OpenReader()) : new Cursor(original!);
             metrics.ReservePlainSelectMemory(readerBytes + StorageTempSpace.PageSize, budget);
             scratch = readerBytes + StorageTempSpace.PageSize;
+            using var reader = _sorted is not null ? new Cursor(_sorted.OpenReader()) : new Cursor(original!);
             _distinct = _statement.CreateRun(token);
             int visited = 0;
             while (reader.MoveNext(token, out var encoded))
@@ -206,7 +206,7 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
         finally { metrics.ReleasePlainSelectMemory(seenMemory.Bytes + scratch); }
     }
 
-    internal void Transform(Func<object?[], object?[]> projection, SqlStatementMetrics metrics, long budget, int bound, CancellationToken token)
+    internal void Transform(Func<object?[], object?[]> projection, SqlStatementMetrics metrics, long budget, CancellationToken token)
     {
         long scratch = _sorted!.BufferBytes + StorageTempSpace.PageSize;
         long maximumDecodedRowBytes = 0;
@@ -222,9 +222,12 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
             {
                 var output = projection(Decode(_sorted.Value.Span));
                 if ((visited++ & 255) == 0) { SqlRowCollector.ObserveSpill?.Invoke("transform"); }
-                if (!SqlTempRowCodec.TryGetLength(output, out int length) || length + 16L > bound || !SqlTempRowCodec.TryEncode(output, out var encoded))
-                { throw SqlExecutionException.StatementMemoryBudget(budget); }
+                if (!SqlTempRowCodec.TryGetSpillLength(output, metrics, budget, out int length))
+                { throw SqlTempRowCodec.EncodingRefusal(budget); }
                 maximumDecodedRowBytes = Math.Max(maximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output));
+                if (StorageTempSpace.PageSize + (long)length + 2 * maximumDecodedRowBytes > budget)
+                { throw SqlExecutionException.SpillRowBudget(length, budget); }
+                if (!SqlTempRowCodec.TryEncode(output, out var encoded)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
                 _distinct.Append(encoded, token);
             }
             _distinct.Seal(token); _sorted.Dispose(); _sorted = null;

@@ -201,7 +201,7 @@ public sealed partial class SqlSortSpillConformanceTests
             // Act / Assert
             var failure = Should.Throw<DatabaseException>(() =>
             {
-                rows.Add(oversized ? [new string('x', 7000)] : [1], oversized ? [1] : ["second-family"], session);
+                rows.Add(oversized ? [new string('x', 120000)] : [1], oversized ? [1] : ["second-family"], session);
                 for (int i = 0; i < 3000; i++) { rows.Add([i], [i], session); }
             });
             failure.Diagnostics[0].Code.ShouldBe("CS05067");

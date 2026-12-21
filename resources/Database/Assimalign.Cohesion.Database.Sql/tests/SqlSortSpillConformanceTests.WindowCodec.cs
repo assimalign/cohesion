@@ -25,7 +25,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         using var spool = new SqlWindowInputSpool(new SqlStatementMetrics(), 262144, session, CancellationToken.None);
         using var statement = spool.Statement;
-        object?[] row = [unencodable ? new object() : new string('x', 17000)];
+        object?[] row = [unencodable ? new object() : new string('x', 60000)];
 
         // Act
         var failure = Should.Throw<SqlExecutionException>(() => spool.Append(row, CancellationToken.None));

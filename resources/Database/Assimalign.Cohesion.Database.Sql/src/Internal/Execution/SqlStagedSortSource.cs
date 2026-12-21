@@ -36,9 +36,9 @@ internal sealed class SqlStagedSortSource : IDisposable
         System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(metrics)?.HasOptionalArenas != true);
         if (!metrics.IsInternalResult) { SqlSpillLifetime.CheckCapacity(owner); }
         Owner = owner; _metrics = metrics; _budget = budget;
-        long bound = (Math.Min(grant, int.MaxValue) - 32768) / 16 - 8192;
+        int bound = SqlTempSort.Bound(grant);
         if (grant < 65536 || bound < 16) { Refuse(); }
-        _bound = (int)bound;
+        _bound = SqlTempSort.Bound(grant, 2);
         var shared = metrics.IsStageResult ? SqlHashSpillMetrics.JoinTemp(metrics, owner) : SqlHashSpillMetrics.For(metrics)?.JoinStatement;
         _sharedStatement = shared is not null;
         Statement = shared ?? owner.Database.Engine.TempSpace!.CreateStatement(owner.Database.Engine.StatementTempSpaceQuota);
@@ -71,7 +71,7 @@ internal sealed class SqlStagedSortSource : IDisposable
     internal void Append(object?[] row, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!SqlTempRowCodec.TryGetLength(row, out int length) || length + 16L > _bound || !SqlTempRowCodec.TryEncode(row, out var bytes)) { Refuse(); return; }
+        if (!SqlTempRowCodec.TryGetSpillLength(row, _metrics, _budget, out int length) || length + 16L > _bound || !SqlTempRowCodec.TryEncode(row, out var bytes)) { Refuse(); return; }
         MaximumDecodedRowBytes = Math.Max(MaximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(row));
         try { _run.Append(bytes, token); }
         catch (StorageTempException exception) { throw SqlSpilledResultSet.Translate(exception); }

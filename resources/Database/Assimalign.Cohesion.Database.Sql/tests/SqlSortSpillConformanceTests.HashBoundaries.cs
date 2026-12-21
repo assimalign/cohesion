@@ -13,11 +13,11 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - Hash ordinal merge: source reader workspace narrows the record bound with CS05067 (#1789)")]
-    public async Task ExecuteAsync_HashOrdinalRecord_ShouldRefuseBeforeKernelBound()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Hash ordinal merge admits a wider record after reserving its source reader (#1875)")]
+    public async Task ExecuteAsync_HashOrdinalRecord_ShouldReduceFanIn()
     {
-        // Arrange: the 5,800-byte key fits the handoff record ceiling, but the
-        // ordinal sort's grant must also leave room for its active input reader.
+        // Arrange. After reserving the reader, a 5,800-byte key no longer
+        // permits sixteen merge heads. A smaller fan-in fits the same grant.
         await using var engine = await Create("hash-record-bound", 262144);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await Seed(session, 100);
@@ -31,13 +31,15 @@ public sealed partial class SqlSortSpillConformanceTests
         try
         {
             // Act
-            var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("SELECT id,COUNT(*) FROM t GROUP BY id,note"));
+            RowValues[] rows;
+            await using (var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,COUNT(*) FROM t GROUP BY id,note"))
+            { rows = await Rows(result); }
 
             // Assert
-            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05067");
+            rows.Length.ShouldBe(100);
+            for (int i = 0; i < rows.Length; i++) { rows[i].Cells.ShouldBe(new object?[] { i, 1L }); }
             var spill = SqlHashSpillMetrics.For(session.LastStatementMetrics!).ShouldNotBeNull();
-            spill.Batches.ShouldBeGreaterThan(0); spill.Passes.ShouldBe(1); spill.Runs.ShouldBe(0);
-            error.Message.ShouldBe("The hash ordinal sort record exceeds its bound after reserving the source reader workspace.");
+            spill.Batches.ShouldBeGreaterThan(0); spill.Passes.ShouldBe(1); spill.Runs.ShouldBeGreaterThan(0);
             session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
             TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
             (await session.ExecuteAsync("SELECT 1")).Status.ShouldBe(DatabaseResultStatus.Success);

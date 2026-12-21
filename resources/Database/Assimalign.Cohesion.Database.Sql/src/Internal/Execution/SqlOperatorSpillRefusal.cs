@@ -27,6 +27,30 @@ internal static class SqlOperatorSpillRefusal
     }
 
     private static ConditionalWeakTable<SqlStatementMetrics, Refusals>? _refusals;
+    private static ConditionalWeakTable<SqlStatementMetrics, object>? _chained;
+
+    // Several legacy handoffs preserve the initial in-memory refusal on a temp
+    // failure. Once a chain is admitted, more statement quota can finish it.
+    internal static void RecordChain(SqlStatementMetrics metrics)
+        => LazyInitializer.EnsureInitialized(ref _chained).GetValue(metrics, static _ => new object());
+
+    internal static SqlExecutionException? RowFailure(SqlStatementMetrics metrics, Exception cause)
+    {
+        if (cause is SqlExecutionException sql)
+        {
+            // Location wrapping keeps the original exception as its inner cause.
+            for (Exception? current = sql; current is not null; current = current.InnerException)
+            { if (current.Data.Contains(nameof(SqlExecutionException.SpillRowBudget))) { return sql; } }
+        }
+        if (_chained?.TryGetValue(metrics, out _) != true) { return null; }
+        return cause switch
+        {
+            StorageTempException { Code: StorageTempException.StatementQuotaCode } temp => SqlSpilledResultSet.Translate(temp),
+            SqlExecutionException failure when failure.Diagnostics[0].Code == StorageTempException.StatementQuotaCode => failure,
+            _ => null,
+        };
+    }
+
     internal static void Record(SqlStatementMetrics metrics, SqlExecutionException refusal)
         => LazyInitializer.EnsureInitialized(ref _refusals).GetValue(metrics, _ => new(refusal)).Last = refusal;
 
@@ -49,6 +73,7 @@ internal static class SqlOperatorSpillRefusal
         => _refusals?.TryGetValue(metrics, out var refusals) == true ? refusals.First : null;
     internal static SqlExecutionException Preserve(SqlStatementMetrics metrics, Exception cause, long budget)
     {
+        if (RowFailure(metrics, cause) is { } rowFailure) { return rowFailure; }
         var refusal = For(metrics) ?? SqlExecutionException.StatementMemoryBudget(budget);
         refusal.Data[nameof(SqlOperatorSpillRefusal)] = cause; Record(metrics, refusal); return refusal;
     }

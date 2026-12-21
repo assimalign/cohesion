@@ -49,6 +49,11 @@ internal sealed partial class SqlPlanExecutor
             try { result = await pending.ConfigureAwait(false); }
             catch (System.Exception failure)
             {
+                if (SqlOperatorSpillRefusal.RowFailure(metrics, failure) is { } rowFailure)
+                {
+                    CloseJoinTemp(metrics, rowFailure, location);
+                    throw rowFailure.At(location);
+                }
                 if (SqlOperatorSpillRefusal.For(metrics) is { } refusal && !ReferenceEquals(refusal, failure) &&
                     (SqlOperatorSpillRefusal.IsTemporary(metrics, failure) ||
                         failure is SqlExecutionException sql && SqlWindowInputSpool.IsMemoryRefusal(sql)))
@@ -271,7 +276,7 @@ internal sealed partial class SqlPlanExecutor
         long budget = _definitions.StatementMemoryBudget;
         System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_metrics!)?.HasOptionalArenas != true);
         long grant = System.Math.Min(int.MaxValue, budget - _metrics!.HashMemoryBytes - source.ReadReservation);
-        int bound = (int)((grant - 32768) / 16 - 8192);
+        int bound = SqlTempSort.Bound(grant);
         if (grant < 65536 || bound < 16) { throw SqlExecutionException.StatementMemoryBudget(budget); }
         var columns = orderBy.Select(order => new SqlTempSortKeyCodec.Column(order.IsDescending, order.NullsFirst,
             order.Collation.Resolve(evaluator.SubqueryValues))).ToArray();
@@ -297,11 +302,11 @@ internal sealed partial class SqlPlanExecutor
                 for (int i = 0; i < keys.Length; i++) { token.ThrowIfCancellationRequested(); keys[i] = evaluator.Evaluate(orderBy[i].Key, ordered); }
                 if (orderBy is SqlDistinctOnOrdering distinctOn) { distinctOn.CaptureKeys(output, keys); }
                 if (!SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var key)
-                    || !SqlTempRowCodec.TryGetLength(output, out int size) || 16L + key.Length + size > bound
+                    || !SqlTempRowCodec.TryGetSpillLength(output, _metrics, budget, out _)
                     || !SqlTempRowCodec.TryEncode(output, out var value))
                 { throw SqlExecutionException.StatementMemoryBudget(budget); }
                 maximumDecodedRowBytes = System.Math.Max(maximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output));
-                sorter.Append(key, value, token);
+                SqlTempSort.Append(source.Statement, ref sorter, ref bound, key, value, budget, token);
             }
             reader = sorter.Complete(token);
             SqlSortSpillMetrics.Record(_metrics, source.Statement, sorter);
@@ -332,7 +337,7 @@ internal sealed partial class SqlPlanExecutor
         catch (System.Exception exception) { if (!source.SharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(source.Statement, exception); } throw; }
         try
         {
-            if (deferProjection) { result.Transform(row => ProjectRow(row, projections, evaluator, token), _metrics, budget, bound, token); }
+            if (deferProjection) { result.Transform(row => ProjectRow(row, projections, evaluator, token), _metrics, budget, token); }
             if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.Select(p => p.Collation.Resolve(evaluator.SubqueryValues)).ToArray()), _metrics, budget, token); }
             result.CaptureMetrics(_metrics);
             return (DatabaseResult)result;

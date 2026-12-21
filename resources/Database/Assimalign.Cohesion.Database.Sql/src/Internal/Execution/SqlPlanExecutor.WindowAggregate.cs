@@ -41,6 +41,7 @@ internal sealed partial class SqlPlanExecutor
         catch (SqlExecutionException failure) when (spillOwner is not null && (SqlWindowInputSpool.IsMemoryRefusal(failure)
             || failure.Diagnostics[0].Code is StorageTempException.EngineQuotaCode or StorageTempException.StatementQuotaCode or StorageTempException.FreeSpaceCode))
         {
+            if (SqlOperatorSpillRefusal.RowFailure(statement.Metrics, failure) is not null) { throw; }
             var original = SqlWindowInputSpool.RefusalFor(memory);
             if (original is not null && !ReferenceEquals(original, failure))
             { original.Data[nameof(SqlWindowInputSpool)] = failure; ExceptionDispatchInfo.Throw(original); }
@@ -66,7 +67,7 @@ internal sealed partial class SqlPlanExecutor
         long previousVisits = statement.Metrics.WindowFrameWorkVisits;
         if (stageInput is SqlWindowInputSpool spooledInput)
         { return await PreserveWindowRefusalAsync(SpillWindowStageAsync(spooledInput, plan, previousPending, width, spillOwner,
-            statement, cancellationToken, memory, evaluator, rows, frameOffsets, ComputePartitionAsync, FrameOffsetAsync, BindPartition), spooledInput.Refusal!).ConfigureAwait(false); }
+            statement, cancellationToken, memory, evaluator, rows, frameOffsets, ComputePartitionAsync, FrameOffsetAsync, BindPartition), spooledInput.Refusal!, statement.Metrics).ConfigureAwait(false); }
         try
         {
             long inputBufferBytes = input!.RowBufferBytes;
@@ -206,13 +207,19 @@ internal sealed partial class SqlPlanExecutor
                     }
                 }
                 return await PreserveWindowRefusalAsync(SpillWindowStageAsync(source, plan, previousPending, width, spillOwner,
-                    statement, cancellationToken, memory, evaluator, rows, frameOffsets, ComputePartitionAsync, FrameOffsetAsync, BindPartition), original).ConfigureAwait(false);
+                    statement, cancellationToken, memory, evaluator, rows, frameOffsets, ComputePartitionAsync, FrameOffsetAsync, BindPartition), original, statement.Metrics).ConfigureAwait(false);
             }
             catch (SqlExecutionException refused) when (!ReferenceEquals(refused, original) && SqlWindowInputSpool.IsMemoryRefusal(refused))
-            { original.Data[nameof(SqlWindowInputSpool)] = refused; ExceptionDispatchInfo.Throw(original); throw; }
+            {
+                if (SqlOperatorSpillRefusal.RowFailure(statement.Metrics, refused) is not null) { throw; }
+                original.Data[nameof(SqlWindowInputSpool)] = refused; ExceptionDispatchInfo.Throw(original); throw;
+            }
             catch (StorageTempException temp) when (temp.Code is StorageTempException.EngineQuotaCode or
                 StorageTempException.StatementQuotaCode or StorageTempException.FreeSpaceCode)
-            { original.Data[nameof(SqlWindowInputSpool)] = temp; ExceptionDispatchInfo.Throw(original); throw; }
+            {
+                if (SqlOperatorSpillRefusal.RowFailure(statement.Metrics, temp) is { } rowFailure) { throw rowFailure; }
+                original.Data[nameof(SqlWindowInputSpool)] = temp; ExceptionDispatchInfo.Throw(original); throw;
+            }
         }
 
         void ReserveKeys(long bytes) { memory.Reserve(bytes); keyBytes += bytes; }

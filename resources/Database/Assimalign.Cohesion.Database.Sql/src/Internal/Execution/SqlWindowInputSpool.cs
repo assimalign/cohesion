@@ -28,7 +28,6 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
     private long _maximumDecoded;
     private bool _sealed;
     private IReadOnlyList<DatabaseColumn> _columns = [];
-    internal const int MaximumRecordBytes = 16384;
     internal long Count { get; private set; }
     internal SqlExecutionException? Refusal { get; set; }
     internal StorageTempStatement Statement => _statement;
@@ -78,8 +77,16 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
             try
             {
                 spool = new SqlWindowInputSpool(metrics!, budget, owner, token) { Refusal = RefusalFor(memory) };
-                foreach (var buffered in rows)
-                { spool.Append(buffered, token); SqlRowCollector.ObserveBuffer?.Invoke("window-drain", buffered); memory.ReleaseRow(buffered); }
+                // Transfer each row out of the retiring list before charging
+                // any growth of the single writer buffer.
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    var buffered = rows[i];
+                    rows[i] = [];
+                    memory.ReleaseRow(buffered);
+                    spool.Append(buffered, token);
+                    SqlRowCollector.ObserveBuffer?.Invoke("window-drain", buffered);
+                }
                 rows.Clear(); rows.Capacity = 0;
                 spool.Append(row, token);
                 LazyInitializer.EnsureInitialized(ref _inputs).Add(rows, spool);
@@ -87,7 +94,11 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
                 return true;
             }
             catch (StorageTempException temp) when (temp.Code is StorageTempException.EngineQuotaCode or StorageTempException.StatementQuotaCode or StorageTempException.FreeSpaceCode)
-            { spool?.Dispose(); failure.Data[nameof(SqlWindowInputSpool)] = temp; ExceptionDispatchInfo.Throw(failure); throw; }
+            {
+                spool?.Dispose();
+                if (SqlOperatorSpillRefusal.RowFailure(metrics!, temp) is { } rowFailure) { throw rowFailure; }
+                failure.Data[nameof(SqlWindowInputSpool)] = temp; ExceptionDispatchInfo.Throw(failure); throw;
+            }
             catch { spool?.Dispose(); throw; }
         }
     }
@@ -120,15 +131,7 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
     internal void Append(object?[] row, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        _scratch ??= new byte[MaximumRecordBytes];
-        if (!SqlTempRowCodec.TryWrite(row, _scratch, out int size))
-        {
-            if (!SqlTempRowCodec.TryGetLength(row, out _)) { throw EncodingRefusal(_budget); }
-            throw SqlExecutionException.StatementMemoryBudget(_budget);
-        }
-        long decoded = SqlTempRowCodec.DecodedBytes(row);
-        if (StorageTempSpace.PageSize + size + 256L + 2 * decoded > _budget)
-        { throw SqlExecutionException.StatementMemoryBudget(_budget); }
+        int size = SqlTempRowCodec.WriteSpillRow(row, ref _scratch, _metrics, _budget, out long decoded, reserveGrowth: true);
         _run!.Append(_scratch.AsSpan(0, size), token);
         _maximumDecoded = Math.Max(_maximumDecoded, decoded); Count++;
     }
@@ -137,13 +140,13 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
     {
         if (_sealed) { return; }
         _run!.Seal(token); _sealed = true;
-        if (releaseWriter) { _scratch = null; }
+        if (releaseWriter || _scratch?.Length > SqlTempRowCodec.InitialBufferBytes) { ReleaseWriter(); }
         SqlHashSpillMetrics.RefreshJoin(_metrics, _statement);
         SqlSortSpillMetrics.RecordOutput(_metrics, _statement);
         SqlRowCollector.ObserveSpill?.Invoke("window-input");
     }
 
-    internal long ReadBytes => (_sorted?.BufferBytes ?? StorageTempSpace.PageSize + _run!.MaximumRecordLength) + 256L + 2 * _maximumDecoded;
+    internal long ReadBytes => (_sorted?.BufferBytes ?? StorageTempSpace.PageSize + (long)_run!.MaximumRecordLength) + 256L + 2 * _maximumDecoded;
 
     internal IEnumerable<object?[]> Read(CancellationToken token)
     {
@@ -180,17 +183,18 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
         return row;
     }
 
-    internal static SqlExecutionException EncodingRefusal(long budget)
+    private void ReleaseWriter()
     {
-        var failure = SqlExecutionException.StatementMemoryBudget(budget);
-        failure.Data[nameof(SqlTempRowCodec)] = true; return failure;
+        if (_scratch is { Length: > SqlTempRowCodec.InitialBufferBytes })
+        { _metrics.ReleasePlainSelectMemory(_scratch.Length - SqlTempRowCodec.InitialBufferBytes); }
+        _scratch = null;
     }
 
     // Storage counts a failed close and attempts every release. A consumed stage
     // cannot turn an already computed outcome into a cleanup failure.
     public void Dispose()
     {
-        _scratch = null;
+        ReleaseWriter();
         try { _run?.Dispose(); _sorted?.Dispose(); }
         catch (AggregateException) { }
         catch (StorageTempException) { }

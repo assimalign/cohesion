@@ -14,14 +14,20 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    private static async Task<DatabaseResult> PreserveWindowRefusalAsync(Task<DatabaseResult> execution, SqlExecutionException refusal)
+    private static async Task<DatabaseResult> PreserveWindowRefusalAsync(Task<DatabaseResult> execution, SqlExecutionException refusal, SqlStatementMetrics metrics)
     {
         try { return await execution.ConfigureAwait(false); }
         catch (SqlExecutionException failure) when (!ReferenceEquals(failure, refusal) && SqlWindowInputSpool.IsMemoryRefusal(failure))
-        { refusal.Data[nameof(SqlWindowInputSpool)] = failure; ExceptionDispatchInfo.Throw(refusal); throw; }
+        {
+            if (SqlOperatorSpillRefusal.RowFailure(metrics, failure) is { } rowFailure) { throw rowFailure; }
+            refusal.Data[nameof(SqlWindowInputSpool)] = failure; ExceptionDispatchInfo.Throw(refusal); throw;
+        }
         catch (StorageTempException failure) when (failure.Code is StorageTempException.EngineQuotaCode or
             StorageTempException.StatementQuotaCode or StorageTempException.FreeSpaceCode)
-        { refusal.Data[nameof(SqlWindowInputSpool)] = failure; ExceptionDispatchInfo.Throw(refusal); throw; }
+        {
+            if (SqlOperatorSpillRefusal.RowFailure(metrics, failure) is { } rowFailure) { throw rowFailure; }
+            refusal.Data[nameof(SqlWindowInputSpool)] = failure; ExceptionDispatchInfo.Throw(refusal); throw;
+        }
     }
 
     private async Task<DatabaseResult> SpillWindowStageAsync(SqlWindowInputSpool source,

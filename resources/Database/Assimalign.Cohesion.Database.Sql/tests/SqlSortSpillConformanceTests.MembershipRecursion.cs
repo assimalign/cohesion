@@ -98,10 +98,14 @@ public sealed partial class SqlSortSpillConformanceTests
             var archived = ArchivedMembershipOrRecursion(name);
             bool oversized = name is "oversize-vector" or "oversize-recursive";
             bool refused = grant == SqlRecursiveSpillCorpus.SmallGrant && archived.SmallCode != "ok" &&
-                (oversized || (quota == 0 && name != "ordered-child"));
+                quota == 0 && name != "ordered-child";
             var expected = refused
                 ? (archived.SmallCode, $"The statement memory budget of {grant} bytes was exceeded.", archived.SmallExamined, archived.SmallCalls)
                 : ("ok", archived.Values, archived.Examined, archived.Calls);
+            if (oversized && refused)
+            {
+                expected = ("CK05002", "Temporary storage growth exceeds the statement physical-byte quota.", archived.SmallExamined, archived.SmallCalls);
+            }
             // These four DML sources completed on the archive at 256 KiB.
             // Their first refused SELECT admission now stops the scan at either temp quota.
             if (grant == SqlRecursiveSpillCorpus.SmallGrant)

@@ -35,13 +35,13 @@ internal sealed partial class SqlPlanExecutor
                 token.ThrowIfCancellationRequested();
                 maximumDecodedRowBytes = Math.Max(maximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(rows[i]));
                 if (i < handoff.Count) { continue; }
-                if (!SqlTempRowCodec.TryGetLength(rows[i], out int length)) { throw handoff.Failure; }
+                if (!SqlTempRowCodec.TryGetSpillLength(rows[i], _metrics, budget, out int length)) { throw handoff.Failure; }
                 maximum = Math.Max(maximum, length);
             }
             long readBytes = handoff.Count < rows.Count ? StorageTempSpace.PageSize + (long)maximum : 0;
             long grant = Math.Min(int.MaxValue, budget - other - readBytes);
-            int bound = (int)((grant - 32768) / 16 - 8192);
-            if (grant < 65536 || bound < 16 || maximum + 16L > bound) { throw handoff.Failure; }
+            int bound = SqlTempSort.Admit(grant, SqlTempSort.Bound(grant), maximum + 16L, budget);
+            if (grant < 65536 || bound < 16) { throw handoff.Failure; }
             var collations = orderBy.Select(order => order.Collation.Resolve(evaluator.SubqueryValues)).ToArray();
             var columns = orderBy.Select((order, i) => new SqlTempSortKeyCodec.Column(order.IsDescending, order.NullsFirst, collations[i])).ToArray();
             var families = new byte[columns.Length];
@@ -49,8 +49,9 @@ internal sealed partial class SqlPlanExecutor
             {
                 var entry = handoff.Buffer![handoff.Offset + i];
                 if (!SqlTempSortKeyCodec.TryEncode(entry.Keys, columns, families, out var key)
-                    || !SqlTempRowCodec.TryGetLength(entry.Row, out int size) || 16L + key.Length + size > bound)
+                    || !SqlTempRowCodec.TryGetSpillLength(entry.Row, _metrics, budget, out int size))
                 { throw handoff.Failure; }
+                bound = SqlTempSort.Admit(grant, bound, 16L + key.Length + size, budget);
             }
 
             _metrics.ReservePlainSelectMemory(handoff.ScratchBytes, budget); scratch = handoff.ScratchBytes;
@@ -93,9 +94,8 @@ internal sealed partial class SqlPlanExecutor
                     var keys = new object?[orderBy.Count];
                     for (int i = 0; i < keys.Length; i++) { token.ThrowIfCancellationRequested(); keys[i] = evaluator.Evaluate(orderBy[i].Key, row); }
                     if (!SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var key)
-                        || !SqlTempRowCodec.TryGetLength(row, out int length) || 16L + key.Length + length > bound
                         || !SqlTempRowCodec.TryEncode(row, out var value)) { throw handoff.Failure; }
-                    SqlRowCollector.ObserveSpill?.Invoke("append"); sorter.Append(key, value, token);
+                    SqlRowCollector.ObserveSpill?.Invoke("append"); SqlTempSort.Append(source.Statement, ref sorter, ref bound, key, value, budget, token);
                 }
             }
             SqlRowCollector.ObserveSpill?.Invoke("complete");
@@ -112,7 +112,7 @@ internal sealed partial class SqlPlanExecutor
             catch (Exception exception) { if (!source.SharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(source.Statement, exception); } throw; }
             try
             {
-                result.Transform(row => ProjectRow(row, projections, evaluator, token), _metrics, budget, bound, token);
+                result.Transform(row => ProjectRow(row, projections, evaluator, token), _metrics, budget, token);
                 if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.Select(p => p.Collation.Resolve(evaluator.SubqueryValues)).ToArray()), _metrics, budget, token); }
                 result.CaptureMetrics(_metrics); return result;
             }

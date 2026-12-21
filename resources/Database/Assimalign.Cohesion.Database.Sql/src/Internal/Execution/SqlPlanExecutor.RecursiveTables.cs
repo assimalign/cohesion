@@ -143,7 +143,11 @@ internal sealed partial class SqlPlanExecutor
             return spool;
         }
         catch (Exception failure) when (failure is SqlExecutionException or StorageTempException)
-        { spool?.Dispose(); refusal.Data[nameof(SqlRecursiveSpool)] = failure; throw refusal; }
+        {
+            spool?.Dispose();
+            if (SqlOperatorSpillRefusal.RowFailure(statement.Metrics, failure) is { } rowFailure) { throw rowFailure; }
+            refusal.Data[nameof(SqlRecursiveSpool)] = failure; throw refusal;
+        }
         catch { spool?.Dispose(); throw; }
     }
 

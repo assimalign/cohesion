@@ -89,21 +89,21 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
     internal void Append(object?[] record)
     {
         _token.ThrowIfCancellationRequested();
-        if (!SqlTempRowCodec.TryGetLength(record, out int size)) { throw SqlWindowInputSpool.EncodingRefusal(_budget); }
-        if (size > SqlWindowInputSpool.MaximumRecordBytes || Count == int.MaxValue)
+        if (!SqlTempRowCodec.TryGetSpillLength(record, _metrics, _budget, out int size)) { throw SqlTempRowCodec.EncodingRefusal(_budget); }
+        if (Count == int.MaxValue)
         {
             throw SqlExecutionException.StatementMemoryBudget(_budget);
         }
         if (size > _buffer.Length)
         {
-            int capacity = Math.Max(size, Math.Min(SqlWindowInputSpool.MaximumRecordBytes, _buffer.Length * 2));
+            int capacity = Math.Max(size, 2 * Math.Min(SqlTempRowCodec.InitialBufferBytes / 2, _buffer.Length));
             Reserve(32L + capacity);
             long prior = _buffer.Length == 0 ? 0 : 32L + _buffer.Length;
             _buffer = new byte[capacity];
             _metrics.ReleasePlainSelectMemory(prior);
             _reserved -= prior;
         }
-        if (!SqlTempRowCodec.TryWrite(record, _buffer, out size)) { throw SqlWindowInputSpool.EncodingRefusal(_budget); }
+        if (!SqlTempRowCodec.TryWrite(record, _buffer, out size)) { throw SqlTempRowCodec.EncodingRefusal(_budget); }
         Span<byte> position = stackalloc byte[sizeof(long)];
         BinaryPrimitives.WriteInt64LittleEndian(position, _rows.Position);
         _rows.Append(_buffer.AsSpan(0, size), _token);

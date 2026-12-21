@@ -58,12 +58,17 @@ internal sealed class SqlRecursiveSpool : IDisposable
         // The old hash table can fill the grant itself. Stage its already-evaluated
         // keys once and release it before the disk index reserves its merge pages.
         using var keys = _statement.CreateRun(_token);
-        foreach (var row in rows) { EncodeAndAppend(keys, row); }
+        foreach (var row in rows)
+        {
+            _maximumDecoded = Math.Max(_maximumDecoded, SqlTempRowCodec.DecodedBytes(row));
+            EncodeAndAppend(keys, row);
+        }
         var comparer = rows.Comparer;
         release();
         rows.Clear();
         rows.TrimExcess();
         keys.Seal(_token);
+        if (keys.MaximumRecordLength > SqlTempRowCodec.InitialBufferBytes) { AdmitWorkspace(); }
         Seen = new SqlSpillHashSet(_statement, _metrics, comparer, _token, _budget);
         using var reader = keys.OpenReader(StorageTempSpace.PageSize);
         while (reader.TryRead(_buffer, out int size, _token))
@@ -78,9 +83,10 @@ internal sealed class SqlRecursiveSpool : IDisposable
     internal void Validate(object?[] row)
     {
         _token.ThrowIfCancellationRequested();
-        if (!SqlTempRowCodec.TryGetLength(row, out int bytes) || bytes > SqlWindowInputSpool.MaximumRecordBytes ||
-            WorkspaceBytes(bytes, SqlTempRowCodec.DecodedBytes(row)) > _budget)
+        if (!SqlTempRowCodec.TryGetSpillLength(row, _metrics, _budget, out int bytes))
         { throw SqlExecutionException.StatementMemoryBudget(_budget); }
+        if (WorkspaceBytes(bytes, SqlTempRowCodec.DecodedBytes(row)) > _budget)
+        { throw SqlExecutionException.SpillRowBudget(bytes, _budget); }
     }
 
     internal void Append(object?[] row)
@@ -112,7 +118,7 @@ internal sealed class SqlRecursiveSpool : IDisposable
     }
 
     // Charge after the refused prefix drains. During that transfer its old ledger
-    // remains live and one pair of writers plus the capped encoding overlap it.
+    // remains live and one pair of writers plus the current encoding overlap it.
     internal void AdmitWorkspace() => ReserveWorkspace(_buffer.Length, _maximumDecoded);
 
     private void ReserveWorkspace(int recordBytes, long decoded)
@@ -176,6 +182,7 @@ internal sealed class SqlRecursiveSpool : IDisposable
 
     internal SqlExecutionException Preserve(Exception failure)
     {
+        if (SqlOperatorSpillRefusal.RowFailure(_metrics, failure) is { } rowFailure) { return rowFailure; }
         if (!ReferenceEquals(failure, _refusal)) { _refusal.Data[nameof(SqlRecursiveSpool)] = failure; }
         return _refusal;
     }

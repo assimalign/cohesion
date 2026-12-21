@@ -20,7 +20,7 @@ internal sealed class SqlJoinInnerSpool : IDisposable
     private readonly StorageTempStatement _statement;
     private readonly StorageTempRun _run;
     private readonly SqlExecutionException _refusal;
-    private byte[]? _scratch = new byte[16384];
+    private byte[]? _scratch = new byte[SqlTempRowCodec.InitialBufferBytes];
     private long _maximumDecoded;
     private long _reserved;
     private bool _sealed;
@@ -75,14 +75,13 @@ internal sealed class SqlJoinInnerSpool : IDisposable
 
     private int Encode(object?[] row)
     {
-        if (!SqlTempRowCodec.TryWrite(row, _scratch, out int size))
+        try { return SqlTempRowCodec.WriteSpillRow(row, ref _scratch, _metrics, _budget, out _); }
+        catch (SqlExecutionException failure)
         {
-            if (!SqlTempRowCodec.TryGetLength(row, out _)) { _refusal.Data[nameof(SqlTempRowCodec)] = true; }
-            Refuse(SqlExecutionException.StatementMemoryBudget(_budget));
+            if (failure.Data.Contains(nameof(SqlTempRowCodec))) { _refusal.Data[nameof(SqlTempRowCodec)] = true; }
+            Refuse(failure);
+            throw;
         }
-        if (StorageTempSpace.PageSize + size + 256L + 2 * SqlTempRowCodec.DecodedBytes(row) > _budget)
-        { Refuse(SqlExecutionException.StatementMemoryBudget(_budget)); }
-        return size;
     }
 
     internal void Seal(CancellationToken token)
@@ -91,7 +90,7 @@ internal sealed class SqlJoinInnerSpool : IDisposable
         try
         {
             _run.Seal(token); _scratch = null;
-            long bytes = StorageTempSpace.PageSize + _run.MaximumRecordLength + 256L + 2 * _maximumDecoded;
+            long bytes = SqlTempRowCodec.ReaderBytes(_run.MaximumRecordLength, _maximumDecoded);
             _metrics.ReservePlainSelectMemory(bytes, _budget); _reserved = bytes; _sealed = true;
             SqlSortSpillMetrics.RecordOutput(_metrics, _statement);
             SqlRowCollector.ObserveSpill?.Invoke("join-inner");
@@ -125,7 +124,10 @@ internal sealed class SqlJoinInnerSpool : IDisposable
         catch (StorageTempException failure) { Refuse(failure); throw; }
     }
     private void Refuse(Exception cause)
-    { _refusal.Data[nameof(SqlJoinInnerSpool)] = cause; ExceptionDispatchInfo.Throw(_refusal); }
+    {
+        if (SqlOperatorSpillRefusal.RowFailure(_metrics, cause) is { } rowFailure) { throw rowFailure; }
+        _refusal.Data[nameof(SqlJoinInnerSpool)] = cause; ExceptionDispatchInfo.Throw(_refusal);
+    }
 
     internal static void Release(List<object?[]>? rows)
     {

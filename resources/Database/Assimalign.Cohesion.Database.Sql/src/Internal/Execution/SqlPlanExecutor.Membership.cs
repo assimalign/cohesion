@@ -63,6 +63,7 @@ internal sealed partial class SqlPlanExecutor
 
     private static SqlExecutionException? MembershipChildRefusal(SqlStatementMetrics metrics, Exception cause)
     {
+        if (SqlOperatorSpillRefusal.RowFailure(metrics, cause) is { } rowFailure) { return rowFailure; }
         var refusal = SqlOperatorSpillRefusal.For(metrics);
         if (refusal is null || ReferenceEquals(refusal, cause) || !(cause is StorageTempException ||
             cause is SqlExecutionException sql && (SqlWindowInputSpool.IsMemoryRefusal(sql) || SqlOperatorSpillRefusal.IsTemporary(metrics, sql))))
