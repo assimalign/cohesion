@@ -222,6 +222,14 @@ The module composes the root bases, not interfaces: the area deleted every root 
 
 ## Nested servers and ownership
 
+During `Build`, each model factory creates its servers from the completed options.
+The [shared options check](../../Assimalign.Cohesion.Database/docs/DESIGN.md#explicit-server-listeners)
+also runs for direct server creation. An unset `Authenticator` permits TCP loopback
+and listeners without an IP endpoint. For a wildcard or another non-loopback IP,
+`Build` propagates `DatabaseException` with diagnostic `CK07103` before any server binds.
+Supply an authenticator or explicitly choose `DatabaseAuthenticator.AllowAll` to
+accept every caller. The HTTP health listener has its own configuration.
+
 Application Build flattens each engine's `Servers` snapshot in engine/attachment order. Engines own these servers and dispose them before workers and databases. The application drives their Start/Stop through `DatabaseServerHostService` but never enrolls them for a second disposal. A server must front its owning engine, which the engine base enforces when the server is attached. Every server reaches the application through its engine: the borrowed `Options.Servers` input path is deleted (owner decision 54). Duplicate lifecycle references fail Build; conflicting engine names fail at registration.
 
 | Input | Disposal owner |

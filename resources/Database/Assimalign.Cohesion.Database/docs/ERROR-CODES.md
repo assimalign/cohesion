@@ -83,6 +83,7 @@ error and has no production diagnostic code.
 | CK07002 | Transaction status refusal |
 | CK07101 | TCP listener host/address refusal |
 | CK07102 | HTTP health listener bind failure; structured diagnostic retains the socket cause |
+| CK07103 | A model server has a non-loopback TCP endpoint and no explicit authenticator |
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |

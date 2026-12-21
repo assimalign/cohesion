@@ -32,13 +32,15 @@ implementation's core runs.
   methods are added. Structured challenge/response methods (SCRAM-style) will
   extend the seam rather than replace it — a multi-round contract is a
   deliberate later addition once a real method demands it.
-- **`AllowAll` ships in the box, explicitly named for what it does.** The MVP
-  server must run without a credential store, and a default deny would make the
-  in-memory development loop unusable. Making the trust-everything posture an
-  explicit, discoverable object (`DatabaseAuthenticator.AllowAll`) — rather than
-  a silent server default — keeps the decision visible at the composition site.
-  The server still defaults to it when options leave the authenticator unset;
-  that default is documented as the MVP posture on the option itself.
+- **`AllowAll` accepts every claimed principal without checking evidence.**
+  For local development, an unset `Authenticator` selects `DatabaseAuthenticator.AllowAll`
+  on TCP loopback (`localhost`, `127.0.0.0/8`, `::1`) and on listeners without an IP
+  endpoint, including in-memory listeners. Changing the bind address to a wildcard
+  or another non-loopback IP requires an explicit choice. Server creation fails
+  with [CK07103](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel)
+  unless the application supplies an authenticator. Setting
+  `options.Authenticator = DatabaseAuthenticator.AllowAll` explicitly accepts
+  every caller on that address.
 - **Authentication and authorization stay separate seams.** The authenticator runs
   once per session; an authorization decision (principal/resource/action) is made
   per operation. Collapsing them invites session-scoped caching bugs. No

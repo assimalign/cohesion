@@ -8278,9 +8278,9 @@ drains sessions within the configured budget, then terminally disposes the
 listener. Listener ownership therefore transfers to the server when start is
 attempted. Stop is terminal: restart symmetry is a fresh server with a fresh
 listener, never reuse of the disposed pair.
-`options.Authenticator` defaults to `DatabaseAuthenticator.AllowAll`
-(`Database.Security`) — the MVP development posture, deliberately an explicit,
-discoverable object rather than hidden server behavior. The engine is likewise
+An unset `options.Authenticator` selects `DatabaseAuthenticator.AllowAll` on loopback
+or a listener without an IP endpoint. A non-loopback TCP listener requires an
+explicit authenticator at server creation (`CK07103`). The engine is likewise
 owned by the composition root: engines are data machines (create → use →
 dispose), and the server never disposes its engine.
 

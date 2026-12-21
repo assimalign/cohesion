@@ -1,6 +1,8 @@
 using System;
 using System.Globalization;
+using System.Net;
 using System.Threading;
+
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Database.Security;
 
@@ -19,7 +21,14 @@ public abstract class DatabaseServerOptions
     /// <remarks>Configure a listener before creating a server.</remarks>
     public IDuplexConnectionListener? Listener { get; set; }
 
-    /// <summary>Gets or sets the authenticator; null selects DatabaseAuthenticator.AllowAll.</summary>
+    /// <summary>
+    /// Gets or sets the authenticator for incoming sessions. On TCP loopback
+    /// (<c>localhost</c>, <c>127.0.0.0/8</c> or <c>::1</c>) and listeners without an
+    /// IP endpoint, <see langword="null"/> selects <see cref="DatabaseAuthenticator.AllowAll"/>.
+    /// Any other TCP address, including a wildcard, requires an explicit authenticator
+    /// at server creation and before binding. Set <see cref="DatabaseAuthenticator.AllowAll"/> explicitly
+    /// to accept every caller under the principal name they supply.
+    /// </summary>
     public DatabaseAuthenticator? Authenticator { get; set; }
 
     /// <summary>Gets or sets the maximum accepted concurrent sessions; defaults to 100.</summary>
@@ -39,12 +48,18 @@ public abstract class DatabaseServerOptions
     /// <param name="model">The model's diagnostic name.</param>
     /// <param name="engineName">The engine the server fronts.</param>
     /// <exception cref="ArgumentException">Listener is missing or MaxSessions is not positive.</exception>
+    /// <exception cref="DatabaseException">A non-loopback IP listener has no authenticator (CK07103).</exception>
     protected void ValidateCommon(string model, DatabaseName engineName)
     {
         if (MaxSessions <= 0)
         { throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerSessionLimitInvalid, model, engineName), nameof(MaxSessions)); }
         if (Listener is null)
         { throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerListenerRequired, model, engineName), nameof(Listener)); }
+        if (Authenticator is null && Listener.EndPoint is IPEndPoint endpoint && !IPAddress.IsLoopback(endpoint.Address))
+        {
+            throw DatabaseException.CreateRootFailure("CK07103",
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerAuthenticatorRequired, model, engineName, endpoint));
+        }
     }
 
     /// <summary>Checks an existing model timer policy without changing its zero or infinite handling.</summary>
