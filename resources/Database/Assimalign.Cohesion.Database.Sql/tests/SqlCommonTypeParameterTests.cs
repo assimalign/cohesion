@@ -164,91 +164,56 @@ public sealed class SqlCommonTypeParameterTests
             coalesced.ShouldBe(new object?[][] { [expected] });
         });
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: query boundaries report Null-typed application values at a row (#1788)")]
-    [InlineData("SELECT COALESCE((SELECT unproved_result(1,NULL)),0) FROM t", false)]
-    [InlineData("SELECT COALESCE(v,0) FROM viewed", false)]
-    [InlineData("WITH q AS (SELECT unproved_result(id,NULL) AS v FROM t) SELECT COALESCE(v,0) FROM q", false)]
-    [InlineData("SELECT COALESCE((SELECT unproved_result(1,NULL)),0) FROM t", true)]
-    [InlineData("SELECT COALESCE(v,0) FROM viewed", true)]
-    [InlineData("WITH q AS (SELECT unproved_result(id,NULL) AS v FROM t) SELECT COALESCE(v,0) FROM q", true)]
-    public Task Execute_QueryBoundaryWithApplicationValue_ShouldFailAtRow(string sql, bool tcp)
-        => RunAsync(tcp, async (session, connection, token) =>
-        {
-            // Arrange: an empty result proves planning accepts each boundary shape.
-            await session.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: token);
-            await session.ExecuteAsync("CREATE VIEW viewed AS SELECT unproved_result(id,NULL) AS v FROM t", cancellationToken: token);
-            (await ReadAsync(session, connection, sql, null, token)).ShouldBeEmpty();
-            await session.ExecuteAsync("INSERT INTO t VALUES(1)", cancellationToken: token);
-
-            // Act / Assert: execution can materialize rows before returning the result set.
-            // Acceptance on empty input distinguishes this row-time failure from planning.
-            if (connection is null)
-            {
-                var failure = await Should.ThrowAsync<DatabaseException>(() => ReadAsync(session, connection, sql, null, token));
-                failure.Diagnostics[0].Code.ShouldBe("CS02011");
-            }
-            else
-            {
-                var failure = await Should.ThrowAsync<SqlClientException>(() => ReadAsync(session, connection, sql, null, token));
-                failure.Diagnostics[0].Code.ShouldBe("CS02011");
-            }
-        });
-
-    public static IEnumerable<object[]> ComputedSources()
+    public static IEnumerable<object[]> ApplicationSources()
     {
         foreach (bool tcp in new[] { false, true })
         {
-            foreach (string expression in new[]
+            yield return ["SELECT COALESCE((SELECT unproved_result(1,NULL)),0) FROM t", tcp, 1d];
+            yield return ["SELECT COALESCE(v,0) FROM viewed", tcp, 1d];
+            yield return ["WITH q AS (SELECT unproved_result(id,NULL) AS v FROM t) SELECT COALESCE(v,0) FROM q", tcp, 1d];
+            yield return ["SELECT COALESCE(v,0) FROM (SELECT id,unproved_result(id,NULL) AS v FROM t) q", tcp, 1d];
+            yield return ["SELECT unproved_result(id,NULL) AS v FROM t ORDER BY COALESCE(v,0)", tcp, 1d];
+            yield return ["SELECT COALESCE(1 IN (SELECT unproved_result(id,NULL) FROM t),FALSE)", tcp, true];
+            yield return ["SELECT COALESCE(1 = ANY(SELECT unproved_result(id,NULL) FROM t),FALSE)", tcp, true];
+            foreach (var (expression, expected) in new (string, object)[]
             {
-                "unproved_result(id,NULL) + 1", "ROUND(unproved_result(id,NULL))",
-                "POWER(unproved_result(id,NULL),2)", "MOD(unproved_result(id,NULL),2)",
-                "FLOOR(unproved_result(id,NULL))", "CEIL(unproved_result(id,NULL))",
-                "CEILING(unproved_result(id,NULL))", "unproved_result(id,NULL) + unproved_result(id,NULL)",
-            }) { yield return [expression, tcp]; }
+                ("unproved_result(id,NULL) + 1", 2m),
+                ("unproved_result(id,NULL) + 1.0", 2m),
+                ("unproved_result(id,NULL) + unproved_result(id,NULL)", 2m),
+                ("ROUND(unproved_result(id,NULL))", 1d),
+                ("POWER(unproved_result(id,NULL),2)", 1d),
+                ("MOD(unproved_result(id,NULL),2)", 1d),
+                ("FLOOR(unproved_result(id,NULL))", 1d),
+                ("CEIL(unproved_result(id,NULL))", 1d),
+                ("CEILING(unproved_result(id,NULL))", 1d),
+            }) { yield return [$"SELECT COALESCE({expression},0) FROM t", tcp, expected]; }
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: computed application values plan but fail common-type conversion at id 1 (#1788)")]
-    [MemberData(nameof(ComputedSources))]
-    public Task Execute_ComputedApplicationValue_ShouldFailAtFirstRow(string expression, bool tcp)
+    [Theory(DisplayName = "Cohesion Test [Sql] - Application results need an element type through computed expressions and query outputs")]
+    [MemberData(nameof(ApplicationSources))]
+    public Task Plan_ApplicationSource_ShouldRequireElementType(string sql, bool tcp, object expected)
         => RunAsync(tcp, async (session, connection, token) =>
         {
-            // Arrange: empty input proves these computed nodes plan without refusing the inner call.
+            // Arrange. The function returns DOUBLE when called on a NULL of that type.
             await session.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: token);
-            string sql = $"SELECT COALESCE({expression},0) FROM t";
-            (await ReadAsync(session, connection, sql, null, token)).ShouldBeEmpty();
-            await session.ExecuteAsync("INSERT INTO t VALUES(1)", cancellationToken: token);
-
-            // Act / Assert: the unresolved DOUBLE value cannot convert implicitly to the computed common type.
-            if (connection is null)
+            if (sql.EndsWith("FROM viewed", StringComparison.Ordinal))
             {
-                var failure = await Should.ThrowAsync<DatabaseException>(() => ReadAsync(session, connection, sql, null, token));
-                failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02011");
+                await session.ExecuteAsync("CREATE VIEW viewed AS SELECT unproved_result(id,NULL) AS v FROM t", cancellationToken: token);
+                await session.ExecuteAsync("CREATE VIEW typed AS SELECT unproved_result(id,NULL::DOUBLE PRECISION) AS v FROM t", cancellationToken: token);
             }
-            else
-            {
-                var failure = await Should.ThrowAsync<SqlClientException>(() => ReadAsync(session, connection, sql, null, token));
-                failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02011");
-            }
-        });
+            string resolved = sql.Replace("NULL", "NULL::DOUBLE PRECISION", StringComparison.Ordinal)
+                .Replace("FROM viewed", "FROM typed", StringComparison.Ordinal);
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: decimal arithmetic over an unresolved application value returns 2.0 (#1788)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task Execute_ComputedDecimalControl_ShouldReturnValue(bool tcp)
-        => RunAsync(tcp, async (session, connection, token) =>
-        {
-            // Arrange
-            await session.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: token);
-            const string sql = "SELECT COALESCE(unproved_result(id,NULL) + 1.0,0) FROM t";
-            (await ReadAsync(session, connection, sql, null, token)).ShouldBeEmpty();
+            // Act / Assert. Empty input distinguishes planning from a failure during materialization.
+            (await PlanningFailureAsync(session, connection, sql, null, token)).ShouldBe("CS02080");
             await session.ExecuteAsync("INSERT INTO t VALUES(1)", cancellationToken: token);
-
-            // Act
-            var rows = await ReadAsync(session, connection, sql, null, token);
-
-            // Assert
-            rows.ShouldBe(new object?[][] { [2.0m] });
+            for (int pass = 0; pass < 3; pass++)
+            {
+                if (pass == 2) { await session.ExecuteAsync("CREATE FUNCTION extra() RETURNS INT RETURN 1", cancellationToken: token); }
+                (await PlanningFailureAsync(session, connection, sql, null, token)).ShouldBe("CS02080");
+                (await ReadAsync(session, connection, resolved, null, token)).ShouldBe(new object?[][] { [expected] });
+            }
         });
 
     [Fact(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: Decimal ELSE identity conversion folds to a constant (#1788)")]

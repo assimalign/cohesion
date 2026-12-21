@@ -1202,8 +1202,8 @@ Null-typed columns/casts/calls, unconstrained NUMERIC, parameters and compound
 expressions have no proof and retain CS05067 on refusal. No bound is inferred from a
 pseudo-type's Null storage marker. A derived Null-typed column can hold values: a
 CALLED ON NULL INPUT ANYELEMENT function can return a value when all polymorphic arguments
-are NULL. Even concrete derived metadata is insufficient: a typed NULL argument can
-give that call BIGINT metadata while it returns text. CASE, COALESCE, GREATEST and LEAST
+are NULL. A typed NULL can give that call BIGINT metadata. Numeric projection
+normalization rejects a nonnumeric result with CS02011. CASE, COALESCE, GREATEST and LEAST
 enforce the resolved numeric type at each expression boundary, including calls over
 grouping slots. SUM/AVG bounds and MIN/MAX families accept a column only
 from checked table storage; an explicit outer cast can establish a checked type. The
@@ -2235,7 +2235,9 @@ their numeric values are not a planning-time ordering restriction. Offsets accep
 integer expressions and parameters, evaluated once per window execution and shared across
 partitions; a named specification shares initialization across its functions. Empty input
 does not initialize offsets. Current-query row variables, aggregate and window functions
-are prohibited; outer-query values remain constant for each child-window execution.
+are prohibited. The planner rejects GROUPING in frame offsets with CS05081 before
+choosing a grouping path or matching arguments to grouping keys. Outer-query values
+remain constant for each child-window execution.
 Offsets use the engine's signed integer domain; numeric/text assignment coercions require
 an explicit CAST. PostgreSQL uses assignment coercion at this boundary. Noninteger, NULL and
 negative offsets report CS02070 (42804), CS02071 (22004) and CS02072 (22013).
@@ -4812,8 +4814,14 @@ flowchart LR
   (SameGroupExpression) to a select-list expression or an earlier whole key reuse that occurrence's
   aggregate slots before allocation. One parallel tree walk maps the calls; the executor adds no reuse.
   Select-list aggregates bind before window keys, including targets following the window expression.
-  Inline window keys register GROUPING masks (parse_agg.c:423-428) before an enclosing scalar expression validates;
-  registration is idempotent and leaves aggregate binding after the select list.
+  Inline and named window specifications participate in mask detection even when no
+  other expression requests a mask. Inline keys register GROUPING masks
+  (parse_agg.c:423-428) before an enclosing scalar expression validates.
+  Registration is idempotent and leaves aggregate binding after the select list.
+  Window aggregate arguments may read completed aggregates. The planner rejects
+  same-level aggregates and GROUPING in the window's FILTER before choosing a
+  grouping path. For a subquery in FILTER the correlation scope marks that position,
+  so argument-level resolution can distinguish local calls from calls of the window's level.
   Scalar output evaluation is unchanged; ORDER BY aliases and ordinals still read completed outputs.
   Stable and Immutable inputs retain sharing. Separate child-query occurrences never share states:
   PostgreSQL expands each child to a separate SubPlan before prepagg.c, so equal() fails
@@ -6223,11 +6231,11 @@ Deviates from interface-first (database-area.md); new public syntax leaves are s
 | CS05070 | FULL association lacks a safe mandatory hash equality or complete ON safety proof |
 | CS05071 | WHEN follows an unconditional clause of the same match kind |
 | CS05072 | FILTER on a scalar call (42809) |
-| CS05073 | Aggregate in FILTER (42803) |
+| CS05073 | Aggregate in FILTER, including a window aggregate's FILTER at the same query level (42803) |
 | CS00010 | GROUPING SETS nested inside ROLLUP or CUBE (42601) |
 | CS01062 | GROUPING argument is not a grouping expression of the associated query level (42803) |
 | CS01063 | GROUPING requires 1–31 non-star expression arguments (54023) |
-| CS05074 | GROUPING outside grouped output, or in aggregate/grouping inputs (42803) |
+| CS05074 | GROUPING outside grouped output, in ordinary aggregate or grouping inputs, or in a window aggregate's FILTER at the same query level (42803) |
 | CS05075 | Pre-DISTINCT grouping-set expansion exceeds 4096 sets (54001) |
 
 Existing names/duplicates/arity/parameters use CS01014/015/019/006/020; non-Boolean predicates
@@ -10521,19 +10529,14 @@ refuse with CS02080 before rows. Parameter types come from their values: NULL is
 so an application polymorphic result depending only on NULL parameters remains unresolved.
 An explicit parameter CAST resolves its type independently of its value (PostgreSQL
 parse_coerce.c:2505-2514 refuses unknown polymorphic input with 42804).
-Only Declared pseudo results create function refusal sources: application functions use that
-rule. Scalar built-ins with pseudo-type results use Builtin. For an unknown
-result, the source check follows their ANYELEMENT parameters, rather than their names, and
-native MIN/MAX arguments while retaining the native extrema result-slot exemption.
-COLLATE, NULLIF's first operand, unary signs, nested alternatives and completed grouping
-slots preserve the check within an expression. A window call checks its function in
-the scope that binds the window arguments.
-Scalar subqueries, derived-table/view/CTE columns and output aliases are query boundaries:
-their Null-typed values can adopt the common type and fail its conversion at a row.
-Integer arithmetic and ROUND, FLOOR, CEIL, CEILING, POWER and MOD type an unresolved
-application polymorphic operand by their own rules, so its value can fail the common-type
-conversion at a row with CS02011; PostgreSQL refuses the inner call with 42804.
-The NULL forms, including native MIN/MAX result slots, retain their existing behavior.
+The scope caches an unresolved-result flag with the selected overload and result type.
+A declared polymorphic application result sets it when none of its ANYELEMENT
+arguments has a type. Native MIN/MAX and scalar built-ins can have ordinary unknown
+results. Computed expressions inherit the flag from their inputs even when their own
+result rule supplies a concrete type. Grouping and window slots use their source scope,
+and projections carry the flag into ordering aliases, scalar subquery slots and the
+columns of derived tables, CTEs and views. A stored view recovers it on rebind.
+The common-type resolver checks the flag during planning, including skipped branches.
 Alternative coercion uses the same tree in IndexPredicate and Table contexts, preserving
 structural partial-index proofs for ON CONFLICT, SELECT and joins. It does not call the
 application-cast validation path. Signed literals fold only when binding produced a constant;

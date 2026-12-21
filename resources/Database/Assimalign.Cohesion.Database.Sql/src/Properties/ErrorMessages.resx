@@ -442,7 +442,7 @@
   <data name="WindowRequiresAggregate" xml:space="preserve"><value>OVER requires an aggregate or window function (SQLSTATE 42809).</value></data>
   <data name="WindowMemoryBudget" xml:space="preserve"><value>Window state exceeds the statement memory budget of {0} bytes.</value></data>
   <data name="GroupingPlacement" xml:space="preserve">
-    <value>GROUPING is allowed only in a grouped query's SELECT, HAVING or ORDER BY, outside aggregate inputs and grouping keys.</value>
+    <value>GROUPING is allowed in grouped output and window specifications, outside ordinary aggregate inputs, window FILTER conditions and grouping keys.</value>
   </data>
   <data name="GroupingExpansionLimit" xml:space="preserve">
     <value>Too many grouping sets present (maximum 4096).</value>
