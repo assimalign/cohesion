@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,6 +9,8 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -68,5 +71,46 @@ public sealed partial class SqlSortSpillConformanceTests
         // padding-equivalent x members. All must be observed inside partition replay.
         tail.Count.ShouldBe(3);
         foreach (long ordinal in tail) { replayed.ShouldContain(ordinal); }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Hash spill preserves the typed NULL application result and its grouped header")]
+    public async Task ExecuteAsync_CommonTypeApplicationResult_ShouldKeepBigIntOnReplay()
+    {
+        // Arrange
+        var builder = SqlDatabaseEngine.CreateBuilder("common-application-spill");
+        builder.Options.TempDirectory = Path.Combine(_root, ".application");
+        builder.Options.StatementMemoryBudget = 262144;
+        builder.Options.StatementTempSpaceQuota = 67108864;
+        builder.Functions.Add(new HashUnprovedResultFunction(true, text: true));
+        await using var engine = await builder.BuildAsync(CancellationToken.None);
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await Seed(session);
+        const string sql = """
+            SELECT unproved_result(id,NULL::BIGINT),COALESCE(unproved_result(id,NULL::BIGINT),0),
+                   CASE WHEN TRUE THEN unproved_result(id,NULL::BIGINT) ELSE 0 END,COUNT(*)
+            FROM t WHERE id <> 500 GROUP BY id
+            """;
+
+        // Act
+        await using var result = (DatabaseResultSet)await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None);
+        var rows = await Rows(result);
+
+        // Assert
+        SqlHashSpillMetrics.For(session.LastStatementMetrics!).ShouldNotBeNull().Batches.ShouldBeGreaterThan(0);
+        foreach (var column in result.Columns) { column.Type.ShouldBe(DatabaseType.Int64); }
+        rows.Length.ShouldBe(3999);
+        foreach (var row in rows) { row.Cells.ShouldBe(new object?[] { 1L, 1L, 1L, 1L }); }
+
+        // An invalid result must also fail when the group is projected after replay.
+        bool replayed = false;
+        SqlPlanExecutor.ObserveHashReplay = _ => replayed = true;
+        try
+        {
+            var failure = await Should.ThrowAsync<DatabaseException>(() => session.ExecuteAsync(
+                "SELECT unproved_result(id,NULL::BIGINT),COUNT(*) FROM t GROUP BY id").AsTask());
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02011");
+            replayed.ShouldBeTrue();
+        }
+        finally { SqlPlanExecutor.ObserveHashReplay = null; }
     }
 }

@@ -406,6 +406,7 @@ internal sealed partial class SqlPlanner
             Value = value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
             Metadata = CaptureProjectionMetadata(new SqlCollationCandidate(column.Collation, column.Collation is null ? 0 : 2, location), column),
             ElementType = column.Type.ElementType?.Type, MaxLength = column.Type.MaxLength, IsNullable = column.IsNullable,
+            HasUnresolvedResult = column.HasUnresolvedResult,
             HasSynthesizedName = (!explicitName || ambiguousStoredAlias) && column.HasSynthesizedName,
         };
     }
@@ -1698,7 +1699,7 @@ internal sealed partial class SqlPlanner
         ValidateScopelessExpression(expression, clause);
         var bound = ScopelessEvaluator.Bind(expression);
         if (_commonTableState?.BindingUnused == true &&
-            GroupExpressionType(expression, [], ScopelessEvaluator) is not (DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64))
+            ScopelessEvaluator.ProjectionType(expression) is not (DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64))
         { throw new SqlPlanningException("CS02018", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CountNonNegative, clause), expression.Location); }
         // nodeLimit.c:348 evaluates counts at executor startup/rescan, never in a cached plan.
         return new SqlRowCount(bound, clause, expression.Location);

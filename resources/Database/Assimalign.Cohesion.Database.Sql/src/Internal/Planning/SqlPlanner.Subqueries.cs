@@ -187,7 +187,11 @@ internal sealed partial class SqlPlanner
             type = DatabaseType.Array;
         }
         var slot = new SqlSubquerySlot(_subquerySlotCount++, kind, kind == SqlSubqueryKind.Exists ? null : projections[0],
-            type, typeInfo, domainName) { SearchValue = searchValue };
+            type, typeInfo, domainName)
+        {
+            SearchValue = searchValue,
+            HasUnresolvedResult = kind != SqlSubqueryKind.Exists && projections[0].HasUnresolvedResult,
+        };
         // The slot keeps the membership element type; the predicate itself produces BOOLEAN.
         _subqueryTypes[source] = kind is SqlSubqueryKind.Scalar or SqlSubqueryKind.Array ? type : DatabaseType.Boolean;
         _subquerySlots[source] = slot;
