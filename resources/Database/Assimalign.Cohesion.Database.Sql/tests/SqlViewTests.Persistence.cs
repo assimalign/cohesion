@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Shouldly;
 using Xunit;
@@ -106,31 +105,6 @@ public sealed partial class SqlViewTests
         // Assert
         rows.ShouldHaveSingleItem().ShouldBe([3]);
         database.Catalog.Views.ShouldHaveSingleItem().FunctionCalls.ShouldContain(SqlDefinitionBinder.Key(selected));
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - Views: schema apply refuses destructive changes to referenced objects")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ApplySchema_ViewDependency_ShouldNameViewAndKeepSource(bool dropTable)
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("view-schema", new());
-        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
-        var table = new CompiledSchemaTable("items", "Item",
-            [new("id", Types.DatabaseType.Int32, false), new("value", Types.DatabaseType.Int32, false)], null, [], []);
-        await database.ApplySchemaAsync(new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "db", true, [], [table], []), CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await ExecuteAsync(session, "CREATE VIEW dependent AS SELECT value FROM items");
-        CompiledSchemaTable[] targets = dropTable ? [] :
-            [new("items", "Item", [table.Columns[0]], null, [], [])];
-        var target = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "db", true, [], targets, []);
-        // Act
-        var error = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await database.ApplySchemaAsync(target, CancellationToken.None));
-        // Assert
-        error.Message.ShouldContain("dependent");
-        database.Catalog.TryGetTable("dbo", "items", out var retained).ShouldBeTrue();
-        retained.FindColumn("value").ShouldNotBeNull();
-        database.Catalog.Views.ShouldHaveSingleItem().Name.ShouldBe("dependent");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Views: a changed native return type cannot silently retype persisted output")]

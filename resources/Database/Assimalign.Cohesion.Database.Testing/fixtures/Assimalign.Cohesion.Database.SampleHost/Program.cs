@@ -1,12 +1,12 @@
 using System;
 using System.Globalization;
-using System.Linq;
 using System.Net.Sockets;
 using System.Threading;
 
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Hosting;
 using Assimalign.Cohesion.Database.Sql;
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
 const int maxAttempts = 5;
 using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(90));
@@ -36,7 +36,14 @@ for (int attempt = 1; ; attempt++)
         }));
     });
 
-    await using DatabaseApplication application = builder.Build();
+    DatabaseApplication application;
+    try { application = builder.Build(); }
+    catch (Assimalign.Cohesion.Database.Sql.Schema.SqlSchemaMigrationException refusal) when (handshake)
+    {
+        Console.Error.WriteLine($"{refusal.Diagnostics[0].Code} {refusal.Message}");
+        return 1;
+    }
+    await using var lifetimeScope = application;
     if (!handshake) { await application.RunAsync(); break; }
 
     IDatabaseApplication host = application;
@@ -57,10 +64,7 @@ for (int attempt = 1; ; attempt++)
 
     try
     {
-        var engine = (SqlDatabaseEngine)application.Context.Engines.Single();
-        var database = await engine.OpenDatabaseAsync("sample", lifetime.Token);
-        Console.WriteLine(string.Join('|', "READY", port.ToString(CultureInfo.InvariantCulture),
-            database.Provisioning?.FailureCode ?? string.Empty, database.Provisioning?.Detail ?? string.Empty));
+        Console.WriteLine("READY|" + port.ToString(CultureInfo.InvariantCulture));
         await Console.Out.FlushAsync(lifetime.Token);
         if (await Console.In.ReadLineAsync(lifetime.Token) != "STOP")
         { throw new InvalidOperationException("The SQL SDK fixture expected STOP."); }
@@ -73,6 +77,7 @@ for (int attempt = 1; ; attempt++)
     Console.WriteLine("STOPPED");
     break;
 }
+return 0;
 
 /// <summary>
 /// Exposes the compiler-generated top-level entry point to in-process test factories.

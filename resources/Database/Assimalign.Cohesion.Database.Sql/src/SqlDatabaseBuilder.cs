@@ -4,13 +4,12 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql;
 
 /// <summary>
-/// Declares one database of a SQL engine: its default collation, its typed schema and how the
+/// Declares one database of a SQL engine: its default collation, its scripts and how the
 /// engine's build provisions it. Created by
 /// <see cref="SqlDatabaseEngineBuilder.AddDatabase(string, Action{SqlDatabaseBuilder}?)"/>.
 /// </summary>
@@ -18,7 +17,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// <para>
 /// The database level of the three composition levels (B1 of the engine extensibility design,
 /// owner decision 52 of 2026-10-09): it owns one database and never an engine setting. The engine
-/// builder's <see cref="SqlDatabaseEngineBuilder.Build"/> compiles the declared schema before any
+/// builder's <see cref="SqlDatabaseEngineBuilder.Build"/> parses static scripts before any
 /// file is touched, then opens or creates the database and provisions it before it returns.
 /// </para>
 /// <para>
@@ -34,8 +33,6 @@ public sealed class SqlDatabaseBuilder
     private readonly DatabaseName _name;
     private Collation? _defaultCollation;
     private SqlProvisioningMode _provisioning = SqlProvisioningMode.Apply;
-    private SqlSchema? _schema;
-    private bool _runMigrationsInline;
 
     internal const int MaximumScriptNameLength = 128;
     internal List<SqlScript> DeclaredScripts { get; } = [];
@@ -52,19 +49,6 @@ public sealed class SqlDatabaseBuilder
 
     /// <summary>Gets the database name, written once as the first argument of <c>AddDatabase</c>.</summary>
     public DatabaseName Name => _name;
-
-    /// <summary>Gets or sets whether every migration step runs inside Build. The default is false.</summary>
-    /// <remarks>By default, data-scaling steps on populated tables run in the engine's provisioning worker.</remarks>
-    /// <exception cref="InvalidOperationException">The engine builder's build has begun.</exception>
-    public bool RunMigrationsInline
-    {
-        get => _runMigrationsInline;
-        set
-        {
-            _engine.EnsureMutable();
-            _runMigrationsInline = value;
-        }
-    }
 
     /// <summary>
     /// Gets or sets the collation the database's string columns inherit when they name none;
@@ -109,69 +93,7 @@ public sealed class SqlDatabaseBuilder
     }
 
     /// <summary>
-    /// Gets the declared schema, or null when the database is only ensured to exist.
-    /// </summary>
-    internal SqlSchema? DeclaredSchema => _schema;
-
-    /// <summary>
-    /// Declares the database's schema inline, named for the database. The <c>Sdk.Database</c>
-    /// extractor reads this call to emit the database's schema artifact without running the
-    /// program.
-    /// </summary>
-    /// <param name="declare">Declares the schema.</param>
-    /// <returns>This builder.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="declare"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The engine builder's build has begun, or the database already declares a schema.
-    /// </exception>
-    /// <remarks>
-    /// With <c>CohesionDatabaseProject=true</c>, <c>Sdk.Database</c> reads this call only when it is
-    /// made directly on the <see cref="SqlDatabaseEngineBuilder.AddDatabase(string, Action{SqlDatabaseBuilder}?)"/>
-    /// callback's own parameter, with an inline lambda and a constant database name (otherwise the
-    /// build fails with <c>COHDBSDK102</c> or <c>COHDBSDK103</c>). Declare a reusable or
-    /// helper-built schema as a <see cref="SqlSchema.Create(string, Action{SqlSchemaBuilder})"/> value
-    /// instead. The SDK writes one artifact per database name, so with it a database name is
-    /// unique across every engine of the project (<c>COHDBSDK101</c>), and a principal, which every
-    /// engine build refuses, fails the project's build (<c>COHDBSDK108</c>).
-    /// </remarks>
-    public SqlDatabaseBuilder Schema(Action<SqlSchemaBuilder> declare)
-    {
-        _engine.EnsureMutable();
-        ArgumentNullException.ThrowIfNull(declare);
-        ThrowIfSchemaDeclared();
-        _schema = SqlSchema.Create(_name, declare);
-        return this;
-    }
-
-    /// <summary>
-    /// Declares the database's schema from a reusable declaration, whose name must be the
-    /// database's (ignoring case, as database names compare).
-    /// </summary>
-    /// <param name="schema">The schema declaration.</param>
-    /// <returns>This builder.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="schema"/> is null.</exception>
-    /// <exception cref="ArgumentException">The schema names another database.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The engine builder's build has begun, or the database already declares a schema.
-    /// </exception>
-    public SqlDatabaseBuilder Schema(SqlSchema schema)
-    {
-        _engine.EnsureMutable();
-        ArgumentNullException.ThrowIfNull(schema);
-        if (new DatabaseName(schema.Name) != _name)
-        {
-            throw new ArgumentException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDatabaseBuilderSchemaArgument, schema.Name, _name),
-                nameof(schema));
-        }
-
-        ThrowIfSchemaDeclared();
-        _schema = schema;
-        return this;
-    }
-
-    /// <summary>
-    /// Declares a forward-only script, executed in declaration order after the typed schema.
+    /// Declares a forward-only script, executed in declaration order during the build.
     /// </summary>
     /// <param name="name">A stable, case-sensitive name, at most 128 characters.</param>
     /// <param name="sql">The exact SQL body whose UTF-8 SHA-256 is persisted.</param>
@@ -209,7 +131,7 @@ public sealed class SqlDatabaseBuilder
     /// <exception cref="InvalidOperationException">The engine builder's build has begun.</exception>
     /// <remarks>
     /// <para>
-    /// Suppliers run once each in registration order, before the build applies the typed schema or
+    /// Suppliers run once each in registration order, before the build
     /// executes any script for this database. Each receives a fresh ordinary session. Use it only
     /// for reads, finish all operations before returning and do not retain it. This is a caller
     /// obligation. The engine disposes the session when the callback finishes.
@@ -237,14 +159,6 @@ public sealed class SqlDatabaseBuilder
         return this;
     }
 
-    private void ThrowIfSchemaDeclared()
-    {
-        if (_schema is not null)
-        {
-            throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BuilderThrowIfSchemaDeclaredFailure, _name));
-        }
-    }
-
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Sql.SqlDatabaseBuilder _target;
@@ -255,7 +169,6 @@ public sealed class SqlDatabaseBuilder
         }
 
         public global::Assimalign.Cohesion.Database.DatabaseName Name => _target.Name;
-        public bool RunMigrationsInline => _target.RunMigrationsInline;
         public global::Assimalign.Cohesion.Database.Types.Collation? DefaultCollation => _target.DefaultCollation;
         public global::Assimalign.Cohesion.Database.Sql.SqlProvisioningMode Provisioning => _target.Provisioning;
     }

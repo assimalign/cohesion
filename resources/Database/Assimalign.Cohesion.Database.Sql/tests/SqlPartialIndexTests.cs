@@ -10,7 +10,6 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -217,36 +216,6 @@ public sealed class SqlPartialIndexTests
         (await Rows(session, "SELECT k FROM t WHERE positive(k) AND active")).Length.ShouldBe(2);
         await Execute(session, "DROP INDEX ix ON t");
         await Execute(session, "DROP FUNCTION positive(INT)");
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Partial indexes: compiled predicates validate before apply and changing them rebuilds the tree (#1630)")]
-    public async Task ApplySchemaAsync_PredicateChange_ShouldRebuildAndVerifyCanonicalMetadata()
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("partial-schema", new());
-        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
-        SqlCompiledSchema Schema(string predicate, string name = "app") => new(SqlCompiledSchema.CurrentFormat, name, true, [],
-            [new("t", "Tests:Row", [new("k", DatabaseType.Int32, true), new("active", DatabaseType.Boolean, true)], null,
-                [new("ix", ["k"], false, predicate)], [])], []);
-        var before = Schema("active AND k>0");
-        await database.ApplySchemaAsync(before, CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await Execute(session, "INSERT INTO t VALUES(1,TRUE),(-1,TRUE),(2,FALSE)");
-        var after = Schema("active AND k > -2");
-
-        // Act
-        var changed = await database.ApplySchemaAsync(after, CancellationToken.None);
-        await database.VerifySchemaAsync(after, CancellationToken.None);
-        var repeat = await database.ApplySchemaAsync(after, CancellationToken.None);
-
-        // Assert
-        changed.OperationCount.ShouldBe(2);
-        repeat.WasAlreadyApplied.ShouldBeTrue();
-        database.Catalog.TryGetTable("dbo", "t", out var table).ShouldBeTrue();
-        database.Catalog.GetIndexes(table.ObjectId).ShouldHaveSingleItem().Predicate.ShouldBe("active AND k > -2");
-        var empty = await engine.CreateDatabaseAsync("invalid", CancellationToken.None);
-        await Should.ThrowAsync<DatabaseException>(async () => await empty.ApplySchemaAsync(Schema("EXISTS(SELECT 1)", "invalid"), CancellationToken.None));
-        empty.Catalog.Tables.ShouldBeEmpty();
     }
 
     internal static async Task Oracle(SqlDatabase database, SqlDatabaseSession session, string tableName = "t",

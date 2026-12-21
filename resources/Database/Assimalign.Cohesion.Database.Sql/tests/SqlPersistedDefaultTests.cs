@@ -9,7 +9,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Schema;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -236,7 +235,7 @@ public sealed class SqlPersistedDefaultTests : IDisposable
         changed.AddDatabase("db");
 
         // Act
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await changed.BuildAsync(CancellationToken.None));
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await changed.BuildAsync(CancellationToken.None));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01009");

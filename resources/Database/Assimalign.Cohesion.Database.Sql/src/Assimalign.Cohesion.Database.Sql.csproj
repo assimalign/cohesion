@@ -1,8 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Database.Sql</RootNamespace>
-		<!-- Source-generated Win32 volume-space interop pins the UTF-16 directory. -->
-		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 	</PropertyGroup>
 	<ItemGroup>
         <CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Protocol" />
@@ -14,7 +12,6 @@
 		     and Security arrive transitively through the root's child-root rollup). -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Connections" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Language" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Schema" />
 		<!-- The public options expose kernel durability and workers use the kernel Storage seams. -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Storage" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Types" />
@@ -23,7 +20,6 @@
 	<ItemGroup>
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Execution" Module="Parameters" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Types" />
-		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Schema" Module="MigrationLowering" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="Engine" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EventThrottle" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Core" Module="ComponentIntegration" />

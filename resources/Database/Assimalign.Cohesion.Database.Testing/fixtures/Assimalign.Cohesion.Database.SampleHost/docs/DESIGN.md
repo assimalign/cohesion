@@ -20,10 +20,10 @@ model in #1869 on 2026-11-18.
 
 The opt-in Sample:TestHandshake=true mode reserves a loopback port in 20000-31999 through Build,
 retrying occupied/reserved candidates below the platform ephemeral ranges. It releases the port
-immediately before StartAsync, writes READY with its port and provisioning code/detail,
-and waits for STOP on stdin before graceful shutdown. Database.Testing uses that process
-handshake to verify that an older executable opens a newer schema with CS03405, preserves
-newer values and serves writes using stored defaults (#1779). The ordinary mode retains RunAsync. AppendRuntimeIdentifierToOutputPath=false puts the
+immediately before StartAsync, writes READY with its port and waits for STOP on stdin.
+Database.Testing verifies a successful connection and a refused destructive transition
+when an older executable opens a newer schema. Test mode reports CS03105 and exits
+with a failure status. Ordinary mode retains RunAsync. AppendRuntimeIdentifierToOutputPath=false puts the
 self-contained apphost in bin/<configuration>/net11.0 so the acceptance copy places it directly
 in SampleHost/, matching the executable path the test launches. Clean output is required when
 verifying the copy, so an older flat apphost cannot mask a RID-directory regression.

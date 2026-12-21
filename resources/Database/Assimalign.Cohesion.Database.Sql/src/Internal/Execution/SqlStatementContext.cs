@@ -44,7 +44,7 @@ internal readonly struct SqlStatementContext
         bool checkpointCopy = false)
     {
         _transactionStartTicks = (transactionStart ?? DateTimeOffset.UtcNow).UtcTicks;
-        _names = checkpointCopy ? new JointProvisioningNames(provisioningSchema, databaseName, metadataLockTimeout)
+        _names = checkpointCopy ? new CopyNames(provisioningSchema, databaseName, metadataLockTimeout)
             : provisioningSchema is null && metadataLockTimeout == TimeSpan.Zero ? databaseName
             : new ProvisioningNames(provisioningSchema, databaseName, metadataLockTimeout);
         Transaction = transaction;
@@ -71,8 +71,7 @@ internal readonly struct SqlStatementContext
     internal SqlDatabaseSession? MembershipSession => (_transactionStartTicks & membershipBit) != 0 ? ExecutionSession : null;
     internal SqlStatementContext ForMembershipChild(bool nestedSpill) => new(this, _names, canSpill: nestedSpill, membership: true);
 
-    // Joint jobs retain reservations through publication/discard. Ordinary session DDL
-    // uses its transaction owner; tests may supply a retained owner across statements.
+    // DDL normally uses the transaction owner. A caller may retain the owner across statements.
     internal TransactionSequence DdlLockOwner { get; }
 
     internal Action<long, long?>? ProvisioningProgress { get; }
@@ -87,78 +86,18 @@ internal readonly struct SqlStatementContext
 
     // Marker in the existing provisioning-only slot: ordinary context/metrics
     // sizes and allocation budgets stay unchanged, including nonzero lock timeouts.
-    internal bool CheckpointCopy => _names is JointProvisioningNames;
+    internal bool CheckpointCopy => _names is CopyNames;
 
-    internal long CopyCheckpointBytes => ((JointProvisioningNames)_names).CheckpointBytes;
-
-    internal Func<bool, CancellationToken, Task>? CheckpointAdmission => (_names as JointProvisioningNames)?.Admission;
-
-    internal void ConfigureCheckpointAdmission(Func<bool, CancellationToken, Task> admission)
-        => ((JointProvisioningNames)_names).Admission = admission;
-
-    internal void ConfigureCopySpace(Action<long, long, long, long> check, Action<long> publication, Func<long> allocations,
-        long checkpointBytes = SqlCopyBudget.CopyCheckpointBytes)
-    {
-        var joint = (JointProvisioningNames)_names;
-        joint.CheckSpace = check;
-        joint.CheckPublication = publication;
-        joint.CountAllocations = allocations;
-        joint.CheckpointBytes = checkpointBytes;
-    }
-
-    internal void CheckCopySpace(long touches, long? allocations = null)
-    {
-        if (_names is JointProvisioningNames joint)
-        {
-            long pages = allocations ?? touches;
-            joint.CheckSpace!(touches, pages, joint.UnflushedPages, checked(joint.PreparedPages + pages));
-        }
-    }
-
-    internal void CheckPublicationSpace()
-    {
-        var joint = (JointProvisioningNames)_names;
-        joint.CheckPublication!(checked(joint.UnflushedPages * Page.Size));
-    }
-
-    internal long CaptureCopyAllocations()
-        => _names is JointProvisioningNames joint ? joint.CountAllocations!() : 0;
-
-    internal void AddCopyAllocations(long start)
-    {
-        if (_names is not JointProvisioningNames joint) { return; }
-        long pages = checked(joint.CountAllocations!() - start);
-        joint.PreparedPages = checked(joint.PreparedPages + pages);
-        joint.UnflushedPages = checked(joint.UnflushedPages + pages);
-    }
-
+    internal long CopyCheckpointBytes => ((CopyNames)_names).CheckpointBytes;
+    internal void ConfigureCopyCheckpoint(long bytes) => ((CopyNames)_names).CheckpointBytes = bytes;
     internal long AddCopyJournalBytes(long bytes)
     {
-        var joint = (JointProvisioningNames)_names;
-        return joint.JournalBytes = checked(joint.JournalBytes + Math.Max(0, bytes));
+        var copy = (CopyNames)_names;
+        return copy.JournalBytes = checked(copy.JournalBytes + Math.Max(0, bytes));
     }
 
-    internal void SetCopyJournalBytes(long bytes) => ((JointProvisioningNames)_names).JournalBytes = bytes;
-
-    internal void ObserveCopyJournalStart(long length)
-    {
-        if (_names is not JointProvisioningNames joint) { return; }
-        // A checkpoint between brackets flushes all earlier allocations. Regrowth
-        // by other writers past the previous end can hide truncation; that only
-        // over-charges pending pages and can conservatively refuse a space check.
-        if (joint.PreviousJournalLength is { } previous && length < previous) { joint.UnflushedPages = 0; }
-    }
-
-    internal void RememberCopyJournalEnd(long length) => ((JointProvisioningNames)_names).PreviousJournalLength = length;
-
-    internal void ClearUnflushedCopyPages() => ((JointProvisioningNames)_names).UnflushedPages = 0;
-
-    internal void ResetCopyJournalBytes()
-    {
-        var joint = (JointProvisioningNames)_names;
-        joint.JournalBytes = 0;
-        joint.UnflushedPages = 0;
-    }
+    internal void SetCopyJournalBytes(long bytes) => ((CopyNames)_names).JournalBytes = bytes;
+    internal void ResetCopyJournalBytes() => SetCopyJournalBytes(0);
 
     /// <summary>
     /// Gets the database's transaction coordinator.
@@ -186,7 +125,7 @@ internal readonly struct SqlStatementContext
 
     internal SqlStatementReferences References => Metrics.References ??= new SqlStatementReferences();
 
-    /// <summary>Gets the applying compiled schema's name, or null for a live-session statement.</summary>
+    /// <summary>Gets the script's database ownership identifier, or null for a live-session statement.</summary>
     internal string? ProvisioningSchema => (_names as ProvisioningNames)?.Schema;
 
     /// <summary>Gets the current database's catalog identifier for metadata rows.</summary>
@@ -263,18 +202,11 @@ internal readonly struct SqlStatementContext
         }
     }
 
-    private sealed class JointProvisioningNames : ProvisioningNames
+    private sealed class CopyNames : ProvisioningNames
     {
-        internal Func<bool, CancellationToken, Task>? Admission { get; set; }
-        internal Action<long, long, long, long>? CheckSpace { get; set; }
-        internal Action<long>? CheckPublication { get; set; }
-        internal Func<long>? CountAllocations { get; set; }
         internal long JournalBytes { get; set; }
-        internal long? PreviousJournalLength { get; set; }
-        internal long UnflushedPages { get; set; }
-        internal long PreparedPages { get; set; }
         internal long CheckpointBytes { get; set; } = SqlCopyBudget.CopyCheckpointBytes;
-        internal JointProvisioningNames(string? schema, object database, TimeSpan lockTimeout)
+        internal CopyNames(string? schema, object database, TimeSpan lockTimeout)
             : base(schema, database, lockTimeout)
         {
         }

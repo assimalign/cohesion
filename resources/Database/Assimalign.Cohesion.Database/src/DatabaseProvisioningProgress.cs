@@ -10,12 +10,12 @@ public sealed class DatabaseProvisioningProgress
     /// <param name="operation">The model's operation kind.</param>
     /// <param name="objectName">The object being provisioned.</param>
     /// <param name="position">The one-based step position.</param>
-    /// <param name="stepCount">The number of steps in the migration.</param>
+    /// <param name="stepCount">The number of steps in the operation.</param>
     /// <param name="isRunning">Whether execution has begun.</param>
     /// <param name="rowsProcessed">Rows processed, or null when unavailable.</param>
     /// <param name="totalRows">Rows to process, or null until counted.</param>
     /// <param name="failureCode">The model's failure code, or null while pending or running.</param>
-    /// <param name="detail">The model's refusal detail, including schema identities and refused steps when held.</param>
+    /// <param name="detail">The model's failure detail, if available.</param>
     /// <exception cref="ArgumentException">An identity is blank.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A position or count is invalid.</exception>
     public DatabaseProvisioningProgress(string operation, string objectName, int position, int stepCount,

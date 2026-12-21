@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 
 namespace Assimalign.Cohesion.Database.Sql;
 
@@ -23,21 +22,14 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// binding or <see cref="IServiceProvider"/>.
 /// </para>
 /// <para>
-/// <b>The build runs fixed phases</b>, each seeing only what earlier phases produced (the design's
-/// §5.2): (1) the options are checked and copied; (2) <see cref="Functions"/> is frozen into the
-/// engine's function catalog, each declared database's schema is compiled, its domains
-/// (<c>schema.Type&lt;T&gt;</c>) are added to <see cref="Types"/>, and the types are frozen into the
-/// engine's type catalog; (3) each schema's CHECKs and column types are bound to those catalogs, and
-/// a declaration the engine cannot provision (a principal, a domain that conflicts with a registered
-/// type, a column of a type the catalog does not know or whose storage is not its member's, a CHECK
-/// naming an unknown function, a function that is not immutable, or a call no overload accepts) is
-/// refused before any file is touched; (4) the engine is created and its
-/// built-in workers start; (5) the <see cref="AddWorker"/> products are attached, then the
-/// <see cref="AddServer(Func{SqlDatabaseEngine, DatabaseServer})"/> products (servers are created
-/// stopped), and composition is frozen; (6) each declared database is provisioned in declaration
-/// order: opened, or created when it does not exist, its collation checked, its schema applied
-/// or verified, then every persisted definition verified to bind to the catalog; (7) the engine is
-/// returned. A failure in phases 4 to 6 disposes the engine, with its servers, workers and open
+/// The build validates a snapshot of the options, freezes function and type registrations
+/// and parses static scripts before it creates the engine. The built-in workers start, then
+/// the builder attaches the <see cref="AddWorker"/> products and the stopped servers from
+/// <see cref="AddServer(Func{SqlDatabaseEngine, DatabaseServer})"/>. Once composition is frozen,
+/// the build opens or creates each database in declaration order, checks its collation and
+/// applies or verifies its scripts.
+/// It checks that every persisted definition binds to the catalog and returns the engine.
+/// A failure after engine creation disposes it with its servers, workers and open
 /// databases, before the build throws. A database the engine opens but does not declare opens even
 /// when a stored CHECK calls a function the engine does not register; each write that would
 /// evaluate that CHECK fails with <c>CS01009</c> (owner decision 65 of 2026-10-09).
@@ -122,10 +114,8 @@ public sealed class SqlDatabaseEngineBuilder
     /// </summary>
     /// <remarks>
     /// A domain is visible in every database of the engine, and DDL and <c>CAST</c> resolve it through
-    /// the same catalog as the built-in types. The build adds the domains the declared schemas declare
-    /// (<c>schema.Type&lt;T&gt;</c>) and freezes the collection into <see cref="SqlDatabaseEngine.Types"/>
-    /// (phase 2), before any declared database binds a column to it; a registration after the build
-    /// began throws.
+    /// the same catalog as the built-in types. Registration closes at the start of the build.
+    /// The frozen catalog is available through <see cref="SqlDatabaseEngine.Types"/>.
     /// </remarks>
     public SqlTypeCollection Types { get; }
 
@@ -135,7 +125,7 @@ public sealed class SqlDatabaseEngineBuilder
     /// </summary>
     /// <param name="name">The database name, written once.</param>
     /// <param name="configure">
-    /// Declares the database's collation, schema and provisioning mode; invoked now. Without it the
+    /// Declares the database's collation, scripts and provisioning mode; invoked now. Without it the
     /// build only ensures the database exists.
     /// </param>
     /// <returns>This builder.</returns>
@@ -182,24 +172,6 @@ public sealed class SqlDatabaseEngineBuilder
         }
 
         return this;
-    }
-
-    /// <summary>
-    /// Declares a database with a reusable schema declaration: the short form of
-    /// <c>AddDatabase(schema.Name, database =&gt; database.Schema(schema))</c>, the database named by the
-    /// schema.
-    /// </summary>
-    /// <param name="schema">The schema declaration.</param>
-    /// <returns>This builder.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="schema"/> is null.</exception>
-    /// <exception cref="ArgumentException">The schema's name breaks the database-name rule.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// A build was attempted, or the engine already declares a database of the schema's name.
-    /// </exception>
-    public SqlDatabaseEngineBuilder AddDatabase(SqlSchema schema)
-    {
-        ArgumentNullException.ThrowIfNull(schema);
-        return AddDatabase(schema.Name, database => database.Schema(schema));
     }
 
     /// <summary>
@@ -273,25 +245,23 @@ public sealed class SqlDatabaseEngineBuilder
     /// on the thread pool, so the caller's synchronization context is never captured.
     /// </summary>
     /// <param name="cancellationToken">Cancels recovery and inline provisioning; owned resources are disposed.</param>
-    /// <returns>The operational engine with inline plans complete, deferred plans reserved for joint publication, and servers still stopped.</returns>
+    /// <returns>The operational engine with declared scripts processed and servers still stopped.</returns>
     /// <exception cref="OperationCanceledException">The build was canceled.</exception>
     /// <exception cref="InvalidOperationException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="ArgumentException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">See <see cref="BuildAsync"/>.</exception>
-    /// <exception cref="SqlSchemaMigrationException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="SqlScriptException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="AggregateException">See <see cref="BuildAsync"/>.</exception>
-    /// <exception cref="DatabaseException">The Unix engine root cannot be tightened automatically (<c>CK06007</c>).</exception>
+    /// <exception cref="DatabaseException">See <see cref="BuildAsync"/>.</exception>
     public SqlDatabaseEngine Build(CancellationToken cancellationToken = default)
         => Task.Run(async () => await BuildAsync(cancellationToken).ConfigureAwait(false)).GetAwaiter().GetResult();
 
     /// <summary>
-    /// Freezes composition and builds the engine with its workers and servers. If a populated-table
-    /// data-scaling step defers, the complete schema plan stays unpublished and reserved for the
-    /// provisioning worker; otherwise the plan runs inline. RunMigrationsInline forces inline work.
+    /// Freezes composition, builds the engine with its workers and servers and provisions
+    /// each database in declaration order. Each script statement commits independently.
     /// </summary>
     /// <param name="cancellationToken">Observed between the phases and by each provisioning step.</param>
-    /// <returns>The operational engine with inline plans complete, deferred plans reserved for joint publication, and servers still stopped.</returns>
+    /// <returns>The provisioned engine with servers still stopped.</returns>
     /// <exception cref="InvalidOperationException">
     /// A build was already attempted; a factory returned null; or the engine refused a product (a
     /// duplicate worker name, a product returned twice, a server that fronts another engine).
@@ -301,18 +271,15 @@ public sealed class SqlDatabaseEngineBuilder
     /// An option is outside its range (see <see cref="SqlDatabaseEngine.Create"/>); checked before
     /// anything is created, and the refusal names the engine.
     /// </exception>
-    /// <exception cref="SqlSchemaMigrationException">
-    /// A declared database was refused before anything was created (<c>CS03101</c>, a declared
-    /// CHECK that does not bind to the function catalog included), or its provisioning failed after
-    /// the engine was created (<c>CS03102</c> to <c>CS03105</c>, or <c>CS01009</c> for a stored
-    /// CHECK that calls a function the engine does not register); the engine was disposed.
+    /// <exception cref="DatabaseException">
+    /// A database is missing in Verify mode, has a different collation or contains an unresolved
+    /// definition, or the Unix engine root cannot be tightened automatically (<c>CK06007</c>).
     /// </exception>
     /// <exception cref="SqlScriptException">
     /// A declared script failed validation or a script statement failed during inline provisioning.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled; a created engine was disposed.</exception>
     /// <exception cref="AggregateException">The failure, together with a failure to dispose what it rejected.</exception>
-    /// <exception cref="DatabaseException">The Unix engine root cannot be tightened automatically (<c>CK06007</c>).</exception>
     public async ValueTask<SqlDatabaseEngine> BuildAsync(CancellationToken cancellationToken = default)
     {
         _state.BeginBuild();
@@ -323,26 +290,16 @@ public sealed class SqlDatabaseEngineBuilder
         SqlDatabaseEngine.ValidateOptions(Name, options);
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Phase 2: the function and type catalogs, frozen. Registration closed when the build began
-        // (Functions.Add and Types.Add check the same state as every other verb), so this is the
-        // final set, with the domains the declared schemas declare added first: a schema is
-        // compiled here, which touches no file, and bound in phase 3.
+        // Phase 2: freeze the final application registrations.
         SqlFunctionCatalog functions = Functions.Freeze();
-        var schemas = new SqlCompiledSchema?[_databases.Count];
-        for (int index = 0; index < schemas.Length; index++)
-        {
-            schemas[index] = SqlDeclaredDatabase.CompileSchema(Name, _databases[index], Types);
-        }
-
         SqlTypeCatalog types = Types.Freeze();
 
-        // Phase 3: every declaration's CHECKs and column types bound to the frozen catalogs; a
-        // refusal touches no file.
+        // Phase 3: parse static scripts before opening any files.
         var parserOptions = options.CreateParserOptions();
         var declarations = new SqlDeclaredDatabase[_databases.Count];
         for (int index = 0; index < declarations.Length; index++)
         {
-            declarations[index] = SqlDeclaredDatabase.Compile(Name, _databases[index], schemas[index], functions, types, parserOptions);
+            declarations[index] = SqlDeclaredDatabase.Compile(_databases[index], parserOptions);
         }
 
         cancellationToken.ThrowIfCancellationRequested();

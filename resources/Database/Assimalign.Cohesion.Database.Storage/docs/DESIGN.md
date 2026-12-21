@@ -246,23 +246,21 @@ Graph's foreign tests bind its setter with UnsafeAccessor and require an active 
 callback counts. A thrown callback therefore exercises the normal physical rollback and model
 compensation path without taking storage offline or introducing a public test surface.
 
-## Joint migration admission and unsafe-storage failures (#1447)
+## Checkpoint accounting and unsafe-storage failures (#1447)
 
 `JournalBytesSinceCheckpoint` excludes the last completed checkpoint's own record, and
 `IsCheckpointDue` uses that count for its size test. A checkpoint-only journal is never due,
 even with a one-byte threshold; appends still trigger the existing once-per-cycle wake.
 The count is advisory across a concurrent checkpoint and introduces no journal-format change.
 
-SQL joint migrations (#1447) now admit estimated volume space before saving their intent.
-This changes no kernel latch policy. Journal frame writes, drains and flushes still fence on
+Journal frame writes, drains and flushes fence on
 failure, including ENOSPC or an exception before the provider reports any written byte: the
 medium outcome cannot be proved. Unconfirmed commit waits, failed durable data-file flushes
 and failures after issuing a checkpoint header-slot write retain their fences. Engine-wide
 write-back/checkpoint/write-ahead-flush/version-purge failure windows and the repeated
 failed-checkpoint journal limit retain their offline policies; so do post-commit publication
 faults and interrupted open-time recovery. A read error or a prepared-page write refusal alone stays
-online. SQL documents the admission formula,
-its concurrency/expansion limits and CS03403's unknown publication outcome in its DESIGN.
+online.
 
 ## Maintenance due hints (#1279)
 
@@ -2334,7 +2332,7 @@ Paths use `<project>/...` as shorthand for
 | Shared Indexing | `Indexing/src/BTreeIndexManager.cs` EnsureFormat and `Indexing/src/BTreeIndex.cs` EnsureFormat, reading every registered root |
 | Graph | `Graph/src/Storage/GraphStore.cs` EnsureIndexFormat (entity headers via `Graph/src/Internal/Storage/GraphRecordCodec.cs`, registration version at `Graph/src/Storage/GraphStore.Indexes.cs`, roots); `Graph/src/Catalog/GraphCatalog.cs` EnsureFormat (every catalog record version via `Graph/src/Internal/Catalog/GraphCatalogCodec.cs`) |
 | Documents | `Documents/src/Catalog/DocumentCatalog.cs` EnsureIndexFormat (metadata kind/version headers via `Documents/src/Internal/Catalog/DocumentCatalogCodec.cs` EnsureHeader and EnsureVersion; registrations at `Documents/src/Catalog/DocumentCatalog.Indexes.cs`; roots) |
-| SQL, catalog and data | `Sql/src/SqlDatabaseEngine.cs` OpenCatalog (table-extension and index-record versions in `Sql/src/Catalog/SqlCatalog.cs`); `Sql/src/SqlDatabase.cs` ThrowIfFormatIsNotCurrent; `Sql/src/Internal/Provisioning/SqlSchemaProvisioner.cs` ValidateRecordedFormats; `Sql/src/SqlDatabase.cs` EnsureIndexFormats (data roots); shared storage gates on both sets |
+| SQL, catalog and data | `Sql/src/SqlDatabaseEngine.cs` OpenCatalog (table-extension and index-record versions in `Sql/src/Catalog/SqlCatalog.cs`); `Sql/src/SqlDatabase.cs` ThrowIfFormatIsNotCurrent; `Sql/src/SqlDatabase.cs` EnsureIndexFormats (data roots); shared storage gates on both sets |
 | KeyValuePair, catalog and data | `KeyValuePair/src/KeyValueDatabase.cs` ThrowIfFormatIsNotCurrent; `KeyValuePair/src/KeyValueDatabase.cs` EnsureIndexFormats (data roots); shared storage gates on both sets |
 | Blob | `Blob/src/BlobDatabase.cs` EnsureFormats, decoding owner-zero records with `Blob/src/Internal/Catalog/BlobCatalogCodec.cs` catalog-version gate |
 | Transactions | No model-specific persisted database-open format gate |

@@ -10,7 +10,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
@@ -19,82 +18,6 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection("SQL namespace DDL interlock")]
 public sealed class SqlSchemaDdlAdmissionTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - Schema DDL during joint deferred preparation refuses online, then succeeds after publication")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ExecuteAsync_SchemaDdlDuringDeferredMigration_ShouldStayOnline(bool drop)
-    {
-        // Arrange: pause after the first of two unpublished index builds.
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using var releaseWorker = new ManualResetEventSlim();
-        var enteredWorker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var storage = new CrashCaptureSqlStorageStrategy();
-        var builder = SqlDatabaseEngine.CreateBuilder("schema-deferred");
-        builder.Options.StorageStrategy = storage;
-        await using var engine = await builder.BuildAsync(timeout.Token);
-        var database = await engine.CreateDatabaseAsync("db", timeout.Token);
-        var items = new CompiledSchemaTable("items", "Item", [new("id", DatabaseType.Int32, false)], null, [], []);
-        var source = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "db", false, [], [items], []);
-        await database.ApplySchemaAsync(source, timeout.Token);
-        await using var holder = await database.CreateSessionAsync(timeout.Token);
-        await using var ddl = await database.CreateSessionAsync(timeout.Token);
-        await holder.ExecuteAsync("INSERT INTO items VALUES (1)", cancellationToken: timeout.Token);
-        await holder.ExecuteAsync("CREATE SCHEMA sales", cancellationToken: timeout.Token);
-        await holder.ExecuteAsync("CREATE TABLE sales.t(id INT)", cancellationToken: timeout.Token);
-        var target = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "db", false, [],
-            [new CompiledSchemaTable(items.Name, items.RowType, items.Columns, null,
-                [new("ix_one", ["id"]), new("ix_two", ["id"])], [])], []);
-        int trees = 0, resumed = 0, refusals = 0;
-        database.SchemaProvisioner.JointStage = phase =>
-        {
-            if (phase == "AfterTreeBuild" && Interlocked.Increment(ref trees) == 1)
-            {
-                enteredWorker.TrySetResult();
-                releaseWorker.Wait(timeout.Token);
-                Interlocked.Increment(ref resumed);
-            }
-        };
-        string command = drop ? "DROP SCHEMA sales CASCADE" : "CREATE SCHEMA other";
-        try
-        {
-            await database.SchemaProvisioner.ApplyAsync(target, timeout.Token, deferDataScalingSteps: true);
-            await enteredWorker.Task.WaitAsync(timeout.Token);
-            await using var transaction = await holder.BeginTransactionAsync(timeout.Token);
-            await holder.ExecuteAsync("INSERT INTO sales.t VALUES (7)", cancellationToken: timeout.Token);
-
-            // Act: definition DDL is excluded for the complete joint preparation.
-            // Exercise repeated admission while an unrelated table remains writable.
-            var elapsed = Stopwatch.StartNew();
-            do
-            {
-                await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
-                    await ddl.ExecuteAsync(command, cancellationToken: timeout.Token));
-                refusals++;
-                database.IsOffline.ShouldBeFalse();
-                database.Catalog.GetIndexes(database.Catalog.Tables.Single(table => table.Name == "items").ObjectId).ShouldBeEmpty();
-                await Task.Delay(1, timeout.Token);
-                elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(25));
-            } while (elapsed.Elapsed < TimeSpan.FromMilliseconds(150) || refusals < 10);
-            releaseWorker.Set();
-            while (database.SchemaProvisioner.Deferred is not null) { await Task.Delay(1, timeout.Token); }
-            await transaction.CommitAsync(timeout.Token);
-            (await ddl.ExecuteAsync(command, cancellationToken: timeout.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
-
-            // Assert: both trees publish together and the metadata lease is released.
-            refusals.ShouldBeGreaterThanOrEqualTo(10);
-            trees.ShouldBe(2);
-            resumed.ShouldBe(1);
-            database.SchemaProvisioner.JointMetrics!.SelfCommits.ShouldBe(1);
-            database.IsOffline.ShouldBeFalse();
-            engine.OfflineDatabases.ShouldBeEmpty();
-            database.Catalog.PendingMigration.ShouldBeNull();
-            database.Catalog.SchemaState.ShouldNotBeNull().ContentHash.ShouldBe(target.Hash);
-            database.Catalog.GetIndexes(database.Catalog.Tables.Single(table => table.Name == "items").ObjectId).Count.ShouldBe(2);
-            database.Catalog.Namespaces.Any(value => value.Name == (drop ? "sales" : "other")).ShouldBe(!drop);
-        }
-        finally { releaseWorker.Set(); }
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sql] - A namespace changed during DROP's lock wait receives a coded retry refusal")]
     public async Task ExecuteAsync_NamespaceChangedWhileWaiting_ShouldReleaseLocksWithoutPublication()
     {

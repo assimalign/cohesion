@@ -11,6 +11,8 @@ using Assimalign.Cohesion.Database.Sql.Language.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
+
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlTypeModifierTests

@@ -68,23 +68,15 @@ public sealed partial class SqlCatalog
     private const int tableRecordKind = 1;
     private const int counterRecordKind = SqlCatalogCreation.CounterRecordKind;
     private const int indexRecordKind = 5;
-    private const int schemaStateRecordKind = 6;
     private const int defaultCollationRecordKind = SqlCatalogCreation.CollationRecordKind;
     internal const int RecordSpaceFormatKind = 8;
-    private const int pendingMigrationRecordKind = 9;
     private const int scriptRecordKind = 12;
     private const int scriptStateRecordKind = 13;
-
-    private const int schemaStateChunkSize = 3 * 1024;
 
     private const int tableExtensionVersion = 10;
     private const int indexExtensionVersion = 4;
     private const int fullTextExtensionVersion = 5;
     private const int spatialExtensionVersion = 6;
-
-    private static readonly Encoding _strictUtf8 = new UTF8Encoding(
-        encoderShouldEmitUTF8Identifier: false,
-        throwOnInvalidBytes: true);
 
     private readonly SqlStorage _storage;
     private readonly Dictionary<(string Schema, string Name), TableSlot> _tables = new(TableNameComparer.Instance);
@@ -105,10 +97,6 @@ public sealed partial class SqlCatalog
     private (PageId PageId, int SlotIndex)? _counterLocation;
     private (PageId PageId, int SlotIndex)? _formatLocation;
     private (PageId PageId, int SlotIndex)? _defaultCollationLocation;
-    private List<(PageId PageId, int SlotIndex)> _schemaStateLocations = [];
-    private SqlCatalogSchemaState? _schemaState;
-    private SqlCatalogPendingMigration? _pendingMigration;
-    private List<(PageId PageId, int SlotIndex)> _pendingMigrationLocations = [];
 
     private SqlCatalog(SqlStorage storage)
     {
@@ -177,8 +165,7 @@ public sealed partial class SqlCatalog
         }
     }
 
-    // The catalog owns committed reclamation state and its retirement, as it owns pending
-    // migrations and script receipts; the worker captures immutable intent incarnations.
+    // The worker captures immutable snapshots of committed reclamation intents.
     /// <summary>Captures permanently retired table-owner identities whose storage reclamation is pending.</summary>
     /// <returns>A read-only snapshot unaffected by later publications or completed reclamations.</returns>
     /// <remarks>Prepared TRUNCATE and CTAS owners remain internal while they can become live.
@@ -301,43 +288,11 @@ public sealed partial class SqlCatalog
     }
 
     /// <summary>
-    /// Gets the canonical compiled schema most recently applied to this database,
-    /// or <see langword="null"/> when no schema has been recorded.
-    /// </summary>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
-    public SqlCatalogSchemaState? SchemaState
-    {
-        get
-        {
-            lock (_sync)
-            {
-                ThrowIfOffline();
-                return _schemaState;
-            }
-        }
-    }
-
-    /// <summary>Gets the durable deferred migration, or null when no migration is pending.</summary>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
-    public SqlCatalogPendingMigration? PendingMigration
-    {
-        get
-        {
-            lock (_sync)
-            {
-                ThrowIfOffline();
-                return _pendingMigration;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets the durable generation of committed logical catalog definitions. Schema application state
-    /// records this value to detect later DDL, including changes to ad-hoc objects.
+    /// Gets the durable generation of committed logical catalog definitions.
     /// </summary>
     /// <remarks>
-    /// The counter and the metadata change share one transaction. Recording applied-schema
-    /// state, saving an unchanged index directory or replacing storage with TRUNCATE does not advance it.
+    /// The counter and metadata change share a transaction. Saving a receipt or an unchanged
+    /// index directory and replacing storage with TRUNCATE leave the generation unchanged.
     /// </remarks>
     /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
     public ulong DdlGeneration
@@ -1180,115 +1135,6 @@ public sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Persists the canonical compiled schema most recently applied to this database.
-    /// The state is replaced atomically in one self-committing catalog transaction.
-    /// </summary>
-    /// <param name="state">The applied schema state to persist.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A task that completes once the state is durable.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="state"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The state's generation differs from the current catalog generation.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
-    public ValueTask SaveSchemaStateAsync(SqlCatalogSchemaState state, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(state);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        return SaveSchemaDocument(state, pending: null, cancellationToken);
-    }
-
-    /// <summary>Atomically records a migration intent before its worker may execute.</summary>
-    /// <param name="migration">The target schema and deferred step order.</param>
-    /// <param name="cancellationToken">Observed before writing the intent.</param>
-    /// <returns>A task that completes when the intent is durable.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="migration"/> is null.</exception>
-    /// <exception cref="OperationCanceledException">The token was canceled.</exception>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
-    public ValueTask SavePendingMigrationAsync(SqlCatalogPendingMigration migration, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(migration);
-        cancellationToken.ThrowIfCancellationRequested();
-        string document = JsonSerializer.Serialize(migration, SqlCatalogJsonContext.Default.SqlCatalogPendingMigration);
-        return SaveSchemaDocument(new SqlCatalogSchemaState(migration.ContentHash, document, DdlGeneration), migration, cancellationToken);
-    }
-
-    private ValueTask SaveSchemaDocument(SqlCatalogSchemaState state, SqlCatalogPendingMigration? pending, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        byte[] document = _strictUtf8.GetBytes(state.CanonicalDocument);
-        int chunkCount = document.Length == 0
-            ? 1
-            : ((document.Length - 1) / schemaStateChunkSize) + 1;
-        var records = new List<byte[]>(chunkCount);
-
-        for (int index = 0; index < chunkCount; index++)
-        {
-            int offset = index * schemaStateChunkSize;
-            int length = Math.Min(schemaStateChunkSize, document.Length - offset);
-            records.Add(EncodeSchemaStateChunk(
-                state.ContentHash,
-                state.Generation,
-                index,
-                chunkCount,
-                document.AsSpan(offset, length), pending is null ? schemaStateRecordKind : pendingMigrationRecordKind));
-        }
-
-        lock (_sync)
-        {
-            ThrowIfOffline();
-            if (state.Generation != _ddlGeneration)
-            {
-                throw new SqlCatalogException("CS04064", ErrorMessages.CatalogSaveSchemaDocumentSqlCatalog);
-            }
-
-            var locations = new List<(PageId PageId, int SlotIndex)>(records.Count);
-
-            Action? publishHistory = null;
-            using var checkpointAdmission8 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using (var transaction = _storage.BeginTransaction("SqlCatalog"))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                foreach (var location in pending is null ? _schemaStateLocations : _pendingMigrationLocations)
-                {
-                    _storage.DeleteRow(transaction, location.PageId, location.SlotIndex);
-                }
-
-                if (pending is null)
-                {
-                    foreach (var location in _pendingMigrationLocations)
-                    {
-                        _storage.DeleteRow(transaction, location.PageId, location.SlotIndex);
-                    }
-                }
-
-                foreach (byte[] record in records)
-                {
-                    locations.Add(_storage.InsertRow(transaction, record));
-                }
-
-                if (pending is null) { publishHistory = StageSchemaHistory(transaction, state.ContentHash, state.Generation); }
-                transaction.Commit();
-            }
-
-            if (pending is null)
-            {
-                publishHistory!();
-                _schemaStateLocations = locations;
-                _schemaState = state;
-                _pendingMigrationLocations = [];
-                _pendingMigration = null;
-            }
-            else
-            {
-                _pendingMigrationLocations = locations;
-                _pendingMigration = pending;
-            }
-            return default;
-        }
-    }
-
     // ── Persistence ────────────────────────────────────────────────────
 
     private void BindEnums(SqlCatalogTable table)
@@ -1316,8 +1162,6 @@ public sealed partial class SqlCatalog
     private void Load()
     {
         ThrowIfOffline();
-        var schemaStateChunks = new List<SchemaStateChunk>();
-        var pendingChunks = new List<SchemaStateChunk>();
         using var iterator = _storage.GetUnitIterator();
 
         while (iterator.MoveNext())
@@ -1405,18 +1249,6 @@ public sealed partial class SqlCatalog
                         { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
                         break;
 
-                    case schemaStateRecordKind:
-                    case pendingMigrationRecordKind:
-                        var chunk = DecodeSchemaStateChunk(ref reader);
-                        (kind == schemaStateRecordKind ? schemaStateChunks : pendingChunks).Add(new SchemaStateChunk(
-                            chunk.ContentHash,
-                            chunk.Generation,
-                            chunk.Index,
-                            chunk.Count,
-                            chunk.Document,
-                            (unit.PageId, unit.SlotIndex)));
-                        break;
-
                     case defaultCollationRecordKind:
                         _defaultCollation = Collation.FromId((byte)reader.ReadInt8());
                         if (!reader.IsAtEnd)
@@ -1455,10 +1287,6 @@ public sealed partial class SqlCatalog
                         }
                         _scriptStateLocation = (unit.PageId, unit.SlotIndex);
                         break;
-                    case schemaHistoryRecordKind:
-                        LoadSchemaHistory(ref reader, (unit.PageId, unit.SlotIndex));
-                        if (!reader.IsAtEnd) { throw new SqlCatalogException("CS06059", ErrorMessages.SchemaHistoryInvalid); }
-                        break;
                     case functionRecordKind:
                     case domainRecordKind:
                         LoadDefinition(kind, reader.ReadString(out _), (unit.PageId, unit.SlotIndex));
@@ -1496,37 +1324,6 @@ public sealed partial class SqlCatalog
         LoadIndexDirectory();
         ValidateSequenceDirectory(tablesById);
         ValidateViewDirectory(tablesById);
-
-        if (schemaStateChunks.Count > 0)
-        {
-            _schemaState = AssembleSchemaState(schemaStateChunks);
-            _schemaStateLocations = schemaStateChunks.Select(chunk => chunk.Location).ToList();
-        }
-
-        if (_schemaHistory.Values.Any(value => value.Entry.LastAppliedGeneration > _ddlGeneration) ||
-            _schemaState is { } applied && (!_schemaHistory.TryGetValue(applied.ContentHash, out var history) ||
-                history.Entry.LastAppliedGeneration != applied.Generation))
-        { throw new SqlCatalogException("CS06059", ErrorMessages.SchemaHistoryInvalid); }
-
-        if (pendingChunks.Count > 0)
-        {
-            SqlCatalogSchemaState pending = AssembleSchemaState(pendingChunks);
-            try
-            {
-                _pendingMigration = JsonSerializer.Deserialize(pending.CanonicalDocument,
-                    SqlCatalogJsonContext.Default.SqlCatalogPendingMigration)
-                    ?? throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogLoadSqlCatalog8);
-                if (!string.Equals(pending.ContentHash, _pendingMigration.ContentHash, StringComparison.Ordinal))
-                {
-                    throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogLoadSqlCatalog9);
-                }
-            }
-            catch (Exception failure) when (failure is JsonException or ArgumentException)
-            {
-                throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogLoadSqlCatalog10, failure.Message));
-            }
-            _pendingMigrationLocations = pendingChunks.Select(chunk => chunk.Location).ToList();
-        }
     }
 
     private void ThrowIfOffline()
@@ -2309,7 +2106,7 @@ public sealed partial class SqlCatalog
     /// <param name="primaryKeyColumns">The primary-key columns, or null for no primary key.</param>
     /// <param name="constraints">The foreign-key and check definitions.</param>
     /// <param name="owner">The table's ownership classification.</param>
-    /// <param name="owningSchema">The compiled schema name for schema-owned tables; otherwise null.</param>
+    /// <param name="owningSchema">The script ownership identifier for schema-owned tables; otherwise null.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>The unpublished table definition with an assigned object identity.</returns>
     /// <exception cref="ArgumentNullException">A required argument is null.</exception>
@@ -2344,7 +2141,7 @@ public sealed partial class SqlCatalog
     /// <param name="primaryKeyColumns">The primary-key columns, or null for no primary key.</param>
     /// <param name="constraints">The foreign-key and check definitions.</param>
     /// <param name="owner">The table's ownership classification.</param>
-    /// <param name="owningSchema">The compiled schema name for schema-owned tables; otherwise null.</param>
+    /// <param name="owningSchema">The script ownership identifier for schema-owned tables; otherwise null.</param>
     /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>The unpublished table definition with an assigned object identity.</returns>
@@ -2572,7 +2369,7 @@ public sealed partial class SqlCatalog
                         replacement.Type.Precision != column.Type.Precision || replacement.Type.Scale != column.Type.Scale) { EnsureNoViewReads(existing.Table, column.Name, rename: true); }
                 }
             }
-            EnsurePhysicalLayoutKept(existing?.Table, table, keptTable: false);
+            EnsurePhysicalLayoutKept(existing?.Table, table);
             ValidateColumns(table.Schema, table.Name, table.Columns, table.PrimaryKeyColumns);
             ValidateConstraints(table);
             var names = new HashSet<string>(table.Constraints.Select(constraint => constraint.Name), StringComparer.OrdinalIgnoreCase);
@@ -2632,17 +2429,14 @@ public sealed partial class SqlCatalog
     /// <summary>
     /// Refuses a published definition that would move a stored component to another
     /// column. A new table starts with no dropped column. A replacement keeps the
-    /// definition it replaces as its prefix for ordinary ALTER publication. A joint
-    /// kept table may also mark dropped components, while surviving columns retain
-    /// their physical ordinals and new columns append beyond the old physical count. Every stored version is decoded through these
+    /// definition it replaces as its prefix. Every stored version is decoded through these
     /// ordinals, so a replacement that renumbered them would read each value from
     /// another column's component.
     /// </summary>
     /// <param name="existing">The definition being replaced, or null for a new table.</param>
     /// <param name="table">The definition being published.</param>
-    /// <param name="keptTable">Whether this is a joint publication retaining the heap owner.</param>
     /// <exception cref="SqlCatalogException">The published definition renumbers a physical column.</exception>
-    private static void EnsurePhysicalLayoutKept(SqlCatalogTable? existing, SqlCatalogTable table, bool keptTable)
+    private static void EnsurePhysicalLayoutKept(SqlCatalogTable? existing, SqlCatalogTable table)
     {
         if (existing is null)
         {
@@ -2654,9 +2448,7 @@ public sealed partial class SqlCatalog
             return;
         }
 
-        bool kept = keptTable
-            ? existing.DroppedColumnOrdinals.All(table.DroppedColumnOrdinals.Contains) && table.PhysicalColumnCount >= existing.PhysicalColumnCount
-            : existing.DroppedColumnOrdinals.SequenceEqual(table.DroppedColumnOrdinals) && table.Columns.Count >= existing.Columns.Count;
+        bool kept = existing.DroppedColumnOrdinals.SequenceEqual(table.DroppedColumnOrdinals) && table.Columns.Count >= existing.Columns.Count;
         for (int ordinal = 0; kept && ordinal < existing.Columns.Count; ordinal++)
         {
             var column = existing.Columns[ordinal];
@@ -2664,24 +2456,16 @@ public sealed partial class SqlCatalog
             for (int index = 0; index < table.Columns.Count; index++)
             { if (table.Columns[index].Name.Equals(column.Name, StringComparison.OrdinalIgnoreCase)) { targetOrdinal = index; break; } }
             int physical = existing.GetPhysicalOrdinal(ordinal);
-            if (keptTable && targetOrdinal < 0)
-            { kept = table.DroppedColumnOrdinals.Contains(physical); continue; }
             kept = targetOrdinal >= 0 && table.GetPhysicalOrdinal(targetOrdinal) == physical;
             if (kept && !string.Equals(column.MissingValueLiteral, table.Columns[targetOrdinal].MissingValueLiteral, StringComparison.Ordinal))
             {
                 throw new SqlCatalogException("CS05060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EnsurePhysicalLayoutKeptSqlCatalog2, column.Name));
             }
         }
-        if (keptTable)
-        {
-            for (int ordinal = 0; kept && ordinal < table.Columns.Count; ordinal++)
-            { if (existing.FindColumn(table.Columns[ordinal].Name) is null) { kept = table.GetPhysicalOrdinal(ordinal) >= existing.PhysicalColumnCount; } }
-        }
-
         if (!kept)
         {
             throw new SqlCatalogException("CS05060",
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, keptTable ? ErrorMessages.KeptTableLayoutMismatch : ErrorMessages.ReplacementTableLayoutMismatch, table.Schema, table.Name));
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ReplacementTableLayoutMismatch, table.Schema, table.Name));
         }
     }
 
@@ -2828,103 +2612,9 @@ public sealed partial class SqlCatalog
         return (owner, owningSchema);
     }
 
-    private static byte[] EncodeSchemaStateChunk(
-        string contentHash,
-        ulong generation,
-        int index,
-        int count,
-        ReadOnlySpan<byte> document,
-        int kind)
-    {
-        var writer = new DatabaseKeyWriter();
-        writer.AppendInt32(kind)
-              .AppendString(contentHash, Collation.Binary)
-              .AppendInt32(index)
-              .AppendInt32(count)
-              .AppendBinary(document)
-              .AppendInt64((long)generation);
-        return writer.ToArray();
-    }
-
-    private static SchemaStateChunk DecodeSchemaStateChunk(ref DatabaseKeyReader reader)
-    {
-        string contentHash = reader.ReadString(out _);
-        int index = reader.ReadInt32();
-        int count = reader.ReadInt32();
-        byte[] document = reader.ReadBinary();
-        if (reader.IsAtEnd)
-        {
-            throw new SqlCatalogException("CS06060",
-                ErrorMessages.DecodeSchemaStateChunkSqlCatalog);
-        }
-        ulong generation = (ulong)reader.ReadInt64();
-        if (!reader.IsAtEnd)
-        {
-            throw new SqlCatalogException("CS06059", ErrorMessages.DecodeSchemaStateChunkSqlCatalog2);
-        }
-        return new SchemaStateChunk(contentHash, generation, index, count, document, default);
-    }
-
-    private static SqlCatalogSchemaState AssembleSchemaState(IReadOnlyList<SchemaStateChunk> chunks)
-    {
-        SchemaStateChunk first = chunks[0];
-        if (first.Count <= 0 || first.Count != chunks.Count)
-        {
-            throw new SqlCatalogException("CS06059", ErrorMessages.CatalogAssembleSchemaStateSqlCatalog);
-        }
-
-        var ordered = new byte[first.Count][];
-        int documentLength = 0;
-
-        foreach (SchemaStateChunk chunk in chunks)
-        {
-            if (chunk.Count != first.Count || chunk.Generation != first.Generation ||
-                !string.Equals(chunk.ContentHash, first.ContentHash, StringComparison.Ordinal) ||
-                chunk.Index < 0 ||
-                chunk.Index >= ordered.Length ||
-                ordered[chunk.Index] is not null)
-            {
-                throw new SqlCatalogException("CS06059", ErrorMessages.CatalogAssembleSchemaStateSqlCatalog2);
-            }
-
-            ordered[chunk.Index] = chunk.Document;
-            documentLength = checked(documentLength + chunk.Document.Length);
-        }
-
-        var document = new byte[documentLength];
-        int offset = 0;
-        foreach (byte[] chunk in ordered)
-        {
-            if (chunk is null)
-            {
-                throw new SqlCatalogException("CS06059", ErrorMessages.CatalogAssembleSchemaStateSqlCatalog3);
-            }
-
-            chunk.CopyTo(document, offset);
-            offset += chunk.Length;
-        }
-
-        try
-        {
-            return new SqlCatalogSchemaState(first.ContentHash, _strictUtf8.GetString(document), first.Generation);
-        }
-        catch (DecoderFallbackException)
-        {
-            throw new SqlCatalogException("CS06059", ErrorMessages.CatalogAssembleSchemaStateSqlCatalog4);
-        }
-    }
-
     private sealed record TableSlot(SqlCatalogTable Table, (PageId PageId, int SlotIndex) Location);
 
     private sealed record IndexSlot(SqlCatalogIndex Index, (PageId PageId, int SlotIndex) Location);
-
-    private sealed record SchemaStateChunk(
-        string ContentHash,
-        ulong Generation,
-        int Index,
-        int Count,
-        byte[] Document,
-        (PageId PageId, int SlotIndex) Location);
 
     private sealed class IndexNameComparer : IEqualityComparer<(ulong TableObjectId, string Name)>
     {

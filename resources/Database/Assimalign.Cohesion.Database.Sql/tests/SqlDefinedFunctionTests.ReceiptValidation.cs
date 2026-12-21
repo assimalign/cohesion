@@ -39,7 +39,7 @@ public sealed partial class SqlDefinedFunctionTests
             var database = await engine.OpenDatabaseAsync("functions", CancellationToken.None);
             ulong generation = database.Catalog.DdlGeneration;
             string json = $$"""
-                {"Name":"001","ContentHash":"{{hash}}","StatementCount":1,"CompletedStatements":1,"BaseGeneration":{{generation}},"Generation":{{generation}},"SchemaHash":null,"Objects":["T:\"dbo\".\"unrelated\""],"StatementObjects":["T:\"dbo\".\"unrelated\""]}
+                {"Name":"001","ContentHash":"{{hash}}","StatementCount":1,"CompletedStatements":1,"BaseGeneration":{{generation}},"Generation":{{generation}},"Objects":["T:\"dbo\".\"unrelated\""],"StatementObjects":["T:\"dbo\".\"unrelated\""]}
                 """;
             var record = new DatabaseKeyWriter().AppendInt32(12).AppendString(json, Collation.Binary).ToArray();
             using var transaction = database.CatalogStorage.BeginTransaction();

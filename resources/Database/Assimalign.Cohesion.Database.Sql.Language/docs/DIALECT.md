@@ -464,8 +464,7 @@ session with CS07001. Invalid acknowledgments end it with CS07002.
 The byte buffer fills across rows. The table producer retains one row, one nonlocking
 page pin, a reusable row encoder and the table-scoped iterator's 8-byte entry per table page.
 It takes no writer, row or object locks. Its physical iterator visits only the target's data
-pages, excluding unrelated tables and indexes. COPY waits for deferred migration admission before
-capturing its snapshot or binding its columns. Embedded statement execution shares COPY's session
+pages, excluding unrelated tables and indexes. Embedded statement execution shares COPY's session
 admission; overlapping statements and transaction controls are refused.
 Backpressure, cancellation, disconnect and destination exceptions release statement admission,
 snapshot and buffers. Concurrent commits remain invisible to the export. A destination can
@@ -812,10 +811,7 @@ indexes keep their existing NULL semantics. UPDATE, UPDATE FROM, ON CONFLICT DO 
 referential actions, DELETE/USING, TRUNCATE, rewrites and identity backfill maintain the subset.
 Dropping a predicate/key column through SQL drops its partial index. `ALTER TABLE ... ALTER
 COLUMN ... TYPE` on a predicate column fails with CS03083, including widening. To make that
-change through SQL, drop and recreate the index around it. Compiled-schema migrations drop
-and recreate declared partial indexes around type-facet changes. When a typed deployment changes
-the storage type of a column used by an ad hoc partial predicate, it rebinds the predicate and
-rebuilds the tree. If rebinding fails, the deployment reports CS03105 with cause CS03083.
+change through SQL, drop and recreate the index around it.
 RENAME preserves the expression.
 
 **Conservative implication.** Mandatory AND conjuncts on both sides are matched after binding
@@ -2316,8 +2312,6 @@ with operation `DROP SCHEMA`. Both schema statements are self-committing DDL and
 
 DROP SCHEMA acquires table locks before its definition metadata lease and revalidates the
 namespace contents before publication. A changed set receives `CS05013` with a retry remedy.
-Deferred typed migration steps wait cancellably for definition metadata leases; overlapping
-schema DDL cannot fail a migration merely by holding that lease.
 
 After DROP SCHEMA/TABLE/INDEX or ALTER TABLE commits its catalog change, caller cancellation
 cannot interrupt required binding or live index-directory cleanup. Cleanup attempts every
@@ -2366,30 +2360,7 @@ count child carries its LIMIT, OFFSET, FETCH or TOP clause in its plan detail. P
 does not execute volatile functions in these children.
 Rows travel unchanged in existing SQL header/row/complete frames.
 
-## Admission during deferred provisioning (49a)
-
-While a code-first migration runs on populated tables, statements referencing its reserved
-tables wait before binding; all plan targets remain reserved through publication.
-This includes FK parents in CREATE TABLE, ALTER ADD COLUMN and ALTER ADD CONSTRAINT,
-so a pending unique index is available when the FK is checked. FK neighbours
-are reserved when the FK changes, either end rewrites or matching parent key trees change;
-stable neighbours remain available, though FK probes into a reserved table wait.
-Statements naming a new table in the plan also wait before binding, then see the published table
-or the ordinary undefined-table error if preparation failed; creating its reserved name refuses CS03404.
-
-EXPLAIN recursively admits its wrapped statement through the same table reservations before
-planning, so its access path reflects the completed migration.
-After admission, writes enforce the completed column nullability and bounds. Unrelated
-tables remain available. Code-first changes to built-in `VARCHAR` length and `DECIMAL`
-precision in a deferred plan use joint validation/preparation. Every deferred plan publishes its
-complete target in one catalog commit, including cheap additions and drops (#1778, SQ-A5).
-Before publication a failure reports CS03402 and keeps the old schema online. Only a matching
-target Build resumes interrupted preparation; a different-target Build discards it and replans
-from the stored schema. A no-target open discards without a provisioning report or trace; a
-successful Verify clears a declared discard observation. RunMigrationsInline, empty-table Build
-and ApplySchemaAsync use the same joint executor inline. Default-only changes publish jointly
-(SET or DROP DEFAULT) with destructive opt-in (CS03105 without it), with CS03402 before
-publication and CS03403 for an unconfirmed commit.
+## Referential actions
 
 Referential SET NULL and SET DEFAULT update only matching foreign-key columns, using the
 ordinary domain, nullability, CHECK, outgoing/incoming FK, MVCC and index machinery.
@@ -2638,13 +2609,9 @@ For example, `CHECK (QTY>0   and /* upper */ qty<100)` is stored, and reported i
 and `DEFAULT +5` as `5`. The renderer's corpus and a randomized round-trip test
 (`SqlExpressionRendererTests`) pin both the canonical spelling of every form a
 CHECK accepts and the invariant that parsing the rendered text yields the same
-tree. A CHECK supplied by a compiled schema (`table.Check(name, sql)`) keeps its
-author's spelling in the schema document; the engine compares it with the catalog by
-canonical form, so reapplying an unchanged schema stays a no-op. Before the engine's
-build touches any file it parses that text as exactly one expression and binds it to
-the engine's functions and the table's declared columns, applying the same rules
-`CREATE TABLE` applies (only `IMMUTABLE` functions among them), and refuses the
-declaration with `CS03101` when it does not bind.
+tree. A CHECK supplied by a compiled schema keeps its author's spelling in the
+schema document. The add-on renders it into DDL. The engine binds names, types and
+function volatility when executing that statement.
 
 **Size.** A table's whole definition, including canonical CHECK/DEFAULT text and the
 resolved function identities (consecutive repeats are compacted), is one catalog record
@@ -2909,116 +2876,13 @@ length, while non-space overflow refuses. Each rewrite chunk
 evaluates USING, domains and CHECKs before entering the database-wide physical apply gate.
 Failed builds expose their abandoned owner through pending reclamations until its pages are freed.
 Full-definition identity-type changes retain their refusal; use explicit TYPE for integer identity conversion.
-Typed-schema plans containing a TYPE rewrite and every deferred migration prepare their complete target unpublished, using
-the same assignment conversion/copy path, then publish every table, index, constraint and applied
-marker in one commit (#1447, SQ-A3). Build defers populated work to the provisioning worker.
-Empty-table Build, RunMigrationsInline and ApplySchemaAsync use the same
-joint executor inline for every plan, including default-only changes (#1778, SQ-A6).
-Before publication users on touched tables wait through the lock manager; DML on other tables
-proceeds. Definition DDL is refused database-wide from Build through queue time and worker completion.
-CREATE TABLE, CTAS, CREATE VIEW, CREATE SEQUENCE and ALTER TABLE RENAME TO cannot claim an
-unpublished joint target name (CS03404). Existing table/view/sequence name clashes refuse at
-planning with CS03105, and catalog publication checks the same namespace again under its lock.
-Implicit identity-sequence naming skips every pending joint table name, including suffixed
-candidates. Permanently abandoned owned sequences surrender names atomically at publication;
-they do not refuse a new declared table during planning (including the 49a path).
-Conversion, FK, CHECK, NOT NULL, unique and domain failures discard preparation and the pending
-intent with CS03402, leaving the old schema online. There is no compensation or automatic retry.
-An old/no-target application opens the old schema after interrupted preparation; a matching new
-Build may replan it. After successful publication, history orders declarations by
-FirstAppliedGeneration. An earlier first-applied declaration is a rollback; a later one is a
-roll-forward under new-schema rules, including destructive opt-in. LastAppliedGeneration does
-not change that order. Equal applied hashes skip work.
 
-A rollback applies only Safe steps that re-create no dropped object and validate no existing
-data. If any step is held, the whole plan runs no step and opens at the stored schema,
-Degraded with CS03405 and both hashes plus refused steps in Provisioning.Detail and Hosting health.
-The old declaration's opt-in cannot authorize a rollback to delete or hide newer data or reject
-newer rows. The full classification is:
+A single ALTER COLUMN TYPE publishes its replacement atomically. A script with several
+such statements can stop between them. The schema add-on uses the same statement
+boundaries. It can drop and re-add a foreign key around a change to both sides.
 
-| Step | In a rollback | Why |
-| --- | --- | --- |
-| AddTable | Held | A re-created table would be empty instead of recovering its dropped rows. |
-| AddColumn | Held | A re-added column exposes NULL/defaults at a new ordinal instead of its dropped values. |
-| DropTable, DropColumn | Held | Removes data written by the newer application. |
-| AlterTable | Held | The planner classes key/order changes Destructive. |
-| AlterColumn: Safe, with no existing-data validation | Applied | Exact widening without a retained CHECK/FK scan preserves every source value. |
-| AlterColumn: validation or non-Safe | Held | NOT NULL tightening, domain checks, narrowing and default changes can reject or change newer values; CHAR width changes and TYPE rewrites with retained CHECK/FK constraints require validation. |
-| AddConstraint | Held | CHECK and foreign keys validate existing rows; any UNIQUE constraint addition follows the same rule (compiled UNIQUE currently uses a unique AddIndex). |
-| AddIndex: unique | Held | Uniqueness validates existing rows and can reject newer duplicates. |
-| AddIndex: non-unique, no predicate, keys provably within limit | Applied | The complete encoded key fits 1,024 bytes for every row the stored schema can hold, without retained heap-owner validation. |
-| AddIndex: other non-unique | Held | Predicates, unbounded or unproved key widths, oversized composite keys, and heap-owned replacements with retained CHECK/domain/FK validation can reject newer rows. |
-| DropIndex | Applied | Removes an access path without deleting table values. |
-| DropConstraint | Applied | Removes validation without deleting rows. |
-| AddDomain, DropDomain | Applied | These steps change no catalog and validate no rows; the engine registers domains. A transition into a domain uses AlterColumn and is held. |
-
-A never-seen destructive declaration without opt-in holds with CS03105 (T3-4); a new declaration
-or roll-forward with opt-in follows the forward-migration policy. Build succeeds for holds;
-pipelines needing failure on drift must select Verify (CS03103). Explicit ApplySchemaAsync
-consults the same history, throws CS03105 with the refused rollback steps and changes nothing,
-with or without opt-in. Deliberately accepting loss requires a new declaration with its own opt-in.
-
-A held Build runs no declared script and suspends owner decision 65's step-6 validation of
-removed application functions/domains. Its hold survives offline/reopen, rewrite and explicit
-refusal while the stored hash is unchanged. Redeploying the stored or a successfully applied
-newer declaration clears health. Health and event detail is capped at 4,096 UTF-16 code units
-including an ellipsis, without splitting a surrogate pair. Writes use the stored schema:
-omitted required columns fail without a default and use the stored default when one exists.
-History is never evicted; an ancestor never applied here counts as new until lineage is added.
-SqlSchemaRollbackTests and SqlSchemaRollbackPolicyTests are the executable provisioning corpus.
-Dependent-view refusals,
-old snapshots and retryable CS04006 writers retain the single-statement contract.
-VARCHAR narrowing always takes the joint TYPE path because assignment may trim excess spaces;
-CHAR width changes also rewrite. Default changes without a TYPE rewrite publish jointly,
-including SET and DROP DEFAULT with destructive opt-in (CS03105 without it); a frozen missing
-value retains its original value. Typed reconciliation preserves inherited SQL-domain defaults
-and explicit DEFAULT NULL overrides.
-Metadata planning refusals report CS03105; joint reservation failures throw CS03402. Imperative
-interruption clears Provisioning; deferred failures remain sticky. Before intent save, Build
-checks only the metadata space floor, without owner snapshots or row
-decodes. The worker measures actual rewritten record/key bytes and conversion growth before prepared writes.
-A volume watchdog checks each copy/index bracket and the catalog publication bracket after
-validation. An engine reserve covers discard, old/prepared-owner reclamation WAL up to the
-configured checkpoint bound and poll overshoot, dirty buffer-pool capacity and a margin.
-Copy-owned unflushed allocations remain charged until the forced checkpoint, including Unix
-sparse growth. Measured tree heights bound brackets; reusable free pages reduce allocation
-terms. A refusal stops CS03402 online with the old objects usable. Copy-owned WAL triggers
-checkpoints at 16 MiB; a busy reclamation bracket retries with cancellation. A 25% estimate
-margin and declaration-derived publication allowance complete admission; Sql DESIGN defines
-the formulas. Untouched tables never change the admission need. The executable FourthPass
-corpus retains the volume limit through reclamation and flushing after both stop and success.
-The residual risk is other writers' WAL and data allocations exceeding the engine reserve's
-margin, max(1 MiB, ceil(E0/4)), during the copy and during the whole reclamation drain after a
-stop or publication, including WAL that accrues while an in-flight, possibly stalled,
-reclamation bracket delays the checkpoint; and the engine-wide disk-full behaviour that applies
-to every workload. Sql DESIGN states the reserve and its terms.
-Insufficient space reports CS03402 with needed/available bytes online, including resumed intents.
-WAL write/flush, unconfirmed commit and existing engine-wide failure policies still take storage
-offline. An unconfirmed publication uses CS03403 and leaves recovery to decide old/new.
-Deferred Build does not copy data; RunMigrationsInline or any declared script forces the typed
-copy inline during Build. The executable SqlJointTypeMigrationTests corpus covers these edges.
-In every joint plan, additive indexes and CHECK, NOT NULL, UNIQUE and foreign-key constraint
-changes can keep the physical heap owner (#1777, SQ-A4). Nullable appends with immutable missing
-values, non-identity logical backfills, DROP COLUMN, VARCHAR widening, same-scale DECIMAL precision
-changes, aliases and defaults also keep it (#1778, SQ-A6). Surviving physical ordinals and value
-representations remain identical. Precision tightening scans and refuses invalid rows; dropped
-column bytes remain intact until publication. Reserved-table writers wait, then enforce the new
-declaration or receive a stale-plan retry. A statement naming a dropped column is refused.
-Dropping a heap-owned index without a same-name replacement keeps the heap; its pages remain
-until the table retires (DROP TABLE or a later TYPE rewrite). IX-S1 (#1808) will give indexes
-separate pages and reclaim them on drop. A same-name heap-owned replacement still rewrites;
-alternate-tree drops and replacements retain their heaps and retire separate owners.
-New trees build unpublished against that heap; added constraints validate existing rows under
-the joint X locks before tree builds. Index-only changes need no additional validation scan;
-unchanged foreign-key pairs are skipped. Drops, new trees and rewritten tables publish in the same single commit.
-Space admission counts only new trees for a kept table. Failed preparation reclaims those
-trees and retains its heap and published indexes. The SqlJointTypeMigrationTests.KeepOwners
-conformance corpus covers owner retention, constraint failures, mixed publication and crash images.
-SQL format 35 introduced separate tree ownership and durable per-table classification; format 34
-introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
-introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
-job. Current format 50
-stores history in kind 3 and one registration per index in kind 16. Table extension 10
+Current format 50 refuses record kinds 3, 6 and 9 with CS06059 and stores one
+registration per index in kind 16. Table extension 10
 carries constraint timing and stored generation metadata. Posting indexes record the analyzer
 descriptor. A different version reports CS06041 before any write. Compiled schemas use v13.
 SQL format 27 introduced the per-column TYPE default-assignment flag in table extension 7; older files
@@ -3061,10 +2925,9 @@ COLUMN freezes its missing value once, including NULL when it had no default. An
 reads that value after changing/dropping the insert default and after restart. Explicit stored
 NULL stays NULL. Precision tightening and VARBINARY narrowing validate visible values, including a visible row
 that still reads its frozen literal. Historical numeric/binary literals bind independently of current
-precision/length bounds; a literal used by no visible row does not block tightening. A compiled
-apply with an out-of-bound visible value refuses with CS03402 and retains the old schema online.
+precision/length bounds. A literal used by no visible row does not block tightening.
 Newly appended defaults and later assignments must fit their declaration. Character assignment
-retains its trimming/padding rules; joint character-width changes rewrite rows. The frozen value uses
+retains its trimming/padding rules. TYPE can rewrite rows. The frozen value uses
 the separate missing attribute model described by PostgreSQL
 (src/backend/access/common/heaptuple.c:151-180) and column-default operation
 (src/backend/commands/tablecmds.c:8201-8268).
@@ -3748,8 +3611,6 @@ metadata affect encoded sizes.
 | Views | One record per view including dependencies | 8,092 bytes each (CS03033). |
 | Sequences and identity columns | One definition and one reservation per sequence | 8,092 bytes per definition (CS03072). |
 | Ownership and reclamation | Ownership is part of each owned definition. Each retired owner has a separate intent. | No separate list of owners or retired objects. |
-| Applied schema and pending migration | Separate documents split into 3,072-byte chunks | No single-record limit on tables or migration steps. |
-| Applied-schema history | Up to 32 hashes and generation pairs per chunk | Another chunk starts after 32 entries. Earlier hashes remain available. |
 | Declared scripts | One receipt per script, containing its object claims, statement targets and parameter types | 8,092 bytes per receipt (CS05042). The script-set marker stores only a digest and generation. |
 
 For example, a script named `s` with 200 statements, no typed-schema hash and
@@ -5108,9 +4969,9 @@ captured catalog's order. Use `ORDER BY` for a particular sort across catalog im
 | `DOMAIN` | NULL | NULL | Domain name |
 | `SEQUENCE` | Sequence namespace | Owning table name or NULL for a standalone sequence | Sequence name |
 
-`OWNER` is `Schema` for objects provisioned by a typed schema or a script declared
+`OWNER` is `Schema` for objects provisioned by a script declared
 on the database builder, and `Adhoc` for objects created by ordinary SQL.
-`OWNING_SCHEMA` names the provisioning schema, which can differ from the object's
+`OWNING_SCHEMA` names the owning database, which can differ from the object's
 SQL namespace, and is NULL for `Adhoc`. A sequence attached to a column through
 identity, `SERIAL`, or `OWNED BY` inherits these values from its table. A standalone
 sequence is `Adhoc`. Built-in functions and engine registrations have no ownership
@@ -7123,9 +6984,7 @@ lengths can compare equal under the index's collation.
   spaces on both sides (`varchar.c:746-776`), while TEXT equality retains them (`varlena.c:1429-1480`).
   Full-definition ALTER COLUMN validates every CHAR length change, widening included, and refuses changes that
   would repad existing non-null values. An unchanged length can change nullability when existing
-  values satisfy it. Empty or all-null columns can change length. Explicit TYPE and typed
-  migrations repad through #1447's shared rewrite; typed plans prepare and publish jointly.
-  Code-first validation and rewrites on populated tables run on the provisioning worker.
+  values satisfy it. Empty or all-null columns can change length. Explicit TYPE rewrites repad values.
   Branch string literals retain this dialect's TEXT identity, unlike PostgreSQL's unknown literals.
   CHARACTER VARYING is accepted as VARCHAR; bpchar and character typed-string prefixes
   remain excluded. See [Type names](#type-names-the-sqltypenames-table) and [Literals](#literals).
@@ -7685,16 +7544,6 @@ admission immediately with CK04014. An explicit transaction and TCP session rema
 Reads retain ordinary snapshot and locking behavior.
 Paused engines report Degraded health with CK06006; a pending pause alone leaves the database online.
 Session catalog mutations keep the immediate CK04014 refusal. Index-owner reservations (CREATE INDEX and index-backed constraints) release the catalog monitor and wait, per refusal, up to the session or engine LockTimeout (no limit at 0), then report CK04014. An ordinary build's first data-allocation refusal stays immediate. Later roots and chunk retries wait outside the apply gate, bounded only by StatementTimeout and cancellation.
-Code-first migrations instead wait outside the physical and publication gates and resume the
-same prepared job, preserving completed copy/index work. ApplySchemaAsync, inline Build and
-deferred Build retain cancellation and lock timeouts, with coded admission failures.
-Schema apply uses joint publication and reports CS03402 for failed preparation
-or CS03403 for unconfirmed publication.
-
-| Code | Severity | Provisioning condition |
-| --- | --- | --- |
-| `CS03405` | Warning | Earlier applied declaration held at the stored schema; both hashes and refused steps are reported, with no migration step run. |
-
 A refusal carries CS05042 / SQLSTATE 54000, naming the table, actual byte size and limit.
 The failure leaves the session usable and an explicit transaction active, with earlier statements
 intact. Failed upsert preparation releases its new key and row grants, including a row retained
@@ -7785,14 +7634,6 @@ and the column's length bounds still apply. The typed `byte[]` renderer emits up
 The ISO `DEFAULT X'007FFF'` spelling also works. Quoted backslash-x defaults keep
 resolving after reopen; COLUMN_DEFAULT reports the resolved value as X hex.
 General text-to-BYTEA conversion is separately defined by the [CAST contract](#explicit-conversion-cast-1022-e3).
-
-While a compiled-schema apply runs, plain readers, writers and session DDL naming a touched
-table wait through the whole job and cleanup, then bind the published schema. This includes
-inline ApplySchemaAsync scans/builds. Unrelated table reads and writes continue; unrelated
-session DDL is refused with DatabaseObjectLockedException while apply admission is held.
-A configured engine LockTimeout bounds Build and ApplySchemaAsync reservation; zero has no
-timeout. Imperative cancellation/timeout clears its Provisioning report; deferred failures stay
-sticky. Build-time inline jobs have no user sessions. Sql DESIGN lists each step's lock window.
 
 ## SQL definitions and declared scripts (E4)
 
@@ -7963,7 +7804,7 @@ Column defaults admit variable-free scalar expressions with Immutable, Stable or
 | CS03202 | Verify requires a complete receipt with the declared checksum. |
 | CS03203 | Transaction control inside a declared script; the runner owns transactions. |
 | CS03204 | A script statement failed or attempted to adopt an existing table or index. |
-| CS03205 | A script attempts ALTER TABLE, DROP TABLE or DROP INDEX against an object declared by the typed schema; declare the change in the typed schema. |
+| CS03206 | A script supplier returned an invalid declaration or duplicate name. |
 
 Definition-binding CS03301 rejections carry the code separately from their message in
 DatabaseException.Diagnostics. The span identifies the offending expression, or the statement
@@ -7972,9 +7813,9 @@ canonical expression/type fragment when the original declaration is unavailable.
 CREATE TABLE c (id INT CHECK (id)); locates id in CHECK, and DROP DOMAIN absent; locates DROP.
 The in-process message is unprefixed; the SQL server sends structured diagnostics.
 
-SqlDatabaseBuilder.Script(name, sql) runs after the typed schema in declaration order. Names are
+SqlDatabaseBuilder.Script(name, sql) and Scripts(supply) run in declaration order. Names are
 case-sensitive, unique and at most 128 characters. Exact UTF-8 bodies are SHA-256 checked;
-whitespace changes the checksum. Parsing precedes file I/O and lexical semicolon splitting
+whitespace changes the checksum. Static parsing precedes file I/O. Lexical semicolon splitting
 respects strings, quoted names and comments. Deleting a declaration undoes nothing. Each statement
 commits with a receipt; crash recovery resumes after its committed prefix, including DML.
 DDL receipts certify the catalog's actual mutation: its target must match the parsed statement,
@@ -7985,12 +7826,14 @@ completed statement's target and created-object claims against the declared SQL.
 retain the CREATE definition's or bound DROP request's parameter type spellings together with the
 actual signature, so removed or redefined domains do not prevent validation of completed statements.
 An inconsistency is `CS03201`; Verify still requires every declared script to be complete.
-The typed schema exclusively owns its declared tables and indexes. Script ALTER TABLE and DROP
-TABLE against a typed table, and DROP INDEX against a typed index (including its primary key),
-are refused before Build opens or changes the database. Scripts may create and later alter their
-own tables, create their own indexes on typed tables, and run DML against typed tables.
-Scripts run inline, including data-scaling DDL, and force preceding typed migrations inline.
-SDK v9 artifacts do not carry scripts; extraction refuses Script calls with COHDBSDK110.
+Build calls suppliers after opening the database and before running any script on it.
+Verify checks completed receipts without executing scripts. Each script can change
+objects provisioned by previous scripts. Ordinary session DDL respects their ownership.
+
+The optional Sql.Schema.Migrations library supplies a script computed from a recorded
+document. An earlier target passes through the destructive-change gate (CS03105).
+Verify compares the target to the record (CS03103). The engine tracks only scripts.
+SDK schema extraction refuses Script and Scripts calls with COHDBSDK110.
 
 ## Quoted calls (#1103 review)
 
@@ -8186,7 +8029,7 @@ including normalized buffers and referential writes. These conservative reservat
 statement exit; shared payload already charged by a hash build is not charged again for an alias.
 An exhausted joined statement refuses before any write and releases memory on success, failure or
 cancellation. CTAS also charges its retained source result and copy buffers, as described in the CTAS contract. Budget exhaustion reports
-`CS05067` (53200, out_of_memory). Index builds also refuse CS05067 when their charged chunk workspace exceeds the grant (#1808): CREATE [UNIQUE] INDEX and UNIQUE/PRIMARY KEY constraints report it directly; schema-apply migration and rollback rebuilds report CS03402 with that CS05067 refusal as the cause. Plain SELECT also charges nested-loop inners, normalized
+`CS05067` (53200, out_of_memory). Index builds also refuse CS05067 when their charged chunk workspace exceeds the grant (#1808): CREATE [UNIQUE] INDEX and UNIQUE/PRIMARY KEY constraints report it directly. Declared scripts retain the wrapped diagnostic. Plain SELECT also charges nested-loop inners, normalized
 join child buffers, staged matches, group keys and aggregate state, aggregate DISTINCT tuples
 and ordered inputs, full sorts and bounded top-N heaps, output rows and DISTINCT sets,
 materialized results retained by consumers, derived/view/CTE caches, independent subquery

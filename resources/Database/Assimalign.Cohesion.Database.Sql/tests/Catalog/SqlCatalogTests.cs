@@ -22,6 +22,31 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
 /// </summary>
 public partial class SqlCatalogTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Format 50 refuses retired typed records at open")]
+    [InlineData(3)]
+    [InlineData(6)]
+    [InlineData(9)]
+    public void Open_RetiredRecordKind_ShouldRefuseTheCatalog(int kind)
+    {
+        // Arrange
+        var harness = new CatalogHarness();
+        harness.Open();
+        using var storage = harness.Storage;
+        using (var transaction = storage.BeginTransaction())
+        {
+            storage.InsertRow(transaction, new DatabaseKeyWriter().AppendInt32(kind).ToArray());
+            transaction.Commit();
+        }
+
+        // Act
+        var failure = Should.Throw<SqlCatalogException>(() => harness.Reopen());
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");
+        failure.Message.ShouldContain($"Malformed catalog record of kind {kind}.");
+        failure.InnerException.ShouldBeOfType<StorageCorruptionException>();
+    }
+
     private static SqlCatalogColumn Column(string name, DatabaseType type, bool nullable = true, string? defaultLiteral = null)
         => new(name, new DatabaseTypeInfo(type), nullable, defaultLiteral);
 
@@ -157,76 +182,6 @@ public partial class SqlCatalogTests
             [Column("id", DatabaseType.Int64)], owner: owner, owningSchema: owningSchema));
         Should.Throw<ArgumentException>(() => new SqlCatalogIndex(1, "ix_customers_id", ["id"], false,
             owner, owningSchema));
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Schema state: a fresh catalog has no applied schema")]
-    public void Open_EmptyCatalog_ShouldHaveNoSchemaState()
-    {
-        // Arrange / Act
-        var (catalog, _) = OpenFresh();
-
-        // Assert
-        catalog.SchemaState.ShouldBeNull();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Schema state: large documents and replacements survive reopen")]
-    public async Task SaveSchemaState_AcrossReopen_ShouldReplaceCompleteDocument()
-    {
-        // Arrange
-        var (catalog, harness) = OpenFresh();
-        string largeDocument = "{\"schema\":\"" + new string('x', 20_000) + "\"}";
-        var first = new SqlCatalogSchemaState("sha256:first", largeDocument, catalog.DdlGeneration);
-
-        // Act / Assert: the canonical document spans catalog records and reassembles on open.
-        await catalog.SaveSchemaStateAsync(first);
-        var firstReopen = Reopen(harness);
-        firstReopen.SchemaState.ShouldNotBeNull();
-        firstReopen.SchemaState.ContentHash.ShouldBe("sha256:first");
-        firstReopen.SchemaState.CanonicalDocument.ShouldBe(largeDocument);
-
-        // Act / Assert: replacement removes every old chunk and persists hash + document together.
-        const string replacementDocument = "{\"schema\":\"replacement\"}";
-        await catalog.SaveSchemaStateAsync(new SqlCatalogSchemaState("sha256:replacement", replacementDocument, catalog.DdlGeneration));
-        var replacementReopen = Reopen(harness);
-        replacementReopen.SchemaState.ShouldNotBeNull();
-        replacementReopen.SchemaState.ContentHash.ShouldBe("sha256:replacement");
-        replacementReopen.SchemaState.CanonicalDocument.ShouldBe(replacementDocument);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - 49a: pending intent spans records, survives reopen, and clears atomically with its applied marker")]
-    public async Task SavePendingMigration_AcrossReopen_ShouldRetainOrderedIntentUntilCompletion()
-    {
-        // Arrange
-        var (catalog, harness) = OpenFresh();
-        string document = "{\"schema\":\"" + new string('x', 20_000) + "\"}";
-        await catalog.SaveSchemaStateAsync(new SqlCatalogSchemaState("old", "{}", catalog.DdlGeneration));
-        var steps = new[] { new SqlCatalogMigrationStep("AddIndex", "items", "ix_value", 2) };
-        var pending = new SqlCatalogPendingMigration("new", document, steps, 2);
-        steps[0] = new SqlCatalogMigrationStep("AddConstraint", "items", "ck_value", 1);
-
-        // Act
-        await catalog.SavePendingMigrationAsync(pending);
-        var reopened = Reopen(harness);
-
-        // Assert: intent is immutable and distinct from the old trusted marker.
-        reopened.SchemaState.ShouldNotBeNull().ContentHash.ShouldBe("old");
-        var intent = reopened.PendingMigration.ShouldNotBeNull();
-        intent.ContentHash.ShouldBe("new");
-        intent.CanonicalDocument.ShouldBe(document);
-        intent.Steps.ShouldHaveSingleItem().Position.ShouldBe(2);
-        intent.Steps[0].Kind.ShouldBe("AddIndex");
-        await catalog.SaveSchemaStateAsync(new SqlCatalogSchemaState("new", document, catalog.DdlGeneration));
-        var completed = Reopen(harness);
-        completed.PendingMigration.ShouldBeNull();
-        completed.SchemaState.ShouldNotBeNull().CanonicalDocument.ShouldBe(document);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Schema state: invalid values are rejected")]
-    public void CreateSchemaState_InvalidValues_ShouldThrow()
-    {
-        // Act / Assert
-        Should.Throw<ArgumentException>(() => new SqlCatalogSchemaState("", "{}", 0));
-        Should.Throw<ArgumentException>(() => new SqlCatalogSchemaState("sha256:value", "", 0));
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - CreateTable: assigns object ids and exposes the table")]

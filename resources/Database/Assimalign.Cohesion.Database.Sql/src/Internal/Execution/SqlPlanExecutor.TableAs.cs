@@ -157,10 +157,10 @@ internal sealed partial class SqlPlanExecutor
                 var previous = expected.Previous!;
                 ulong generation = checked(expected.ExpectedGeneration + 1);
                 var reserved = new SqlCatalogScript(previous.Name, previous.ContentHash, previous.StatementCount,
-                    previous.CompletedStatements, previous.BaseGeneration, generation, previous.SchemaHash,
+                    previous.CompletedStatements, previous.BaseGeneration, generation,
                     previous.Objects, previous.StatementObjects, previous.StatementParameterTypes);
                 publication = new SqlCatalogScriptPublication(expected.Name, expected.ContentHash, expected.StatementCount,
-                    reserved, generation, expected.SchemaHash, expected.ExpectedObject);
+                    reserved, generation, expected.ExpectedObject);
             }
             // Prepare the actual completion before either irrevocable publication or an
             // observer of it. A duplicate-name no-op can still prepare its zero completion.

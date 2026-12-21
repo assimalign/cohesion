@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 
@@ -90,49 +89,11 @@ internal sealed partial class SqlDeclaredDatabase
                 format, Name, supplier + 1, item + 1, name, SqlDatabaseBuilder.MaximumScriptNameLength));
     }
 
-    private static void ValidateScriptOwnership(SqlCompiledSchema? schema, IReadOnlyList<SqlDeclaredScript> scripts)
-    {
-        if (schema is null) { return; }
-        foreach (var script in scripts)
-        {
-            foreach (var request in script.Statements)
-            {
-                if (request.Statement.SqlExpression is SqlDropSchemaExpression { Cascade: true } dropSchema &&
-                    dropSchema.Name.Equals(SqlPlanner.DefaultSchema, StringComparison.OrdinalIgnoreCase) && schema.Tables.Count != 0)
-                {
-                    throw new SqlScriptException("CS03205", string.Format(CultureInfo.CurrentCulture,
-                        ErrorMessages.ScriptNamespaceTypedObjects, script.Name, dropSchema.Name,
-                        script.IsSupplied ? ErrorMessages.ScriptBeforeApply : ErrorMessages.ScriptBeforeOpen), dropSchema.Location);
-                }
-                SqlTableReference? target = request.Statement.SqlExpression switch
-                {
-                    SqlAlterTableExpression alter => alter.Table,
-                    SqlDropTableExpression drop => drop.Table,
-                    SqlDropIndexExpression drop => drop.Table,
-                    _ => null,
-                };
-                if (target is null || !(target.SchemaName ?? SqlPlanner.DefaultSchema).Equals(SqlPlanner.DefaultSchema, StringComparison.OrdinalIgnoreCase)) { continue; }
-                var table = schema.Tables.FirstOrDefault(table => table.Name.Equals(target.TableName, StringComparison.OrdinalIgnoreCase));
-                if (table is null) { continue; }
-                string objectName = SqlPlanner.DefaultSchema + "." + table.Name;
-                if (request.Statement.SqlExpression is SqlDropIndexExpression index)
-                {
-                    if (!table.Indexes.Any(declared => declared.Name.Equals(index.IndexName, StringComparison.OrdinalIgnoreCase)) &&
-                        !string.Equals(table.PrimaryKey?.Name, index.IndexName, StringComparison.OrdinalIgnoreCase)) { continue; }
-                    objectName += "." + index.IndexName;
-                }
-                throw new SqlScriptException("CS03205", string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ValidateScriptOwnershipFailure, script.Name, objectName,
-                    script.IsSupplied ? ErrorMessages.ScriptBeforeApply : ErrorMessages.ScriptBeforeOpen), request.Statement.SqlExpression.Location);
-            }
-        }
-    }
-
     private bool ScriptsApplied(SqlDatabase database)
         => _scriptHash is not null && database.Catalog.ScriptState is { } state &&
             state.ContentHash == _scriptHash && state.Generation == database.Catalog.DdlGeneration;
 
-    private async ValueTask ValidateScriptsAsync(SqlDatabase database, CancellationToken cancellationToken)
+    private void ValidateScripts(SqlDatabase database, CancellationToken cancellationToken)
     {
         if (_scripts.Count == 0 || ScriptsApplied(database)) { return; }
         var receipts = database.Catalog.Scripts.ToDictionary(receipt => receipt.Name, StringComparer.Ordinal);
@@ -177,30 +138,6 @@ internal sealed partial class SqlDeclaredDatabase
                 throw IncompleteReceipt(script.Name);
             }
         }
-        if (Mode == SqlProvisioningMode.Verify) { return; }
-        // An interrupted script can advance metadata after the typed-schema marker. Only a
-        // continuous chain of receipts from that marker proves that no unrelated DDL intervened.
-        if (database.Catalog.SchemaState is { } typed && typed.Generation != database.Catalog.DdlGeneration)
-        {
-            ulong generation = typed.Generation;
-            bool advanced;
-            do
-            {
-                advanced = false;
-                foreach (var receipt in receipts.Values)
-                {
-                    if (receipt.SchemaHash == typed.ContentHash && receipt.BaseGeneration <= generation && receipt.Generation > generation)
-                    {
-                        generation = receipt.Generation;
-                        advanced = true;
-                    }
-                }
-            } while (advanced);
-            if (generation == database.Catalog.DdlGeneration)
-            {
-                await database.Catalog.SaveSchemaStateAsync(new SqlCatalogSchemaState(typed.ContentHash, typed.CanonicalDocument, generation), cancellationToken).ConfigureAwait(false);
-            }
-        }
     }
 
     private static SqlScriptException IncompleteReceipt(string name)
@@ -221,7 +158,7 @@ internal sealed partial class SqlDeclaredDatabase
             if (existing is null)
             {
                 existing = await database.Catalog.BeginScriptAsync(script.Name, script.ContentHash, script.Statements.Count,
-                    Schema?.Hash, cancellationToken).ConfigureAwait(false);
+                    cancellationToken).ConfigureAwait(false);
             }
             for (int position = completed; position < script.Statements.Count; position++)
             {
@@ -229,7 +166,7 @@ internal sealed partial class SqlDeclaredDatabase
                 try
                 {
                     var receipt = new SqlCatalogScriptPublication(script.Name, script.ContentHash, script.Statements.Count,
-                        existing, database.Catalog.DdlGeneration, existing!.SchemaHash, ScriptTarget(database, script, position, existing));
+                        existing, database.Catalog.DdlGeneration, ScriptTarget(database, script, position, existing));
                     if (!dataReceipts.Contains((receipt.Name, receipt.ContentHash, receipt.CompletedStatements)))
                     {
                         var request = script.Statements[position];
@@ -265,16 +202,13 @@ internal sealed partial class SqlDeclaredDatabase
                     }
                 }
                 catch (DatabaseException failure) when (
-                    (Schema is not null || failure is not SqlScriptException && failure.Diagnostics is [{ Code: SqlProvisioningCodes.ScriptStatementRefused }]) &&
+                    failure is not SqlScriptException && failure.Diagnostics is [{ Code: SqlProvisioningCodes.ScriptStatementRefused }] &&
                     failure is not (DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException) &&
                     failure.Diagnostics is not [{ Code: "CS06041" or "CK06003" }, ..] && !SqlDatabase.IsStorageFailure(failure))
                 {
                     string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScriptStatementFailure,
                         script.Name, position + 1, failure.Message);
-                    message = Schema is { } schema
-                        ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.AppliedSchemaScriptFailure, schema.Name, message)
-                        : $"{SqlProvisioningCodes.ScriptStatementRefused}: {message}";
-                    if (failure is SqlConstraintViolationException violation) { throw violation.WithMessage(message); }
+                    message = $"{SqlProvisioningCodes.ScriptStatementRefused}: {message}";
                     throw new SqlScriptException(message, failure);
                 }
             }
@@ -282,10 +216,6 @@ internal sealed partial class SqlDeclaredDatabase
             {
                 SqlDatabaseEventSource.Log.ScriptApplied(database, script.Name, script.ContentHash);
             }
-        }
-        if (Schema is not null)
-        {
-            await database.Catalog.SaveSchemaStateAsync(new SqlCatalogSchemaState(Schema.Hash, Schema.CanonicalDocument, database.Catalog.DdlGeneration), cancellationToken).ConfigureAwait(false);
         }
         if (_scriptHash is not null)
         {

@@ -48,8 +48,6 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
     internal StorageCommitDurability Durability => _durability;
 
     internal bool UnixSparseGrowth { get; set; }
-    internal override bool SparseDataGrowth(string databaseName) => UnixSparseGrowth;
-    internal long MigrationAvailableBytes { get; set; } = long.MaxValue;
     internal long VolumeCapacityBytes { get; set; } = long.MaxValue;
     internal long PeakAllocatedBytes { get; private set; }
     internal int CapacityFailures { get; private set; }
@@ -65,8 +63,6 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
             }
         }
     }
-    internal override long GetAvailableMigrationBytes(string databaseName)
-        => Math.Min(MigrationAvailableBytes, VolumeCapacityBytes - AllocatedBytes);
 
     private void OnGrowing(long growth)
     {

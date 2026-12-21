@@ -93,14 +93,14 @@ public sealed class MigrationDefaultParityTests
         SqlCompiledSchema desired = Schema(type, literal);
         var buildEngine = new RecordingBuildEngine();
         CreateDatabaseMigrationTask task = CreateTask(directory, buildEngine, desired);
-        SqlMigrationScript runtime = SqlMigrationScriptGenerator.Generate(SqlSchemaMigrationPlanner.Plan(null, desired));
+        var runtime = MigrationSql.Render(null, desired);
 
         // Act
         bool created = task.Execute();
 
         // Assert
         created.ShouldBeTrue(string.Join(Environment.NewLine, buildEngine.Errors.Select(static error => error.Message)));
-        Statements(task).ShouldBe(runtime.Steps.Select(static step => step.StatementText));
+        Statements(task).ShouldBe(runtime);
         SqlCompiledSchemaSerializer.Read(task.BaselinePath).Hash.ShouldBe(desired.Hash);
     }
 
@@ -117,14 +117,14 @@ public sealed class MigrationDefaultParityTests
         SqlCompiledSchema desired = Schema(type, literal, allowDestructiveChanges: true);
         var buildEngine = new RecordingBuildEngine();
         CreateDatabaseMigrationTask task = CreateTask(directory, buildEngine, desired, current);
-        SqlMigrationScript runtime = SqlMigrationScriptGenerator.Generate(SqlSchemaMigrationPlanner.Plan(current, desired), current);
+        var runtime = MigrationSql.Render(current, desired);
 
         // Act
         bool created = task.Execute();
 
         // Assert
         created.ShouldBeTrue(string.Join(Environment.NewLine, buildEngine.Errors.Select(static error => error.Message)));
-        Statements(task).ShouldBe(runtime.Steps.Select(static step => step.StatementText));
+        Statements(task).ShouldBe(runtime);
         SqlCompiledSchemaSerializer.Read(task.BaselinePath).Hash.ShouldBe(desired.Hash);
     }
 
@@ -146,7 +146,7 @@ public sealed class MigrationDefaultParityTests
 
         // Assert
         created.ShouldBeFalse();
-        Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(SqlSchemaMigrationPlanner.Plan(current, desired), current));
+        Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(current, desired));
         buildEngine.Errors.ShouldHaveSingleItem().Code.ShouldBe("COHDBSDK206");
         Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
     }
@@ -173,7 +173,7 @@ public sealed class MigrationDefaultParityTests
 
         // Assert
         created.ShouldBeFalse();
-        Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(SqlSchemaMigrationPlanner.Plan(null, desired)));
+        Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(null, desired));
         buildEngine.Errors.ShouldHaveSingleItem().Code.ShouldBe("COHDBSDK206");
         Directory.Exists(directory.File("migrations")).ShouldBeFalse();
     }
@@ -198,7 +198,10 @@ public sealed class MigrationDefaultParityTests
         {
             await sdkSession.ExecuteAsync(statement, cancellationToken: CancellationToken.None);
         }
-        await runtimeDatabase.ApplySchemaAsync(current, CancellationToken.None);
+        foreach (string statement in MigrationSql.Render(null, current, export: false))
+        {
+            await runtimeSession.ExecuteAsync(statement, cancellationToken: CancellationToken.None);
+        }
         await sdkSession.ExecuteAsync("INSERT INTO Orders (Id) VALUES (42)", cancellationToken: CancellationToken.None);
         await runtimeSession.ExecuteAsync("INSERT INTO Orders (Id) VALUES (42)", cancellationToken: CancellationToken.None);
         CreateDatabaseMigrationTask migration = CreateTask(directory, buildEngine, desired);
@@ -209,7 +212,10 @@ public sealed class MigrationDefaultParityTests
         {
             await sdkSession.ExecuteAsync(statement, cancellationToken: CancellationToken.None);
         }
-        await runtimeDatabase.ApplySchemaAsync(desired, CancellationToken.None);
+        foreach (string statement in MigrationSql.Render(current, desired, export: false))
+        {
+            await runtimeSession.ExecuteAsync(statement, cancellationToken: CancellationToken.None);
+        }
         await sdkSession.ExecuteAsync("INSERT INTO Orders (Id) VALUES (43)", cancellationToken: CancellationToken.None);
         await runtimeSession.ExecuteAsync("INSERT INTO Orders (Id) VALUES (43)", cancellationToken: CancellationToken.None);
 

@@ -128,37 +128,4 @@ public sealed class SqlIndexDefaultOrderTests
         (await Rows(session, "SELECT DIRECTION,NULL_PLACEMENT FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME='ix' ORDER BY ORDINAL_POSITION"))
             .ShouldBe(new object?[][] { [null, null], ["DESC", null], [null, "LAST"], ["DESC", "FIRST"] });
     }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Schema v13: live catalog reconstruction plans zero operations for every key default (#1787)")]
-    public async Task ApplySchemaAsync_DefaultOrders_ShouldReconstructWithoutRebuildingIndexes()
-    {
-        // Arrange: null and zero-filled vectors declare the same dialect default.
-        var desired = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", false, [],
-            [new("t", "Tests:Row", [new("id", DatabaseType.Int32, false), new("a", DatabaseType.Int32, true)],
-                new("pk_t", ["id"]),
-                [new("uq", ["a"], true), new("plain", ["a"]), new("zero", ["a"], KeyOrders: [default]),
-                 new("ix_desc", ["a"], KeyOrders: [CompiledSchemaIndexKeyOrder.DescendingNullsLast]),
-                 new("ix_last", ["a"], KeyOrders: [CompiledSchemaIndexKeyOrder.AscendingNullsLast]),
-                 new("ix_first", ["a"], KeyOrders: [CompiledSchemaIndexKeyOrder.DescendingNullsFirst])], [])], []);
-        await using var engine = SqlDatabaseEngine.Create("index-default-schema", new());
-        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
-        await database.ApplySchemaAsync(desired, CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        // Advance the catalog generation so Apply must snapshot live metadata and
-        // invoke SqlSchemaMigrationPlanner instead of returning the recorded hash.
-        await Execute(session, "CREATE TABLE unrelated(x INT)");
-        int walks = database.SchemaProvisioner.CatalogWalkCount;
-
-        // Act
-        var result = await database.ApplySchemaAsync(desired, CancellationToken.None);
-        await database.VerifySchemaAsync(desired, CancellationToken.None);
-
-        // Assert
-        database.SchemaProvisioner.CatalogWalkCount.ShouldBeGreaterThan(walks);
-        database.SchemaProvisioner.LastPlan!.Operations.ShouldBeEmpty();
-        result.OperationCount.ShouldBe(0);
-        database.Catalog.TryGetTable("dbo", "t", out var table).ShouldBeTrue();
-        database.Catalog.GetIndexes(table.ObjectId).Single(index => index.IsPrimaryKey)
-            .KeyOrders.ShouldBe([SqlCatalogIndexKeyOrder.AscendingNullsFirst]);
-    }
 }

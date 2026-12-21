@@ -103,7 +103,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var session = await database.CreateSessionAsync(); await Seed(session);
         bool injected = false;
         SetCommitting(database.DataStorage, _ => { injected = true; throw new InvalidOperationException("injected receipt bracket failure"); });
-        var receipt = new SqlCatalogScriptPublication("spill",new string('A',64),1,null,database.Catalog.DdlGeneration,null,"");
+        var receipt = new SqlCatalogScriptPublication("spill",new string('A',64),1,null,database.Catalog.DdlGeneration,"");
         try
         {
             // Act / Assert

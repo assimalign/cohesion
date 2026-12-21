@@ -15,11 +15,27 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(nameof(SqlDatabaseEventSourceCollection))]
 public sealed class SqlScriptExceptionTests
 {
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - A failed script statement retains the execution diagnostics and cause")]
-    public async Task BuildAsync_FailedStatementAfterTypedApply_ShouldKeepStatementDiagnostics()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - A failed script statement retains the execution diagnostic and location")]
+    public async Task BuildAsync_FailedStatement_ShouldKeepStatementDiagnostics()
     {
         // Arrange
         var builder = Builder("CREATE TABLE items (id INT); INSERT INTO missing_items VALUES (1);");
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await builder.BuildAsync());
+
+        // Assert
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Message.ShouldNotBeNull().ShouldContain("missing_items");
+        diagnostic.Start.ShouldNotBeNull();
+        diagnostic.End.ShouldNotBeNull();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - A wrapped index collision retains its script position, diagnostics and cause")]
+    public async Task BuildAsync_IndexCollision_ShouldKeepStatementDiagnostics()
+    {
+        // Arrange
+        var builder = Builder("CREATE INDEX ix ON typed_rows (Id); CREATE INDEX ix ON typed_rows (Id);");
 
         // Act
         var failure = await Should.ThrowAsync<SqlScriptException>(async () => await builder.BuildAsync());
@@ -29,12 +45,13 @@ public sealed class SqlScriptExceptionTests
         var cause = failure.InnerException.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull();
         var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
         diagnostic.ShouldBeSameAs(cause.Diagnostics.ShouldHaveSingleItem());
+        diagnostic.Code.ShouldBe("CS03204");
         diagnostic.Start.ShouldNotBeNull();
         diagnostic.End.ShouldNotBeNull();
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Declared scripts retain the constraint violation after typed apply")]
-    public async Task BuildAsync_ConstraintFailureAfterTypedApply_ShouldKeepViolation()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Declared scripts retain the constraint violation")]
+    public async Task BuildAsync_ConstraintFailure_ShouldKeepViolation()
     {
         // Arrange
         var builder = Builder("CREATE TABLE items (id INT, CONSTRAINT ck CHECK (id > 0)); INSERT INTO items VALUES (-1);");
@@ -43,7 +60,6 @@ public sealed class SqlScriptExceptionTests
         var failure = await Should.ThrowAsync<SqlConstraintViolationException>(async () => await builder.BuildAsync());
 
         // Assert
-        failure.Message.ShouldContain("Script '001', statement 2 failed.", Case.Sensitive);
         failure.ConstraintName.ShouldBe("ck");
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03038");
     }
@@ -51,7 +67,7 @@ public sealed class SqlScriptExceptionTests
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Script execution preserves the reported storage or corruption failure")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task BuildAsync_StorageFailureAfterTypedApply_ShouldKeepExecutionException(bool corrupt)
+    public async Task BuildAsync_StorageFailure_ShouldKeepExecutionException(bool corrupt)
     {
         // Arrange
         var builder = Builder("INSERT INTO typed_rows VALUES (1)");
@@ -71,7 +87,7 @@ public sealed class SqlScriptExceptionTests
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Cancellation during a script keeps its cancellation exception")]
-    public async Task BuildAsync_CanceledScriptAfterTypedApply_ShouldKeepCancellation()
+    public async Task BuildAsync_CanceledScript_ShouldKeepCancellation()
     {
         // Arrange
         var builder = Builder("INSERT INTO typed_rows VALUES (1)");
@@ -90,12 +106,7 @@ public sealed class SqlScriptExceptionTests
     private static SqlDatabaseEngineBuilder Builder(string sql)
         => SqlDatabaseEngine.CreateBuilder("scripts").AddDatabase("app", database =>
         {
-            database.Schema(schema => schema.Table<Row>("typed_rows", table => table.Key(row => row.Id)));
+            database.Script("000", "CREATE TABLE typed_rows (Id INT PRIMARY KEY)");
             database.Script("001", sql);
         });
-
-    private sealed class Row
-    {
-        public int Id { get; set; }
-    }
 }

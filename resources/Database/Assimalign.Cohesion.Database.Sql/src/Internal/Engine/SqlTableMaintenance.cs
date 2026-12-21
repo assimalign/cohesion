@@ -180,7 +180,7 @@ internal sealed class SqlTableMaintenance
                 {
                     throw new AggregateException(operationFailure, cleanupFailure);
                 }
-                finally { _database.RestoreProvisioningProgress(); }
+                finally { _database.ReportProvisioning(null); }
             }
         }
         catch (Exception failure) when (_database.TranslateFailure(failure, metrics.SelfCommits != 0) is var translated && !ReferenceEquals(failure, translated))

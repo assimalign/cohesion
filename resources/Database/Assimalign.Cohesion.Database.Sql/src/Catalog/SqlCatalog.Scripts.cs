@@ -38,7 +38,6 @@ public sealed partial class SqlCatalog
     /// <param name="name">The stable, case-sensitive script name.</param>
     /// <param name="contentHash">The SHA-256 of the exact UTF-8 script body.</param>
     /// <param name="statementCount">The parsed statement count.</param>
-    /// <param name="schemaHash">The typed schema hash at execution, or null.</param>
     /// <param name="cancellationToken">Cancels before the commit.</param>
     /// <returns>The matching durable receipt, initially with no completed statements or object claims.</returns>
     /// <exception cref="ArgumentException">A name, digest or statement count is invalid.</exception>
@@ -49,17 +48,16 @@ public sealed partial class SqlCatalog
         string name,
         string contentHash,
         int statementCount,
-        string? schemaHash,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_sync)
         {
             ThrowIfOffline();
-            var receipt = new SqlCatalogScript(name, contentHash, statementCount, 0, _ddlGeneration, _ddlGeneration, schemaHash);
+            var receipt = new SqlCatalogScript(name, contentHash, statementCount, 0, _ddlGeneration, _ddlGeneration);
             if (_scripts.TryGetValue(name, out var existing))
             {
-                if (existing.Value.ContentHash != contentHash || existing.Value.StatementCount != statementCount || existing.Value.SchemaHash != schemaHash)
+                if (existing.Value.ContentHash != contentHash || existing.Value.StatementCount != statementCount)
                 {
                     throw new SqlCatalogException("CS03201", ErrorMessages.ScriptIdentityChanged);
                 }
@@ -178,7 +176,7 @@ public sealed partial class SqlCatalog
             !string.Equals(publication.ExpectedObject, actualObject, StringComparison.OrdinalIgnoreCase) ||
             !SameReceipt(previous, publication.Previous) || publication.CompletedStatements > publication.StatementCount ||
             previous is not null && (previous.Name != publication.Name || previous.ContentHash != publication.ContentHash ||
-                previous.StatementCount != publication.StatementCount || previous.SchemaHash != publication.SchemaHash))
+                previous.StatementCount != publication.StatementCount))
         {
             throw new SqlCatalogException("CS03201", ErrorMessages.ScriptPublicationMismatch);
         }
@@ -189,7 +187,7 @@ public sealed partial class SqlCatalog
             actual.Name == expected.Name && actual.ContentHash == expected.ContentHash &&
             actual.StatementCount == expected.StatementCount && actual.CompletedStatements == expected.CompletedStatements &&
             actual.BaseGeneration == expected.BaseGeneration && actual.Generation == expected.Generation &&
-            actual.SchemaHash == expected.SchemaHash && actual.Objects.SequenceEqual(expected.Objects, StringComparer.Ordinal) &&
+            actual.Objects.SequenceEqual(expected.Objects, StringComparer.Ordinal) &&
             actual.StatementObjects.SequenceEqual(expected.StatementObjects, StringComparer.Ordinal) &&
             actual.StatementParameterTypes.Count == expected.StatementParameterTypes.Count &&
             actual.StatementParameterTypes.Select((types, position) =>
@@ -227,7 +225,7 @@ public sealed partial class SqlCatalog
         }
         return new SqlCatalogScript(publication.Name, publication.ContentHash, publication.StatementCount,
             publication.CompletedStatements - (reservationOnly ? 1 : 0), publication.BaseGeneration,
-            generation, publication.SchemaHash, objects, statementObjects, statementParameterTypes);
+            generation, objects, statementObjects, statementParameterTypes);
     }
 
 }

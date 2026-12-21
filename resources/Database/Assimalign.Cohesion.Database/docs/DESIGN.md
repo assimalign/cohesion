@@ -231,9 +231,8 @@ translation continuation; the existing zero-allocation creation contract stays i
 The root base instance exposes a nullable immutable `DatabaseProvisioningProgress` through
 `Provisioning`, with a protected publisher for its model. The observation names the model's
 operation/object, step position/total, running state, row counts where available and failure code.
-DatabaseProvisioningProgress.Detail optionally carries the model's complete refusal explanation,
-including declared/stored schema hashes and refused steps for held declarations (#1779).
-It expresses database state, not a schema-execution capability. Hosting consumes it without
+DatabaseProvisioningProgress.Detail optionally carries the model's refusal explanation.
+Hosting can report physical table rewrite progress without
 knowing the model; the root worker inventory includes `DatabaseEngineWorkerKind.Provisioning`.
 
 The root `IDatabaseApplicationBuilder.Build()` stays parameterless, like every area's builder
@@ -1087,16 +1086,13 @@ ordinary storage transaction contention is retried as busy.
   `DatabaseInstance` capability (`SupportsSchemaProvisioning`, `ApplySchemaAsync`) that a hosting
   service called before servers accepted. Only the SQL model ever provisioned, so the capability
   was a SQL seam wearing a root name. Now `Database.Sql.Schema` owns the declaration, its
-  compilation, the canonical document and hash, the migration planner and
-  `SqlSchemaMigrationResult`; `Database.Sql` owns applying them, through the databases its engine
-  builder declares (provisioned before the engine's build returns) and the typed
-  `SqlDatabase.ApplySchemaAsync`. Another model that provisions declares its own shape in its own
-  family; it does not belong in this root.
+  compilation, canonical document, hash, migration planner and SQL renderer.
+  `Database.Sql.Schema.Migrations` supplies a computed script to `Database.Sql`.
+  The engine executes declared scripts before its builder returns.
 - **Object ownership separates code-first provisioning from ad-hoc statements.**
   `DatabaseObjectOwner.Adhoc` objects remain fully mutable through session
-  statements. `DatabaseObjectOwner.Schema` objects can change only through schema
-  apply; a session attempting to alter or drop one receives
-  `DatabaseObjectLockedException` identifying the object, its compiled
+  statements. SQL scripts can change `DatabaseObjectOwner.Schema` objects. A live session
+  attempting to alter or drop one receives `DatabaseObjectLockedException` identifying the object, its
   `OwningSchema`, and the operation. `OwningSchema` is provisioning identity,
   distinct from any model-specific namespace such as a SQL table's `Schema`.
   Model catalogs persist ownership and model engines enforce it. Neither the
@@ -1479,8 +1475,8 @@ root, and the root may expose no public entry point into this internal source
 (`.claude/rules/event-source.md`, rule 2). The hosting module's source reports the application's
 reopen of such a database (`Assimalign.Cohesion.Database.Hosting`, owner decision 22).
 
-The SQL model owns schema provisioning (owner decision 50, 2026-10-09) and emits its
-[provisioning events](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#diagnostics).
+The SQL model reports [script completion](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#diagnostics).
+Physical rewrites publish model-neutral provisioning progress.
 
 ## AOT posture
 

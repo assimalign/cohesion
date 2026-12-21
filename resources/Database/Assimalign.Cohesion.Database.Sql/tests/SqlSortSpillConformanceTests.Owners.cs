@@ -92,7 +92,7 @@ public sealed partial class SqlSortSpillConformanceTests
             SqlPlanExecutor.IndexBuildBoundary = (phase, _, _) =>
             {
                 if (phase != "root-committed") { return; }
-                var current = database.IndexManager.ExportRegistrations(includePrepared: true).Single(index => index.Definition.Name == "building");
+                var current = database.IndexManager.ExportRegistrations().Single(index => index.Definition.Name == "building");
                 newOwner = database.IndexManager.PageOwner(current);
                 buildEntered.TrySetResult(); releaseBuild.Wait(guard.Token);
             };
@@ -109,7 +109,7 @@ public sealed partial class SqlSortSpillConformanceTests
             database.TableReclamation.RunBatch(guard.Token);
             database.DataStorage.GetOwnerIndexPages(retired).ShouldBe(pages);
         }
-        var owners = database.IndexManager.ExportRegistrations(includePrepared: true)
+        var owners = database.IndexManager.ExportRegistrations()
             .Select(database.IndexManager.PageOwner).Append(retired).Distinct().Order().ToArray();
         var directory = owners.Select(owner => (Owner: owner, Pages: database.DataStorage.GetOwnerIndexPages(owner).ToArray())).ToArray();
         long totalPages = database.DataStorage.FreeSpaceMap.TotalPageCount;

@@ -15,12 +15,12 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations.Tests;
 public sealed class SqlReceiptLimitTests
 {
     [Theory(DisplayName = "Cohesion Test [Sql.Schema.Migrations] - Format 50 refuses an oversized script before any statement")]
-    [InlineData(55, true)]
-    [InlineData(56, false)]
+    [InlineData(56, true)]
+    [InlineData(57, false)]
     public async Task BuildAsync_SingleRecordLimit_ShouldPreflightTheCompleteReceipt(int checks, bool fits)
     {
         // Arrange
-        string table = new('x', 98);
+        string table = new('x', 96);
         var schema = SqlSchema.Create("app", s => s.Table<Row>(table, t =>
         {
             t.Column(row => row.Id);
@@ -34,7 +34,7 @@ public sealed class SqlReceiptLimitTests
             builder.AddDatabase("app", db =>
             {
                 db.Script("first", "CREATE TABLE earlier (Id INT)");
-                SqlSchemaExtensions.Schema(db, schema);
+                db.Schema(schema);
             });
 
             // Act

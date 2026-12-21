@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -11,60 +10,66 @@ using Xunit;
 
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Client;
-using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Schema;
-using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
 namespace Assimalign.Cohesion.Database.Testing.Tests;
 
 public sealed partial class DatabaseTcpSdkHostTests
 {
-    [Fact(DisplayName = "Cohesion Test [Database.Testing] - SDK rollback: the older executable serves TCP at the stored schema and retains newer data")]
-    public async Task Start_OlderSqlExecutable_ShouldHoldAndServeStoredSchema()
+    [Fact(DisplayName = "Cohesion Test [Database.Testing] - SDK startup refuses a destructive downgrade before accepting TCP and preserves newer data")]
+    public async Task Start_OlderSqlExecutable_ShouldRefuseDestructiveChangeAndPreserveRows()
     {
         // Arrange: the actual SDK executable establishes its own exact declaration/hash.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         string path = Path.Combine(Path.GetTempPath(), "cohesion-sdk-rollback", Guid.NewGuid().ToString("N"));
         try
         {
-            await RunRollbackSampleAsync(path, held: false, timeout.Token);
-            var original = ReadSampleSchema(path);
+            await RunRollbackSampleAsync(path, refuse: false, timeout.Token);
+            var newer = SqlSchema.Create("sample", schema => schema.Table<NewOrder>("orders", table =>
+            {
+                table.Key(order => order.Id);
+                table.Column(order => order.Item);
+                table.Column(order => order.Newer);
+                table.Index(order => order.Item);
+            }));
             var seed = SqlDatabaseEngine.CreateBuilder("seed");
             seed.Options.RootPath = path;
+            seed.AddDatabase(newer);
             await using (var engine = await seed.BuildAsync(timeout.Token))
             {
                 var database = await engine.OpenDatabaseAsync("sample", timeout.Token);
-                var tables = original.Tables.Select(table => new CompiledSchemaTable(table.Name, table.RowType,
-                    [.. table.Columns, new CompiledSchemaColumn("newer", DatabaseType.Int32, false, DefaultLiteral: "7")],
-                    table.PrimaryKey, table.Indexes, table.Constraints)).ToArray();
-                var newer = new SqlCompiledSchema(original.Format, original.Name, true, original.Types, tables, original.Principals);
-                await database.ApplySchemaAsync(newer, timeout.Token);
                 await using var session = await database.CreateSessionAsync(timeout.Token);
                 await session.ExecuteAsync("INSERT INTO orders (Id, Item, newer) VALUES (1, 'preserved', 42)", cancellationToken: timeout.Token);
             }
 
-            // Act / Assert: the old executable completes Build/Start and accepts wire work.
-            await RunRollbackSampleAsync(path, held: true, timeout.Token);
+            // Act: Build must refuse the drop before the host starts its listener.
+            await RunRollbackSampleAsync(path, refuse: true, timeout.Token);
+
+            // Assert: the current declaration still verifies and the newer row survived.
+            var verify = SqlDatabaseEngine.CreateBuilder("verify");
+            verify.Options.RootPath = path;
+            verify.AddDatabase("sample", database =>
+            {
+                database.Provisioning = SqlProvisioningMode.Verify;
+                database.Schema(newer);
+            });
+            await using var reopened = await verify.BuildAsync(timeout.Token);
+            var current = await reopened.OpenDatabaseAsync("sample", timeout.Token);
+            await using var reader = await current.CreateSessionAsync(timeout.Token);
+            await using var result = (DatabaseResultSet)await reader.ExecuteAsync(
+                "SELECT newer FROM orders WHERE Id = 1", cancellationToken: timeout.Token);
+            int count = 0;
+            await foreach (var row in result.GetRowsAsync(timeout.Token)) { row.GetValue(0).ShouldBe(42); count++; }
+            count.ShouldBe(1);
         }
         finally { if (Directory.Exists(path)) { Directory.Delete(path, recursive: true); } }
     }
 
-    private static SqlCompiledSchema ReadSampleSchema(string path)
-    {
-        // The fixture is stopped. Read its public catalog through read-only streams,
-        // without reaching SqlDatabase's internal engine/catalog wiring.
-        string directory = Path.Combine(path, "sample");
-        using var data = new FileStream(Path.Combine(directory, "catalog.dat"), FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var journal = new FileStream(Path.Combine(directory, "catalog.log"), FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var backup = new FileStream(Path.Combine(directory, "catalog.bak"), FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var storage = SqlStorage.Open(data, journal, backup, checkpointOnOpen: false);
-        return SqlCompiledSchemaSerializer.Deserialize(SqlCatalog.Open(storage).SchemaState!.CanonicalDocument);
-    }
-
-    private static async Task RunRollbackSampleAsync(string path, bool held, CancellationToken token)
+    private static async Task RunRollbackSampleAsync(string path, bool refuse, CancellationToken token)
     {
         string directory = Path.Combine(AppContext.BaseDirectory, "SampleHost");
         string executable = Path.Combine(directory, "Assimalign.Cohesion.Database.SampleHost" + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
@@ -81,14 +86,22 @@ public sealed partial class DatabaseTcpSdkHostTests
         Task<string>? output = null;
         try
         {
-            string ready = await ReadReadyAsync(process.StandardOutput, stderr, token);
-            string[] fields = ready.Split('|', 4);
-            fields.Length.ShouldBe(4);
-            fields[2].ShouldBe(held ? "CS03405" : string.Empty);
-            output = process.StandardOutput.ReadToEndAsync();
-            if (held)
+            if (refuse)
             {
-                fields[3].ShouldContain("DropColumn 'orders.newer'", Case.Sensitive);
+                output = process.StandardOutput.ReadToEndAsync();
+                await process.WaitForExitAsync(token);
+                process.ExitCode.ShouldBe(1);
+                (await output.WaitAsync(token)).ShouldNotContain("READY|");
+                string reason = await stderr.WaitAsync(token);
+                reason.ShouldContain("CS03105", Case.Sensitive);
+                reason.ShouldContain("Newer", Case.Insensitive);
+                return;
+            }
+            string ready = await ReadReadyAsync(process.StandardOutput, stderr, token);
+            string[] fields = ready.Split('|');
+            fields.Length.ShouldBe(2);
+            output = process.StandardOutput.ReadToEndAsync();
+            {
                 int port = int.Parse(fields[1], CultureInfo.InvariantCulture);
                 await using var client = SqlClient.Create(new SqlClientOptions
                 {
@@ -96,9 +109,9 @@ public sealed partial class DatabaseTcpSdkHostTests
                     ConnectionFactory = new TcpConnectionFactory(),
                 });
                 await using var connection = await client.ConnectAsync(token);
-                (await connection.QueryAsync("SELECT newer FROM orders WHERE Id=1", cancellationToken: token)).ShouldHaveSingleItem()[0].ShouldBe(42);
                 await connection.ExecuteAsync("INSERT INTO orders (Id, Item) VALUES (2, 'old application')", cancellationToken: token);
-                (await connection.QueryAsync("SELECT newer FROM orders WHERE Id=2", cancellationToken: token)).ShouldHaveSingleItem()[0].ShouldBe(7);
+                (await connection.QueryAsync("SELECT Item FROM orders WHERE Id=2", cancellationToken: token))
+                    .ShouldHaveSingleItem()[0].ShouldBe("old application");
             }
             await process.StandardInput.WriteLineAsync("STOP".AsMemory(), token);
             await process.StandardInput.FlushAsync(token);
@@ -114,4 +127,5 @@ public sealed partial class DatabaseTcpSdkHostTests
             if (output is not null) { _ = await output; }
         }
     }
+    private sealed record NewOrder(long Id, string Item, int? Newer);
 }

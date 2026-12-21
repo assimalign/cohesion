@@ -10,15 +10,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanner
 {
-    internal SqlBoundExpression PlanMigrationConversion(SqlCatalogTable previous, SqlCatalogColumn column)
-    {
-        var target = column.DomainName is { } name && _functions.Types.TryGetDomain(name, out var domain)
-            ? domain : SqlType.ForStorage(column.Type);
-        return PlanColumnRewrite(previous, column, target, null,
-            null, recastDefault: false).Conversion
-            ?? new SqlBoundColumn(FindColumnOrdinal(previous, column.Name));
-    }
-
     private SqlAlterColumnPlan PlanAlterColumnType(SqlTableReference reference, SqlAlterColumnTypeAction change)
     {
         var table = ResolveTable(reference);

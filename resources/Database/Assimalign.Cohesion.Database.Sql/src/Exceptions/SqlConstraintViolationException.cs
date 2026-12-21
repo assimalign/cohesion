@@ -75,14 +75,6 @@ public sealed class SqlConstraintViolationException : DatabaseException
     internal SqlConstraintViolationException At(Location? location) => Diagnostics[0].Start is not null || location is null
         ? this : new(Message, ConstraintName, Table, ConstraintKind, location, OffendingValue, InnerException ?? this);
 
-    internal SqlConstraintViolationException WithMessage(string message)
-    {
-        var diagnostic = Diagnostics[0];
-        var location = diagnostic.Start is int start && diagnostic.End is int end
-            ? Location.Create(diagnostic.Line, diagnostic.Line, start, end) : null;
-        return new(message, ConstraintName, Table, ConstraintKind, location, OffendingValue, this);
-    }
-
     /// <summary>Gets the declared or generated constraint name; a domain's name for kind <c>DOMAIN</c>.</summary>
     public string ConstraintName { get; }
     /// <summary>Gets the schema-qualified table name; empty for a <c>CAST</c> to a domain, which writes no table.</summary>

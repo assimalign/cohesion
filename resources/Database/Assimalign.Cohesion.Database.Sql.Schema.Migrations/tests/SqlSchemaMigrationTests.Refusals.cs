@@ -83,7 +83,7 @@ public sealed partial class SqlSchemaMigrationTests
         builder.AddDatabase("app", db =>
         {
             db.Script("earlier", "CREATE TABLE earlier (Id INT)");
-            SqlSchemaExtensions.Schema(db, desired);
+            db.Schema(desired);
         });
 
         // Act
@@ -154,11 +154,11 @@ public sealed partial class SqlSchemaMigrationTests
         var builder = Builder().AddDatabase("app", db =>
         {
             captured = db;
-            Should.Throw<ArgumentNullException>(() => SqlSchemaExtensions.Schema(db, (SqlSchema)null!));
-            Should.Throw<ArgumentNullException>(() => SqlSchemaExtensions.Schema(db, (Action<SqlSchemaBuilder>)null!));
-            Should.Throw<ArgumentException>(() => SqlSchemaExtensions.Schema(db, SqlSchema.Create("other", _ => { })));
-            SqlSchemaExtensions.Schema(db, schema);
-            Should.Throw<InvalidOperationException>(() => SqlSchemaExtensions.Schema(db, schema));
+            Should.Throw<ArgumentNullException>(() => db.Schema((SqlSchema)null!));
+            Should.Throw<ArgumentNullException>(() => db.Schema((Action<SqlSchemaBuilder>)null!));
+            Should.Throw<ArgumentException>(() => db.Schema(SqlSchema.Create("other", _ => { })));
+            db.Schema(schema);
+            Should.Throw<InvalidOperationException>(() => db.Schema(schema));
         });
         SqlDatabaseBuilder? unused = null;
         builder.AddDatabase("other", db => unused = db);
@@ -167,9 +167,9 @@ public sealed partial class SqlSchemaMigrationTests
         await using var engine = await builder.BuildAsync();
 
         // Assert
-        Should.Throw<InvalidOperationException>(() => SqlSchemaExtensions.Schema(captured!, schema));
-        Should.Throw<InvalidOperationException>(() => SqlSchemaExtensions.Schema(unused!, _ => { }));
-        Should.Throw<ArgumentNullException>(() => SqlSchemaExtensions.AddDatabase(Builder(), null!));
+        Should.Throw<InvalidOperationException>(() => captured!.Schema(schema));
+        Should.Throw<InvalidOperationException>(() => unused!.Schema(_ => { }));
+        Should.Throw<ArgumentNullException>(() => Builder().AddDatabase((SqlSchema)null!));
     }
 
     private sealed record DateRow(DateOnly Id);

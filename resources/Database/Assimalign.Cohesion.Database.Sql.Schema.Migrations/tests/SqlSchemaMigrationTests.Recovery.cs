@@ -66,7 +66,7 @@ public sealed partial class SqlSchemaMigrationTests
         var builder = Builder().AddDatabase("app", db =>
         {
             db.Script("before-index", "CREATE TABLE earlier (Id INT)");
-            SqlSchemaExtensions.Schema(db, second);
+            db.Schema(second);
         });
         var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync());
 
@@ -88,7 +88,7 @@ public sealed partial class SqlSchemaMigrationTests
         builder.AddDatabase("app", db =>
         {
             db.Script("before-large", "CREATE TABLE earlier (Id INT)");
-            SqlSchemaExtensions.Schema(db, large);
+            db.Schema(large);
         });
 
         // Act

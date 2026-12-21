@@ -84,7 +84,7 @@ The SDK accepts one declaration per database through either anchor below.
 | `SqlDatabaseBuilder.Schema(Action<SqlSchemaBuilder> declare)` | The constant first argument of the `SqlDatabaseEngineBuilder.AddDatabase(name, configure)` whose callback parameter receives the call. |
 | `SqlSchema.Create(name, configure)` or `SqlSchema.Compile(name, configure)` | Its constant `name`. A `SqlSchema` value reaches an engine through `AddDatabase(SqlSchema)` or `database.Schema(SqlSchema)`, neither of which is a second anchor. |
 
-The extractor resolves both the engine instance members and the extension blocks in
+The extractor resolves the extension blocks and their static implementations in
 `Assimalign.Cohesion.Database.Sql.Schema.Migrations.SqlSchemaExtensions`. For a block member
 Roslyn supplies the receiver type through the extension parameter. For an explicit static call
 such as `SqlSchemaExtensions.Schema(database, declare)`, the first method parameter carries
@@ -96,9 +96,8 @@ factory as the single declaration, even when the factory call is nested in the r
 reads calls on `SqlSchemaBuilder`, `SqlTableBuilder<TRow>`, `SqlTypeBuilder` and
 `SqlPrincipalBuilder` from the consumer's compilation. The task references
 `Database.Sql.Schema` and `Database.Sql.Language`. The engine and migrations assemblies
-are consumer metadata. Tests use both assemblies and additionally bind the real extension
-metadata against a minimal builder surface to exercise block syntax while the instance
-members take precedence.
+are consumer metadata. Tests bind both registration forms against the real engine
+and extension assemblies.
 
 The C# function, trigger and extension declarations, their extraction and the expression
 canonicalizer that turned their lambdas into canonical C# text are gone (owner decision 57 of
@@ -291,11 +290,11 @@ conservative destructive-change opt-in; after that opt-in, a non-null default ma
 `DEFAULT NULL` has the same effect as absence and cannot supply that addition. Nonliteral text is
 `COHDBSDK206` before either the SQL script or the new baseline is written. Engine-specific domain
 resolution and default value conversion remain runtime validation, as the SDK does not build an
-engine. SDK tests compare scripts for the same plans directly with `SqlMigrationScriptGenerator`.
+engine. SDK tests compare the SQL with the portable renderer, accounting for export syntax.
 
 ### ALTER COLUMN files (#1756)
 
-The writer and SqlMigrationScriptGenerator compile Sql.Schema's stateless
+The SDK writer and portable renderer compile Sql.Schema's stateless
 `shared/MigrationLowering` module. It owns ALTER COLUMN statement text, phase order, rewrite
 classification and payload/type refusals. Sql.Language's shared Types module supplies built-in
 resolution, domain-name and cast rules, the persisted expression walk and the literal and
@@ -323,17 +322,14 @@ statements only, with no compensation text; the rollback text is validated but n
 Domain columns name the declared domain. The engine validates domain registrations, stored
 values and default bounds. ALTER TABLE metadata and constraints keep their existing refusals.
 
-The SDK writer and `SqlMigrationScriptGenerator.Generate` check for a built-in assignment
+The SDK writer and portable renderer check for a built-in assignment
 path before emitting TYPE. They cannot supply a conversion expression. An explicit cast
 alone is insufficient. If the check fails, the lowering reports `CS02064` and the task
 reports `COHDBSDK206` without writing either file. Both writers refuse a change that needs
-an application cast. Joint publication can use that cast from the engine's catalog.
+an application cast.
 
-Typed schema application publishes jointly, including empty, inline and DEFAULT-only plans (#1778).
-Every generated migration has a header explaining that the SQL file applies per statement.
-An empty plan writes no file (COHDBSDK204). Files do not reproduce runtime publication or receipts. Applied-history rollback
-classification happens in the engine before rendering (#1779), so the forward writer needs no
-history access. Formats, runtime SQL statement text and compiled schema contracts are unchanged.
+Each generated file explains the per-statement commit boundary in its header. Empty plans
+produce no file (COHDBSDK204). Exported SQL does not update the add-on's record or script receipts.
 
 The golden corpus pins engine forward and compensation SQL and refusals for every storage type,
 TYPE/DEFAULT/nullability combinations, compatible facets, domains, absent/NULL/equivalent defaults,
@@ -341,10 +337,9 @@ parse failures, invalid payloads and type spellings. It also pins CREATE TABLE, 
 CREATE INDEX and constraint text for keyword, reserved, mixed-case, non-ASCII and quote-bearing
 identifiers. SDK parity covers every declaration-reachable ALTER shape, including refusal reasons;
 separate boundary checks pin raw metadata that declarations reject. Real-engine round trips compare
-catalog columns and values on empty/populated tables with inline migration enabled or disabled.
-The populated deferred variant asserts ProvisioningStop's Deferred outcome and DeferredStepBound, proving that the
-provisioning worker claimed the migration. Structural traversal, DEFAULT-reader and type-resolution
-checks pin the engine's separate helpers against the shared module. Resource equality checks cover
+catalog columns and values on empty and populated tables with both add-on registration
+forms. The tests observe ScriptApplied to verify receipt-backed execution.
+Resource equality checks cover
 every key used by both migration bindings and the task's statement parser. The shared-source guard
 derives every linked module from the SDK Tasks and Database.Sql CohesionSharedSource items and refuses
 static constructors and module initializers, including aliases collected across each module's files.
@@ -392,10 +387,8 @@ remain unchanged; this decision requires no schema-document format bump. The own
 not set `CohesionDatabaseProject`: it declares the same database with the same typed schema plus its
 `Script(...)` or `Scripts(...)` calls, and runs once in Apply mode during deployment. The application keeps the SDK
 pipeline and the typed schema only, and starts in Verify mode. Verify checks receipts only for the
-scripts the application itself declares, and typed reconciliation tracks script-created objects, so
-the migrator's tables, functions, domains and data serve the application without drift. The SQL
-engine test `BuildAsync_VerifyWithoutScriptsAfterScriptedApply_ShouldAcceptTheScriptsObjects` pins
-this. Making the pipeline itself script-aware (an artifact carrying each script's name, digest and
+scripts the application itself declares. The add-on verifies the recorded document
+independently of manual scripts. Making the pipeline itself script-aware (an artifact carrying each script's name, digest and
 body, applied through a receipt-aware runner rather than plain SQL files) is
 [#1504](https://github.com/assimalign/cohesion/issues/1504).
 

@@ -34,12 +34,10 @@ public static partial class SqlDatabaseApplicationExtensions
         /// engine that needs the container is registered with the hosting builder's own
         /// <c>AddEngine(name, context =&gt; …)</c>.
         /// <para>
-        /// The engine's open, recovery and schema migration therefore run inside application Build,
+        /// The engine's open, recovery and declared scripts therefore run inside application Build,
         /// synchronously, with no timeout (a host's startup timeout bounds service start only) and no
-        /// cancellation (owner decision 49 of 2026-10-09). A provisioning failure, for example a
-        /// <see cref="Assimalign.Cohesion.Database.Sql.Schema.SqlSchemaMigrationException"/> led by <c>CS03101</c> to
-        /// <c>CS03105</c>, propagates out of application Build after the engines built before it
-        /// are disposed.
+        /// cancellation (owner decision 49 of 2026-10-09). A provisioning failure propagates out
+        /// of application Build after the engines built before it are disposed.
         /// </para>
         /// </remarks>
         public IDatabaseApplicationBuilder AddSqlEngine(string name, Action<SqlDatabaseEngineBuilder> configure)

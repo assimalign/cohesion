@@ -15,8 +15,8 @@ SQL's thin schema package provides one-step `SqlSchema.Compile`, the lower-level
 `SqlSchema.Create` with the opaque declaration it returns and its own `Compile()`, the
 sealed declaration builders, the standalone `SqlCompiledSchema` (format
 `cohesion/database-schema/v13`, its canonical document and SHA-256 computed once), its canonical
-serializer, SQL migration planning and `SqlSchemaMigrationResult`. Both SDK build tooling and the
-SQL engine consume it; the Database area root holds no schema type.
+serializer, SQL migration planning and script rendering. The migrations add-on and SDK
+build tooling consume it. The engine and Database area root reference neither schema assembly.
 A retained `SqlSchema` keeps its compiled result, so reusing it in subsequent engine builds also
 reuses the computed document and hash.
 
@@ -81,8 +81,7 @@ format with the current culture. Successful type validation adds no resource loo
 ## Rules audit after main cleanup
 
 Assembly-local Defaults/Types resource bindings live under Internal while preserving their
-linked owning namespaces. SqlSchemaMigrationResult lives in ValueObjects with the same public
-namespace, positional properties and construction. Canonical documents, hashes and format
+linked owning namespaces. Canonical documents, hashes and format
 cohesion/database-schema/v13 are unchanged.
 
 ## Debugger inspection

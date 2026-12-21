@@ -59,7 +59,6 @@
   <data name="PartialPredicateDependencies" xml:space="preserve"><value>Persisted index predicate column dependencies do not match its expression.</value></data>
   <data name="PartialPredicateMetadataInvalid" xml:space="preserve"><value>Index predicate metadata requires nonempty text and cannot declare dependencies without a predicate.</value></data>
   <data name="InvalidIndexInclude" xml:space="preserve"><value>INCLUDE requires distinct column names outside the key, at most 32 key and included columns together, and a secondary index.</value></data>
-  <data name="TypedIndexIncludeCollision" xml:space="preserve"><value>The compiled schema cannot adopt index '{0}.{1}.{2}' because the SQL index declares INCLUDE columns.</value></data>
   <data name="IndexKeyOrderInvalid" xml:space="preserve">
     <value>Index key orders must match the key columns and contain only supported directions and NULL placements; primary keys require the default order.</value>
   </data>
@@ -264,7 +263,6 @@
   <data name="IdentityBackfillForbidden" xml:space="preserve"><value>ADD COLUMN IDENTITY requires a table with no live rows</value></data>
   <data name="IdentityTypeChangeForbidden" xml:space="preserve"><value>ALTER COLUMN cannot change an identity storage type</value></data>
   <data name="IdentityReplacementRange" xml:space="preserve"><value>Identity column '{0}' has a current counter value outside the target type {1}.</value></data>
-  <data name="IdentitySchemaOwnedForbidden" xml:space="preserve"><value>{0}: {1}: schema-owned column '{2}' cannot declare identity metadata. Nothing was changed.</value></data>
   <data name="IdentityColumnViolation" xml:space="preserve">
     <value>Identity column '{0}': {1}.</value>
   </data>
@@ -277,7 +275,6 @@
   <data name="EngineNamespaceDependentObjects" xml:space="preserve"><value>Cannot drop schema '{0}' because other objects depend on it. Use DROP SCHEMA ... CASCADE to drop the dependent objects too.</value></data>
   <data name="DefaultNamespaceProtected" xml:space="preserve"><value>Cannot drop schema 'dbo': code-first provisioning depends on this pre-existing SQL namespace.</value></data>
   <data name="SystemNamespaceReadOnly" xml:space="preserve"><value>System namespace '{0}' is read-only.</value></data>
-  <data name="ScriptNamespaceTypedObjects" xml:space="preserve"><value>CS03205: Declared script '{0}' cannot DROP SCHEMA '{1}' CASCADE over typed schema objects; declare the change in the typed schema. {2}</value></data>
   <data name="CteDuplicateName" xml:space="preserve"><value>Common table expression name '{0}' is declared more than once.</value></data>
   <data name="CteMutualRecursion" xml:space="preserve"><value>Mutual recursion between WITH items is not implemented.</value></data>
   <data name="CteRecursiveForm" xml:space="preserve"><value>Recursive query '{0}' must have the form non-recursive term UNION [ALL] recursive term.</value></data>
@@ -375,8 +372,6 @@
   <data name="DefaultLoadNotLiteral" xml:space="preserve"><value>{0} cannot be loaded: its persisted definition '{1}' is not a literal value. {2}</value></data>
   <data name="PersistedRowExpressionInvalid" xml:space="preserve"><value>Parameters, subqueries and * have no value in a persisted row expression.</value></data>
   <data name="PersistedAggregateInvalid" xml:space="preserve"><value>Aggregate function '{0}' has no value in a persisted row expression.</value></data>
-  <data name="MigrationScalarExpressionRequired" xml:space="preserve"><value>the text is not exactly one scalar expression</value></data>
-  <data name="ExpressionDeclarationInvalid" xml:space="preserve"><value>its SQL text '{0}' is not exactly one SQL expression ({1}).</value></data>
   <data name="CatalogStackInsufficient" xml:space="preserve"><value>{0} Open the database on a thread with a larger stack.</value></data>
   <data name="MissingValueNotLiteral" xml:space="preserve"><value>Missing value of column '{0}' must be a literal.</value></data>
   <data name="CheckFunctionResultMismatch" xml:space="preserve"><value>Function '{0}' returns {1}, where the CHECK needs {2}.</value></data>
@@ -387,8 +382,6 @@
   <data name="DefaultExpressionFailure" xml:space="preserve"><value>Column '{0}': {1}</value></data>
   <data name="DefaultStorageFailure" xml:space="preserve"><value>Column '{0}': DEFAULT value cannot be stored as {1}</value></data>
   <data name="VolatileDefaultBackfill" xml:space="preserve"><value>Column '{0}': ADD COLUMN with a VOLATILE DEFAULT on a populated table requires a table rewrite (#1447).</value></data>
-  <data name="CompiledUpdateActionInvalid" xml:space="preserve"><value>Unknown foreign-key ON UPDATE action '{0}' in the compiled snapshot.</value></data>
-  <data name="CompiledDeleteActionInvalid" xml:space="preserve"><value>Schema-owned foreign keys cannot use ON DELETE {0}. Compiled schemas support NO ACTION, RESTRICT and CASCADE.</value></data>
   <data name="UpdateActionConflict" xml:space="preserve">
     <value>Referential action '{0}' conflicts with an earlier assignment to '{1}.{2}.{3}'.</value>
   </data>
@@ -550,7 +543,7 @@
   <data name="ScriptReceiptDuplicate" xml:space="preserve"><value>Malformed or duplicate declared script receipt.</value></data>
   <data name="ScriptReceiptReadFailed" xml:space="preserve"><value>Malformed declared script receipt: {0}</value></data>
   <data name="ScriptParameterCountMismatch" xml:space="preserve"><value>The requested parameter count does not match the function being removed.</value></data>
-  <data name="ScriptIdentityChanged" xml:space="preserve"><value>A declared script checksum, statement count or typed schema identity changed.</value></data>
+  <data name="ScriptIdentityChanged" xml:space="preserve"><value>A declared script checksum or statement count changed.</value></data>
   <data name="ScriptPrefixRegressed" xml:space="preserve"><value>A declared script checksum, statement count or original generation changed, or its completed prefix regressed.</value></data>
   <data name="ScriptReceiptTooLarge" xml:space="preserve"><value>The receipt for script '{0}' needs {1} bytes. The catalog record limit is {2} bytes. The prefix that fits contains {3} objects in {4} completed statements.</value></data>
   <data name="ScriptPublicationMismatch" xml:space="preserve"><value>The statement target, script identity or expected preceding receipt state does not match this publication.</value></data>
@@ -596,12 +589,9 @@
   <data name="SqlDatabaseFailure" xml:space="preserve"><value>Database '{0}' uses data-storage format {1}, but one of its index trees does not: {2}</value></data>
   <data name="ThrowIfFormatIsNotCurrentFailure" xml:space="preserve"><value>Database '{0}' uses data-storage format {1}, but this engine supports only format {2}. {3}</value></data>
   <data name="SqlDatabaseStampNewCatalogDatabase" xml:space="preserve"><value>Database '{0}' cannot be created: its catalog storage already holds data-storage format {1} and {2} table(s). SqlStorageStrategy.CreateStorage must return new, empty storage.</value></data>
-  <data name="SqlDatabaseApplySchemaAsyncFailure" xml:space="preserve"><value>SQL engine '{0}' declares database '{1}' with a schema (SqlDatabaseBuilder.Schema), so ApplySchemaAsync refuses another one: change the declaration and rebuild the engine instead.</value></data>
   <data name="ResolveStatementBracketDatabase" xml:space="preserve"><value>Transaction {0} has no statement bracket applying on this database.</value></data>
   <data name="SqlDatabaseBuilderFailure" xml:space="preserve"><value>The provisioning mode is not defined.</value></data>
-  <data name="SqlDatabaseBuilderSchemaArgument" xml:space="preserve"><value>Schema '{0}' cannot be the schema of database '{1}': a schema names the database it declares.</value></data>
   <data name="SqlDatabaseBuilderScriptArgument" xml:space="preserve"><value>Script names must be unique and at most 128 characters.</value></data>
-  <data name="BuilderThrowIfSchemaDeclaredFailure" xml:space="preserve"><value>Database '{0}' already declares its schema.</value></data>
   <data name="SqlDatabaseEngineDeclareFailure" xml:space="preserve"><value>SQL engine '{0}' already declares its databases.</value></data>
   <data name="EngineCreateDatabaseAsyncArgument" xml:space="preserve"><value>A database name is required.</value></data>
   <data name="EngineOpenDatabaseFilesFailure" xml:space="preserve"><value>Database '{0}' does not exist.</value></data>
@@ -613,13 +603,6 @@
   <data name="StatementCoreAsyncDatabaseResult" xml:space="preserve"><value>DDL requires auto-commit mode because the catalog does not enlist in session transactions.</value></data>
   <data name="TransactionControlAsyncDatabaseResult" xml:space="preserve"><value>BEGIN requires a session with no open transaction.</value></data>
   <data name="TransactionControlAsyncDatabaseResult2" xml:space="preserve"><value>{0} requires an open transaction.</value></data>
-  <data name="ScriptGeneratorGenerateFailure" xml:space="preserve"><value>Migration plan source hash '{0}' does not match the supplied current schema hash '{1}'.</value></data>
-  <data name="MigrationScriptGeneratorRenderFailure" xml:space="preserve"><value>Cannot render SQL migration operation '{0}' for '{1}': {2}</value></data>
-  <data name="MigrationAssignmentCastMissing" xml:space="preserve"><value>A generated migration cannot change column '{0}' from {1} to {2}. No built-in assignment cast applies, and the migration cannot supply a conversion. Add and populate a replacement column in stages. For a SQL-managed table, you can also write a SQL step to convert the values.</value></data>
-  <data name="ResolveAlterColumnTypeDatabase" xml:space="preserve"><value>Column '{0}' is declared with an invalid domain type '{1}'.</value></data>
-  <data name="GeneratorRequireMatchingNameFailure" xml:space="preserve"><value>Migration operation '{0}' names '{1}' but carries a {2} definition named '{3}'.</value></data>
-  <data name="ScriptGeneratorInvalidPayloadFailure" xml:space="preserve"><value>Migration operation '{0}' for '{1}' does not carry {2}.</value></data>
-  <data name="ScriptGeneratorUnsupportedFailure" xml:space="preserve"><value>SQL migration operation '{0}' for '{1}' is unsupported: {2}.</value></data>
   <data name="InitializeDefaultCollationSqlCatalog" xml:space="preserve"><value>The database default collation cannot change after tables are created; existing index keys depend on it.</value></data>
   <data name="CatalogDropTableCoreAsyncSqlCatalog" xml:space="preserve"><value>Table '{0}.{1}' is referenced by '{2}.{3}'. Drop the foreign key first.</value></data>
   <data name="CatalogAddColumnCoreAsyncSqlCatalog" xml:space="preserve"><value>Table '{0}.{1}' already has a column named '{2}'.</value></data>
@@ -632,16 +615,13 @@
   <data name="CatalogCreateIndexCoreAsyncSqlCatalog2" xml:space="preserve"><value>Index '{0}': table '{1}.{2}' has no column named '{3}'.</value></data>
   <data name="CatalogDropIndexCoreAsyncSqlCatalog" xml:space="preserve"><value>No index named '{0}' exists on object {1}.</value></data>
   <data name="MergePublishedRegistrationsSqlCatalog" xml:space="preserve"><value>Index '{0}' requires exactly one matching B-tree registration with a positive root page id in the same publication.</value></data>
-  <data name="CatalogSaveSchemaDocumentSqlCatalog" xml:space="preserve"><value>The applied-schema state does not describe the current DDL generation.</value></data>
+  <data name="ReplacementNameConflict" xml:space="preserve"><value>A relation already occupies the storage replacement name.</value></data>
   <data name="SqlCatalogLoadSqlCatalog2" xml:space="preserve"><value>Malformed catalog counter record.</value></data>
   <data name="SqlCatalogLoadSqlCatalog3" xml:space="preserve"><value>The persisted default collation contains trailing values.</value></data>
   <data name="SqlCatalogLoadSqlCatalog4" xml:space="preserve"><value>Duplicate declared script-set marker.</value></data>
   <data name="SqlCatalogLoadSqlCatalog5" xml:space="preserve"><value>Malformed declared script-set marker.</value></data>
   <data name="SqlCatalogLoadSqlCatalog6" xml:space="preserve"><value>Malformed SQL definition record.</value></data>
   <data name="SqlCatalogLoadSqlCatalog7" xml:space="preserve"><value>Malformed catalog record of kind {0}.</value></data>
-  <data name="SqlCatalogLoadSqlCatalog8" xml:space="preserve"><value>Malformed pending migration: no intent.</value></data>
-  <data name="SqlCatalogLoadSqlCatalog9" xml:space="preserve"><value>Malformed pending migration: target hashes differ.</value></data>
-  <data name="SqlCatalogLoadSqlCatalog10" xml:space="preserve"><value>Malformed pending migration: {0}</value></data>
   <data name="CatalogCommitCatalogChangeSqlCatalog" xml:space="preserve"><value>The catalog DDL generation is exhausted.</value></data>
   <data name="SqlCatalogValidateColumnsSqlCatalog" xml:space="preserve"><value>Table '{0}.{1}' declares column '{2}' more than once.</value></data>
   <data name="SqlCatalogValidateColumnsSqlCatalog2" xml:space="preserve"><value>Primary-key column '{0}' is not a column of '{1}.{2}'.</value></data>
@@ -670,16 +650,9 @@
   <data name="EnsurePhysicalLayoutKeptSqlCatalog" xml:space="preserve"><value>Table '{0}.{1}' cannot be created with dropped columns.</value></data>
   <data name="EnsurePhysicalLayoutKeptSqlCatalog2" xml:space="preserve"><value>The frozen missing value of column '{0}' cannot be changed by replacement publication.</value></data>
   <data name="ReplacementTableLayoutMismatch" xml:space="preserve"><value>Replacement table '{0}.{1}' must preserve existing physical column names, ordinals and dropped ordinals; this replacement does not keep the physical column layout.</value></data>
-  <data name="KeptTableLayoutMismatch" xml:space="preserve"><value>Kept table '{0}.{1}' must preserve existing physical column names, ordinals and dropped ordinals; this replacement does not keep the physical column layout.</value></data>
   <data name="CatalogAddConstraintAsyncSqlCatalog" xml:space="preserve"><value>Constraint or index '{0}' already exists on '{1}.{2}'.</value></data>
   <data name="DropConstraintCoreAsyncSqlCatalog" xml:space="preserve"><value>Constraint '{0}' does not exist on '{1}.{2}'.</value></data>
   <data name="SqlCatalogReadOwnershipSqlCatalog" xml:space="preserve"><value>The persisted object ownership metadata is invalid.</value></data>
-  <data name="DecodeSchemaStateChunkSqlCatalog" xml:space="preserve"><value>Unsupported applied-schema state format: DDL generations require record-space format 8. Recreate the database; no upgrade is available.</value></data>
-  <data name="DecodeSchemaStateChunkSqlCatalog2" xml:space="preserve"><value>Malformed applied-schema state: a chunk contains trailing values.</value></data>
-  <data name="CatalogAssembleSchemaStateSqlCatalog" xml:space="preserve"><value>Malformed applied-schema state: its chunk count is inconsistent.</value></data>
-  <data name="CatalogAssembleSchemaStateSqlCatalog2" xml:space="preserve"><value>Malformed applied-schema state: its chunks do not describe one complete document.</value></data>
-  <data name="CatalogAssembleSchemaStateSqlCatalog3" xml:space="preserve"><value>Malformed applied-schema state: a document chunk is missing.</value></data>
-  <data name="CatalogAssembleSchemaStateSqlCatalog4" xml:space="preserve"><value>Malformed applied-schema state: its canonical document is not valid UTF-8.</value></data>
   <data name="SqlCatalogDropFunctionAsyncArgument" xml:space="preserve"><value>A requested function parameter type cannot be blank.</value></data>
   <data name="CreateDefinitionAsyncSqlCatalog" xml:space="preserve"><value>SQL definition '{0}' exceeds the catalog record limit of {1} bytes.</value></data>
   <data name="CreateDefinitionAsyncSqlCatalog2" xml:space="preserve"><value>SQL definition '{0}' already exists.</value></data>
@@ -705,8 +678,6 @@
   <data name="SqlCatalogFunctionArgument" xml:space="preserve"><value>Invalid SQL function signature, volatility or dependencies.</value></data>
   <data name="SqlCatalogIndexSqlCatalog" xml:space="preserve"><value>Index '{0}' must declare at least one key column.</value></data>
   <data name="SqlCatalogIndexArgument" xml:space="preserve"><value>A primary-key index must enforce uniqueness.</value></data>
-  <data name="SqlCatalogPendingMigrationArgument" xml:space="preserve"><value>A pending migration must contain steps within its total.</value></data>
-  <data name="SqlCatalogPendingMigrationArgument2" xml:space="preserve"><value>Pending step positions must increase within the migration's total.</value></data>
   <data name="SqlCatalogScriptArgument" xml:space="preserve"><value>Invalid declared script receipt.</value></data>
   <data name="SqlCatalogScriptArgument2" xml:space="preserve"><value>Invalid declared script object claims.</value></data>
   <data name="SqlCatalogScriptArgument3" xml:space="preserve"><value>Invalid declared script parameter-type claims.</value></data>
@@ -774,8 +745,7 @@
   <data name="DefinitionBinderVolatilitySqlPlanning" xml:space="preserve"><value>Invalid volatility '{0}'.</value></data>
   <data name="ExpressionCanonicalizeFailure" xml:space="preserve"><value>{0} cannot be stored on this thread: reading its canonical text back needs more stack than the thread has left.</value></data>
   <data name="PersistedExpressionOutOfStackFailure" xml:space="preserve"><value>{0} cannot be loaded on this thread: reading its persisted definition needs more stack than the thread has left. The catalog is not damaged.</value></data>
-  <data name="ExpressionParseDeclarationFailure" xml:space="preserve"><value>Reading the declared SQL text needs more stack than the thread has left.</value></data>
-  <data name="SqlCatalogOwnershipValidateArgument" xml:space="preserve"><value>An ad-hoc object cannot name an owning compiled schema.</value></data>
+  <data name="SqlCatalogOwnershipValidateArgument" xml:space="preserve"><value>An ad-hoc object cannot name a declaration owner.</value></data>
   <data name="EvaluatorNotMaterializedSqlPlanning" xml:space="preserve"><value>A subquery must be materialized by its plan before scalar evaluation.</value></data>
   <data name="EvaluatorMissingInValuesSqlPlanning" xml:space="preserve"><value>An IN query requires a value list or a subquery.</value></data>
   <data name="EvaluatorUnsupportedSqlPlanning" xml:space="preserve"><value>Expression '{0}' is not supported by the executor yet.</value></data>
@@ -906,10 +876,6 @@
   <data name="DeclaredDatabaseProvisionAsyncFailure2" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2} Repair the definition through an engine that does not declare the database.</value></data>
   <data name="DeclaredDatabaseProvisionAsyncFailure3" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2}. The engine declares this database, so its build fails before the engine accepts work: register the domain on the engine's builder (SqlDatabaseEngineBuilder.Types), or drop the column through an engine that does not declare the database.</value></data>
   <data name="DatabaseOpenOrCreateAsyncFailure" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': the database does not exist. It is declared in Verify mode, so it is not created; create and migrate it out of band, or declare it in Apply mode.</value></data>
-  <data name="SqlDeclaredDatabaseRefuseFailure" xml:space="preserve"><value>{0}: SQL engine '{1}' cannot provision database '{2}': {3} Nothing was opened or written.</value></data>
-  <data name="ValidateScriptOwnershipFailure" xml:space="preserve"><value>CS03205: Declared script '{0}' cannot alter or drop typed schema object '{1}'; declare the change in the typed schema. {2}</value></data>
-  <data name="ScriptBeforeOpen" xml:space="preserve"><value>Nothing was opened or written.</value></data>
-  <data name="ScriptBeforeApply" xml:space="preserve"><value>No declared script ran for this database.</value></data>
   <data name="ScriptSupplierNullList" xml:space="preserve"><value>Database '{0}', script supplier {1} returned a null list. Return an empty list for no scripts.</value></data>
   <data name="ScriptSupplierInvalidName" xml:space="preserve"><value>Database '{0}', script supplier {1}, entry {2} requires a nonblank name of at most {4} characters.</value></data>
   <data name="ScriptSupplierInvalidBody" xml:space="preserve"><value>Database '{0}', script supplier {1}, entry {2} ('{3}') requires nonblank SQL.</value></data>
@@ -923,57 +889,10 @@
   <data name="DatabaseApplyScriptsAsyncFailure" xml:space="preserve"><value>CS03204: Script '{0}' cannot adopt existing table '{1}'.</value></data>
   <data name="ScriptIndexNameCollision" xml:space="preserve"><value>Cannot adopt existing index '{0}' on '{1}.{2}'.</value></data>
   <data name="ScriptStatementFailure" xml:space="preserve"><value>Script '{0}', statement {1} failed. {2}</value></data>
-  <data name="AppliedSchemaScriptFailure" xml:space="preserve"><value>Typed schema '{0}' was applied. {1}</value></data>
   <data name="DatabaseApplyScriptsAsyncFailure3" xml:space="preserve"><value>CS03204: Script '{0}', statement {1} failed.</value></data>
   <data name="DatabaseApplyScriptsAsyncFailure4" xml:space="preserve"><value>CS03201: Script '{0}', statement {1} did not publish its expected receipt.</value></data>
   <data name="DeclaredDatabaseScriptTargetFailure" xml:space="preserve"><value>CS03201: Script '{0}', statement {1}: cannot resolve type '{2}' while validating its function target.</value></data>
   <data name="SqlDeclaredScriptDatabase" xml:space="preserve"><value>CS03203: Declared scripts own statement transactions; transaction-control statements are not allowed.</value></data>
-  <data name="SqlSchemaProvisionerApplyAsyncFailure" xml:space="preserve"><value>{0}: {1}: a different schema is pending. Finish the recorded migration before replacing its declaration.</value></data>
-  <data name="SqlSchemaProvisionerApplyAsyncFailure2" xml:space="preserve"><value>{0}: {1}: {2} Nothing was changed.</value></data>
-  <data name="SchemaProvisionerVerifyAsyncFailure" xml:space="preserve"><value>{0}: {1}: the declared schema (hash {2}) is not the one applied: {3}. The database is declared in Verify mode, so nothing was changed; migrate it out of band, or declare it in Apply mode.</value></data>
-  <data name="ProvisionerResolveColumnTypeDatabase" xml:space="preserve"><value>Column '{0}' is declared with type '{1}': {2}.</value></data>
-  <data name="ProvisionerResolveColumnTypeDatabase2" xml:space="preserve"><value>Column '{0}' is declared with type '{1}', which is stored as {2}, but its member is stored as {3}; declare a type whose storage is the member's.</value></data>
-  <data name="ProvisionerBindDeclaredTypesDatabase" xml:space="preserve"><value>The schema declares domain '{0}' over {1}, which this engine does not register with that base type; declare the database on the engine's builder (SqlDatabaseEngineBuilder.AddDatabase), which registers the domains its schema declares, or register the domain (SqlDatabaseEngineBuilder.Types).</value></data>
-  <data name="ProvisionerBindDeclaredTypesDatabase2" xml:space="preserve"><value>Table '{0}': {1}</value></data>
-  <data name="ProvisionerBindDeclaredChecksDatabase" xml:space="preserve"><value>DEFAULT on column '{0}.{1}' does not bind: {2}</value></data>
-  <data name="ProvisionerBindDeclaredChecksDatabase2" xml:space="preserve"><value>CHECK constraint '{0}' on table '{1}' does not bind: {2}</value></data>
-  <data name="ProvisionerSnapshotCatalogFailure" xml:space="preserve"><value>{0}: the live SQL catalog contains table '{1}.{2}', but compiled schemas currently address the 'dbo' schema only.</value></data>
-  <data name="ProvisionerCanonicalDefaultDatabase" xml:space="preserve"><value>Only literal DEFAULT values are supported.</value></data>
-  <data name="ValidateCatalogOwnershipFailure" xml:space="preserve"><value>{0}: {1}: SQL schema '{2}' cannot adopt table '{3}' because it was not created by this schema. Nothing was changed.</value></data>
-  <data name="ValidateCatalogOwnershipFailure2" xml:space="preserve"><value>{0}: {1}: SQL schema '{2}' cannot adopt index '{3}' because it was not created by this schema. Nothing was changed.</value></data>
-  <data name="ValidateSupportedSchemaFailure" xml:space="preserve"><value>{0}: the database cannot apply schema '{1}'.</value></data>
-  <data name="ValidateSupportedSchemaFailure2" xml:space="preserve"><value>{0}: SQL schema '{1}' declares {2}.</value></data>
-  <data name="ValidateSupportedSchemaFailure3" xml:space="preserve"><value>{0}: {1}: SQL schema '{2}': {3} Nothing was changed.</value></data>
-  <data name="SchemaHistoryInvalid" xml:space="preserve">
-    <value>The applied-schema history chunk is malformed.</value>
-  </data>
-  <data name="SchemaHeld" xml:space="preserve">
-    <value>{0}: declared schema {1}, stored schema {2}; {3}. No migration step ran. Refused steps: {4}.</value>
-  </data>
-  <data name="RollbackSchemaHeld" xml:space="preserve">
-    <value>the declared schema is an earlier applied schema; opened at the stored schema</value>
-  </data>
-  <data name="NewSchemaHeld" xml:space="preserve">
-    <value>the new declaration requires destructive changes without opt-in; opened at the stored schema</value>
-  </data>
-  <data name="JointIntentDiscarded" xml:space="preserve">
-    <value>The unpublished migration target or resolved route no longer matches; preparation was discarded and the stored schema remains online.</value>
-  </data>
-  <data name="JointMigrationFailed" xml:space="preserve">
-    <value>{0}: applying schema '{1}': joint steps ({2}) failed: {3} The published schema is unchanged; correct the cause and retry.</value>
-  </data>
-  <data name="JointPlanningRefused" xml:space="preserve"><value>Schema migration planning refused: {0} Nothing was changed.</value></data>
-  <data name="JointSpaceInsufficient" xml:space="preserve"><value>Joint migration space refused: {0} bytes needed, {1} bytes available. The published schema is unchanged.</value></data>
-  <data name="JointSpaceProbeFailed" xml:space="preserve"><value>The database volume's available space could not be determined.</value></data>
-  <data name="JointPublicationUnconfirmed" xml:space="preserve"><value>Joint migration publication is unconfirmed. Recovery must determine whether the old or new schema committed; reopen before retrying.</value></data>
-  <data name="JointTableNameReserved" xml:space="preserve"><value>Relation name '{0}' is reserved by a pending joint schema migration.</value></data>
-  <data name="RendererAppendConstraintDatabase" xml:space="preserve"><value>Constraint '{0}' has an unsupported delete action.</value></data>
-  <data name="RendererAppendConstraintDatabase2" xml:space="preserve"><value>Check constraint '{0}' has no expression.</value></data>
-  <data name="RendererAppendConstraintDatabase3" xml:space="preserve"><value>Constraint '{0}' has an unsupported kind.</value></data>
-  <data name="StatementRendererTypeNameDatabase" xml:space="preserve"><value>Column '{0}' is declared with '{1}', which is not a SQL type name.</value></data>
-  <data name="StatementRendererTypeNameDatabase2" xml:space="preserve"><value>Column '{0}' uses database type '{1}', which cannot be emitted as SQL DDL.</value></data>
-  <data name="RendererDecimalTypeNameDatabase" xml:space="preserve"><value>Column '{0}' declares a decimal scale without a precision.</value></data>
-  <data name="StatementRendererIdentifierDatabase" xml:space="preserve"><value>Schema identifier '{0}' contains a null character or embedded double quote unsupported by the SQL dialect.</value></data>
   <data name="SqlCastConverterConvertInvalidCast" xml:space="preserve"><value>Unsupported source/target pair.</value></data>
   <data name="ConverterApplyModifiersInvalidCast" xml:space="preserve"><value>Binary length exceeds {0}; truncation is not supported.</value></data>
   <data name="CastConverterNumericScaleSqlPlanning" xml:space="preserve"><value>Invalid decimal precision or scale.</value></data>
@@ -1009,10 +928,6 @@
   <data name="ThrowIfFormatIsNotCurrentFailure3" xml:space="preserve"><value>This engine does not upgrade databases written in an older format: export its data with the engine that wrote it, drop the database (DropDatabaseAsync) and create it again with this engine, then reload the data (on-disk format upgrades are tracked by assimalign/cohesion#1152).</value></data>
   <data name="ThrowIfFormatIsNotCurrentFailure4" xml:space="preserve"><value>The database was written by a newer engine; open it with that engine.</value></data>
   <data name="SqlValueComparerCompareSqlExecution" xml:space="preserve"><value> Use DATE 'yyyy-mm-dd' for a date literal.</value></data>
-  <data name="SchemaProvisionerVerifyAsyncFailure2" xml:space="preserve"><value>the database records no applied schema</value></data>
-  <data name="SchemaProvisionerVerifyAsyncFailure3" xml:space="preserve"><value>the database records schema hash {0}</value></data>
-  <data name="SchemaProvisionerVerifyAsyncFailure4" xml:space="preserve"><value>the catalog DDL generation changed from {0} to {1}</value></data>
-  <data name="ProvisionerBindDeclaredChecksDatabase3" xml:space="preserve"><value>{0}.</value></data>
   <data name="DomainStorageSuffix" xml:space="preserve"><value> (a domain over {0})</value></data>
   <data name="ArgumentCountExact" xml:space="preserve"><value>exactly</value></data>
   <data name="ArgumentCountMinimum" xml:space="preserve"><value>at least</value></data>
@@ -1042,7 +957,6 @@
   <data name="TypeLengthInvalid" xml:space="preserve"><value>String and binary types accept one positive length argument between 1 and 10485760.</value></data>
   <data name="TypeArgumentsUnsupported" xml:space="preserve"><value>This type does not accept type arguments.</value></data>
   <data name="ReferenceAlternativeSuffix" xml:space="preserve"><value>, or {0}</value></data>
-  <data name="DeclaredSchemaUnsupported" xml:space="preserve"><value>its schema declares {0}.</value></data>
   <data name="EngineDescription" xml:space="preserve"><value>{0} engine '{1}'</value></data>
   <data name="OptionPositiveRequirement" xml:space="preserve"><value>must be positive.</value></data>
   <data name="OptionNonnegativeRequirement" xml:space="preserve"><value>must not be negative.</value></data>
@@ -1060,9 +974,6 @@
   <data name="ExpressionNestingRequirement" xml:space="preserve"><value>must be between {0} and {1} levels.</value></data>
   <data name="ScalarFunctionKindLabel" xml:space="preserve"><value>a scalar function</value></data>
   <data name="AggregateKindLabel" xml:space="preserve"><value>an aggregate</value></data>
-  <data name="DeclaredDomainRegistrationConflict" xml:space="preserve"><value>it declares domain '{0}' over {1}, but the engine registers </value></data>
-  <data name="RegisteredDomainDescription" xml:space="preserve"><value>domain '{0}' over {1}</value></data>
-  <data name="RegisteredBuiltInTypeDescription" xml:space="preserve"><value>the built-in type {0}</value></data>
   <data name="CheckConstraintSubject" xml:space="preserve"><value>CHECK constraint '{0}' on table '{1}'</value></data>
   <data name="ColumnDefaultSubject" xml:space="preserve"><value>DEFAULT of column '{0}' on table '{1}'</value></data>
   <data name="ColumnMissingValueSubject" xml:space="preserve"><value>Missing value of column '{0}' on table '{1}'</value></data>
@@ -1096,44 +1007,7 @@
   <data name="StarArgumentCountReceived" xml:space="preserve"><value>{0} arguments including '*'</value></data>
   <data name="OneOrMoreArgumentsExpected" xml:space="preserve"><value>1 or more arguments</value></data>
   <data name="TwoArgumentsExpected" xml:space="preserve"><value>exactly 2 arguments</value></data>
-  <data name="DeclarationDifferenceContext" xml:space="preserve"><value>; first difference from the declaration: {0}</value></data>
-  <data name="PrincipalDdlUnavailable" xml:space="preserve"><value>principal '{0}', and principals and grants are refused until their DDL exists</value></data>
   <data name="ColumnSubject" xml:space="preserve"><value>Column '{0}'</value></data>
-  <data name="QualifiedColumnDefaultSubject" xml:space="preserve"><value>DEFAULT on column '{0}.{1}'</value></data>
-  <data name="EngineDatabaseContext" xml:space="preserve"><value>SQL engine '{0}', database '{1}'</value></data>
-  <data name="DeclaredTableMissing" xml:space="preserve"><value>table '{0}' is missing</value></data>
-  <data name="TableSchemaOwnershipMismatch" xml:space="preserve"><value>table '{0}' was not created by schema '{1}'</value></data>
-  <data name="PrimaryKeyActualContext" xml:space="preserve"><value>table '{0}': its primary key is ({1}), </value></data>
-  <data name="PrimaryKeyDeclaredContext" xml:space="preserve"><value>declared ({0})</value></data>
-  <data name="DeclaredConstraintMissing" xml:space="preserve"><value>table '{0}': constraint '{1}' is missing</value></data>
-  <data name="ConstraintDeclarationMismatch" xml:space="preserve"><value>table '{0}': constraint '{1}' differs from its declaration</value></data>
-  <data name="ConstraintCountMismatch" xml:space="preserve"><value>table '{0}' has {1} constraint(s), declared {2}</value></data>
-  <data name="ExtraConstraint" xml:space="preserve"><value>table '{0}': constraint '{1}' is not declared</value></data>
-  <data name="DeclaredIndexMissing" xml:space="preserve"><value>table '{0}': index '{1}' is missing</value></data>
-  <data name="IndexDeclarationMismatch" xml:space="preserve"><value>table '{0}': index '{1}' differs from its declaration (uniqueness or columns)</value></data>
-  <data name="SchemaIndexCountMismatch" xml:space="preserve"><value>table '{0}' has {1} schema-owned index(es), declared {2}</value></data>
-  <data name="ExtraIndex" xml:space="preserve"><value>table '{0}': index '{1}' is not declared</value></data>
-  <data name="OwnedTableCountMismatch" xml:space="preserve"><value>the database has {0} table(s) created by schema '{1}', declared {2}</value></data>
-  <data name="ExtraOwnedTable" xml:space="preserve"><value>table '{0}.{1}' was created by schema '{2}' but is not declared</value></data>
-  <data name="DeclaredColumnMissing" xml:space="preserve"><value>table '{0}': column '{1}' is missing</value></data>
-  <data name="ColumnCountMismatch" xml:space="preserve"><value>table '{0}' has {1} column(s), declared {2}</value></data>
-  <data name="ExtraColumn" xml:space="preserve"><value>table '{0}': column '{1}' is not declared</value></data>
-  <data name="ColumnOrderMismatch" xml:space="preserve"><value>table '{0}': column {1} is '{2}', declared '{3}'</value></data>
-  <data name="ColumnDifferenceContext" xml:space="preserve"><value>table '{0}': column '{1}' {2}</value></data>
-  <data name="ColumnTypeContext" xml:space="preserve"><value>table '{0}': column '{1}' is </value></data>
-  <data name="DeclarationComparison" xml:space="preserve"><value>{0}, declared {1}</value></data>
-  <data name="NullableColumnDescription" xml:space="preserve"><value>nullable</value></data>
-  <data name="NonNullableColumnDescription" xml:space="preserve"><value>not nullable</value></data>
-  <data name="ColumnIdentityUndeclared" xml:space="preserve"><value>table '{0}': column '{1}' has identity metadata absent from its declaration</value></data>
-  <data name="ColumnDefaultMismatch" xml:space="preserve"><value>table '{0}': column '{1}' has a different default from its declaration</value></data>
-  <data name="DeclaredTypeUnresolvedReason" xml:space="preserve"><value>is declared with a type this engine does not resolve ({0})</value></data>
-  <data name="ActualTypeContext" xml:space="preserve"><value>is {0}, </value></data>
-  <data name="DeclaredTypeContext" xml:space="preserve"><value>declared {0}</value></data>
-  <data name="NoActualDomain" xml:space="preserve"><value>of no domain</value></data>
-  <data name="ActualDomainContext" xml:space="preserve"><value>of domain '{0}'</value></data>
-  <data name="NoDeclaredDomain" xml:space="preserve"><value>with no domain</value></data>
-  <data name="CompiledCheckSubject" xml:space="preserve"><value>Compiled CHECK predicate</value></data>
-  <data name="CompiledDefaultSubject" xml:space="preserve"><value>Compiled column DEFAULT</value></data>
   <data name="DamagedCatalogHint" xml:space="preserve"><value>The catalog is damaged or was written by an incompatible engine build; restore the database from a backup.</value></data>
   <data name="TempDirectoryInvalid" xml:space="preserve"><value>must name a dedicated directory below RootPath without link components; its first segment must not be a name a database could take, and a leading dot is safe. Empty or default paths are invalid.</value></data>
   <data name="FileNamesOrphanDirectory" xml:space="preserve"><value>Database '{0}' cannot be created: its directory '{1}' is already there without a database in it, left by an interrupted create or drop. Delete the directory, or drop the database, which deletes it, and create the database again.</value></data>
@@ -1157,18 +1031,12 @@
   <data name="WindowFrameWorkLimit" xml:space="preserve"><value>Window frame recomputation exceeded the statement limit of {0} input visits.</value></data>
   <data name="RecursiveReaderCountExceeded" xml:space="preserve"><value>The CTE '{0}' opened more readers than its execution plan counted.</value></data>
   <data name="AlternativesMismatch" xml:space="preserve"><value>This expression requires compatible types but received {0} and {1}.</value></data>
-  <data name="JointIndexShapeInvalid" xml:space="preserve">
-    <value>A prepared migration source index has invalid page geometry or ownership.</value>
-  </data>
-  <data name="JointClassificationInvalid" xml:space="preserve">
-    <value>The pending joint migration's table ownership classification does not match its source and target.</value>
+  <data name="IndexShapeInvalid" xml:space="preserve">
+    <value>An index has invalid page geometry or ownership.</value>
   </data>
   <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
   <data name="ReclamationContextBarrierTimeout" xml:space="preserve">
     <value>Timed out waiting for the reclamation context snapshot barrier.</value>
-  </data>
-  <data name="KeptTableShapeMismatch" xml:space="preserve">
-    <value>Kept table '{0}.{1}' has a different {2}; publication requires identical physical metadata.</value>
   </data>
   <data name="StoragePublicationFailed" xml:space="preserve">
     <value>Storage replacement publication failed after its catalog commit; recovery decides the outcome.</value>
@@ -1201,7 +1069,6 @@
   <data name="NamedConstraintMissing" xml:space="preserve"><value>Constraint '{0}' does not exist in schema '{1}'.</value></data>
   <data name="SetConstraintsOutside" xml:space="preserve"><value>SET CONSTRAINTS has no effect outside a transaction block.</value></data>
   <data name="DeferredForeignKeyBudgetExceeded" xml:space="preserve"><value>Deferred foreign-key checks and their rollback records exceed the transaction memory budget of {0} bytes.</value></data>
-  <data name="DeferrableSchemaReconstruction" xml:space="preserve"><value>The deferrable foreign key {0}.{1}.{2} cannot be represented in a typed schema declaration.</value></data>
   <data name="DistinctOnOrderingMismatch" xml:space="preserve">
     <value>SELECT DISTINCT ON expressions must match the initial ORDER BY expressions.</value>
   </data>
@@ -1243,7 +1110,6 @@
   <data name="GeneratedWrite" xml:space="preserve"><value>Column '{0}' is generated and accepts only DEFAULT.</value></data>
   <data name="GeneratedAlter" xml:space="preserve"><value>Column '{0}' is generated and does not allow this alteration.</value></data>
   <data name="GeneratedRequired" xml:space="preserve"><value>Column '{0}' is not a stored generated column.</value></data>
-  <data name="JointGeneratedDependency" xml:space="preserve"><value>Column '{0}.{1}.{2}' is a generated column or one of its inputs. The migration must keep the table's physical storage and preserve the column and its type.</value></data>
   <data name="GeneratedDependency" xml:space="preserve"><value>Column '{0}' is used by generated column '{1}'. Remove the dependent generation first.</value></data>
   <data name="GeneratedReference" xml:space="preserve"><value>Foreign key '{0}' cannot assign generated column '{1}' through a referential action.</value></data>
   <data name="GenerationAssignment" xml:space="preserve"><value>Generated column '{0}' cannot be assigned an expression of type {1} to type {2}.</value></data>
@@ -1273,7 +1139,6 @@
   <data name="EnumMismatch" xml:space="preserve"><value>An enum requires a label or a value of the same enum type.</value></data>
   <data name="EnumTypeMissing" xml:space="preserve"><value>Enum type '{0}' does not exist.</value></data>
   <data name="EnumAlterUnsupported" xml:space="preserve"><value>Changing the type of an enum column or converting a column to an enum is unsupported.</value></data>
-  <data name="EnumColumnUnsupported" xml:space="preserve"><value>SQL enum columns are unsupported in compiled schemas.</value></data>
   <data name="JsonConstructorOrdinaryCall" xml:space="preserve"><value>ordinary function call</value></data>
   <data name="JsonConstructorPairedArguments" xml:space="preserve"><value>alternating keys and values</value></data>
   <data name="JsonConstructorUnknownArgument" xml:space="preserve"><value>an untyped literal</value></data>

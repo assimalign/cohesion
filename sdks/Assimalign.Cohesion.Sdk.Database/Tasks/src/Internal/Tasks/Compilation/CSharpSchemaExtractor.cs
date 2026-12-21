@@ -1110,7 +1110,7 @@ internal sealed class CSharpSchemaExtractor
             if (method.Parameters.Length != 2 || !IsSchemaExtensions(method.ContainingType) ||
                 !IsEngineType(method.Parameters[0].Type, builder)) { return false; }
         }
-        else if (method.Parameters.Length != 1 || !IsEngineType(method.ContainingType, builder))
+        else
         {
             return false;
         }

@@ -18,11 +18,8 @@ namespace Assimalign.Cohesion.Database;
 /// <see cref="CreateSessionCoreAsync"/>.
 /// </para>
 /// <para>
-/// <b>No capability member</b> (owner decision 50 of 2026-10-09). The base used to carry one,
-/// schema provisioning: a <c>SupportsSchemaProvisioning</c> flag and an <c>ApplySchemaAsync</c>
-/// member over a model-agnostic compiled schema. Provisioning belongs to the model that owns the
-/// schema's shape: a SQL engine provisions the databases its builder declares while it is built,
-/// and <c>SqlDatabase.ApplySchemaAsync</c> applies a SQL compiled schema imperatively.
+/// Schema provisioning belongs to each database model. The SQL engine processes declared
+/// scripts while building its databases.
 /// </para>
 /// <para>
 /// <b>Disposal is idempotent and the base owns the flag</b>: the first <see cref="Dispose"/> or

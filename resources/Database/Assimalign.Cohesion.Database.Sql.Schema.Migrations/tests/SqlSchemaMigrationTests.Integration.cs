@@ -27,7 +27,7 @@ public sealed partial class SqlSchemaMigrationTests
                     CREATE FUNCTION inc(p INT) RETURNS INT IMMUTABLE RETURN p + 1;
                     CREATE TABLE "script.rows:one" (id positive);
                     """);
-                SqlSchemaExtensions.Schema(db, schema);
+                db.Schema(schema);
                 db.Script("seed", """
                     INSERT INTO items (Id) VALUES (inc(1));
                     CREATE INDEX script_ix ON items(Id);
@@ -78,7 +78,7 @@ public sealed partial class SqlSchemaMigrationTests
             var builder = Builder();
             builder.Functions.Add(SqlScalarFunction.Create("is_positive", static (int value) => value > 0,
                 SqlFunctionVolatility.Immutable));
-            return SqlSchemaExtensions.AddDatabase(builder, schema);
+            return builder.AddDatabase(schema);
         }
         await using (var engine = await Registered().BuildAsync())
         { await ExecuteAsync(engine, "INSERT INTO items VALUES (1)"); }
@@ -255,7 +255,7 @@ public sealed partial class SqlSchemaMigrationTests
                 if (cancel) { cancellation.Cancel(); }
                 return value > 0;
             }, SqlFunctionVolatility.Immutable));
-            return SqlSchemaExtensions.AddDatabase(builder, target);
+            return builder.AddDatabase(target);
         }
 
         // Act

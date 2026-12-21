@@ -48,7 +48,7 @@ public sealed class MigrationIndexKeyOrderTests
 
         // Assert: compare with runtime SQL, then rebuild the planner's index and
         // primary-key descriptions from public catalog metadata, not the baseline.
-        statements.ShouldBe(SqlMigrationScriptGenerator.Generate(SqlSchemaMigrationPlanner.Plan(null, desired)).Steps.Select(step => step.StatementText));
+        statements.ShouldBe(MigrationSql.Render(null, desired));
         statements.ShouldContain(statement => statement.Contains("(a DESC)", StringComparison.Ordinal));
         statements.ShouldContain(statement => statement.Contains("(a NULLS LAST)", StringComparison.Ordinal));
         statements.ShouldContain(statement => statement.Contains("(a DESC NULLS FIRST)", StringComparison.Ordinal));
@@ -111,8 +111,8 @@ public sealed class MigrationIndexKeyOrderTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         if (current is not null)
         {
-            foreach (var step in SqlMigrationScriptGenerator.Generate(SqlSchemaMigrationPlanner.Plan(null, current)).Steps)
-            { await session.ExecuteAsync(step.StatementText, cancellationToken: CancellationToken.None); }
+            foreach (var step in MigrationSql.Render(null, current))
+            { await session.ExecuteAsync(step, cancellationToken: CancellationToken.None); }
         }
 
         // Act
@@ -121,7 +121,7 @@ public sealed class MigrationIndexKeyOrderTests
         foreach (string statement in statements) { await session.ExecuteAsync(statement, cancellationToken: CancellationToken.None); }
 
         // Assert
-        statements.ShouldBe(SqlMigrationScriptGenerator.Generate(SqlSchemaMigrationPlanner.Plan(current, desired), current).Steps.Select(step => step.StatementText));
+        statements.ShouldBe(MigrationSql.Render(current, desired));
         statements.ShouldContain(statement => statement.Contains("a DESC, b", StringComparison.Ordinal));
         SqlCompiledSchemaSerializer.Read(task.BaselinePath).Hash.ShouldBe(desired.Hash);
         await session.ExecuteAsync("INSERT INTO t VALUES(1,2),(2,1),(NULL,3)", cancellationToken: CancellationToken.None);

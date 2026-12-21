@@ -18,7 +18,7 @@ public sealed class SqlCatalogView
     /// <param name="dependencies">Resolved view, column, function and domain identities.</param>
     /// <param name="functionCalls">Function identities in query traversal order.</param>
     /// <param name="owner">The durable object owner.</param>
-    /// <param name="owningSchema">The compiled schema identity for a schema-owned view.</param>
+    /// <param name="owningSchema">The script ownership identifier for a schema-owned view.</param>
     /// <exception cref="ArgumentException">A name, definition, column or dependency is invalid.</exception>
     /// <exception cref="ArgumentNullException">A required collection is null.</exception>
     public SqlCatalogView(string schema, string name, string definition, IReadOnlyList<SqlCatalogColumn> columns,
@@ -60,6 +60,6 @@ public sealed class SqlCatalogView
     public IReadOnlyList<string> FunctionCalls { get; }
     /// <summary>Gets the durable owner.</summary>
     public DatabaseObjectOwner Owner { get; }
-    /// <summary>Gets the owning compiled schema, or null for an ad-hoc view.</summary>
+    /// <summary>Gets the script ownership identifier, or null for an ad-hoc view.</summary>
     public string? OwningSchema { get; }
 }

@@ -291,7 +291,7 @@ a dropped tree or erase a concurrent publication.
 The storage transaction that writes or removes a description also inserts
 or deletes its registration, clears the new owner's abandonment intent and
 records any old owner's retirement. Table and schema drops, column drops,
-TRUNCATE, rewrites and joint type changes use the same staging operation.
+TRUNCATE and rewrites use the same staging operation.
 Unchanged trees keep their slots. Rebuilding a retained name keeps its
 ordinal. Newly published names follow all surviving names. The catalog
 publishes the staged directory changes only after the commit succeeds.
@@ -304,8 +304,7 @@ amortized constant-time directory access. Maintaining the table's description
 array costs O(k) for k indexes on that table. Updating m registrations costs
 O(m) expected directory work and at most m deletions and m insertions.
 Validation also reads the supplied snapshot once. These costs exclude tree
-construction, dependency checks and physical page reclamation. The migration
-space estimate counts old and new registrations alongside their descriptions.
+construction, dependency checks and physical page reclamation.
 
 Open reads the slots in the ordinary catalog scan. A stable radix sort of
 the unsigned ordinals restores publication order in at most eight byte passes,
@@ -493,7 +492,7 @@ Catalog, storage and wire representations are unchanged.
 Subscripts and quantified comparisons have separate language and bound nodes.
 Array construction, type names, and quantified subqueries keep their own grammar.
 The new nodes expose their children to validation, correlation, aggregation,
-ordering and the mirrored migration walk. Slice bounds clamp to the value's
+ordering and the persisted expression walk. Slice bounds clamp to the value's
 one-based extent. Array subscripts and search use PostgreSQL
 [REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15) as the reference.
 A separate pair of PostgreSQL fixture files covers scalar types, array states,
@@ -957,18 +956,10 @@ a test. Transactions DESIGN records the lock order, events and exact counters. N
 
 SQL catalog writes use non-waiting admission under _sync. Ordinary sequence/identity reservations
 release that monitor, wait with the statement token, then retry and revalidate the incarnation.
-Session catalog mutations retain validated metadata and refuse immediately with CK04014. Physical index-owner identity reservations release the catalog monitor and wait, per refusal, up to the caller's LockTimeout (no limit at 0) and report CK04014 on expiry. Migration
-copy, index, validation, publication and cleanup boundaries retry transient admission refusals:
-the same job retains its table/name/definition reservations and prepared work, releases the schema
-apply semaphore, catalog monitor and publication snapshot gate before waiting with its token,
-then reacquires and revalidates transaction state, catalog identities and publication inputs.
-Checkpoints require none of those logical reservations; no committed chunk is copied again.
-Imperative waits retain the caller's lock timeout; a handed-off worker waits with its job token.
+Session catalog mutations retain validated metadata and refuse immediately with CK04014. Physical index-owner identity reservations release the catalog monitor and wait, per refusal, up to the caller's LockTimeout (no limit at 0) and report CK04014 on expiry.
 Ordinary physical semaphore acquisition remains cancellable and a new pause interrupts
 it immediately, so no guarded caller waits on the pause task. Publication never parks under TruncateSnapshotGate, and reclamation yields rather
-than parking under its run monitor. Mandatory joint-intent cleanup drains through a pause.
-Open arms journal admission after ResumeProvisioningAsync, so a recovered catalog beyond J/2
-can discard its pending intent before any checkpoint worker can see the instance.
+than parking under its run monitor.
 
 | Code | Condition | SQLSTATE |
 | --- | --- | --- |
@@ -992,13 +983,9 @@ input and output files during a merge, and are released when the run/statement i
 
 The floor delegate uses a lock-free published database snapshot, so the temp monitor cannot
 invert the engine registry/storage lock order. File engines reserve at least one database, even before
-publication; an in-memory engine reserves only the 1 MiB minimum on that volume. For N = max(1, published database count), its components are 1 MiB +
-N * (BufferPoolCapacity + 128 * 8192 + 2 * (JournalSizeLimit +
-JointBracketBytes(32, 0))). The floor adds max(1 MiB, ceil(components / 4)); overflow saturates at
-Int64.MaxValue. This conservatively applies JointEngineReserve's dirty-pool, reclamation bracket
-and 25% headroom shape using both file sets' journal caps, rather than a migration-specific row
-estimate. Pool reserves apply even when physical data growth is nonsparse. It can refuse earlier
-than a particular migration's estimate. File defaults retain a 2.54 GiB floor per open database. Storage probes free space outside the
+publication. An in-memory engine reserves only the 1 MiB minimum on that volume.
+File engines allow for the dirty buffer pool, reclamation batches, both journal caps
+and 25% headroom. Storage probes free space outside the
 accounting monitor after 128 reserved pages or a sample age above one second, subtracting
 reservations since the sample and pending unwritten pages present at the sample. Before CK05003
 it re-measures once and accepts the fresh value even if a release races it, treating that release
@@ -1635,9 +1622,8 @@ encoded bytes. The byte buffer fills across rows before delivery; rows wider aft
 still encode in fixed chunks. No public storage seam or shared streaming change is needed.
 Ordinary query/DML allocations and planning are unchanged.
 
-Deferred migration admission includes the table or query dependencies before snapshot capture and binding, so
-headers and missing values come from the published layout. Embedded ordinary execution and COPY
-share the root session hold; the export's own internal request passes through that admission.
+Embedded ordinary execution and COPY share the root session hold. The export's internal
+request passes through that admission.
 An overlapping statement, BEGIN or SAVEPOINT control is refused while the export holds it.
 
 For a parenthesized query the ordinary query planner binds the body against the statement
@@ -2054,7 +2040,7 @@ and domain DDL cannot clear write refusal before validation.
 
 SQL catalog format advances 29 -> 30 and table extension 7 -> 8. Each constraint stores a
 mandatory OnUpdate byte beside OnDelete. All five actions survive decode, CHECK call-vector
-reconstruction, table/column rename, compiled snapshots, schema equivalence and reconciliation.
+reconstruction, table and column renames and catalog persistence.
 Identity facets, owned-sequence records and missing-value/default-coercion fields carry forward
 unchanged. Earlier catalogs, including format 29 with foreign keys, are refused through the
 existing CS06041 gate; no legacy reader or upgrade path is added. Direct unsupported table
@@ -2063,8 +2049,8 @@ extensions retain CS06060 and malformed constraint metadata retains CS06059.
 Compiled schemas use v13. `CompiledSchemaConstraint` records both actions explicitly
 and defaults both to NO ACTION. ON UPDATE supports all five actions. ON DELETE supports
 NO ACTION, RESTRICT and CASCADE. Constraint equality includes both actions, so changing
-either creates a drop/add migration. Rendering and catalog verification preserve the
-selected actions. Applied and pending markers require the current format.
+either creates a drop/add migration. The SQL renderer emits both actions and the catalog
+stores them with the constraint.
 
 INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS.UPDATE_RULE now renders the stored action, including
 the omitted NO ACTION default. Persistent views and declared provisioning scripts use the same
@@ -2616,9 +2602,7 @@ use X grants; allocation uses S grants. After table grants, DDL verifies the own
 set has not changed. Every grant belongs to the transaction owner and existing cleanup owns
 success, failure, cancellation and disposal. Newly prepared invisible sequence ids cannot
 have external waiters and acquire their X grants before copying. Worker rewrite preparation
-also takes sequence grants before its old-table X grant. Deferred provisioning reserves
-owned sequence X grants before its table set and uses that retained owner for statement
-sequence grants, so worker steps cannot wait against their own reservation.
+also takes sequence grants before its old-table X grant.
 
 Populated ADD identity uses the same recoverable prepared-owner copier and atomic publisher
 as ALTER TYPE, inline on the SQL DDL execution path. Physical owner-page/slot scan order
@@ -3047,8 +3031,7 @@ using the same case-insensitive identity as query binding. An unknown qualifier 
 validation with located CS01015, before publication, including CREATE, ADD CONSTRAINT and
 ADD COLUMN. Bare, table-qualified and schema-qualified column names remain valid. The CHECK
 syntax walk validates this against catalog identity locally; it needs no new language AST
-constructor or shipped-assembly visibility grant. Stored predicates and compiled schemas
-use the same validation, including when the declared hash matches the applied schema.
+constructor or shipped-assembly visibility grant. Stored predicates use the same validation.
 Stored-table query conformance covers SELECT, WHERE, GROUP BY, HAVING, ORDER BY, alias hiding
 and nested references alongside the existing join, correlation and DML suites.
 
@@ -3118,7 +3101,7 @@ generation. Replacing a function leaves existing stored values intact.
 ## Identity execution (#1123, #1717)
 
 Identity definitions imply NOT NULL and exclude a separate DEFAULT. SQL accepts one identity
-column per table; typed schema reconciliation continues to refuse identity facets with CS03105.
+column per table.
 INFORMATION_SCHEMA.COLUMNS exposes the generation mode and current owned sequence options.
 Omitted or DEFAULT values allocate before row validation; rollback and failed constraints leave
 gaps. ALWAYS accepts UPDATE DEFAULT, and explicit INSERT values require OVERRIDING SYSTEM
@@ -3227,7 +3210,7 @@ for VALUE, QUERY or EXISTS. The parser derives omitted paths from the
 original names before aliasing. A flat list of the same expressions in
 `Call.Arguments` exposes document, variables and defaults to the ordinary
 walks for scope, function dependencies and volatility. Walkers skip the
-synthetic call itself. The migration walk sees the same operands.
+synthetic call itself. The persisted expression walk sees the same operands.
 
 `BindJsonTable` binds paths and conversions with the scalar binder. Each
 level gets an output offset and an INTEGER ordinal local to that selector.
@@ -4048,9 +4031,7 @@ No interface, project reference or internal grant is added.
 Data-storage format 16 was introduced because the new SEARCH and MATERIALIZED
 vocabulary entries change canonical persisted identifier text: a CHECK previously
 stored as `search >= 0` now stores `"search" >= 0`. DEFAULT expressions and SQL
-function bodies use the same renderer. SqlSchemaProvisioner compares persisted
-CHECK text ordinally with the newly canonicalized declaration, so a format-15
-catalog would report constraint drift despite an equivalent expression tree.
+function bodies use the same renderer.
 SqlCteStorageFormatTests persists both old spellings through the SQL-independent
 catalog, demonstrates that exact Verify drift, and pins the format-15 open refusal.
 No catalog tuple layout or wire payload changes; there is no upgrade path.
@@ -4519,8 +4500,7 @@ compiles these registrations into its executable, including under NativeAOT.
 
 The engine's scalar and aggregate functions form one public family. An
 application's function and `UPPER` are registered, resolved, called and coded the same
-way (owner decisions 60–67 and 71, 2026-10-09). Build binds a compiled schema's
-`table.Check` to the catalog before opening any files. A missing registration in a stored
+way (owner decisions 60–67 and 71, 2026-10-09). A missing registration for a persisted
 definition produces a coded failure on use. The catalog is visible in
 `COHESION_SCHEMA.FUNCTIONS`. Public bases live in `src/Functions/` (`SqlValue`, a value
 object, in `src/ValueObjects/`); the standard library, the typed shorthands and resolution
@@ -4907,28 +4887,8 @@ flowchart LR
   checked, so no predicate DDL accepted before is refused. A stored CHECK binds against the
   catalog of the engine that opens the database. A recorded call whose registration has
   lost its required immutability remains unresolved.
-- **Declared CHECKs bind before any file.** A compiled
-  schema's `table.Check(name, sql)` (`Sql.Schema`) carries its SQL text as written. The
-  engine builder's phase 3, after the catalog is frozen and before the engine exists, binds
-  every declared CHECK (`SqlSchemaProvisioner.BindDeclaredChecks`), deferring qualifier identity
-  until provisioning knows the recorded schema hash:
-  the text must parse, under the engine's nesting limit, as exactly one expression, so no
-  text can close the constraint's parentheses and declare more than the schema shows, and
-  must parse as one inside the parentheses the DDL embeds it in, so a trailing `-- comment`
-  or an unterminated `/*` cannot swallow the closing one and fail after files exist
-  (`SqlPersistedExpression.ParseDeclaration`); every column and function must resolve, every call's count
-  and types must match an overload (`SqlPlanner.ValidateDeclaredCalls`, then
-  `ValidateCheck` over a table shaped from the compiled columns); and every function must
-  be `Immutable`. A refusal is `CS03101` naming the engine, the database, the table and
-  the constraint, with the binder's error as the reason and inner exception (`... CHECK
-  constraint 'ck' on table 'customers' does not bind: Unknown function 'slugify'. Register
-  it on the engine's builder (SqlDatabaseEngineBuilder.Functions) before Build. Nothing was
-  opened or written.`). An imperative `SqlDatabase.ApplySchemaAsync` binds the same way
-  before any step runs. Declared schemas validate all CHECK qualifiers during build,
-  even if the catalog already contains their hash. A cached result comes from binding
-  the same schema against the same catalog and parser options. The SDK reads the text
-  without parsing it or consulting the engine's functions. A CHECK that names a registered
-  function compiles into the artifact and is validated here.
+- **Declared CHECKs.** The engine binds a CHECK to the current function catalog when it
+  executes the DDL statement. A binding failure can follow earlier committed statements.
   CHECK that names a registered function compiles into the artifact and is validated here.
 - **A stored definition that names an unregistered function** (owner decision 65).
   Calls bind by recorded identity. Adding an overload cannot replace a missing
@@ -5352,18 +5312,8 @@ flowchart LR
 - **Contexts in this iteration.** Only `CAST` consults the registry, and it applies an entry of
   any context. Assignment coercion (`CoerceForColumn`) and overload resolution keep their rules,
   so `Assignment` and `Implicit` are recorded for the phase that applies them.
-- **The typed schema.** `table.Column(selector, sqlType)` declares a column of a domain or a
-  built-in type name as written, and `schema.Type<T>(t => t.Decimal(p, s))` lowers to a domain
-  named for `T` over `NUMERIC(p, s)`, every member of `T` declared with it (Sql.Schema's DESIGN).
-  Build phase 2 registers a schema's domains in the engine's catalog (a domain the application
-  registers already, of the same name and base type, is the same domain; another is refused,
-  `CS03101`); phase 3 resolves every declared column type, refusing a name the catalog does
-  not know or a type not stored as its member is, before any file. The statement renderer writes
-  the declared name into the DDL after checking its shape. An imperative
-  `SqlDatabase.ApplySchemaAsync` needs the engine to register the schema's domains already
-  (`CS03105` otherwise). The migration planner's `AddDomain` and `DropDomain` steps render no
-  statement: a domain declared by the typed schema is engine-registered. E4 SQL domains
-  are database catalog objects and reopen through the merged type environment.
+- **Declared domains.** The schema add-on emits CREATE DOMAIN and DROP DOMAIN. These are
+  database catalog objects and reopen through the merged type environment.
 
 **E3 scope.** E4 subsequently added SQL `CREATE DOMAIN`, domain `NOT NULL` and literal
 `DEFAULT`, and the `COHESION_SCHEMA.TYPES` and `DOMAINS` views. The remaining exclusions are
@@ -5389,7 +5339,7 @@ Three SQL events specified by #1353 remain unimplemented. Adding each is open.
 | Proposed event | What reports it today |
 | --- | --- |
 | `FunctionCatalogFrozen` | SQL event 16, `ExtensionRegistered`, reports the kind and name of each registered extension. Build freezes the catalogs without emitting a completion event. |
-| `PersistedDefinitionUnresolved` | A database can reopen with a failed stored binding. Using it or verifying a declared database reports CS01009 or CS01111. Held migrations defer verification. |
+| `PersistedDefinitionUnresolved` | A database can reopen with a failed stored binding. Using it or verifying a declared database reports CS01009 or CS01111. |
 | `FunctionFailed` | A user-function exception translated to `CS05007` reaches the calling statement. The root's `StatementFailed` (28) reports its diagnostic code and exception type. If the statement's Start was written, `StatementStop` (26) closes it with status `Error`. |
 
 ## Modifier admission (#1438)
@@ -5407,33 +5357,28 @@ DIALECT.md records precision 1..28, scale 0..precision, and explicit string/bina
 Invalid SQL modifiers are CS00005 naming the column, domain, function parameter/result or CAST
 target. Text execution throws DatabaseParseException; the server sends ParseFailure and keeps the
 connection usable. Build parses static scripts before database I/O and supplied scripts after open.
-Both checks precede script effects. Typed schema declarations use their existing UnsupportedType
-validation enum. Script validation and ownership use CS03201–CS03206. There is no persisted-catalog upgrade
-or compatibility reader: nothing has shipped. Both the full-definition ALTER COLUMN form and
+Both checks precede script effects. Statement refusals use CS03204.
+Both the full-definition ALTER COLUMN form and
 PostgreSQL's TYPE/USING form use this modifier admission; TYPE/USING rewrites through #1447's
 shared exclusive copier.
 
 Raw compiled decimal metadata follows the same shared scale normalization: precision with no
-scale resolves to scale zero. Compiled snapshots canonicalize it before hashing, and provisioning
-resolves it identically before comparing the catalog. Apply, the already-applied skip, Verify and
-reopen therefore agree. Type-drift messages show every compared field (`MaxLength`, `Precision`,
-`Scale`) explicitly, including `null`, rather than formatting a null scale as zero.
+scale resolves to scale zero. Compiled snapshots canonicalize it before hashing. The add-on
+compares the document hash with its recorded history. SQL uses the same normalization
+when binding the generated column definitions.
 
 This normalization advanced the runtime/SDK document to v5; #1437 advances it to
 `cohesion/database-schema/v6` for Character identity. A v4
 NUMERIC(3) declaration could record scale:null while applying scale zero, so rereading it must
 not silently change its hash. The schema format gate refuses every earlier document with
 SqlSchemaValidationException (InvalidDocument, schema.format), naming both formats and the
-rebuild/recreate remedy. SQL checks applied markers and pending targets before opening the data
-file set, and checks a replacement document before Apply/Verify compares hashes or plans work.
-The gate reads only the format; it never validates a pre-normalization hash or reconciles an old
-identity. Both catalog records retain a versioned document. Record-space format 12
+rebuild remedy. SQL record-space format 12
 introduced Character identity and its trimmed index keys; format 18 gates canonical
 identifier quoting, without changing these document envelopes.
 
 FLOAT(p) selects Float32 for 1..24 bits and Float64 for 25..53 bits; bare FLOAT stays Float64.
 The shared resolver supplies that storage identity everywhere, including domain bases, function
-signatures, CAST and provisioning of typed SQL names. Catalog metadata records REAL or DOUBLE,
+signatures, CAST and SQL column definitions. Catalog metadata records REAL or DOUBLE,
 with INFORMATION_SCHEMA reporting REAL or DOUBLE PRECISION; no decimal modifier remains.
 Precision 0 or greater than 53 is CS00005 with PostgreSQL's bit-range reason. Temporal precision
 is recognized but lacks fractional-second rounding, so declarations, scripts and CAST fail closed
@@ -5519,190 +5464,28 @@ scale instead of rounding, and CAST rejected overlong strings instead of truncat
 lengths keep their existing rejection rule; explicit character truncation does not apply to
 binary values. Stored row bytes and canonical DEFAULT text retain their existing formats.
 
-## Compiled-schema provisioning
+## Provisioning with declared scripts
 
-Compiled expression DEFAULTs remain outside the literal-only declaration contract. Their
-pre-publication policy refusal carries CS03105 through imperative apply and script generation.
-Build phase 3 leads its message with CS03101 and retains CS03105 in Diagnostics.
-Because that refusal already carries CS03105, imperative apply leaves Provisioning unset. SQL DDL expression DEFAULTs are unchanged.
+The SQL engine owns database creation and script execution. A caller can supply SQL at
+configuration time with `Script` or compute it after open with `Scripts`. The
+[statement receipt protocol](#statement-receipts-and-recovery) applies to both.
+Each statement commits independently. Recovery resumes the same script after its
+committed prefix. An earlier statement can remain visible if a later one fails.
 
-Joint space admission charges sparse dirty buffer pools only when the job allocates pages.
-A zero-operation marker refresh (including an empty Build) admits on the declaration-derived
-metadata floor alone. Heap-owned dropped-index pages are not retirement pages for a kept heap
-and do not enter the reclamation estimate. Existing defaults inherited from a catalog SQL domain
-are the effective default of a typed column with no explicit DEFAULT during reconciliation.
-An explicit DEFAULT NULL retains its override of that inherited default. Column defaults take
-precedence over type defaults (PostgreSQL src/backend/rewrite/rewriteHandler.c:1296-1312);
-reconciliation preserves that precedence.
-
-Namespace targeting (#1030) remains fixed at dbo for compiled declarations and migration SQL.
-SqlNamespaceNames.Default is the shared spelling used by runtime and SDK rendering. CREATE SCHEMA
-creates a SQL namespace only; a compiled schema's name remains its ownership identity and never
-selects a namespace. dbo is an Adhoc namespace record seeded only by StampNewCatalog, and SQL
-refuses its removal because provisioning requires it. Creation commits dbo before the final format
-marker, so every crash image accepted as format 24 contains dbo; earlier images retain the
-interrupted-create completion path described under the format rule. An open commits only to finish such an empty creation.
-
-Provisioning belongs to this model (owner decisions 49–58, 2026-10-09). It has two entry points over one internal
-`SqlSchemaProvisioner` per database: the engine builder completes inline work and reserves deferred
-work for every database it declares before its build returns (next section), and the typed `SqlDatabase.ApplySchemaAsync(SqlCompiledSchema,
-CancellationToken)` applies a schema imperatively, for tools, Studio and tests (decision 53). The
-public member checks disposal, a null schema and the token first, then refuses an offline database
-(`CS04004`). Until B1 the root `DatabaseInstance` carried the capability
-(`SupportsSchemaProvisioning` over a virtual `ApplySchemaCoreAsync`) and a hosting service applied
-a root `CompiledSchema` through it; decision 50 deleted all three. Before a
-schema is applied, the provisioner requires the same logical
-database name, and a shape the shipped SQL DDL surface can represent. It then
-reconstructs or reads the last canonical catalog state, uses
-`SqlSchemaMigrationPlanner` from `Database.Sql.Schema` for deterministic ordering/destructive gating, and
-`SqlMigrationScriptGenerator` for parser-validated engine requests. Supported
-steps are table, column, and secondary-index add/drop, column changes and joint TYPE rewrites;
-advanced objects (principals/grants) fail before execution rather than
-recording a false applied hash. Foreign keys and checks now render into provisioning
-DDL and persist in the table catalog; unique declarations use unique indexes. Every message names
-the engine and the database. A plan the planner refuses (a destructive step the schema does not
-allow) and a schema that would adopt a table or index it did not create lead with `CS03105`,
-before any step runs. Every apply uses joint publication: preparation failure reports `CS03402`
-with the old schema online, and an unconfirmed commit reports `CS03403` for recovery to decide.
-Cancellation before publication discards unpublished work and throws `OperationCanceledException`. The skip checks the cached declaration hash and catalog DDL generation. When either differs,
-`Verify` describes the first live object that differs (a missing table, column, constraint or
-index, an undeclared one, or a column's type, nullability or default).
-
-### Provisioning hardening (B2)
-
-The Q8 reconciliation budget is under one millisecond for the already-applied 50-table
-declaration. Opening and recovering the database have a separate budget (owner decision 75,
-2026-10-11). The [benchmark measurement regions](../samples/Assimalign.Cohesion.Database.Sql.Benchmarks/README.md#direct-measurements-inside-build)
-distinguish reconciliation from the whole Build.
-
-The B2 core introduced format **8** (superseded by format **9** for 49a below): format 7's rows and index pages are unchanged, but the catalog
-counter now persists its DDL generation, and every chunk of the applied-schema document carries
-the generation it describes. The counter advances in the same storage transaction as each catalog
-change, regardless of ownership. A table reservation and its publication are separate commits and
-advance it separately. Unchanged maintenance writes do nothing; recording the applied-schema
-marker does not advance it. An older database is refused by the existing format gate, with no
-upgrade or legacy counter reader. If catalog decoding fails before reaching an older database's
-format marker, the engine reads only the unchanged marker tuple and invokes that same gate. This
-failure-only read adds no traversal to a successful open and preserves the actionable `Unavailable`
-wire refusal. A missing marker cannot establish the database format. Duplicate counters
-and malformed or ambiguous markers are corruption. The failure-only marker
-reader skips unfamiliar record kinds when a valid marker exists, allowing newer formats to reach
-the actionable format refusal; without a marker, unfamiliar kinds remain corruption.
-
-The marker retains the canonical document for migration history, alongside `{hash, generation}`.
-After the open-time document format gate, equal declared hash and current generation return immediately: no ownership scan, snapshot,
-document deserialization, serialization or SHA-256 in the provisioning phase. Declaration identity
-is computed before I/O in Build phase 3; immutable retained `SqlSchema` declarations cache their
-compiled schema, and compiled schemas cache their document and hash. A fresh declaration still has
-to be compiled and hashed once. The instance-local `CatalogWalkCount` hook covers every provisioner
-catalog traversal; its own assembly's tests assert zero on the second Build. Schema's own tests
-assert its identity computation counters stay at one on repeated reads and compilation.
-The provisioner caches the checked immutable document references; replacing a marker or pending
-target through the catalog requires another format check. Current-format damaged markers still
-follow the existing live-catalog reconstruction path; another document format never does.
-The required open-time binding pass retains its first failed definition and unresolved column domain at that
-generation. Post-provisioning declaration validation reuses those results until DDL changes the
-generation, avoiding two further table walks on an unchanged Build. Its internal
-`ValidationWalkCount` stays zero after reopen; an ad-hoc DDL invalidates the cached validation.
-
-A different hash with the same generation can use the recorded document after validating its
-hash. A moved generation never trusts that document: planning starts from the live schema-owned
-objects. Ad-hoc objects survive reconciliation and still cannot be adopted. Even unrelated ad-hoc
-DDL forces this path; a zero-step plan refreshes the marker. Verify mode reports the changed state
-without writing it. Prospective joint binding validates the complete target before any published object changes.
-Publication rechecks names and expected descriptions under the catalog monitor, and commits the
-complete target with its applied marker. Failed or crashed preparation leaves the old schema
-online; recovery chooses the old or complete new publication. This applies to inline and deferred
-jobs, including plans without a TYPE rewrite.
-
-The snapshot covers ordered columns, storage types and bounds, named SQL types/domains, effective
-primary-key nullability, literal DEFAULTs, composite primary keys, ordinary and unique indexes,
-foreign keys with delete actions, and CHECK predicates. Equivalent DEFAULT and CHECK text retains
-the desired spelling so the planner does not invent changes. The desired CLR row identity and
-primary-key name are retained when the catalog's corresponding structure matches; neither is SQL
-catalog metadata. E3 domains are engine registrations made before provisioning, so registered
-declared domains are included in the snapshot even when no table exists; their planner operations
-emit no DDL. Principals/grants remain explicitly refused. TYPE plans use the joint boundary below.
-
-`table.Default(selector, value)` renders a typed C# value through the schema package's shared
-renderer; `table.DefaultSql(selector, sqlLiteral)` supplies a raw SQL literal. Strings are values
-on the typed path, so `Default(row => row.Status, "it's pending")` records `'it''s pending'`.
-Both paths store literal text in `CompiledSchemaColumn.DefaultLiteral`; equivalent rendered text
-has the same canonical document and hash. The document now uses `cohesion/database-schema/v13`
-for normalized decimal identities; typed defaults keep the shape introduced in B2.
-The engine validates one literal before writing anything and
-resolves its column's effective type, including a domain's base type. Preflight calls the same
-`SqlPlanExecutor.ResolveDefault` conversion as CREATE TABLE and ADD COLUMN, which uses
-`SqlCastConverter.ParseNumericText` and `ApplyModifiers` for numeric rounding and effective
-length, precision and scale bounds. Conversion failures and values outside those bounds fail
-Build with `CS03101` before either file set exists; finite and underflow checks for floating
-defaults apply here too. Valid rounding, Unicode character lengths and excess-space trimming
-therefore agree with DDL. The renderer emits canonical SQL; expressions/functions are refused,
-and `DEFAULT NULL` has the same live meaning as absence. The compiled document format is
-`cohesion/database-schema/v13`; B2 introduced `defaultLiteral` in v4. Null defaults
-are omitted from canonical JSON. A non-null literal can backfill an added required column, subject to the planner's
-existing destructive-change opt-in. SDK extraction renders C# compile-time constants with the
-same schema renderer and preserves the same text and hash.
-
-Compiled-schema negative defaults admit exactly one unary-minus node over an integer or
-floating literal, including `-7` and `-1.2500`. Provisioning retains this literal-only
-contract. SQL DDL and persisted-default loading also accept arithmetic, nested signs,
-CAST and scalar calls (#1121). Compiled temporal values and UUIDs use quoted invariant
-text; SQL DDL additionally admits typed literals such as `DATE '2026-01-01'`.
-
-Binary defaults use a quoted `\x` prefix followed by an even number of hexadecimal digits;
-the typed renderer writes uppercase digits. This follows PostgreSQL's bytea hex marker
-(`src/backend/utils/adt/bytea.c:201-224`), with no octal or whitespace alternative. DEFAULT
-conversion alone decodes the bytes and enforces the column's length bounds; general text-to-binary
-assignment is unchanged. #1119 adds explicit BYTEA CAST input independently. The table-version cache keeps the converted bytes privately
-and clones them whenever a default is delivered, including backfill of older rows, so caller
-mutation cannot change subsequent defaults.
-
-`SqlProvisioningHardeningTests` captures Sql's crash-storage strategy after every committed step of
-a migration containing all eight executable add/drop operation kinds, including a unique-index
-drop, DEFAULT columns, domains with bounds, primary keys, CHECKs and foreign keys. Every recovered
-engine Build's plan must equal the remaining suffix and its final marker must equal the declared
-hash and current generation. A separate compiled-schema test covers unique-index creation and a
-composite primary key, which the retained builder does not declare.
-
-### Deferred data-scaling steps (B2, decision 49a)
-
-SQ-A5 (#1778) supersedes per-step deferred publication. The provisioning worker makes one attempt
-per joint job. Cancellation or preparation failure discards unpublished work, releases its
-reservations and reports CS03402 with the old schema online; storage-safety latches retain their
-existing offline/reopen policy. There is no compensation of published steps in a deferred job.
-
-Build probes each affected table's physical allocation through `Storage.HasOwnerPages`, a
-constant-time query that does not copy the owner page directory. Populated-table index creation, constraint
-validation, required-column addition, additions of columns whose domains carry checks, and validation-only column tightening run on the engine's
-`SqlProvisioningWorker`. If any such step defers, its complete plan prepares jointly, including
-creation, nullable additions and drops. Otherwise cheap and empty-table work remains inline.
-`SqlDatabaseBuilder.RunMigrationsInline = true` keeps all work in Build.
-Imperative `ApplySchemaAsync` remains inline. Outside a deferred joint plan, nullable additions validate their immutable missing
-value once and existing rows resolve it from the catalog without a rewrite. In a deferred plan,
-nullable append, DROP COLUMN and compatible facet changes keep their heap. Kept-table validation coerces
-only new required columns or columns with tighter nullability/facets, and checks only new or
-changed domains. Unrelated JSON and registered-domain columns are not revalidated; unchanged DEFAULTs also
-skip domain checks during planning.
-Column additions retain declaration order in the jointly prepared target.
-
-Owner decision 77 (2026-10-11, #1443) defers physical reclamation after Build unpublishes a
-table. Statement, joint migration and declared-script drops all use the catalog's single
-publication transaction. It deletes the table/index metadata and writes kind 14, a reclamation
-intent naming the retired object identity. A script's statement receipt shares that commit.
-None walks data or index pages during Build, including `RunMigrationsInline` and imperative
-schema application. Cost depends on schema metadata, not the dropped table's row/page count.
+The optional [schema add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md)
+registers a supplier. It owns the schema record, comparison, destructive-change policy and
+SQL generation. The engine sees only script names and text. The engine references neither
+schema assembly.
 
 ### Deferred table reclamation (decision 77)
 
 `SqlVersionPurgeWorker` owns cleanup because it already manages unreachable storage and retries
 maintenance failures. It runs one batch of at most 32 data/index pages per pending table per pass,
 after deferred undo, and wakes on a drop, database open, or at most 25 ms while pending. The
-engine's Build-complete gate prevents a batch during schema/script reconciliation. The provisioning
-worker remains independent: its old snapshot can postpone reclamation. Reclamation takes the
-data apply gate for a bounded batch without table reservations. It awaits batch-commit durability
-after lease exit; a size-due release can still run a sharp checkpoint under the gate. DROP against a pending table waits through the existing
-admission/lock-manager path; ordinary ownership and dependency refusals still apply afterwards.
+engine waits for the build to finish before it starts reclamation. An older snapshot held by
+a physical rewrite can postpone reclamation. Each bounded batch takes the data apply gate,
+releases it and then awaits commit durability. A size-due release can still run a sharp
+checkpoint under the gate. Ordinary ownership and dependency checks apply to DROP.
 
 Reclamation yields before every owner's bracket when the data journal is due for a checkpoint
 (size or interval) or the engine has a checkpoint wake pending (#1447). This changes every SQL
@@ -5772,7 +5555,7 @@ pins) is still counted. The hook adds no work to production paths and uses only 
 
 `SqlTableReclamationTests` forces batches during Build and verifies zero reclamation for typed and
 scripted empty/populated drops. Its real worker tests cover name reuse, multiple drops, old snapshots,
-mid-scan rollback, shutdown and 49a reservations. Three concurrent sessions repeatedly CREATE/DROP
+mid-scan rollback and shutdown. Three concurrent sessions repeatedly CREATE/DROP
 tables with 6,000-character defaults in memory and on disk until minimum DDL and worker counters
 are met, with a time ceiling; every retired identity is reclaimed and cumulative worker failures
 remain zero. The durable-image recorder covers every write through an actively interrupted batch,
@@ -5789,95 +5572,15 @@ lose their data, index and catalog pages, for the catalog intents to clear and f
 lane to finish its visit. The lane can be idle between visits, and the TRUNCATE visibility
 marker can temporarily hide an intent while the old owner still holds pages.
 
-After publication, `DrainReclamationAsync` in the migration tests checks
-`GetPendingTableReclamations()` whenever the hint says idle. Committed retirements stay visible
-until the pages are durably freed and the catalog transaction finishes. Prepared owners that
-can still go live do not count. This lets the test take a direct catalog checkpoint after
-the drain. A later publication can request more work.
-The Release/NativeAOT `Q8D` benchmark records both full Build (including open/recovery) and its
-provisioning DROP phase.
-
-Catalog kind 9 contains the complete target document/hash, Joint/ operation identities, ordered
-positions and per-table KeepOwner/RewriteOwner choices. Its transaction commits before any
-preparation. Format 37 fenced the former per-step meaning. After a crash only a matching target
-Build may resume; a different-target Build discards it with CS03402 and uses the stored schema.
-A no-target open discards without a provisioning report or trace.
-The old applied marker stays trusted. One publication commit installs the complete new schema,
-applied marker and registrations and removes the intent. Failure discards unpublished preparation.
-
-The deferred lifecycle retains old objects until that single publication:
-
-```mermaid
-stateDiagram-v2
-    state "Pending: durable target and ordered steps; table locks reserved" as Pending
-    state "Running: unpublished preparation with row progress" as Running
-    state "Done: applied marker and pending removal commit together" as Done
-    state "Failed: old schema online; CS03402; intent discarded" as Failed
-    [*] --> Pending
-    Pending --> Running
-    Running --> Done
-    Running --> Failed
-    Running --> Pending: "Crash with matching target"
-    Pending --> Failed: "Different target or cancellation"
-    Failed --> [*]
-    Done --> [*]
-```
-
-Before Build returns, one read-only transaction reserves exclusive lock-manager table locks for
-all plan tables and FK neighbours whose reference, either owner or matching parent key trees
-change. Stable neighbours remain available; FK probes that need a reserved table wait on its IS lock. The worker keeps that transaction until
-completion or cancellation. Reservations cover the remaining migration as a set: a later table
-cannot accept work ahead of its pending step. Tables outside that set continue to serve reads,
-writes and DDL. The request admission walk uses those same lock-manager locks before planning
-or capturing an automatic transaction snapshot, including joins, subqueries and FK parents in
-CREATE TABLE and ALTER ADD COLUMN/CONSTRAINT. Parent unique-key binding therefore observes the
-completed migration. PostgreSQL likewise locks the referenced relation before checking its key
-(`src/backend/commands/tablecmds.c:10171-10177,10304`); no implementation is copied. Admission introduces
-no second waiting graph. Joint publication merges the prepared objects under the catalog lock;
-it never waits for the global DDL interlock while holding tables.
-
-Index population commits bounded 64-version brackets, releasing the coordinator's statement apply gate between
-batches. Counts and scans run on the worker. Unpublished trees never enter a catalog directory,
-including through checkpoints or another table's DDL. Restart discards their in-memory identity
-and rebuilds from scratch; abandoned pages follow the existing kind-14 reclamation path. Failed
-preparation retains every old table, constraint and published index online with CS03402.
-Catalog publication merges only affected registrations under its metadata lock. Independently
-finished trees therefore cannot erase one another through stale full-directory snapshots.
-Every new description requires its matching registration in the same catalog commit.
-There is no separate registration-save API: checkpoint and shutdown persist committed
-catalog state without exporting the index manager's directory. A stale snapshot therefore
-cannot attach a dropped tree to a same-name replacement published without a registration;
-such incomplete publication is refused before any catalog write.
-
-`DatabaseInstance.Provisioning` carries immutable model-neutral observations: kind, table,
-position/total, pending/running, counted rows and optional failure code. Hosting reports Degraded
-until completion, then Healthy; offline takes precedence over provisioning. The SQL event source reports each deferred step and throttled progress (see Diagnostics).
-
-Build and BuildAsync accept cancellation. Hosting passes the caller's application Build token
-through `IDatabaseApplicationContext.BuildCancellationToken`; the host's runtime shutdown lifecycle
-has not begun at Build, so its caller must supply the shutdown token. Recovery observes it in
-journal initialization/replay, page reconstruction and transaction scrub, and between checkpoint
-phases. An interrupted logical scrub fences the unpublished database's storage from shutdown
-writes (`RecoveryInterrupted`), preserving classification records for the next open. Database
-disposal cancels and joins its worker work before closing storage.
-
-Tightening now has an executable DDL path: a full `ALTER COLUMN` definition may change nullability,
-length or precision while retaining storage type, scale, collation, domain and DEFAULT. Existing
-values must already satisfy the new definition; changes that need value conversion remain refused.
-Code-first type spellings resolve before comparing storage, domain identity and scale;
-`VARCHAR(20)` to `VARCHAR(10)` and `DECIMAL(18,2)` to `DECIMAL(10,2)` therefore reach that
-validation-only path. Build classifies tightening from resolved length and precision bounds,
-including declarations whose compiled raw modifier fields are null.
-PostgreSQL's table-rewrite validation separates not-null/constraint checks from rewritten tuples
-(`src/backend/commands/tablecmds.c:6186,6511,6594`, `ATRewriteTable`); Neo4j's background population exposes
-`POPULATING` and `FAILED` (`community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/InternalIndexState.java:29,43`).
-These are behavioral precedents, not copied implementations.
+Committed retirements stay visible until the pages are durably freed and the catalog
+transaction finishes. Prepared owners that can still go live do not count. A later publication
+can request more work. The Q8D benchmark measures Build including open, recovery and DROP.
 
 ### Declared databases: the engine builder's build phases
 
 `SqlDatabaseEngineBuilder` declares the databases its engine owns
-(`AddDatabase(string, Action<SqlDatabaseBuilder>?)`, `AddDatabase(SqlSchema)`); a
-`SqlDatabaseBuilder` holds one database's default collation, typed schema and
+through `AddDatabase(string, Action<SqlDatabaseBuilder>?)`.
+`SqlDatabaseBuilder` holds one database's default collation, scripts and
 `SqlProvisioningMode` (`Apply`, the default, or `Verify`, decision 55). `BuildAsync` is the primary
 path; `Build()` bridges it on the thread pool, so it never captures the caller's synchronization
 context. A database name must follow the area's one name rule (#1392: 1 to 128 ASCII letters,
@@ -5895,7 +5598,7 @@ stateDiagram-v2
     [*] --> Options: Build or BuildAsync
     Options --> Functions: options checked and copied
     Functions --> Declarations: function catalog frozen
-    Declarations --> Engine: each schema compiled, its CHECKs bound, no I/O
+    Declarations --> Engine: static scripts parsed, no database I/O
     Engine --> Composed: built-in workers started
     Composed --> Provisioned: AddWorker, then AddServer products attached, composition frozen
     Provisioned --> [*]: engine returned, servers still stopped
@@ -5915,154 +5618,28 @@ stateDiagram-v2
 2. **Function catalog.** `Functions`, the standard library and the application's registrations,
    is frozen into the engine's `SqlFunctionCatalog`; registration closed when the build began
    ([Functions (E2)](#functions-e2)). `Types` is frozen into the engine's `SqlTypeCatalog` after the declared schemas' domains (`schema.Type<T>`) join it ([Types, domains and casts (E3)](#types-domains-and-casts-e3)).
-3. **Declarations.** Each declared schema is compiled, and each of its `table.Check` predicates is
-   bound to the frozen catalog as its DDL will bind it (decision 64; [Functions (E2)](#functions-e2)).
-   Each declared column type resolves to the frozen type catalog too. A schema that does not
-   compile, declares a principal (decision 58), declares a domain that conflicts with a registered
-   type, declares a column of a type the catalog does not know or does not store as its member's,
-   declares a DEFAULT that cannot convert to that effective type or fit its bounds,
-   or declares a CHECK that does not bind (not exactly one predicate, an unknown column or function, a call no
-   overload accepts, a function that is not `Immutable`) is refused here with `CS03101`, naming
-   the table and its column or constraint, before any file is touched: the engine, whose creation makes the
-   root directory, does not exist yet.
+3. **Declarations.** The engine freezes database names, collations, provisioning modes,
+   script text and supplier positions. It parses static scripts with the configured options.
 4. **Engine.** Created; its built-in workers attach and start.
 5. **Composition.** The `AddWorker` products attach, then the `AddServer` products (a server is
    created stopped; `AddServer(Action<SqlDatabaseServerOptions>)` lets the model create a
    `SqlDatabaseServer` from the options it configures), and composition is frozen.
-6. **Provisioning**, in declaration order. Open, or create (`DefaultCollation ?? Collation.Binary`)
-   when the database does not exist; an existing database whose collation is not the declared one
-   (an unset declaration meaning `Binary`) is refused with `CS03102`, because a key's collation id
-   cannot change (decision 56). Then `Apply` skips a schema whose cached hash and catalog DDL generation match its marker,
-   and otherwise plans and publishes it jointly after unpublished preparation; `Verify` runs
-   no DDL and creates nothing, and refuses a missing database or any difference with `CS03103`.
-   A declaration without a schema ensures the database exists. Finally, every stored
-   definition must bind to the catalog (decision 65). For example, a CHECK that calls a
-   function this engine does not register fails the build with `CS01009`, naming the engine,
-   the database, the table, the constraint and the call. Opened by an engine that does not
-   declare it, the same database opens and refuses writes that require the CHECK.
+6. **Provisioning** runs in database declaration order. Apply opens or creates the
+   database. Verify requires an existing database. Both check the collation, expand suppliers
+   and validate the complete list before executing any statement of this database. Verify
+   checks receipts without executing scripts. Build checks for unresolved definitions and
+   unregistered column domains before returning.
 7. **Return.** A failure in phases 4 to 6 disposes the engine (servers, workers, open databases)
    before the build throws; the worker pumps are joined.
 
 The engine keeps its declared databases: `DropDatabaseAsync` of one is refused with
 `DatabaseObjectLockedException` (operation `DROP DATABASE`, decision 56), because the declaration
-owns it, and the message names the engine and says to remove the declaration first. For the same
-reason the imperative `SqlDatabase.ApplySchemaAsync` refuses (operation `APPLY SCHEMA`) another
-schema than the one a declared database is declared with: the engine's next build would plan it
-away, or refuse it as destructive. A database declared without a schema, and one the builder did
-not declare, accept any schema. A database declared twice is refused at the second `AddDatabase`,
-including one its own callback declares again. Provisioning failures use
-`CS03101`, `CS03102`, `CS03103` or `CS03105`. The `SqlSchemaMigrationException` message
-starts with the code and names the engine and database. Stored-definition verification reports
-`CS01009` or `CS01111` with the same diagnostic as a statement that needs the definition. The SQL event source reports provisioning events.
+owns it. Remove the declaration before dropping the database.
 
-`SqlDatabaseServer` keeps a copy of its `SqlDatabaseServerOptions`, checked when it is created, as
-the engine keeps a copy of its options: an `AddServer(configure)` callback that captured the options
-object cannot change a running server, or bypass the session-limit check, afterwards.
-
-Retained table, column, index and constraint names share the parser's delimited
-identifier contract. The renderer preserves bare ordinary names and double-quotes
-reserved words or names containing spaces and literal dots. Catalog names contain
-the identifier value without its delimiters. Embedded double quotes and null
-characters fail before deployment because the current lexer does not support
-those identifier forms. The mapper uses the same retained names, so its quoted
-DML binds the objects deployed by this renderer without another naming convention.
-
-Each DDL request remains self-committing under the catalog's established rule.
-Apply and Verify attempt the database's provisioner semaphore with a zero timeout. Apply
-also takes the `SqlDdlInterlock` apply lease, which excludes session DDL during planning.
-Contention at either gate throws `DatabaseObjectLockedException` immediately. Even an
-equal-schema imperative apply is refused while another apply or its worker owns admission.
-A caller may own a transaction the migration needs, so it must never queue at either gate.
-
-The gates have different release points. Public `ApplySchemaAsync` always runs inline.
-
-| Path | DDL apply lease | Provisioner semaphore |
-|---|---|---|
-| Already applied or held by policy | Released in `ApplyAsync` before return | Released after trace cleanup, before return |
-| Inline execution | Released with the metadata lease after publication or discard, before rollback wakes table waiters | Released after reservation, preparation and trace cleanup, before the caller observes completion |
-| Refusal, failure or cancellation | Released at inline cleanup if execution started, otherwise in `ApplyAsync` before the exception escapes | Released before the exception escapes, including after cleanup of a rejected enqueue |
-| Deferred Build | Released by the producer before enqueue | Transferred to the worker, which releases it after lock and metadata cleanup, possibly after Build returns |
-
-Early validation and admission failures release only what that attempt acquired. The
-internal deferred-open path can return an already scheduled target without taking either gate.
-For a deferred job the worker retains a separate metadata lease that excludes definition DDL.
-Unrelated table DDL remains available. Session DDL naming a touched table waits in the lock
-manager before binding. An inline apply must release DDL admission before waking that waiter
-because it can reach `EnterStatement` while the apply is still finishing. Once the caller
-observes inline completion, its next DDL and the next apply can both enter.
-
-A read-only coordinator context reserves owned sequences and every touched table X, in ascending
-identity order, before intent publication. Both plain readers and writers naming these tables
-wait before binding or snapshot capture for the entire job, including cleanup. This also applies
-to imperative `ApplySchemaAsync`, which runs inline; no production module currently calls that
-API. Independent tables continue serving reads and writes. Build-time inline jobs have no user
-sessions. A configured engine `LockTimeout` bounds Build and `ApplySchemaAsync` reservation;
-zero waits without a timeout. Cancellation/timeout of an imperative job clears its Provisioning
-report because the caller receives the exception. Deferred failures remain sticky until a
-successful apply/skip/verify clears them. A rejected handoff reports its producer failure;
-the cancelled token used only to discard its reservation does not replace that outcome.
-
-New-table-only jobs reserve synthetic `Object(0)`. Admission to a pending new name rendezvous
-on that reservation using the live transaction owner for deadlock detection. Since zero is not
-a data identity, its IS grant is released after admission even in a user transaction; it cannot
-block the next unrelated new-table-only job until user commit. Positive table grants retain
-their ordinary transaction lifetime. The optional `ddlLockOwner` schema-session argument remains
-a test seam for parity/cost baselines and adjacent-FK lock probes that prehold X under the
-same owner used by real statement DDL (SqlReferenceLockTests).
-
-Publication checks namespace collisions and commits the complete prepared target and marker
-once. Failure discards unpublished work. Ordinary ad-hoc `IF NOT EXISTS` retains its no-op
-behavior. There is no production per-step migration executor or reverse compensation.
-
-For populated tables, R means a plain reader and W a writer on a touched table. Cheap steps in
-a plan with any worker work retain their reservation for that whole job as well.
-
-| Step kind | Default Build, 49a (pre-A5) | Default Build, SQ-A6 | ApplySchemaAsync, base | ApplySchemaAsync, SQ-A6 |
-|---|---|---|---|---|
-| Nullable append, DROP COLUMN, VARCHAR/DECIMAL widening, alias, DROP CHECK/FK, nullability relax | Inline O(1); no sessions | Inline keep; no sessions | X from step to apply end; R free, W waits | X on all touched tables before intent; R/W wait through cleanup |
-| Same cheap step with worker work on another table | Published in Build; R/W then serve | Kept unpublished; R/W wait for the whole worker job | No deferral | R/W wait for the whole inline job |
-| SET/DROP DEFAULT (destructive opt-in required) | Refused CS03105 | Inline keep; no sessions | Refused CS03105 | Short X; R/W wait |
-| SET NOT NULL, DECIMAL/VARBINARY tightening, ADD CHECK, required/checked-domain append | Worker X; R/W wait for scan | Worker X; R/W wait; coerces only changed columns/domains | X; R free, W waits | R/W wait for the whole scan |
-| ADD FK validation | Worker; child/parent X; R/W wait | Same | X; R free, W waits | R/W wait for validation |
-| ADD INDEX | Worker X; R/W wait for build | Same; alternate tree on existing heap | X; R free, W waits | R/W wait for build |
-| Alternate-owned DROP INDEX | Not present | Inline keep; retires separate owner | O(1); R free | Short X; R/W wait |
-| Heap-owned DROP INDEX; DROP COLUMN with its declared index | Inline keep; pages stranded | Inline keep; pages stranded until heap retirement or IX-S1 (#1808) | O(1); R free | Short X; R/W wait; no table copy |
-| Same-name heap-owned index replacement | Per-step drop/build | Worker replacement; R/W wait | Per-step X; R free | Full replacement; R/W wait |
-| TYPE rewrite or another required physical replacement | TYPE joint | Worker for every populated replacement unless RunMigrationsInline | Joint; R already waits | R/W wait through copy/publication/cleanup |
-
-IX-S1 (#1808) gives every index its own page owner, so the heap-owned rows describe earlier formats: DROP INDEX, and DROP COLUMN with its declared index, retire the index's owner, and reclamation frees exactly its pages after the last snapshot that could read them.
-
-### Provisioning wait inventory (B2 second review, #1355)
-
-The provisioner's semaphore and the coordinator's physical statement gate have different
-lifetimes. Serializing whole migrations with a waiting semaphore hid a cycle: apply A held
-`a_first` and waited for transaction T's `z_existing`, while T's owner awaited apply B, which
-waited for A's semaphore. Zero-timeout admission removes that edge, including after transfer to
-the worker and throughout publication/discard. `SqlProvisioningAdmissionTests` observes A's actual
-lock-wait event before B, proves the worker holds its reserved table, and repeatedly checks
-immediate refusal for at least 150 ms and ten attempts, with a ten-second ceiling. T commits
-before A or the paused worker finishes; both migrations then converge and T's row survives.
-
-Every synchronization wait reached by these paths has the following owner and termination rule:
-
-| Wait or retry | Apply and worker rule |
-|---|---|
-| Provisioner semaphore | Apply and Verify use `Wait(0, token)` and refuse contention. A checkpoint pause temporarily returns the permit with `_migrationWaiting` set, preserving exclusive admission until the owner reacquires it. |
-| DDL admission monitor | Apply and statement admission check the schema name and statement count under the monitor and refuse contention immediately. Inline execution releases the apply lease before table unlock. Deferred execution inherits the metadata lease. Definition DDL never waits for transaction locks while holding that lease. |
-| Table, referenced-parent, row and index-key locks | Real waits use `LockManager.AcquireAsync` with a live transaction sequence, so the wait-for graph and cycle detector see them. Apply keeps one read-only reservation owner through the joint job; configured LockTimeout bounds reservation acquisition. Handoff reserves pending tables and FK parents in object-id order before publication; the worker reuses that owner. Caller/worker cancellation and database-offline abandonment also end waits. |
-| Coordinator statement gate | Acquired after transaction-lock pre-acquisition, with cancellation. Its holder performs one physical bracket; the lock manager rejects a request that would wait while that gate is held. Worker index population releases it after each batch of at most 64 versions. Table reclamation takes the same gate for batches of at most 32 retired pages, then releases it before awaiting commit durability. RunMigrationsInline and imperative copy work can scale with table size; the gate is not a wall-clock deadline. |
-| Catalog, index and storage metadata/page monitors; journal durability | Internal critical sections perform finite local work and do not await SQL transaction locks. Physical page ownership conflicts fail immediately. Group commit waits at most its configured batching window before flushing itself; journal durability failures take the database offline. Synchronous filesystem I/O has no hard completion deadline, so cancellation does not promise an OS-I/O timeout. |
-| Publication and reservation rollback | Publication validates the expected catalog under its monitor and commits once. Discard uses CancellationToken.None to finish cleanup, then rolls back the read-only reservation. It never reacquires another lock owner or definition lease. |
-| Worker build/queue triggers and stop join | The provisioning pump waits for build completion (`_ready`), then queued work (`_signal`). Each wait also accepts the engine stop token's wait handle, so disposal can join the pump even if the build failed or the queue stays empty. Database disposal cancels the migration, executes an unclaimed queued migration's cleanup or joins the claimed migration's completion before closing storage. The join inherits the cleanup/I/O limits above. |
-
-PostgreSQL makes the same distinction between internal lightweight locks without deadlock
-detection and transaction locks with detection (`src/backend/storage/lmgr/README:20-35` in the
-reference clone). This is a behavioral reference; no implementation was copied.
-
-### Object ownership and the schema package
+### Object ownership and SQL namespaces
 
 SQL namespaces (#1030) carry the same DatabaseObjectOwner and OwningSchema as tables and indexes.
-Namespaces created by declared scripts retain that schema's ownership identity; ordinary session
+Namespaces created by declared scripts retain the database's ownership identity. Ordinary session
 CREATE SCHEMA creates Adhoc namespaces. Script receipts retain their quoted S: identities.
 They are independent catalog descriptions, never compiled-schema declarations. DROP SCHEMA takes
 Exclusive object locks with DdlLockOwner in ObjectId order on all contained tables and external
@@ -6072,9 +5649,7 @@ index instances with the original enumeration. Changed contents receive CS05013 
 remedy; normal statement cleanup releases every lock. Namespace, table and index ownership is
 checked against that revalidated set before publication, naming DROP SCHEMA in the existing
 ownership diagnostic. Table/index/constraint DDL cannot publish while the lease is held, including
-CREATE TABLE's durable reservation. A deferred worker step encountering a definition lease waits
-cancellably for its release. CREATE SCHEMA and other definition DDL acquire no transaction locks
-under their leases, so they cannot strand a worker holding its table reservations.
+CREATE TABLE's durable reservation.
 
 CASCADE delegates the whole multi-record mutation to one SqlCatalog.DropSchemaAsync call, then
 removes live index directories after commit. The session requests reclamation for DROP SCHEMA as
@@ -6105,22 +5680,13 @@ would require a separate DDL execution contract because each existing statement 
 Record-space format 30 has no upgrade reader: export older databases, recreate and explicitly
 CREATE SCHEMA for non-dbo table namespaces before importing. Namespace records are not synthesized.
 
-The area root carries only the model-independent ownership contracts (`DatabaseObjectOwner`,
-`DatabaseObjectLockedException`). `Database.Sql.Schema` owns SQL declarations, the standalone
-`SqlCompiledSchema` with its canonical document and hash, compiled tables/indexes/constraints,
-validation, serialization, migration plans, and `SqlSchemaMigrationResult`. The engine references this thin
-package; the schema package never references the engine or its storage/transport.
-
-Live sessions create `Adhoc` tables and indexes. The provisioner's private
-session carries the compiled schema name as `ProvisioningSchema` in an internal
-statement context, so catalog creation persists `Schema` ownership and that name
-as `OwningSchema` in the object's first durable record. `SqlCatalogTable.Schema`
-remains the separate SQL namespace (for example, `dbo`). Only that internal
-session may execute `DROP TABLE`, `ALTER TABLE ADD COLUMN`, `ALTER TABLE DROP
-COLUMN`, or `DROP INDEX` against its schema's objects. Normal sessions receive
-`DatabaseObjectLockedException` with the object, compiled schema exposed as
-`OwningSchema`, and refused operation; row DML remains available. Compensation
-uses the same private session and preserves the existing reversible-step policy.
+Live sessions create `Adhoc` tables and indexes. The script runner's private session
+carries the database name as `ProvisioningSchema`. The first durable record stores
+`Schema` ownership and that name as `OwningSchema`. `SqlCatalogTable.Schema` remains
+the separate SQL namespace, for example `dbo`. Later scripts may change script-owned
+objects. A normal session attempting to change their definitions receives
+`DatabaseObjectLockedException` with the object, owner and operation. Row DML remains
+available.
 
 DDL re-reads catalog ownership after acquiring the exclusive object lock. If a
 table was dropped and its name reused while the statement waited, the acquired
@@ -6128,16 +5694,6 @@ lock covers the old object id: the statement rejects a schema-owned replacement
 and requires a retry for any other replacement before changing metadata or rows.
 Index drops likewise refresh their description after the wait. Missing-table
 paths fail directly rather than issuing an unlocked catalog mutation by name.
-
-Schema reconciliation compares only objects owned by the applying schema. Ad-hoc
-tables and ad-hoc indexes coexist with it and do not create false drift or become
-implicit destructive migration targets. A desired name that collides with an
-ad-hoc object is rejected before applying any steps; adoption requires a future
-explicit policy. Table creation uses the catalog's reserve/build/publish lifecycle,
-including its ownership metadata, through `SqlCatalog.ReserveTableAsync` and
-`SqlCatalog.PublishTableAsync`; ordinary `SqlCatalog.CreateTableAsync`
-stays ad-hoc. The catalog persists descriptions;
-the engine continues to authorize session operations against schema-owned objects.
 
 ## DML relation qualifiers (#1106)
 
@@ -6247,7 +5803,7 @@ PostgreSQL `pg_indexes` compatibility contract that Cohesion does not implement.
 `COHESION_SCHEMA.OBJECT_OWNERSHIP` has one row per table or index, identified by
 its table identity, `OBJECT_TYPE` (`TABLE` or `INDEX`), and `OBJECT_NAME`.
 `OWNER` preserves the catalog values `Adhoc` and `Schema`; `OWNING_SCHEMA` is
-the compiled schema's name for code-provisioned objects and null for ad-hoc
+the owning database's name for script-provisioned objects and null for ad-hoc objects.
 objects. It remains distinct from `TABLE_SCHEMA`, the SQL namespace. Index
 ownership is reported from the index itself, so an ad-hoc index on a table does
 not accidentally inherit that table's provisioning ownership.
@@ -6420,9 +5976,7 @@ OR REPLACE does not retain obsolete dependencies. Both SQL admission and catalog
 enforce dependency guards. DROP SCHEMA RESTRICT counts views and CASCADE removes external
 dependent views as well as contained views; DROP VIEW CASCADE removes the dependent view
 closure. Dependency errors name the view and use CS03302 (PostgreSQL
-`src/backend/catalog/dependency.c:1163-1170`). Schema-apply failures retain that diagnostic and
-dependent name in their outer migration message. Deferred typed migration admission follows
-persisted table identities through views.
+`src/backend/catalog/dependency.c:1163-1170`).
 
 Views join TABLES, COLUMNS, OBJECT_OWNERSHIP and INFORMATION_SCHEMA.VIEWS; catalog snapshots
 contain their immutable descriptions. Session DDL creates Adhoc views; declared scripts use
@@ -6446,7 +6000,7 @@ replacement preserves it. Frozen numeric literals bind independently of the curr
 and frozen binary literals independently of the current length. Tightening validates visible values, including
 visible missing tails; an obsolete literal used only by retained invisible versions does not
 refuse the change. Those historical versions therefore still decode after publication and reopen.
-Character values retain their established assignment trimming/padding; joint character-width changes rewrite rows.
+Character values retain their established assignment trimming and padding.
 SqlBoundTable binds separate default and missing-value arrays;
 all row decode paths use the frozen array. Reads never run an insert-time function default.
 
@@ -7237,10 +6791,9 @@ project reference or InternalsVisibleTo change is required.
   value carried to the engine) are retested against the sealed builder
   (`SqlExpressionDepthExecutionTests`). A
   parse that runs out of stack (`CS00007`) is not a syntax error: `FromSql` raises
-  it as `CS05004`, like any other walk out of stack. Text the engine generates
-  rather than receives (persisted definitions, schema-migration statements) parses
-  at the 4096 ceiling: the executing engine's limit still applies to a migration's
-  requests, and a definition stored under one engine's limit opens under any other.
+  it as `CS05004`, like any other walk out of stack. Persisted definitions parse
+  at the 4096 ceiling so a definition stored under one engine's limit opens under any other.
+  Declared scripts use the executing engine's limit.
 - **Walkers iterate chains.** Every walker reaches an `AND`/`OR` chain's terms
   through `SqlPlanner.Children` or iterates `Operands` itself, so it recurses once
   per level of the tree and never once per term: the evaluator's `EvaluateLogical`
@@ -7424,7 +6977,7 @@ project reference or InternalsVisibleTo change is required.
   format, re-attach indexes, analyze and scrub records, scrub indexes with the
   same classification, then complete the deferred checkpoint.
 - **Write statements execute in two phases; the physical bracket is per
-  statement (§3.8's migration path).** Phase one — no physical bracket: scan
+  statement.** Phase one — no physical bracket: scan
   through the statement snapshot, collect targets, acquire an IntentExclusive
   table lock and an Exclusive lock per target row through the lock manager
   (asynchronous waits, cancellation-honoring; deadlocks detected here,
@@ -7644,20 +7197,16 @@ SQL shares the global 64-leaf prune grant across small per-tree managers, using 
 owner-page counts as conservative leaf-work bounds; a large tree retains the next full turn.
 No directory snapshot or page I/O occurs under the manager directory monitor.
 
-Inline, constraint and deferred builds share IndexBuildLoop with 64 retained rows per
+CREATE INDEX and constraint builds share IndexBuildLoop with 64 retained rows per
 bracket, bounded statement-memory charging, preserved source MVCC stamps, cursor-based unique
 validation, and one catalog publication. IX-S1 deliberately adds build-budget refusals relative to
 1eefed274, which charged no build workspace: each chunk reserves 320 + 80 + 64 × 96 =
 6,544 B before its first row, plus the charge for each retained row. CREATE [UNIQUE] INDEX,
-UNIQUE/PRIMARY KEY constraints, joint-migration builds and rollback rebuilds all share this loop.
+and UNIQUE/PRIMARY KEY constraints share this loop.
 With no temp space, the loop refuses CS05067 for two INT rows at G=4,096 B; even one INT row refuses at
 G=4,096–6,927 B. A chunk of 64 (INT, 4,000-character TEXT) rows at G=262,144 B refuses
 because it needs 555,408 B. Each of these builds completed at those grants with no temp quota
-at 1eefed274. This deliberate build-budget exception (#1808) retains the bounded bracket. Schema-apply migration and rollback rebuilds report CS03402 with CS05067 as the cause. Checkpoint admission occurs between chunks, while the
-table X reservation and creator/reader pins span the entire build. Same-name replacement now
-keeps the heap, reports Joint/KeepOwner, and rewrites zero rows when the remaining layout permits
-keeping it. The heap-owned collision refusal is removed. Rollback's encoder/predicate and
-validation policy remains owned by SQ-A7; page ownership does not relax its key-rejection rule.
+at 1eefed274. This deliberate build-budget exception (#1808) retains the bounded bracket.
 
 The 80,000-row regression uses a 1 MiB pool, an 11,429-page heap and a 16,666-page index;
 1,250 brackets retain at most 64 rows, with a measured checkpoint journal peak of 1,135,631 bytes.
@@ -7666,7 +7215,7 @@ Dropping that owner preserves the heap and a second index, whose 80,000 keys rem
 Crash boundaries include the owner-intent commit, root commit, each chunk before/after commit,
 registration/description publication, every reclamation page-batch commit and intent removal.
 PagesReclaimed (29) reports nonempty committed owner-page batches of at most 32 pages. IndexBuildBegan/IndexBuildEnded (27/28) report
-every physical index-owner build, including schema provisioning, CREATE INDEX, TRUNCATE and table rewrites, with engineName, database, physical index objectId and succeeded on end. These Informational events use no Start/Stop activity semantics; end fires once at publication (true) or failure/abandonment (false). An unconfirmed joint attempt ends with false without abandoning any tree or changing recovery state. Payloads never
+every physical index-owner build, including CREATE INDEX, TRUNCATE and table rewrites.
 contain indexed values. No new diagnostic identity or wire format is introduced.
 
 ## Included index columns (#1739)
@@ -7692,7 +7241,7 @@ predicate decides membership on both paths. Unique-key locks, equality and compa
 key alone. Inserting 32 integer keys with 960-character ASCII values used one page in the
 plain index and six in the index that included the text. Each build chunk encodes the included
 values from the version it scans, including historical versions and their original stamps. The table's exclusive lock covers build and
-publication. Writers that acquire their lock afterwards maintain the published tree. Joint
+publication. Writers that acquire their lock afterwards maintain the published tree. TYPE
 replacement builds extract the included values from the converted replacement row.
 
 Rollback erases an inserted entry or clears the original entry's deleter. WAL page recovery
@@ -7704,14 +7253,8 @@ visible payload into its batch, including when a heap-fetching seek needs only t
 A SQL column rename rewrites the included names atomically. A type conversion that rewrites
 rows rebuilds each affected tree from the converted values. A SQL column drop retires indexes
 that include the column. An incoming foreign key using a retiring unique index prevents the
-drop with CS03056. A table drop retires all of its indexes. The compiled-schema
-document stays at v13. Typed snapshot reconstruction and comparison only describe typed-owned
-objects. Ad-hoc and script-defined indexes remain in the SQL catalog. The offline migration
-planner and serializer consume only typed documents. Joint migration preserves separately
-owned indexes on kept heaps and builds them on replacement heaps. Removing an included column
-from a retained index during joint preparation fails the dependency check. A typed declaration
-that tries to adopt an INCLUDE index by name fails with CS03105 before publication. Exporting
-the typed schema preserves its hash. `COHESION_SCHEMA.INDEXES` shows the live INCLUDE definition.
+drop with CS03056. A table drop retires all of its indexes. `COHESION_SCHEMA.INDEXES`
+shows the live INCLUDE definition.
 
 ### Covered SELECT access
 
@@ -7775,7 +7318,7 @@ The physical reference distinguishes versions even when successive keys and payl
 | Other writers, rollback and deferred undo | A snapshot suppresses a writer that was active at capture or began afterwards, and ignores that writer's deleter. TransactionManager keeps an aborting writer in the active set until physical undo succeeds, including across a deferred-undo retry. Undo removes its inserts and clears its deleters on both sides before the sequence can become visible to new snapshots. |
 | Reader's own statements | The snapshot sees its owner's sequence. An own insert or replacement is visible, and an own tombstone hides the prior version. SQL serializes operations on a session and consumes the B-tree cursor while executing the statement. An open result retains the values produced then, so a later statement on the session cannot rewrite its contents. If a host ends the explicit transaction independently during execution, the covered read checks the owner's usability before returning its result. |
 | Savepoints | Rolling back to a marker unwinds the paired row and index receipts in reverse order. Earlier writes retain the owner's sequence. Successful rollback restores the pre-marker set of references and values. An incomplete partial undo blocks further statements in that transaction. |
-| CREATE INDEX and migration | An exclusive table lock drains earlier writers. The build walks every physically stored version, including deleted versions, applies the predicate to that version and copies its original stamps and payload. Publication follows completion. A kept heap retains the corresponding index. A replacement heap and its new indexes are populated from the same converted versions and published together. Older snapshots retain their original owners. |
+| CREATE INDEX and physical replacement | An exclusive table lock drains earlier writers. The build walks every physically stored version, including deleted versions, applies the predicate to that version and copies its original stamps and payload. Publication follows completion. A kept heap retains the corresponding index. A replacement heap and its new indexes are populated from the same converted versions and published together. Older snapshots retain their original owners. |
 | Recovery | WAL replays the row and index page changes in their physical brackets, including payload bytes. Recovery cleans losing writers and deleters before queries can use the reopened database. A catalog registration can expose only a completed build. A crash before publication leaves an unattached owner for reclamation. |
 | Purge in either order | A snapshot transaction holds the prune bound at its floor. A read-committed statement acquires a snapshot pin before capturing its view. A committed deletion cannot be pruned while such a reader can still need that version. After the bound passes it, removing the row first leaves an invisible entry, and removing the entry first leaves an invisible row. Rolled-back inserts remain suppressed until undo completes. |
 
@@ -8187,9 +7730,7 @@ Health never opens, reopens or waits for a database and takes no engine lock. A 
 never attempted by this process is absent from health. A failed stored open contributes an
 Unhealthy component from DatabaseEngine.FailedOpens. Successful open/create/drop, absence or
 engine disposal clears that failure record (#1790).
-OpenDatabases retains offline open instances and excludes closing ones. Caller cancellation during
-ResumeProvisioningAsync intent discard can surface as SqlTimeoutException from migration admission;
-the base excludes it whenever the caller token is cancelled, without changing the leaf exception.
+OpenDatabases retains offline open instances and excludes closing ones.
 
 For the window between the close and the forget every worker skips it:
 `SqlDatabaseEngine.IsOpen` is false for it (`SqlDatabase.IsClosed`), the flush, write-back and
@@ -8616,10 +8157,10 @@ SqlDatabaseSession exposes nullable overrides: null inherits the engine snapshot
 it, and a positive duration applies to subsequent statements. Both accept up to int.MaxValue
 milliseconds; negative or larger values are refused before execution. Session configuration,
 like statement execution, is single-threaded. SQL SET syntax is deferred.
-The provisioner's private schema sessions explicitly set both timeouts to zero. Provisioning,
-including deferred index builds, follows its caller/lifecycle cancellation instead of OLTP budgets.
+Private script sessions set both timeouts to zero. The build cancellation token
+covers script execution.
 
-The statement timer links cancellation into execution, including deferred-table admission,
+The statement timer links cancellation into execution, including
 planning, materialized reads, LIKE matching, application functions, cascades and physical applies.
 It starts for each request after text parsing; cancellation remains cooperative. It disarms the timer before auto-commit and never supplies
 a token to that commit, and SQL transaction-control requests do not arm either timer. A completed
@@ -8965,13 +8506,8 @@ index metadata and registrations in one catalog commit. A crash before publish
 leaves any surviving pages covered by their abandonment intents.
 Adding column constraints or table constraints uses the same atomic publication
 path after validating existing rows. Primary-key backing indexes carry an
-explicit catalog marker; schema reconciliation keeps them separate from the
-schema's declared secondary indexes.
-
-Primary keys use the same physical uniqueness enforcement, with a persisted
-`IsPrimaryKey` marker on their backing indexes. Schema reconciliation excludes
-only those marked indexes from the declared secondary-index list; an explicitly
-declared unique index over the same columns remains a separate schema object.
+explicit catalog marker, `IsPrimaryKey`. A separately declared unique index on the same
+columns remains a separate object.
 Compiled provisioning creates all tables and indexes before adding references,
 so child-first names and cyclic reference graphs provision deterministically.
 
@@ -9512,8 +9048,8 @@ and add it again" as the only remedy.
   Reopening with the original registration also restores a compatible binding.
   Provisioning checks the cached failures in `FindUnresolved` and the separate
   unregistered column domain case in `FindUnresolvedDomain`. A declaring build
-  raises `SqlSchemaMigrationException` with the same diagnostic, engine and
-  database unless migration is held. A view retains its own output-contract check.
+  raises `DatabaseException` with the diagnostic, engine and database. A view retains
+  its own output-contract check.
 
 - **Earlier formats are refused before binding.** A format 1–3 catalog holds
   definitions as written — a DEFAULT as the literal's bare value — which binding
@@ -9525,11 +9061,6 @@ and add it again" as the only remedy.
   pre-canonical definition is ever bound.
   `BindCatalog` runs after that gate on open and after the format marker is written
   on create; keep that order.
-- **Compiled schemas.** A compiled CHECK keeps its author's spelling in the
-  schema document and hash. `SqlSchemaProvisioner` compares it with the catalog
-  by canonical form (`CanonicalCheck`), so reapplying an unchanged schema stays a
-  no-op, and reconstructing the live schema reuses the desired spelling for a
-  canonical-equal predicate so reconciliation plans no change for it.
 - **`INFORMATION_SCHEMA`.** `CHECK_CONSTRAINTS.CHECK_CLAUSE` and
   `COLUMNS.COLUMN_DEFAULT` report the canonical text.
 
@@ -9606,44 +9137,11 @@ The single function guard in each engine's execution-conformance suite requires 
 for every declared name and rejects evidence for undeclared names. OQL's
 [temporary exemptions were removed by #1126](../../Assimalign.Cohesion.Database.Documents.Language/docs/DESIGN.md#function-declaration-and-diagnostic-delivery-1103).
 
-## Shared migration lowering
+## Shared SQL rules
 
-Database.Sql and Sdk.Database.Tasks compile Sql.Schema's stateless `shared/MigrationLowering`
-module and Sql.Language's shared Types module. Built-in type resolution, domain-name checks,
-cast rules, the persisted expression walk and the literal and sequence predicates live under
-`Types/Semantics`. Each assembly binds its own diagnostic resources.
-Both writers use the same ALTER COLUMN phase order, rewrite classification and SQL. The engine's
-CREATE TABLE and ADD COLUMN use the same column writer as full ALTER COLUMN definitions.
-A single-column primary key renders inline. Composite keys render at table level, and every
-key column is required. A type named `TYPE` needs quotes immediately after ALTER COLUMN.
-
-Provisioning, reconciliation and script generation share compiled DEFAULT admission and
-canonical text. The engine checks that the literal parses back to the same tree. The SDK
-checks that rendering the reparsed literal gives the same text. `SqlPersistedExpressionWalk`
-visits query and expression nodes in persisted overload order. A table function's arguments
-are visited even when the function itself has no catalog slot. The engine supplies its registry
-at that lookup so the recursive iterators carry no delegate. `SqlPlanner.Children` delegates
-directly to the same operand enumeration.
-
-Column resolution shares built-in spellings, bounds, member storage checks and domain-name
-rules. The engine supplies its live catalog for registered names, domain bounds, enum refusals
-and catalog diagnostics. A portable script uses the domain spelling and bounds in the declaration.
-Both writers parse forward and rollback statements at the nesting ceiling. SDK files contain
-forward statements only and a joint-publication header.
-
-`SqlMigrationScriptGenerator.Generate` and the SDK writer emit `ALTER COLUMN ... TYPE`
-without a conversion expression. Both require a built-in assignment path and refuse the
-change with `CS02064` if none exists. An explicit cast alone does not qualify.
-`SqlBuiltInCastRules` supplies the same cast contexts to both writers and to
-`SqlStandardCasts` when it registers the converters. The converters stay in the engine.
-Joint publication defers this check to the planner. It uses the engine's full cast catalog,
-so it can apply a change that requires an application assignment cast.
-
-The golden corpus pins forward/compensation SQL and refusals, including domains, DEFAULT-only
-changes and non-ALTER DDL. Behavior tests cover canonical literals, refusal codes, type resolution
-and persisted call order. The shared-source guard checks
-schema modules for static classes, const fields, expression-bodied static properties, locks,
-events, constructors and module initializers, alongside explicit consumer opt-ins.
+The engine and the portable schema package use SQL language sources for built-in types,
+casts and expression classification. The portable schema package and SDK tasks share
+migration lowering. Database.Sql consumes neither migration lowering nor schema types.
 
 ## Error model
 
@@ -9863,14 +9361,10 @@ text exactly as Decimal after any target-scale rounding uses the same code
 The dialect's diagnostics table lists the codes. See
 [persisted definitions](#persisted-definitions-canonical-text-parsed-once) for
 parse failures, deferred binding errors and declaring builds. No runtime
-`ArithmeticException` escapes expression evaluation. Provisioning a declared database fails with
-`SqlSchemaMigrationException` carrying a code from `Internal/Provisioning/SqlProvisioningCodes`.
-`CS03101` means the engine refused a declaration before touching any file. `CS03102` reports
-a mismatch between the existing and declared collations. `CS03103` means `Verify` found
-drift or a missing database. `CS03105` means the engine refused to apply a plan before
-running any step, for example because the plan would make a disallowed destructive change
-or adopt a table or index the schema did not create. For joint migrations, `CS03402` reports
-a preparation failure before publication and `CS03403` reports unconfirmed publication.
+`ArithmeticException` escapes expression evaluation. A collation mismatch reports
+`CS03102`. Verify requires an existing database (`CS03103`) and matching completed
+script receipts (`CS03202`). See [supplying scripts](#supplying-scripts-during-the-engine-build)
+for checksum and statement refusals.
 
 A statement that tries to fetch an unreadable row page fails with the storage
 library's own error. A covered scan reads only index pages. A row page that fails its checksum or
@@ -10052,8 +9546,8 @@ in the current-transactions gauge and is released through the existing rollback
 and disposal paths. Read-only pins append no lifecycle records (#1280).
 The SQL reclamation fence also uses `BeginSnapshotPinAsync`: it only waits out older
 readers after DROP, so reclaiming a dropped table adds no transaction or rollback rate.
-Schema provisioner lock contexts remain counted ordinary transactions because they
-hold locks. The diagnostics tests sum every increment over a bounded interval ending
+Script transactions holding locks count as ordinary transactions.
+The diagnostics tests sum every increment over a bounded interval ending
 after reclamation (or the reads), so a later idle sample cannot hide an increment.
 Registered statement snapshots without kernel contexts remain a follow-up.
 The original #1363 measurements on the in-memory engine (Release, one
@@ -10203,8 +9697,8 @@ deleted: the factory lives on the type. The test-only `CrashCaptureSqlStorageStr
   lookup: an `out var` binds it, an explicitly typed `out DatabaseInstance` binds the base's.
 - **What the bases own now.** The engine base owns the name, the model, the workers' pumps,
   the state fold, composition and the disposal order (servers, the pumps and the workers, then
-  the databases); the database base owns the disposed flag and the schema-provisioning
-  capability; the session base owns the session state, the session's transaction and the
+  the databases). The database base owns the disposed flag. The session base owns the
+  session state, the session's transaction and the
   "already active" check; the transaction base owns the whole end state machine; the server
   base owns the lifecycle. SQL uses `CS04005` for an aborted transaction (owner decision 34,
   2026-10-06) and `CS04004` for an offline database. The model calls the kernel and translates its exceptions. It keeps its per-statement
@@ -10218,7 +9712,7 @@ deleted: the factory lives on the type. The test-only `CrashCaptureSqlStorageStr
   refuses statements, BEGIN and COMMIT with `CS04005` until it is rolled back (the session
   used to drop it, so a statement after it ran in auto-commit, and its commit failed with
   "Cannot commit transaction in state …"); a canceled token is refused by `CreateSessionAsync`,
-  BEGIN, both execute seams and `ApplySchemaAsync` before the offline refusal (`CS04004`),
+  BEGIN, both execute seams before the offline refusal (`CS04004`),
   which was reported first; a commit or rollback with a canceled token never starts, and a
   started commit takes no token; a rollback is repeatable, a rollback after a commit fails with
   "The transaction is Committed; a committed transaction cannot roll back." and a commit of an
@@ -10257,13 +9751,10 @@ cancelled collation create whose first-chance exception callback creates a defau
 The callback regression failed with one match for `'a'` after inserting `'A'` under the former
 thread-local handoff, and now finds zero.
 
-The Sql source reports schema application and migration work. Hosting reads the root's
-provisioning observation for health (49a).
-
 The model raises its own events through one internal event source, named for the assembly:
 `Assimalign.Cohesion.Database.Sql` (`src/Internal/EventSource/SqlDatabaseEventSource.cs`). It reports the wire server and its sessions,
 statement access paths, complexity refusals, DDL self-commits, extension registration, schema
-provisioning and deferred migration work. A
+and completed declared scripts. A
 statement's outcome, the engine, its databases and its workers are the root source's
 (`Assimalign.Cohesion.Database`); kernel transactions, locks and storage are the Transactions and
 Storage sources'. The Key-value, Graph and Blob servers write events 1-9 with the same ids, names
@@ -10287,14 +9778,7 @@ bounded peer-sent names) are in the area's
 | 10 | `StatementPlanned` | Verbose | `Statements` | `database`, `accessPath` (cut to 256 characters), `recordsExamined` |
 | 11 | `StatementTooComplex` | Warning | — | `database`, `depth` (-1 when an execution stack backstop has no measured depth), `suppressedCount` (int) |
 | 12 | `DdlSelfCommitted` | Verbose | `Statements` | `database`, `commandType` |
-| 13 | `ProvisioningStart` | Informational | — | `engineName`, `database`, `schema`, `schemaHash`, `mode` (`Apply`/`Verify`/`Resume`/`Replan`), `stepCount` (-1 before planning) |
-| 14 | `ProvisioningStop` | Informational | — | `engineName`, `database`, `schema`, `schemaHash`, `stepCount`, `outcome` (`Applied`, `Skipped`, `Deferred`, `Verified`, `Restarted`, `Discarded`, `Held`, `Error`, `Cancelled`), `durationMilliseconds` |
-| 15 | `ProvisioningFailed` | Error | — | `engineName`, `database`, `schema`, `position`, `kind`, `code`, `exceptionType` (no message) |
 | 16 | `ExtensionRegistered` | Verbose | — | `kind` (`Scalar`, `Aggregate`, `Type`, `Cast`), `name` (cut to 256 characters per identifier; a cast is `source -> target`) |
-| 17 | `DeferredStepBound` | Informational | — | `engineName`, `database`, `table`, `objectName`, `kind`, `position`, `stepCount`, `rowsProcessed`, `totalRows` |
-| 18 | `DeferredStepProgress` | Verbose | — | same as 17 |
-| 19 | `DeferredStepCompleted` | Informational | — | same as 17, `outcome` (`Applied`, `Error`, `Unconfirmed`), `durationMilliseconds` |
-| 20 | `DeferredStepFailed` | Error | — | same as 17, `code` (`CS03402` before publication or `CS03403` for unconfirmed publication, for every deferred migration), `exceptionType` (no message) |
 | 21 | `ScriptApplied` | Informational | — | `engineName`, `database`, `script`, `hash`; never the script body |
 | 22 | `TableReclamationStarted` | Informational | — | `engineName`, `database`, `objectId` (retired identity) |
 | 23 | `TableReclamationCompleted` | Informational | — | same as 22, `pages` (durable data/index frees in this process) |
@@ -10313,70 +9797,7 @@ Each event has its own `DatabaseEventThrottle` across all sessions. The final
 `suppressedCount` field saturates at `int.MaxValue`. The totals count every occurrence,
 including suppressed reports and failures while nobody listens.
 
-`Sessions = 0x1`; `Statements = 0x2`. Provisioning has no keyword.
-
-Each admitted Apply/Verify owns its Start/Stop on the same async flow, including the O(1)
-already-applied skip. **Decision:** use the Informational pair with `Skipped`, accepting two
-small events per repeated Build so a trace has one explicit call outcome for every admitted call.
-An Apply that discards an interrupted intent of the other route closes its first pair with
-`Restarted` and opens a second pair with mode `Replan`, whose Start follows planning; that
-second pair carries the call's outcome. The skip still performs no catalog walk, serialization
-or hashing. The initial Start precedes planning; both it and the Replan Start carry count -1.
-The Restarted Stop carries the new plan's rendered execution-step count. The final Stop carries
-the rendered execution-step count (zero for skip/verify, -1 if planning failed).
-A handoff stops with `Deferred` before the worker is scheduled. Admission
-refusals and a repeated internal request for an already scheduled target are not new operations.
-Cancellation closes the pair without a failure event. Stop is written only if Start was written.
-A listener attached after entry can see a failure without an unmatched Stop.
-
-Failures carry a code assigned at the known operation boundary and an exception type, never
-exception text, SQL, literals or values. Position zero denotes validation, planning, handoff or
-finalization rather than a DDL step; `Unknown` with an empty code is possible for a listener
-attached after an unclassified operation began. Joint failure events report the inner cause's exception type rather than the migration wrapper. Failure capture never writes from an exception filter; the
-finally reports after inline table-lock cleanup and DDL lease disposal, while admission is still
-reserved. Synchronous listeners must not block waiting for that same admission reservation.
-
-The worker reports Bound when it enters a step, and Completed once for each entered step,
-including failure or cancellation. These are explicit lifetime names, so the Build/worker
-handoff does not create a cross-flow activity. Pending work cancelled before any step begins
-has no step lifetime. A marker failure after all steps uses kind `Finalize`, position zero,
-and does not report the last successful step twice. Tables/objects/schema names are bounded to
-256 characters plus an ellipsis. Positions/counts reuse the durable intent's original numbering;
-unknown row counts are -1. Completed carries the latest exact progress even when no progress
-event was due. A listener attached after entry receives subsequent enabled progress and
-completion events, using the existing migration intent, current step and root progress snapshot.
-Bound is not replayed; completion duration is zero when the informational event was disabled at
-entry. This also covers attachment after the last row callback, and failure or cancellation
-before any callback. Cancellation before step entry and finalization after a completed step
-never synthesize another completion.
-
-Progress writes the first executor callback, then at most one callback per second per step,
-using a monotonic timestamp. It never starts a timer or schedules work; a fast large table
-therefore emits one progress event. Only enabled Verbose tracing reads the throttle clock.
-Step events/progress run while the worker owns its reserved table locks; callbacks can also
-occur inside an executor's physical bracket. Listeners must not wait for work on those tables.
-No deferred-step gauge is added: the existing root observation owns pending/running state,
-and these events intentionally observe entered steps rather than counting durable pending intent.
-
-Tracing state is allocated only when enabled. Reporting locals live in synchronous helpers;
-Apply reuses the schema's cached hash instead of hoisting a duplicate reference, and Verify's
-difference formatting is synchronous. This keeps the Debug async machine sizes unchanged.
-The real-path allocation comparison uses an archived `95d3a7d56` baseline and the same probe
-on each tree: 100 warmups, three 100-operation rounds, minimum complete-operation allocation,
-tiered compilation off. It covers skip, verify, inline CHECK add/drop and a real deferred CHECK
-with 130 rows, including reservation, scheduling, worker execution, cleanup and final marker.
-The worker is claimed synchronously before the build-ready signal, using existing internal
-entry points; no shipped measurement switch or visibility change was added. Probe and logs are
-under `_out/provisioning-tracing`. The source tests also check zero allocation for 10,000 disabled
-writes, real success/failure/cancellation payloads, late listener attachment, no event 0,
-and throttling over more than one second of real row callbacks. Lifecycle coverage accepts one
-or more progress events and validates each payload; scheduling delays can legitimately permit
-another event, so only the dedicated throttle test asserts timing.
-
-Behavioral references only (no implementation copied): PostgreSQL's command progress records
-operation/target separately from mutable counters (`src/backend/utils/activity/backend_progress.c:20-57`),
-and Neo4j distinguishes population, online and failed index states
-(`community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/InternalIndexState.java:25-43`).
+`Sessions = 0x1` and `Statements = 0x2`. ScriptApplied has no keyword.
 
 `StatementPlanned` is written once when execution leaves a successfully planned statement,
 including execution failure: only then are the existing `SqlStatementMetrics` access path and
@@ -10661,10 +10082,10 @@ The callback receives a borrowed `SqlDatabaseSession`, an `IReadOnlyList<SqlScri
 and the build cancellation token. It returns a `ValueTask<IReadOnlyList<SqlScript>>`.
 The engine processes each declared database in order.
 
-1. Before opening files, Build parses static `Script(name, sql)` declarations and checks typed
-   ownership. It preserves the position of each supplier among those declarations.
+1. Before opening files, Build parses static `Script(name, sql)` declarations and
+   preserves the position of each supplier among those declarations.
 2. Build opens the database, creating it only in Apply mode, loads definitions and checks the
-   collation. Before typed apply or verification and before any script, it takes one immutable
+   collation. Before any script, it takes one immutable
    snapshot of all recorded script names for this database, sorted by `StringComparer.Ordinal`.
    It includes static and supplied names omitted by this build. `IsComplete` is true when the
    recorded prefix covers every statement. An interrupted script can have an empty prefix
@@ -10679,15 +10100,14 @@ The engine processes each declared database in order.
    blank or null name or SQL, a name over 128 characters, or a duplicate name anywhere in the
    declaration is refused with `SqlScriptException` and `CS03206`. Names are case-sensitive.
 5. Static and supplied bodies share the engine parser options, statement splitter, exact UTF-8
-   SHA-256, transaction-control refusal (`CS03203`) and typed ownership checks (`CS03205`).
+   SHA-256 and transaction-control refusal (`CS03203`).
    A supplied parse failure carries its parser diagnostics and cause in `SqlScriptException`.
    Build validates receipts for the whole expanded declaration before executing any script.
    Statements still bind against the database at their own point of execution.
 6. Verify invokes suppliers and requires a complete, matching receipt for every returned script
    (`CS03202`). It executes no scripts. In Apply, a changed body under a recorded name fails
    with `CS03201`. Omission leaves the receipt as it stands, including an interrupted prefix.
-7. Apply runs the typed schema inline first. A held schema prevents script execution. Otherwise
-   the usual receipt runner executes the expanded list in order and resumes identical scripts
+7. Apply executes the expanded list in order and resumes identical scripts
    after their committed prefixes. A declaration with any supplier neither consults nor writes
    the static script-set marker, even if every supplier returns an empty list.
 8. Callback failures propagate to Build. Cancellation is checked around callbacks, during
@@ -10719,15 +10139,14 @@ statements add an MVCC receipt in the same logical transaction, in a reserved in
 recovery finds that receipt and advances without replay. The ordinary row recovery protocol
 handles these versions. The cold reconciliation path reads the committed receipt chain once; statement lookups use a hash set. Every applied statement keeps its receipt, so catalog usage grows with the script history (owner decision 79, 2026-10-15).
 
-The declared-script runner reports receipt, Verify, transaction control, statement and ownership
-refusals (CS03201 through CS03205) as SqlScriptException. A wrapped statement retains its
+The declared-script runner reports receipt, Verify, transaction control, statement and supplier
+validation refusals (CS03201–CS03204 and CS03206) as SqlScriptException. A wrapped statement retains its
 diagnostics, source spans and inner exception. Constraint violations, cancellation, corruption
-and storage failures keep their execution exception types. Typed migrations continue to report
-SqlSchemaMigrationException.
+and storage failures keep their execution exception types.
 
 For static-only declarations the ordered script-set digest is computed before I/O.
 A matching digest plus DDL generation
-skips reconciliation in O(1), without parsing, hashing, receipt scans or catalog walks. Verify
+skips reconciliation in O(1), without receipt scans or catalog walks. Verify
 requires complete checksum-matching receipts and executes nothing. Outside the O(1) skip, Apply
 and Verify compare every completed statement's recorded target with its declared SQL and refuse
 inconsistent target or created-object claims with `CS03201`. Function receipts retain parameter
@@ -10735,21 +10154,11 @@ type spellings paired with the actual normalized storage signature: CREATE takes
 published definition; DROP takes the SQL binder's already-resolved requested spellings as explicit
 mutation input. SQL owns name-to-type resolution, including native domains, while the catalog
 validates the actual numeric identity and parameter count. Completed function targets remain
-verifiable after a domain or its declaration is removed or redefined. The receipt changes retain
-unreleased catalog format 10. Script-created table/index identities keep typed reconciliation
-from dropping raw-owned objects. A continuous receipt
-generation chain repairs the typed marker after a crash between typed apply and script completion.
-The typed schema exclusively owns its declared objects (owner decision 78, 2026-10-15).
-Declaration compilation refuses static ALTER TABLE/DROP TABLE of a typed table and DROP INDEX
-of a typed index, including the primary key, before any database opens. The same check runs for
-supplied scripts after open. Both report `CS03205` naming the object and directing the change to
-the typed schema. Scripts may create and
-later alter their own tables, add their own indexes to typed tables, and run DML. The typed marker
-records only typed objects, whose structure scripts cannot change; it is safe to advance its
-generation after script execution or receipt-chain recovery.
+verifiable after a domain or its declaration is removed or redefined.
+Script-created tables and indexes can evolve under later scripts. Ordinary session DDL
+respects the recorded ownership independently of script receipt validation.
 
-Scripts and their preceding typed migration run inline to preserve order, so data-scaling
-scripts add Build latency (owner decision 80, 2026-10-15). The
+Scripts run inside Build, so large data changes add startup latency. The
 [SDK script artifact decision](../../../../sdks/Assimalign.Cohesion.Sdk.Database/Tasks/docs/DESIGN.md#e4-script-artifact-decision)
 governs deployment. Informational ScriptApplied event 21 contains engine, database, name and
 SHA-256, never SQL text. COHESION_SCHEMA.FUNCTIONS adds IS_SQL_DEFINED; new TYPES and DOMAINS views
@@ -11358,7 +10767,8 @@ Domain base types and function parameter/result type text retain CHAR(n), and re
 restores padding and comparison semantics. String and Character both accept collations.
 SQL record-space format **12** supersedes 11 because CHAR index equality now ignores trailing
 spaces. Catalog records retain their existing shapes; no old-format reader is added.
-Applied/pending compiled documents advanced to **cohesion/database-schema/v6** in #1437, shared with the SDK;
+The compiled document advanced to `cohesion/database-schema/v7` in #1108, matching Sdk.Database.
+Portable compiled documents advanced to **cohesion/database-schema/v6** in #1437, shared with the SDK;
 v5 and earlier documents were refused before hashes were compared. Rebuild artifacts and recreate
 databases. INFORMATION_SCHEMA.COLUMNS reports CHARACTER with length; the COHESION_SCHEMA type,
 domain and function views expose CHAR(n) through their existing name/signature columns.
@@ -11465,7 +10875,7 @@ one catalog transaction replaces every table and index description, registration
 view table/column identity and identity-counter owner. It removes prepared intents and adds
 retired-owner intents in that same commit. A volatile storage binding generation invalidates
 plans and view images independently of the durable logical DDL generation, which stays unchanged
-so compiled-schema and script verification remain trusted. A declared TRUNCATE script statement
+so script verification can check the recorded target. A declared TRUNCATE script statement
 publishes its receipt with the first written table as its logical target in that same commit.
 All columns, constraints, ownership, physical ordinals
 and frozen missing values are copied. CONTINUE moves the exact volatile cursor/block and the
@@ -11694,7 +11104,6 @@ leaving the durable intent publicly pending until reclamation frees its pages. T
 TYPE and the maintenance RewriteTableAsync path. The shared copier publishes the logical description,
 indexes, generation and optional script receipt in one transaction. Older snapshots retain the
 old owner; stale writers retry with CS04006. Cancellation after publication cannot undo it.
-Typed-schema worker handoff and joint crash/wire convergence are described in SQ-A3 below.
 
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
@@ -11710,617 +11119,6 @@ race, and inject failure/cancellation at each preparation stage to verify owners
 TYPE crash-image tests reopen success and cancellation images under all three durability policies,
 checking complete old/new definitions, rows, unique-index seeks and abandoned-owner reclamation
 through copy checkpoints and cleanup.
-
-#### Typed TYPE migrations: unpublished preparation and joint publication (#1447, SQ-A3)
-
-Every compiled-schema apply containing a physical TYPE rewrite uses one joint executor:
-empty-table Build, RunMigrationsInline, ApplySchemaAsync and populated-table worker work.
-Every deferred migration also uses this executor (#1778, SQ-A5); single-statement TYPE retains SQ-A2.
-Non-TYPE inline applications use that same joint executor (#1778, SQ-A6).
-Every VARCHAR narrowing can trim assignment values and uses
-TYPE, even if the current values already fit; CHAR width changes also require a rewrite.
-This classification reads metadata only. Default-only changes publish jointly with destructive
-opt-in, including SET and DROP DEFAULT; without that opt-in the planner refuses CS03105.
-A joint plan carries every final default, including changes to columns with no TYPE change.
-The generator lowers type, default and nullability changes separately and never advertises
-a reverse TYPE statement as compensation. Same-name compiled domains are diffed through their
-effective storage facets so their referring columns cannot be skipped.
-
-Deferred Build binds metadata and probes Storage.HasOwnerPages. It checks only a constant-time
-space floor in stored-table size; precise owner snapshots and tree walks run on the worker. Open does not scan data for joint
-provisioning. Empty-table work runs inline. RunMigrationsInline and a declaration containing
-any script force the typed migration inline too: such a populated Build copies rows synchronously.
-One read-committed transaction reserves owned sequences, then every touched old table in ascending
-identity order, bounded by LockTimeout, before queueing. The closure includes both sides of old
-and final FKs, including a removed/re-pointed old parent. Build takes the non-definition metadata
-lease while EnterApply excludes session DDL, then transfers it with the table reservation;
-all migration and user object waits use the lock manager with their actual transaction owner.
-The provisioning queue monitor never spans work or a lock wait. The code at reservation records
-the complete lock/latch order. DML on untouched tables remains available throughout preparation.
-Definition DDL (views, functions, domains and schemas) is refused database-wide while the
-joint lease is held, from Build through queue time (including behind migrations of other
-databases on the engine) until worker completion. Build takes the lease so unrelated definition
-DDL cannot invalidate the target before the worker starts. Session CREATE TABLE, CTAS, CREATE
-VIEW, CREATE SEQUENCE and ALTER TABLE RENAME TO cannot claim an unpublished target name
-(CS03404, case-insensitive schema/name matching). Column rename is the only other rename in
-the dialect and does not enter this namespace. Planning checks all table names against tables,
-views and sequences, refusing CS03105 before intent save; publication rechecks that namespace
-under the catalog monitor before its commit, using the same collision rules as catalog load,
-excluding permanently abandoned owned sequences. Those surrender their names in the joint
-publication transaction, as CREATE TABLE does; planning also skips them in ordinary table creation.
-Implicit CREATE TABLE / ADD COLUMN identity-sequence candidates skip pending joint table names,
-including suffixed candidates. PostgreSQL similarly checks its shared relation
-namespace before creation (src/backend/catalog/heap.c:1191-1198) and rename
-(src/backend/commands/tablecmds.c:4362-4367); SQL retains its own table/view/sequence namespace.
-Permanent portable-policy and binding/dependency/type/collation/key refusals use CS03105 in the thrown diagnostic before an intent is saved. Schema name, unsupported shape, catalog ownership, planner policy and script-generation refusals also report CS03105 through Provisioning. Declared binding failures such as a non-literal compiled DEFAULT and explicit-apply rollback refusals leave Provisioning unset. A reservation timeout throws CS03402 with its lock-manager cause. Imperative interruption clears
-Provisioning; a deferred job's failure remains sticky.
-
-Space admission uses the boundary after database open/recovery and object reservations, before the kind-9 write.
-The intent phase has its own bound
-F = 1 MiB + (ceil(I / 3072) + 4) * (5*B + 168), where I is the UTF-8 byte length of
-the serialized intent and B = 8192. Catalog kind-9 chunks hold 3 KiB; this reserves a data
-page plus full pre-image/delta frames for both deleting a kept intent and writing its replacement,
-four directory/counter pages, and 1 MiB
-for encoding/checkpoint headers. F depends on declaration size, never stored table size:
-Deferred Build takes no owner-directory snapshot, visits no data/index page and decodes zero rows.
-A floor refusal uses CS03402 online and preserves a kept intent without writing it.
-An inline job measures and admits its full N before saving kind 9. A deferred job saves its
-queued intent after the floor check and measures on the worker. It retains the available
-budget observed before writing the intent, checks N at that same boundary, then checks the
-remaining N-F against live space. A whole N available now also permits newly added space.
-It never credits another writer's consumption or an unwritten sparse extent as spent bytes.
-F separately pays for intent preparation, V for publication,
-and E for discard/reclamation, so later checks do not ask for a budget already spent.
-
-Before the first prepared write, the worker measures each rewritten table's actual heap slots,
-record bytes and encoded component lengths, without materializing values or invoking conversions.
-Stable owner-checked record copies tolerate concurrent pruning; one temporary raw record is
-retained at a time. It walks B-tree format-3 child links and measures leaf payload high-water
-bytes plus directory bytes, conservatively including payload orphaned by pruning until the
-next insertion compacts it. This avoids racing a shifted leaf directory. CHAR key lengths exclude
-padding. Storage's data-owner directory omits index pages; the local read-only tree walk
-measures registered trees. Cost is O(rewritten record bytes + index pages), with one
-extra source pass before copying; retention is O(index pages + columns), not decoded rows.
-Frozen missing tails use their encoded literal width. Adjacent FK tables, dropped tables and
-untouched owners add no replacement allocation. Cancellation is observed per page. A matching
-resumed intent repeats admission before any prepared write; deferred Build still reads zero data pages.
-For retiring heaps only, Storage.GetOwnerIndexPages snapshots the index-owner directory,
-including stranded pages rebuilt from recovered headers on open. Admission visits only those
-owners' index pages, excluding pages already counted by registered tree walks. This costs
-O(the retiring owners' index pages), with registered heap-owned trees counted once.
-Stranded trees are immutable once unregistered. Their WAL bound measures the full pre-image
-and the delta or cleared-page committed image produced by FreeOwnerPages: the storage codec's
-32-byte run walk, masked LSN/checksum, 4-byte run headers, B/2 image threshold and 64-byte image
-slack, plus an 8-byte base LSN and two 38-byte frames. It charges encoded bytes, without adding
-a per-page margin. A checkpoint can require the pre-image again but cannot increase its size.
-
-For each final column, unchanged values contribute their measured encoded bytes (1x).
-Built-in conversions to TEXT/VARCHAR use the source's maximum rendered width, with four bytes
-for the string tag, collation and terminator: BOOLEAN 5, TINYINT 4, SMALLINT 6, INT 11,
-BIGINT 20, DECIMAL 31, REAL 16, DOUBLE 25, DATE 10, TIME 16, timestamp 27, timestamp with
-zone 33, INTERVAL 32 and UUID 36 ASCII characters. Binary hex output uses at most twice the
-measured component bytes plus four per row. Numeric and temporal targets use encoded fixed
-widths (DECIMAL uses its 33-byte maximum component). Encoded NULL tags are counted separately:
-NULL remains one byte and never invokes a cast. Growth bounds apply only to potentially
-non-NULL values. CHAR(n) adds only possible ASCII padding: max(0, n-m) for CHAR(m), n for
-TEXT; successful built-in scalar/hex output pads to n (longer output refuses assignment).
-CHAR keys exclude that padding. Added literal defaults contribute their actual encoded value; expression defaults contribute the fixed
-encoded width of their result type (or one byte when variable width is opaque). Added NULLs
-cost one byte. JSONB to TEXT or JSON includes the extra collation byte. Application casts and other conversions without a knowable bound contribute 1x
-upfront, while retaining known minimum CHAR padding. No target's declared VARCHAR/TEXT/JSON
-maximum is treated as stored data, and there is no whole-row cap that can hide another
-column's growth.
-
-Let H be measured heap pages, M the measured record/slot bytes and M' the sum of projected
-components plus 29 bytes per row for stamps, owner and slot. Prepared heap pages are
-ceil(H * max(M,M')/M). Retained indexes scale measured pages by max(1, projected/actual leaf
-entry bytes), applying only converted-column growth to the measured key bytes. New indexes
-use projected key bytes plus 28 bytes per entry, 50% leaf occupancy, and internal levels at
-minimum fanout three. Empty tables allocate no heap and one page per index root. R is the
-prepared page count, less reusable FreePageCount capped at that count, times B=8192. The 25% margin below covers packing estimation. Regression
-fixtures require R within 3x the measured copy allocation, independently of the explicit WAL
-and catalog reserves; those fixed reserves dominate tiny tables and are not row-width factors.
-
-Every 64-row bracket can append one pre-image (including spill) and one committed delta/image
-per page: each payload is at most B+8 and each frame adds 38 bytes, giving 2(B+46).
-A row touches at most two heap pages plus 4h+3 pages per index, including split children and
-sibling links. For the watchdog, h is each prepared tree's actual height, read along its leftmost path
-before each bracket, plus the maximum growth that bracket can cause. Root identities never
-change on splits. The largest key encoded so far bounds separator width and minimum split
-fanout; a root with room for all of the bracket's separators cannot grow. Heap touches and
-allocations use the batch's encoded record/slot sizes. Heap touches additionally charge one
-existing page per row, because the emptiest-page search can fill a different old gap for each
-row; the charge is rows plus allocated pages. Retained
-trees use their measured heights in the admission WAL estimate. C is the maximum 64-row
-page-touch bound, T the root count, Q the sum of all row-touch bounds plus T, and K the
-number of copy/root brackets. Copy-owned WAL is accumulated from journal-length deltas across
-its brackets, including their begin/commit frames. Existing WAL and writes between brackets
-are excluded from those deltas. An observed truncation re-bases the counter on the whole
-remaining journal, including other writers' bytes, which can force a little earlier. J = min(Q*2(B+46)+152K, H + max(C,T)*2(B+46)+152).
-H is 16 MiB for any job that rewrites an existing table. When every plan table keeps its owner or is new, H may
-instead use the engine's larger nonzero CheckpointJournalSize if this same admission formula
-fits the available space; otherwise H falls back to 16 MiB without refusing the job.
-The 16 MiB rewrite threshold bounds copy-owned WAL at that threshold plus one committed
-bracket (J above), independently of the engine checkpoint budget. Checkpoints flush the shared
-pool and stall every database writer under the apply gate, including untouched tables; they
-can also increase subsequent full-page images. This deliberate stall cost buys bounded copy
-WAL. The copy checkpoint waits for reclamation's bounded batch at the apply gate. Ungated
-storage brackets retry the same checkpoint after a cancellation-aware delay until it succeeds.
-Bracket deltas use logical journal length, including buffered Begin frames exactly once.
-When accumulated copy bytes reach H but the logical journal length is below H, a storage
-checkpoint has truncated the journal: exact deltas cannot exceed an untruncated journal.
-The copy counter then retains that remaining length. Independently, a post-bracket sample
-below that bracket's own journal start proves a checkpoint flushed every copy allocation
-counted so far, including that bracket's, and clears their pending-page charge. Size-due
-checkpoints run at gate release before this sample. Each exit also retains the current journal
-length, including after a forced checkpoint. Before the next bracket's space checks, a length
-below that previous end (excluding an already appended 38-byte Begin frame) proves an interval
-checkpoint flushed all earlier allocations and clears their pending-page charge. The current
-bracket's allocations are added afterwards and remain charged. A first bracket has no previous
-end. A truncation followed by other writers regrowing the journal past the previous end goes
-undetected: it can only over-charge pending pages, which can conservatively refuse a space
-check until the next proven flush. A forced copy checkpoint resets both counters. Peak-WAL
-tests sample both journal length and the bracket delta at durable commit before truncation;
-a post-release sample can miss the largest threshold-crossing bracket. Their asserted window
-runs from job start through the CatalogPublished stage, immediately after the publication
-commit and before old-owner reclamation is released. This applies to the wide keyed rewrite,
-narrow rewrite, kept-owner fallback, wide-copy and reclamation-backlog tests. J covers the
-job's copy-owned WAL through publication; it does not bound post-publication reclamation or
-unrelated writers. Reclamation after publication uses the ordinary engine checkpoint budget
-and reserve E below; its later sampled peak is diagnostic only.
-
-The crash-capture strategy used to observe these peaks keeps write-through data in
-fixed-size chunks. A journal that requires a flush retains the original contents of
-overwritten or truncated chunks until flush. Only an explicit crash snapshot copies
-the entire file. Growth and flush therefore avoid a file-sized allocation at each
-checkpoint. A deferred preparation failure can report CS03402 even with ample volume
-space. Event 20 (`DeferredStepFailed`) names the underlying exception type. An
-`OutOfMemoryException` indicates managed allocation failure. A space refusal gives
-the needed and available bytes in the migration exception.
-
-Engine-disabled narrow keyless and keyed rewrites, including one keyed run with an injected
-checkpoint above 8 MiB, assert H plus the largest observed bracket. The injected run requires
-one observed truncation and further forced checkpoints, binding the retained journal length.
-The kept-owner fallback asserts the same peak bound with engine size checkpoints disabled
-or above the job total. A real-engine-checkpoint rewrite requires a completed storage
-checkpoint before each observed-checkpoint callback. Sparse exact-admission tests cover a
-wide rewrite with a 1 MiB engine budget and a kept-owner additive index at the engine threshold.
-Reclamation-backlog tests prove event-21 SqlTableReclamation deferral at the gate, release the
-batch, then require zero CheckpointBusy callbacks, a completed copy checkpoint and the peak bound,
-including after failed preparation and cancellation after a completed copy checkpoint.
-Separate ungated OutsideTest brackets force CheckpointBusy: their first refusal either rolls
-back the blocker and retries the same checkpoint or cancels its delay. Both paths assert the
-pre-truncation peak and schema hash. Free-running contention also injects a canceled workload
-guard and drains every actor under an independent cleanup guard before disposing the engine.
-
-One engine reserve E survives copying, discard and successful publication. Let P be the
-larger of the old owners' measured page count and the prepared page bound (initially the
-replacement estimate, increased by copy-owned allocated pages and the next bracket's allocation bound),
-O the larger retiring/prepared owner count, B=8192 and C=CheckpointJournalSize.
-One reclamation bracket frees at most 32 pages. Before opening each bracket, reclamation
-yields to a due or pending checkpoint, including between owners in the same pass. Only the
-single in-flight bracket can add WAL past C. The size due accessor counts bytes appended since
-the last completed checkpoint, excluding its own record, so even C=1 permits progress.
-A size-due reclamation release runs the checkpoint before another admission. Pre-admission
-yields leave interval-due or pending-wake work to the worker. A still-due batch also wakes the
-worker after gate release, so busy or failed checkpoints retain its existing retry policy.
-Verbose event 26, TableReclamationYielded, makes each stalled drain poll observable.
-Its complete two-image/page and framing bound is
-U=32*2*(B+46)+152=527384 bytes, independent of O, poll cadence and refused attempts. Define
-W=min(max(A,R*(B+46))+152*(ceil(P/32)+O), C+U), or the whole first term if C=0.
-A is the old registered/heap page count times B+46 plus the measured stranded-page WAL;
-R here is the prepared page bound. Stranded pages also contribute to P and its bracket count.
-The 152-byte framing allowance includes the checkpoint record's 38-byte base and the bracket's
-38-byte Begin and Commit frames; an active-writer list consumes the other-writer margin below.
-Let K=BufferPoolCapacity+1 MiB only for jobs that allocate pages on strategies whose data-file
-extensions can be sparse, and K=0 otherwise. The file strategy conservatively uses sparse growth on non-Windows platforms.
-On Windows it decides per database data file and its containing directory: COMPRESSED,
-SPARSE_FILE or INTEGRITY_STREAM on either, a UNC path (including extended UNC and \\wsl$),
-or a remote/network volume counts as sparse. The volume is resolved from the file's actual
-mount point; unknown or inaccessible allocation modes conservatively count as sparse too.
-An ordinary local Windows file without those attributes uses eager SetLength allocation.
-Memory does not access a volume; the capacity fake supplies
-both NTFS and Unix behaviours independently of the host. E0=F+W+K and
-E=E0+max(1 MiB,ceil(E0/4)). F covers discard itself;
-W covers reclamation until the engine truncates its WAL; K covers engine dirty-page
-capacity; the margin covers cleared-page deltas, headers and metadata. This is engine
-headroom derived from engine parameters, without predicting each reclamation write.
-Reclamation now yields as described above; write-back, truncation and allocation are unchanged.
-
-The publication bound V is F plus (old/new kind-6 chunks + catalog record bound)*(5B+168).
-The record bound includes table/index descriptions, registrations, dependent views, old and
-new owned sequences, retirement intents and catalog counters. Declaration and metadata
-supply these counts, with one full page per record. Admission requires
-N=F+R+J+ceil((R+J)/4)+V+E. A zero-operation job uses N=2F: one F for intent preparation
-and one F retained for publication/discard watchdog checks. Before every root/copy bracket the watchdog requires
-D+E, where D=(A-min(A,FreePageCount))*B+touches*2(B+46)+152, plus copy-owned
-unflushed allocation bytes only for sparse data growth, capped at the data pool capacity because eviction or an engine
-checkpoint may already have flushed earlier allocations. It rechecks under the apply gate before the first mutation.
-Copy-owned allocation counts accumulate until a successful forced checkpoint or a
-post-bracket journal sample below that bracket's own start proves they were flushed, or
-the next bracket's start falls below the previous bracket's recorded end.
-The forced checkpoint also resets the WAL counter; the proven engine flush clears only
-pending allocations. PageCount/FreePageCount
-deltas plus reclamation frees are sampled at both ends of each copy/root bracket, under its
-apply gate. A private reclamation accounting monitor pairs its allocator releases at commit
-with the reclaimed-page counter update, making each sample exact across concurrent frees.
-The monitor covers no page walk, discovery, coordinator operation or pre-commit observer;
-its lock order is accounting monitor then storage commit/allocator locks. Frees between
-copy brackets contribute to neither sample difference and can never inflate the copy's
-prepared or pending allocations. Split bounds are never accumulated as actual lifetime allocations. Unix sparse file
-extensions are therefore charged even when the volume probe cannot see the unwritten holes.
-Immediately before the catalog storage bracket, after uniqueness/FK validation, snapshot
-admission and record encoding, a final probe requires V+E plus those pending bytes only for sparse data growth.
-A refusal discards online with CS03402 and needed/available bytes. Reclamation after both
-a watchdog stop and successful publication retains the same headroom. The final residual
-risk is other writers' WAL and data allocations exceeding E's margin, max(1 MiB,ceil(E0/4)),
-during copying and during the whole reclamation drain after a stop or publication.
-Other writers' WAL can accrue from C until truncation while an in-flight, possibly stalled,
-reclamation bracket delays the checkpoint; W bounds reclamation's own WAL, and E's margin
-absorbs the other writers' growth. Cheap file/volume probes cannot establish every backing
-allocation policy: undetected copy-on-write, deduplication, thin provisioning, remote-server
-backing policies, reparse-target allocation modes and changes after probing remain risks,
-along with the engine-wide disk-full behaviour that applies to every workload.
-The watchdog and WAL counters live in the existing provisioning-only context slot, leaving
-ordinary statement context/metrics sizes and allocation budgets unchanged.
-
-An admission CS03402 includes N and available bytes; no prepared write precedes that check.
-A watchdog CS03402 includes its bracket/publication bound, pending allocation bytes, E and available bytes. Either refusal discards kind 9 and every
-prepared object, releases reservations and leaves the old schema online.
-A later successful apply or matching/rollback Build clears an earlier Provisioning failure,
-including an already-applied schema skip. Disposed, offline, corrupt and canceled planning
-retain their own identities and precedence; only data-independent refusals become CS03105.
-
-Windows probes the actual directory with source-generated GetDiskFreeSpaceExW, including mount
-points and UNC shares, normalizing a trailing backslash and long-path prefix. Unix uses
-DriveInfo for that directory; memory strategies report no volume limit. Admission is an
-estimate, not a reservation: the per-bracket watchdog supplies the copy guarantee, with the
-other-writer race described above. The explicit unsafe-storage offline exception below remains.
-
-The final table descriptions, new tables and new index trees are unpublished. Changed CHECKs and
-defaults bind against those shapes before any row is read. SQ-A1's bounded 64-row copier and
-SQ-A2's assignment conversions populate fresh owners for rewritten tables. NOT NULL, domains, CHECKs and unique
-indexes validate while copying; incoming, outgoing and self FKs validate against the complete
-prepared state. Ad-hoc indexes survive unless their dependencies would be invalidated, which
-refuses before preparation. Views depending on changed/dropped columns retain their refusal.
-
-Publication reuses SQ-T1's snapshot gate, coordinator snapshot pin and catalog storage bracket.
-One commit writes table/index/constraint descriptions, registrations, dependent view identities,
-retirement/drop reclamation records, the applied kind-6 marker, removal of prepared kind-14
-records and deletion of the kind-9 intent. Directory allocations precede that commit. Old
-snapshots retain old owners/layouts; stale writers abort retryably with CS04006.
-
-Every failure before publication discards the kind-9 intent while leaving each unpublished
-owner's durable kind-14 record eligible for reclamation. No step is compensated, no old object
-or committed row is removed, all reservations are released and the old applied marker remains
-trusted. CS03402 reports this failure through Provisioning, Hosting health and DeferredStepFailed.
-The database remains online at its old schema. It does not retry automatically.
-Explicit apply or a subsequent Build declaring the new target may try again. Late cancellation cannot reverse a publication.
-
-Read errors, conversion/constraint failures, cancellation and prepared data-page write errors
-stay online when no independent kernel/worker latch fired. Storage policy is unchanged:
-unsafe journal append/frame/drain/flush failures (including ENOSPC, zero-byte failure and any
-possibly partial write), an unconfirmed commit/durability wait (JournalFlush), failed durable
-data-file flushes (DataFlush), and failures after issuing a checkpoint header-slot write
-(HeaderWrite) take the file sets offline. Engine-wide failure windows for page write-back,
-checkpoints, write-ahead flushing and version purge retain PageWriteBackFailures,
-CheckpointFailures, WriteAheadFlushFailures and VersionPurgeFailures. A second consecutive
-failed checkpoint at the journal size cap retains JournalSizeLimit; interrupted open-time
-recovery still uses RecoveryInterrupted.
-These are the existing StorageOfflineCause conditions. Pre-publication joint failures never request
-ProvisioningFailure; a failure of in-memory publication after the catalog commit does, fencing both
-file sets until recovery. If taking storage offline itself throws, Environment.FailFast terminates
-the process with that fence exception, so storage can never remain online after a post-commit fault.
-The offline reason describes storage replacement publication for TRUNCATE, ALTER-rewrite and
-joint migration alike. It propagates as an unconfirmed commit whose inner exception is the
-storage's OfflineError (or the original failure if absent), so callers retain published trees
-and owner intents for recovery instead of dismantling a durable publication.
-This is the explicit availability exception: an unknown WAL/commit outcome
-cannot be safely retried online (PostgreSQL src/backend/access/transam/xlog.c:2525-2532
-raises PANIC on WAL write failure). Admission reduces predictable space failures; it does
-not clear or weaken a latch. Other corruption/recovery fences retain their existing policy.
-An unconfirmed joint publication reports CS03403 and an unknown old/new outcome, through
-Provisioning and the thrown diagnostic. It leaves all new trees and directory records in
-place; recovery alone decides the schema. Joint cleanup never turns it into "schema unchanged".
-
-After a crash, recovery reclaims abandoned owners. A matching Build retains the kind-9 target
-and replans preparation from the old marker. An old/different/no-target Build discards the intent
-and opens the current catalog without fencing. An in-process reopen after Build also discards a
-matching intent and reports CS03402 because it cannot schedule a job. With no surviving intent,
-that reopen also reports CS03402 when its declared schema differs from the stored applied hash;
-a completed job stays Healthy. A no-target open sets no provisioning observation or provisioning
-trace. Successful Verify clears a prior observation. After publication it opens the
-new schema. Rollback after success uses the applied-schema history and hold policy below (#1779).
-An explicit ApplySchemaAsync retains its strict destructive-change gate (CS03105 without opt-in).
-The planner's conservative exact whitelist includes integer widening,
-exact integer-to-float widening, REAL to DOUBLE and non-narrowing same-type facets. All
-domain conversions require opt-in because application casts are unknown to the schema planner;
-existing metadata-only gating stays unchanged.
-
-Kind 9 identifies joint jobs with Joint/ step kinds; kind 6 and kind 14 keep their encodings.
-SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 50
-also fences the separate tree owners and classification steps described below; every earlier
-format is refused by the existing read-only gate, with no upgrade reader.
-Compiled-schema v13 stays current. There is no new public interface, reference or wire message.
-Deterministic row-decoding counters prove zero Build visits with 1 and 1,024 stored rows.
-Crash images, counter-driven nonparallel admission stress, rollback Builds, all six data refusal
-categories, lifecycle/fault injection, old snapshots and both wire transports cover the boundary.
-Reference anchors: PostgreSQL src/backend/commands/tablecmds.c:4667-4691 takes exclusive
-rewrite locks; tablecmds.c:15618-15624 refuses dependent views. No reference code is copied.
-
-| Code | Condition |
-|---|---|
-| CS03105 | Permanent metadata/planning refusal before intent save |
-| CS03402 | Joint preparation/space admission failed; old schema retained unless a storage latch fired |
-| CS03403 | Joint publication commit unconfirmed; reopen/recovery decides old or new |
-| CS03404 | Session relation creation/table rename names a relation reserved by a pending joint plan |
-| CS03405 | Earlier applied declaration held at stored schema; unsafe rollback runs no step, Degraded with hashes and refused steps |
-
-#### Joint tables that keep their physical owner (#1777, SQ-A4)
-
-Within every joint migration, classification is per table. Additive indexes and constraint
-changes (CHECK, NOT NULL, UNIQUE and either end of a foreign key) can keep the heap owner.
-A typed declaration can describe a generated column's storage shape but cannot
-declare its expression. When a joint migration keeps the heap, the planner restores
-the live generation kind, expression text and resolved calls before binding constraints. An index-only
-change therefore keeps generation across publication and reopen. The target must
-include the generated column and its inputs with unchanged types, modifiers, domains
-and collations. A competing default, removal, table drop or rewrite of that heap
-(including a heap with only virtual generation)
-also fails planning with CS03105 (dependency CS03056), before intent creation,
-lock reservation or tree allocation. Ordinary sessions and deployment scripts
-retain their existing ownership restrictions on typed tables.
-
-Surviving columns retain their physical ordinals and stored value representation. Nullable
-append (including frozen immutable defaults and checked domains), logical non-identity backfill,
-DROP COLUMN, VARCHAR widening/unbounded length, same-scale DECIMAL precision widening or
-validation-only tightening, declaration/alias changes, nullability and insert-default changes
-can keep the heap (#1778, SQ-A6). Native/domain/scale changes that require conversion, CHAR
-repadding and VARCHAR narrowing still rewrite. Column reorder and primary-key changes require
-another TYPE rewrite in the plan; alone they are refused CS03105 by script generation. A stored primary-key tree is
-identified by its primary-key marker and columns; joint planning inherits its generated name
-across both keep and rewrite. A new joint table uses the per-step constraint definition and
-ordinal to generate that same name. TABLE_CONSTRAINTS, violation messages and ON CONFLICT
-ON CONSTRAINT therefore retain the name that applications originally observed (#1820).
-Script receipts preserve their named indexes alongside ad-hoc indexes, including uniqueness,
-unless the declaration has that index name or the plan drops it. A declared name wins over
-a script claim, including a stale receipt. Publication refuses duplicate index names with
-CS05060 before opening its catalog transaction. Dropping a preserved index dependency column
-refuses before intent save with CS03105, naming the blocking index through CS03056 (#1821).
-Every tree has its own owner in format 40 (#1808). Index drops and same-name replacements
-keep the heap when its physical layout permits; kind 14 reclaims the separate old tree owner.
-The former heap-owned replacement exception no longer forces RewriteOwner. Kind 9 records Joint/KeepOwner or
-Joint/RewriteOwner for each existing target. Empty Build, RunMigrationsInline, ApplySchemaAsync
-and the worker use this same metadata classification. The joint X-lock protocol is unchanged:
-owned sequences, then every touched table, in ascending identity order, through publication.
-Unchanged FK neighbours stay outside the reservation only when both ends keep their owners,
-the FK is identical and the matching parent unique trees are unchanged. Their reads, parent
-inserts and a parent's plain or joined non-key UPDATE proceed; parent deletes and child inserts
-wait when their FK probe needs a reserved table. Those probes rediscover bindings after waiting
-before selecting trees. This parent UPDATE rule applies engine-wide, inside and outside jobs,
-including while session DDL holds the child. A child's non-FK UPDATE, a child DELETE, MERGE
-UPDATE and ON CONFLICT DO UPDATE retain their adjacent-table waits.
-PostgreSQL likewise omits the parent FK check when the referenced key did not change
-(`src/backend/utils/adt/ri_triggers.c:1611-1613`); no reference code is copied.
-
-Index comparison includes every effective key-order value. A direction-only or NULL-placement-only
-change rebuilds an independently owned tree while retaining its heap; joint TYPE rewrites use
-the same compiled-to-catalog key-order mapping (#1787).
-
-Kept heaps preserve their dropped physical ordinals, frozen missing values, identity metadata
-and default-assignment flags. Retained published trees are reused. New or same-name replacement
-trees build through the deferred 64-version index builder with original row locations and MVCC
-stamps. They remain outside the live index directory until the single catalog publication.
-New CHECK and NOT NULL constraints validate currently visible rows under the joint locks before
-any tree builds. Index-only changes decode no heap rows beyond the index builder's scans.
-Uniqueness validates the built tree. Foreign keys validate against the final state only when
-child rows, the reference definition, parent rows or the parent's matching key indexes changed.
-Drops remain planned until that commit. A failed validation retains the old schema online
-with CS03402; cancellation and disposal release the same locks and unpublished reservations.
-
-SQL's internal index directory composes the existing BTreeIndexManager without a public seam.
-Each new kept-table tree reserves a distinct physical owner and unchanged kind-14 reclamation
-intent before allocating its root. Registrations retain the logical heap identity; root headers
-retain the physical tree owner, which reopen checks against live heaps and other tree owners.
-Published aliases swap under the catalog monitor after its commit, using preallocated directories;
-old resolved handles remain protected by statement/transaction reclamation fences. The catalog
-also retains old kept-table descriptions through weak read-version markers while their physical
-owner is live or pending reclamation, so joins in older snapshots can scan that unchanged layout.
-These markers allocate after publication-space and catalog-checkpoint admission and before commit;
-canceled admission installs none, and a failed transaction removes this attempt's markers, leaving
-current descriptions on the read fast path. Weak keys cannot retain table histories forever.
-Publication checks physical ordinals, native type/scale/domain/collation and ObjectId under the catalog lock for every kept
-description. Length widening and validated precision changes retain their stored representation. CS05060 names the mismatched physical field and, for a column-level mismatch, its column.
-Layout refusals distinguish a joint kept table from a generic ALTER replacement; both preserve
-the published layout and retain CS05060.
-Kept columns retain their declared spelling while preserving physical ordinals and facets.
-The index directory permits a prepared same-name replacement because its physical owner
-is separate from both the old tree and the kept heap.
-Registered domains are outside the schema hash. A matching interrupted intent is discarded and
-replanned when registration changes switch an existing joint table between KeepOwner and
-RewriteOwner. Every inline replan uses the same joint executor. The old schema remains online until
-the new plan publishes. Joint copy uses its bounded DML memory ledger and direct scans; neither
-copy nor deferred index build uses plain SELECT buffers. A declared script CTAS can spill an eligible source-root sort; fitting source output and
-copy batches still share StatementMemoryBudget and can refuse with CS05067 online; its next Build
-resumes at the refused statement when given a larger budget. Optional temp-space setup failures
-do not affect joint intent resume or discard. Format 37 fenced the per-step kind-9 meaning; no old partially published
-job resumes. A fresh replan uses its new script's executable step total.
-Discard ends the current provisioning trace with outcome Restarted and starts mode Replan.
-Joint intents with malformed ownership choices still fail CS06059 when the replan is joint.
-The lock order is table X -> apply gate -> tree/page latches for building, and snapshot gate -> catalog monitor
--> index directory monitor for publication; the directory never calls back into the catalog.
-Maintenance shares a global 64-leaf grant across physical managers (#1808). Constant-time
-owner-index-page counts conservatively bound work without adding an Indexing bridge member.
-Small trees share a pass; a larger tree receives the next full grant when it cannot fit.
-SQL still acquires unique-key locks by logical heap identity before entering the apply gate;
-alternate managers omit Indexing's redundant key-lock acquisition, so physical tree owners
-cannot introduce a second lock namespace or a wait inside that gate.
-Retiring these separate owners during later index/table/schema drops, column dependency drops,
-TRUNCATE or rewrites stages kind 14 in the same transaction as removing their registrations.
-Separate retired tree owners remain hidden from reclamation until the publication marker ends,
-alongside retired heaps. This makes discovery fences cover readers admitted in CatalogPublished,
-the interval after the catalog commit and before marker rollback. A preallocated marker-to-owner
-directory releases those tree owners with the heaps; crash recovery needs no volatile fence.
-
-Discard frees only the reserved tree owners, never the kept heap or its published trees.
-Recovery already discovers kind 14 even when the kind-9 target is discarded, so every abandoned
-tree is reclaimable after a crash without resuming the application migration (#1445's joint-path
-gap is covered here). Durable boundaries are tree-owner reservation (BeforeTreeBuild), root and
-each 64-version bracket, completed tree (AfterTreeBuild), Publishing and Published. Crash images
-include every storage write/flush boundary and those named phases, converging to exactly the old
-or new catalog while preserving the heap. Space admission charges new trees only for a kept
-table; it charges no heap copy and no retained tree. The bracket watchdog, per-job copy checkpoint
-and engine reserve also cover these builds and the retirement of separate tree owners.
-A job whose every plan table keeps its owner or is new uses the engine CheckpointJournalSize when larger
-than 16 MiB and measured admission can afford it; otherwise it falls back to 16 MiB. Jobs that
-rewrite any table retain 16 MiB. Admission and the copier use the same per-job threshold.
-
-SQL format 35 fences the changed logical-registration/physical-owner relationship and the
-classification records. These metadata choices are excluded from provisioning, trace and event
-StepCount values, which count executable steps only. A format-34 reader would attach a tree using the heap identity and tag
-subsequent splits incorrectly, so the existing gate refuses 34; no compatibility reader is added.
-No record encoding, compiled-schema format, shared Indexing format or wire message changes.
-The nonparallel SqlJointTypeMigrationTests.KeepOwners corpus measures 32,768 rows with an
-all-rewrite negative control, validates mixed publication and constraint failures, exercises
-counter-driven lock admission, and reopens tree/publication crash images. PostgreSQL's
-src/backend/commands/tablecmds.c:5897-5930 likewise separates checks from physical rewrites.
-That fixture reduces indexed-table rewrites from 32,768 rows to zero and total prepared pages
-from 275 to 137: 136 index pages plus one page for the other table's single rewritten row.
-The index builder decodes 65,536 versions (count plus build); the index-only table needs zero
-additional validation decodes. The other table's single copied row adds one decode.
-
-#### Every deferred migration publishes jointly (#1778, SQ-A5)
-
-Before any inline DDL commits, the provisioner classifies the complete rendered plan. If any
-49a data-scaling step would defer, the entire plan goes to joint preparation: indexes, CHECK,
-UNIQUE, FK and NOT NULL validation, bounded facet changes and required/domain column backfills.
-Cheap additions, drops and other steps in that plan remain unpublished too. Additive index
-changes, drops and same-name replacements keep their heaps using the separate tree owners
-required by format 40 (#1808). One catalog commit publishes every change and
-the applied marker.
-RunMigrationsInline, empty-table Build and ApplySchemaAsync use the same joint executor inline
-(#1778, SQ-A6). Default-only changes publish jointly, including SET and DROP DEFAULT.
-
-Build reserves every plan table and the required FK neighbours before returning. The original 49a path held
-X on each deferred table from reservation through its steps, but cheap steps had already committed
-and released their locks. The joint window covers those cheap-step tables through all preparation
-and publication; their reads wait too. FK neighbours, including reads, also wait when the FK
-is added, dropped or re-pointed, either end rewrites, or matching parent key trees change. Stable
-neighbours keep serving reads, parent inserts and a parent's plain or joined non-key UPDATE. Definition metadata admission
-also spans that window. Untouched DML remains available; the existing lock-manager admission and
-lock/latch order above govern every wait. Build validates registered definitions against the
-prepared target plus untouched objects, without caching that result as validation of the live
-catalog. Session writes continue to bind the live schema under the table reservations.
-
-| Statement on a stable neighbour | Reservation needed by its FK probe | Admission |
-|---|---|---|
-| Neighbour SELECT, parent INSERT | None | Proceeds |
-| A parent's plain or joined non-key UPDATE | None | Proceeds, including outside a job during child session DDL |
-| Parent DELETE or referenced-key UPDATE | Reserved child | Waits |
-| Child INSERT | Reserved parent | Waits |
-| A child's non-FK UPDATE | Reserved parent | Waits, same as base |
-| A child DELETE | Reserved parent | Waits, same as base |
-| MERGE UPDATE | Reserved adjacent table | Waits, same as base |
-| ON CONFLICT DO UPDATE | Reserved adjacent table | Waits, same as base |
-
-Joint jobs retain existing indexes in their durable registration order, regardless of whether
-their final descriptions are declared or preserved; added indexes follow in plan order. This
-preserves the first duplicate-key diagnostic through publication and catalog Load on restart.
-
-Every job reuses JointSpace's metadata floor, measured admission, engine reserve and per-bracket
-watchdog, including index-only jobs. Constraint-only validation reports an unknown total while
-scanning and the exact count on completion; it adds no counting scan. Provisioning and DeferredStep
-events describe the complete joint job using Joint/ kinds. Cancellation reports CS03402 and Error
-after discarding unpublished work. A different-target
-Build discards kind 9, reports CS03402, and replans from the stored schema. Discard ends the prior
-trace with Restarted and uses Replan; recovery completes that trace with Discarded. A no-target
-open discards without parsing the abandoned target and sets no provisioning report or trace.
-Successful Verify, apply or skip clears the discard observation for a declared target.
-Progress retains the job's first executable operation throughout preparation; Kind, Table and
-Position do not identify later table work. Row counts restart at each table and phase. Accurate
-labels for unrendered layout changes and FK-validation neighbours need a separate progress model;
-ownership records remain excluded from executable StepCount. The event payload shape is unchanged.
-
-No new durable boundary or reclamation mechanism is added. The newly routed corpus captures
-IntentDurable, LocksReserved, Handoff, OwnersDurable, TreesDurable, BeforeTreeBuild,
-AfterTreeBuild, TablePrepared, Validated, Publishing, CatalogPublished and Published, plus every
-storage write, flush and length change. Reopening converges to the exact old or complete new
-catalog; repeated drains reclaim abandoned owners once while retaining kept heaps and trees.
-The deferred corpus also checks rollback Builds, cancellation admission counters, space refusal
-and the retained 49a index builder's page-write and row-rewrite costs.
-Every recorded A5 image reopens with no declaration, the matching target, a third target and the
-old rollback declaration. Each convergence clears Provisioning. The third target adds an index
-and a distinct CHECK so it reserves a job on every populated image, including already-published
-images. Kept primary-key heaps participate in the corpus.
-Failed-preparation discard/drain images cover all three durability modes; a separate wide-copy
-fixture crosses a copy checkpoint over multiple 64-version brackets.
-For 32,768 rows on a primary-key table the retained 49a builder writes 201 pages and joint
-publication writes 202; both rewrite zero rows and decode 65,536 versions. Column and composite
-primary-key tables with three columns measure 227 to 228 pages; adding a new keyed table in
-that plan measures 228 to 230. At the measured 64 MiB engine budget, the ten-percent page-write
-bound covers additive index builds, including plans that add a table. Index drops keep the heap with zero row rewrites. Like-for-like same-name replacement measurements drain old-tree reclamation before both final checkpoints: 8,192 rows write 78 pages in each mode, and 65,536 rows write 586 in each mode (both 100.00%, within the unchanged ten-percent bound). Holding reclamation in both 8,192-row modes writes 43/43 pages on ARM64 and x64; draining both writes 78/78 on both architectures. The former 43 versus 75–78 comparison counted reclamation only in the joint window. Replacement guards require equal nonzero reclaimed pages in both modes and apply the ten-percent bound to writes with those frees subtracted as well as the full cost. Shuffled-key measurements
-count engine checkpoints during copying as well as forced copy checkpoints: a checkpoint
-already completed by the engine must not be followed by a redundant forced copy checkpoint.
-
-SQL record-space format 37 required this joint kind-9 meaning for every deferred job and refused
-36 before any write through the existing format gate. Compiled-schema v13 and wire messages
-were unchanged; no upgrade reader or new public boundary was added.
-
-#### Joint inline parity and kept layouts (#1778, SQ-A6)
-
-Every apply prepares the complete target and records its marker in the joint catalog commit.
-SET/DROP DEFAULT retain the planner's existing destructive opt-in requirement; SQ-A6 changes
-publication, without broadening that safety classification.
-Data-scaling populated work may run on the worker; plans without deferred admission, empty-table
-Build, RunMigrationsInline and ApplySchemaAsync execute inline. Checked-domain additions retain
-the existing conservative worker classification even when their missing-value check is constant work. A zero-executable-step reconciliation
-uses Joint/Schema in the existing kind-9 envelope and one progress position; no format changes.
-An empty reservation set uses object-lock resource zero (never a catalog identity) as the
-new-name admission rendezvous. It precedes positive sequence/table locks. Inline execution
-retains the provisioner semaphore through preparation and trace cleanup. Only an accepted worker
-handoff transfers its release. All paths retain the lock order documented at reservation.
-
-A keep promises that while writers can run, every old constraint or every new constraint is
-enforced. Plan targets hold X from reservation through validation and publication. A writer
-already holding the table finishes before validation takes its current snapshot; one queued
-behind preparation binds the published declaration or receives the existing stale-plan retry.
-For DROP COLUMN, queued statements naming the removed field are refused after publication.
-Queued qualified stars expand against the published columns under both ApplySchemaAsync and
-deferred jobs. Persisted stars and NATURAL USING lists instead retain frozen dependencies:
-a drop keeps the old schema and the statement dependency code CS03302 inside the existing
-CS03105 migration planning wrapper (#1778, #1792).
-No component is erased or renumbered before the commit; discard leaves the heap and published
-trees untouched. Precision tightening validates every current value without rewriting it;
-a prior violating writer is caught by validation, and a queued violating writer is refused
-against the new bound. PostgreSQL likewise uses AccessExclusiveLock for ALTER TYPE and DROP
-COLUMN (src/backend/commands/tablecmds.c:4689-4690,4717-4724); its dropped-attribute model retains
-the old component (src/backend/catalog/heap.c:1692-1732). PostgreSQL NUMERIC narrowing may rewrite
-through its typmod coercion; Cohesion's established same-scale path validates without changing
-values. Rollback across a successfully published DROP COLUMN remains SQ-A7 (#1779).
-
-Frozen missing values remain independent of later insert-default changes. Historical
-numeric/binary values bind without today's precision/length bound; validation checks only visible rows that
-still read them. Newly appended defaults must fit their declaration. Domains and VARBINARY
-follow the same rule, and later writes continue to enforce the published assignment bounds.
-Existing dropped ordinals persist, newly dropped ordinals are added, and appended columns start beyond all
-old physical components. Same-name re-addition therefore cannot decode a dropped value.
-Nullable checked-domain missing values validate once; only an invalid missing value needs an
-emptiness probe. An empty or fully tombstoned table retains 49a's exception for that missing value. NOT NULL, new CHECKs and tighter precision use validation scans, with one bound
-table and evaluator per scan. Metadata-only admission visits no heap rows or retained trees;
-JointSpace still supplies the metadata floor, publication bound, engine reserve and watchdog.
-Index drops, same-name replacements and constraint removal keep the heap when its layout
-permits. Each retired tree is reclaimed separately under format 40 (#1808). Script-index preservation and the
-existing declared-name precedence remain unchanged; promotion policy is not changed here.
-
-No new durable boundary is introduced. Inline/default/kept-layout crash images cover every
-write, flush and length mutation plus IntentDurable, LocksReserved, Handoff, OwnersDurable,
-TreesDurable, KeepPrepared, Validated, Publishing, CatalogPublished and Published. Reopen converges to exactly
-the old or complete new declaration. Failure before publication reports CS03402 online at the
-old schema; unconfirmed publication retains CS03403 and recovery's old/new decision. The old
-ordinary-intent resume fallback, per-step execution/compensation, compensation result carrier
-and step-failure tracing are removed. Prospective joint binding and
-catalog invariants establish the final shape; FirstCatalogDifference remains verification's
-read-only drift diagnostic, without an extra post-commit traversal or debug-only assertion.
 
 #### Catalog: Recoverable table rewrite and ordinal compaction (#1265)
 
@@ -12342,11 +11140,11 @@ the semaphore to wait for a checkpoint, its reservation still excludes new work.
 The catalog manages index publication and retirement in `SqlCatalog.IndexPublication.cs`.
 Ordinary index builds retry the refused checkpoint admission boundary after releasing
 the page and publication gates. An operation with its own wait policy supplies a callback.
-Schema-owned tables are supported because the operation preserves the logical definition,
-DDL generation and applied-schema hash. It always replaces the physical owner, even when
+Script-owned tables are supported because the operation preserves the logical definition and
+DDL generation. It always replaces the physical owner, even when
 there are no dropped columns. The internal description-based entry refuses stale bindings
 with existing CS04064 before reservation.
-Schema application and maintenance share fail-fast admission; session DDL is excluded for
+Maintenance takes fail-fast admission. Session DDL is excluded for
 the operation. Ordinary readers retain their snapshot layouts. Writers that bound a retired owner,
 including transactions begun before publication, abort retryably with CS04006 after waiting
 for table X; retry the entire transaction against a fresh snapshot. The lock
@@ -12364,13 +11162,11 @@ enqueue may follow the rewrite admission monitor, while removal releases the que
 before returning admission. Failed enqueue discards the unpublished cancellation source.
 
 The maintenance caller begins the logical transaction and acquires source-table X before
-enqueueing, mirroring deferred schema preparation. An idle transaction blocking one database
-therefore occupies no provisioning worker and cannot stall a peer's migration. The engine's
+enqueueing. An idle transaction can block the caller. The engine's
 nonzero LockTimeout bounds this acquisition and reports CS04044; zero retains the normal
 unlimited lock-wait policy, so a caller holding a conflicting transaction must supply cancellation.
 Preparation, queue cancellation, failed enqueue and disposal retain one transaction/admission
-owner and join its rollback before completion. Deterministic regressions observe the lock wait,
-complete another database's deferred index migration before releasing the holder, and assert
+owner and join its rollback before completion. Deterministic regressions assert
 the caller-held conflict's coded timeout without an elapsed-time assertion.
 Cleanup assertions finish reclamation first: discovery briefly owns a coordinator snapshot
 fence, which must not be mistaken for a leaked maintenance transaction.
@@ -12392,7 +11188,7 @@ or the complete compact layout/index set, and abandoned/retired owners converge 
 existing reclamation worker. Interrupted preparation is abandoned; the caller retries explicitly.
 
 The shared copier accepts an internal replacement-definition function, row transform and final
-validation callback for #1447. TYPE and joint typed migrations use these hooks.
+validation callback. ALTER COLUMN TYPE uses these hooks.
 There is no second type-only copier. Physical maintenance adds no SQL syntax, wire
 message, public interface, visibility grant or project reference. The maintenance API uses a
 generated SqlObjectName value object for decoded schema and table components, preserving case-insensitive
@@ -12469,110 +11265,14 @@ before resumption: no cursor or cross-file atomic commit is required. An intent 
 pages is harmless and completes on retry. Catalog itself never walks or frees the data file.
 The #1443 review kept record-space format 11 unchanged. #1437 advances it to 12 for CHAR, as described above.
 
-#### Catalog: Applied-schema history and held declarations (#1779, SQ-A7)
+#### Catalog: Record admission
 
-SQL format 50 stores applied-schema history in kind 3 and the current state in kind 6.
-Each hash-only history entry stores ContentHash, FirstAppliedGeneration and LastAppliedGeneration.
-Entries are never evicted: forgetting one could let an old opted-in declaration delete newer data.
-A chunk holds at most 32 entries. With 64-character SHA-256 hashes each entry is 86 encoded bytes;
-1,000 distinct schemas occupy 86,320 bytes across 32 chunks (10 header bytes per chunk), versus
-SlottedPage.MaxRecordSize = 8,092 bytes for one record. A full chunk causes another chunk to be
-inserted; a load-derived in-memory tail keeps filling the partial chunk across reopens and
-physical record relocation. No whole-history record reaches that limit. Oversized caller-supplied identities refuse
-CS05042 through EnsureStorable, rolling back the entire state/history transaction. Memory and
-storage exhaustion also refuse the publication without eviction. Load refuses malformed/duplicate
-entries with CS06059. Reapplying a hash preserves its first generation and updates its last.
-
-SaveSchemaDocument (including declared-script bookkeeping) and joint PublishReplacements are the
-two kind-6 write sites. Both stage kind 3 in the very same StorageTransaction. Pending kind 9
-never enters history. All directory allocations precede commit. Cache changes publish only after
-the commit succeeds. The durable boundaries remain intent commit, preparation/copy checkpoints,
-and the single catalog publication commit; no separate history boundary is introduced. The crash
-corpus records every write, flush and length change on both sides of that commit for state-save,
-inline and deferred routes, including first publication and chunk rollover. Every reopened image converges to exactly the old state and old
-history or the new state and new history, with matching generations and unchanged visible rows.
-Joint publication space admission includes one extra bounded catalog chunk.
-
-Build Apply mode skips an identical applied declaration. Otherwise it plans the complete diff
-before rendering or preparing anything. A declaration found in history is a rollback only when
-its FirstAppliedGeneration is less than the stored schema's FirstAppliedGeneration. A later
-first-applied declaration is a roll-forward and follows new-schema rules, including its own
-destructive opt-in. Repeated publications update LastAppliedGeneration without changing this order.
-
-A rollback applies only planner-Safe steps that neither re-create dropped objects nor validate
-existing data. One refused step holds the complete plan, including every otherwise Safe prefix.
-The full step classification is:
-
-| Step | In a rollback | Why |
-| --- | --- | --- |
-| AddTable | Held | A re-created table would be empty instead of recovering its dropped rows. |
-| AddColumn | Held | A re-added column exposes NULL/defaults at a new ordinal instead of its dropped values. |
-| DropTable, DropColumn | Held | Removes data written by the newer application. |
-| AlterTable | Held | The planner classes key/order changes Destructive. |
-| AlterColumn: Safe, with no existing-data validation | Applied | Exact widening without a retained CHECK/FK scan preserves every source value. |
-| AlterColumn: validation or non-Safe | Held | NOT NULL tightening, domain checks, narrowing and default changes can reject or change newer values; CHAR width changes and TYPE rewrites with retained CHECK/FK constraints require validation. |
-| AddConstraint | Held | CHECK and foreign keys validate existing rows; any UNIQUE constraint addition follows the same rule (compiled UNIQUE currently uses a unique AddIndex). |
-| AddIndex: unique | Held | Uniqueness validates existing rows and can reject newer duplicates. |
-| AddIndex: non-unique, no predicate, keys provably within limit | Applied | The complete encoded key fits 1,024 bytes for every row the stored schema can hold, without retained heap-owner validation. |
-| AddIndex: other non-unique | Held | Predicates, unbounded or unproved key widths, oversized composite keys, and heap-owned replacements with retained CHECK/domain/FK validation can reject newer rows. |
-| DropIndex | Applied | Removes an access path without deleting table values. |
-| DropConstraint | Applied | Removes validation without deleting rows. |
-| AddDomain, DropDomain | Applied | These steps change no catalog and validate no rows; the engine registers domains. A transition into a domain uses AlterColumn and is held. |
-
-Rollback index admission uses declarations and the catalog before any preparation or step runs;
-it never scans rows or attempts a build to discover a hold. SqlRowCodec derives component bounds
-through the actual encoder's longest-value witnesses. The proof counts every key column, NULL
-marker, collation expansion, escape and terminator, under both stored and target types. KeyOrders
-transforms preserve length; BuildIndexKey adds no suffix (B-tree entry references and stamps are
-outside the key). Fixed-width scalars and fitting VARCHAR(n)/CHAR(n) can be restored. TEXT,
-unbounded VARCHAR, binary, JSON and unknown codecs hold. The property corpus checks scalar
-extrema and every Unicode scalar under all index-backed collations, then repeats maximum-width
-strings at declared-size boundaries under every key order. A single unproved index holds the
-whole rollback, including otherwise Safe steps; roll-forwards and never-seen schemas are unchanged.
-
-A refused reversal runs no step, keeps the stored schema online, and reports CS03405 through
-Provisioning.Detail and Hosting health, naming both hashes and all refused steps. A never-seen
-destructive declaration without opt-in similarly holds with CS03105 (#1779). New declarations and
-roll-forwards with opt-in retain their forward-migration policy. Build succeeds for holds;
-pipelines requiring failure on drift use Verify (CS03103). Explicit ApplySchemaAsync consults
-the same history and rollback policy, throws CS03105 naming every refused step, and changes
-nothing with or without the earlier declaration's opt-in. That opt-in authorizes only its own
-forward migration. To accept loss deliberately, ship a new declaration with its own opt-in.
-
-A held Build runs no declared script and suspends owner decision 65's step-6 validation of
-removed application functions/domains. Stored definitions still enforce every write; reads stay
-available, while writes that require an unavailable function/domain fail with the existing code.
-Script checksum validation still runs before planning. The internal apply result carries the hold;
-control flow never depends on the public operation string. The engine-lifetime declaration retains
-the hold progress while its stored hash is unchanged: offline/reopen republishes its code, hashes
-and steps, rewrite restores it on completion, and explicit refusal leaves it reported. Restarting
-with the stored or a successfully published newer declaration clears the hold. Old inserts use
-the stored NOT NULL/default rules. Unpublished mismatched intents are discarded with CS03402
-before classification. Ancestors never applied here count as new; lineage remains deferred (#1779).
-SqlSchemaRollbackTests and SqlSchemaRollbackPolicyTests are the executable provisioning corpus.
-Constraint validation is also explicit in PostgreSQL src/backend/commands/tablecmds.c:13433-13450,
-which queues foreign-key, CHECK and NOT NULL scans; the hold policy here is the owner's
-availability-first decision, independent of inline, scripted or deferred execution.
-
-#### Catalog: Durable pending migrations (49a)
-
-Catalog kind 9 is a chunked UTF-8, source-generated JSON `SqlCatalogPendingMigration` envelope.
-It carries the complete target document/hash, ordered immutable Joint/ step identities and their
-one-based positions plus per-table owner choices. It uses the same strict chunk assembly and one storage
-transaction as applied-schema records (kind 6). The SQL engine gates this addition with data
-format 9; no legacy reader or upgrade path is added. Persisting intent does not advance DDL
-generation or replace the old applied marker. Saving the completed applied marker deletes every
-pending chunk in the same transaction. Open validates the envelope and ordering, and the engine
-gates the target document's format before checking its hash or resuming. Catalog persistence knows no SQL executor,
-worker, or hosting lifecycle.
-
-The compiled document advanced to `cohesion/database-schema/v7` in #1108, matching Sdk.Database.
-Applied-schema records (kind 6) and pending targets (kind 9) both retain the complete versioned
-document, so their field layout does not change. The SQL record-space gate is now 20 (#1121).
-SQL checks those document formats before opening
-the data file set and before Apply/Verify compares persisted hashes. A v4 NUMERIC(p) document
-with scale:null is refused through the schema format gate, with the rebuild/recreate remedy;
-its old hash is never validated or reconciled. No compatibility reader or upgrade is added.
+The current record-space format is 50. Kinds 3, 6 and 9 are unknown and cause
+`CS06059` during catalog load. No record of those kinds is written. The format marker
+check still reports `CS06041` for a different version. Script receipts use kind 12,
+the static script-set marker uses kind 13 and index registrations use kind 16.
+The receipt JSON has no `SchemaHash` field. The strict receipt reader reports
+`CS03201` on unknown fields, even when the supplied value is null.
 
 #### Catalog: Collation metadata (#1025)
 
@@ -12755,14 +11455,6 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   existing databases with a missing or different marker before writable open.
   A zero in memory indicates an unstamped catalog. Indexing also checks the
   page format of each tree.
-- **The applied compiled-schema state lives here** (kind-6 records). The catalog
-  stores the lowercase content hash and DDL generation together with the complete
-  canonical schema document. Documents are strict UTF-8 and chunked into bounded records; replacing
-  all old chunks with all new chunks is one self-committing storage transaction,
-  so reopen observes either complete state. Equal declared hash and unchanged DDL
-  generation let the SQL provisioner skip in constant time. Any later DDL invalidates
-  that proof and the provisioner reconciles from live schema-owned metadata.
-
 #### Catalog: Concurrent index publication (49a review)
 
 Tree builds on different tables can finish before either publishes. Their exported
@@ -12824,40 +11516,17 @@ rule PostgreSQL applies in `RecordTransactionCommit`'s critical section
 than wrapping.
 
 Saving an unchanged format marker is a no-op. Checkpoint and shutdown never change
-index registrations or DDL generation, so neither invalidates a fully applied schema. Recording
-`SqlCatalogSchemaState` is bookkeeping, not DDL: its `{hash, generation}` describes the
-catalog after every provisioning step succeeded and does not advance the counter.
-`SaveSchemaStateAsync` requires that supplied generation to equal the live generation
-under the metadata lock, so intervening DDL cannot be acknowledged accidentally. Every
-state chunk carries the same hash and generation; load refuses mixed generations.
-An unconfirmed state save follows the same fail-stop path, so another save cannot
-reuse the previous chunk locations after a replacement may already have committed.
-
-Counter and schema-state records require the generation suffix. After a catalog
+index registrations or DDL generation. Counter records require the generation suffix. After a catalog
 load error, SQL checks for a single kind-8 format marker. A different version
 produces the format refusal over the wire. With a current or damaged marker
 the catalog error stands. Successful opens read the marker during the catalog scan.
 
-Every typed apply prepares unpublished work and commits the complete target with its marker.
-A crash before publication leaves the prior schema; recovery decides any unconfirmed commit.
-An unrelated ad-hoc DDL generation change reconstructs owned objects and reconciles jointly. The catalog keeps types and their bounds, domain names,
-nullability, canonical defaults, primary keys, unique and foreign-key constraints,
-checks and indexes so that reconciliation can represent each provisionable kind.
-Engine-registered domains remain code and are represented by their column references.
-
-The pending record attaches between planning and preparation in the SQL provisioner.
-Every deferred job now uses joint publication: its applied state and all object changes
-share one catalog commit. The pending envelope lives here; worker execution and progress
-remain SQL engine responsibilities.
-
 #### Catalog: Object ownership
 
 Table and secondary-index records persist `DatabaseObjectOwner` and the owning
-compiled schema's name. `SqlCatalogTable.Schema` is strictly the SQL namespace
-(for example, `dbo`); `SqlCatalogTable.OwningSchema` is the compiled schema that
-provisioned the object and is null for ad-hoc objects. `SqlCatalogIndex` exposes
-the same ownership value as `OwningSchema`, distinct from its table's SQL
-namespace. Ordinary catalog creation defaults to `Adhoc`; the SQL provisioner's
+database name. `SqlCatalogTable.Schema` is the SQL namespace (for example, dbo).
+`OwningSchema` records the script ownership identifier and is null for ad-hoc
+objects. Ordinary creation defaults to `Adhoc`. The script runner's
 `SqlCatalog.ReserveTableAsync`/`SqlCatalog.PublishTableAsync` path stamps `Schema` ownership and `OwningSchema`
 atomically with the first table record. Index creation already accepts a complete
 description and persists the same metadata. Column add/drop replacements retain
@@ -12868,11 +11537,10 @@ explicitly; ownership is never inferred from a database-wide schema marker. Inva
 rejected. The tuple encoding is positional and never persisted CLR property
 identifiers; renaming the ownership property to `OwningSchema` therefore does not
 change the on-disk format and needed no compatibility alias. B2's format gate now
-refuses those older files. The schema hash/document record now also carries the
-B2 generation and continues to support drift detection independently of per-object ownership.
+refuses those older files.
 
 The engine enforces the live-session DDL lock; the catalog remains the durable
-metadata component used by sanctioned schema application as well. Ownership
+metadata component used by declared scripts. Ownership
 metadata is accepted by the staged-publication members of `SqlCatalog`
 (`ReserveTableAsync`, `PublishTableAsync`); authorization to change an existing
 schema-owned object remains an engine/session decision. The older direct-creation
@@ -12936,7 +11604,7 @@ retains existing index descriptions while adding the supplied new descriptions.
 metadata, alongside the catalog's table, column, and index mutations.
 
 B-tree index extension 4 carries `IsPrimaryKey`. This identifies the physical index enforcing
-primary-key metadata, allowing schema reconciliation to distinguish it from a separately
+primary-key metadata, distinguishing it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
 names. The marker gates SQL format 50 before opening the data files.
 
@@ -13061,8 +11729,7 @@ Dropping a table or column removes its owned sequences in the catalog publicatio
 - Permissions remain a future SQL engine feature (#177). Virtual system views are engine
   projections of this catalog and require no view records here.
 - Ordinary multi-statement session DDL and declared scripts retain per-statement commits.
-  Typed migrations instead prepare unpublished owners/descriptions and publish jointly; an MVCC
-  bracket spanning arbitrary session catalog/data DDL remains a future seam.
+  Each script statement has its own durable boundary.
 
 #### Catalog: AOT posture
 
@@ -13088,7 +11755,7 @@ variants by invocation collation; the catalog persists the declarations and iden
 bound runtime trees. The format gate refuses older files without an upgrade path.
 
 Kind 12 stores SqlCatalogScript: case-sensitive name, exact-body SHA-256, statement count and
-committed prefix, initial/latest DDL generations, typed schema hash and created table/index
+committed prefix, initial/latest DDL generations and created table/index
 identities. Each completed statement also records its catalog-derived target (empty for non-DDL)
 and canonical SQL function parameter type spellings, paired with the function's normalized storage signature.
 Domain names in parameter and result types are quoted, distinguishing a domain named `VARCHAR(1)`
@@ -13098,7 +11765,7 @@ SQL binder's already-resolved requested spellings as explicit mutation input. SQ
 resolution, including native domains; the catalog owns the actual removed function identity and
 validates the parameter count. These records let later Builds validate completed function targets
 after a domain or its declaration has been removed or redefined. Kind 13 stores the ordered set's
-digest and reconciled generation. These changes retain the unreleased format 10. Tuple payloads use
+digest and reconciled generation. Tuple payloads use
 source-generated System.Text.Json metadata with unknown-member refusal; no reflection serializer.
 Definitions and receipts must fit the existing one-page record bound. The declaration's body stays
 in application code, not the receipt.
@@ -13119,7 +11786,7 @@ as do `I:"a"."b"."c.d"` and `I:"a"."b.c"."d"` for indexes. Domain targets use `D
 targets use `F:` followed by a signature with a quoted normalized name and separately encoded
 parameter types, including quoted pseudo-type names. The same encoding identifies publication
 expectations, persisted statement targets, created-object ownership claims, later-Build receipt
-validation and the provisioner's script-object checks. Name comparisons use the catalog's
+validation and the script runner's ownership checks. Name comparisons use the catalog's
 `OrdinalIgnoreCase` rule. Script names, checksums and exact preceding receipt-state vectors retain
 ordinal comparisons. The encoding change stays within unreleased catalog format 10, without a
 second bump or a legacy reader.
@@ -13145,11 +11812,8 @@ including its retained function type spellings, and validate created table/index
 inconsistency is `CS03201`. No multi-statement catalog transaction was introduced. History is
 forward-only.
 
-The engine checks typed ownership before opening files for static scripts and during expansion
-for supplied scripts. Neither can ALTER/DROP typed tables or DROP typed indexes (`CS03205`). Script-created tables may
-evolve through later scripts, and script-created indexes on typed tables remain separately
-tracked. The typed schema document therefore stays an accurate record of its own objects when
-the engine advances its generation after a script commit.
+The first statement can fail after its receipt has been recorded. A later build
+can resume with zero completed statements. Omission leaves the receipt unchanged.
 
 #### Catalog: Persisted user views (#1124)
 
@@ -13509,7 +12173,7 @@ for every execution.
 | Database and configuration | One open instance fixes the dialect, nesting limit, default collation and native registrations. Reopening or recreating a database creates an empty cache. The planner fixes the default schema. |
 | Statement | Ordinal equality of the entire session-parsed text, including whitespace, comments, literals, aliases and case. The hash selects a bucket only. |
 | Bindings | Compare the length and every element of the ordered vector of normalized bare names and exact `DatabaseType` values. `ParameterBindings.Normalize` snapshots the supplied enumeration with ordinal matching and removes a leading sigil. The vector includes surplus bindings. `SqlPlanner.GroupValueType` gives a supplied null the type `Null`. An absent binding contributes no element. Missing references and unsupported CLR values cannot seed a template. |
-| Definitions | `BindingGeneration.Definition` advances even for unrelated logical DDL. This includes new indexes, columns, generated expressions, views, functions and domains. `BindingGeneration.Storage` covers TRUNCATE, rewrites and joint migration even without logical drift. |
+| Definitions | `BindingGeneration.Definition` advances even for unrelated logical DDL. This includes new indexes, columns, generated expressions, views, functions and domains. `BindingGeneration.Storage` covers TRUNCATE and rewrites even without logical drift. |
 | Functions and casts | The captured base `SqlFunctionEnvironment` must be the same instance. Refreshing it invalidates old entries. The execution captures its own transaction instant and spill mode. |
 
 Auto-commit and explicit transactions use the same entries. A clean transaction

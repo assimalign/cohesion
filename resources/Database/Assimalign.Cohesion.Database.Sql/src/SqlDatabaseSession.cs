@@ -101,7 +101,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     /// The engine's parser options: statement text parses with its expression nesting limit, and
     /// a typed request nested deeper is refused (#1151).
     /// </param>
-    /// <param name="provisioningSchema">The schema the provisioner's session owns, if any.</param>
+    /// <param name="provisioningSchema">The database ownership identifier for a declared script, if any.</param>
     /// <param name="ddlLockOwner">The test-only retained DDL lock owner for statement baselines and adjacent-FK lock probes.</param>
     internal SqlDatabaseSession(
         SqlDatabase database,
@@ -367,11 +367,6 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         long readerEpoch = EnterStatementExecution(request);
         try
         {
-            if (_provisioningSchema is null && _database.SchemaProvisioner.Deferred is not null)
-            {
-                await _database.SchemaProvisioner.WaitForTablesAsync(request, cancellationToken, CurrentTransaction?.Context).ConfigureAwait(false);
-                _database.ThrowIfOffline();
-            }
             using var ddl = _provisioningSchema is null && IsSelfCommitting(request)
                 ? _database.DdlInterlock.EnterStatement(_database.Name.ToString()) : null;
             return await ExecuteStatementAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false);

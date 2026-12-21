@@ -25,7 +25,6 @@ internal sealed class SqlIndexManager
     private readonly BTreeIndexManagerOptions _options;
     private readonly object _sync = new();
     private readonly Dictionary<(ulong, string), Entry> _alternate = new(_keys);
-    private readonly Dictionary<(ulong, string), Entry> _prepared = new(_keys);
     private readonly Dictionary<long, ulong> _owners = new();
     private readonly List<(BTreeIndexManager Manager, ulong Owner)> _maintenance = new();
     private readonly Dictionary<ulong, int> _maintenancePositions = new();
@@ -44,11 +43,11 @@ internal sealed class SqlIndexManager
         {
             using var root = options.Storage.PageManager.GetPage((PageId)registration.RootPageId);
             ulong owner = root.Page.OwnerId;
-            if (owner != expectedOwner(registration) || owner == registration.ObjectId) { throw new StorageCorruptionException(root.Id, ErrorMessages.JointIndexShapeInvalid); }
+            if (owner != expectedOwner(registration) || owner == registration.ObjectId) { throw new StorageCorruptionException(root.Id, ErrorMessages.IndexShapeInvalid); }
             else
             {
                 if (owner == 0 || owner >= nextIdentity || forbiddenOwners.Contains(owner) || !treeOwners.Add(owner))
-                { throw new StorageCorruptionException(root.Id, ErrorMessages.JointIndexShapeInvalid); }
+                { throw new StorageCorruptionException(root.Id, ErrorMessages.IndexShapeInvalid); }
                 var name = registration.Definition.Name;
                 Entry entry;
                 if (registration.Definition.Kind == IndexKind.Posting)
@@ -88,7 +87,7 @@ internal sealed class SqlIndexManager
         });
 
     internal async ValueTask<PostingIndex> CreatePostingAsync(TransactionContext transaction, ulong table,
-        ulong owner, IndexDefinition definition, bool prepared, CancellationToken token)
+        ulong owner, IndexDefinition definition, CancellationToken token)
     {
         var manager = CreatePhysical();
         var directory = PostingIndexManager.Create(manager);
@@ -97,19 +96,18 @@ internal sealed class SqlIndexManager
         var entry = new Entry(manager, registration, null, directory, postings);
         lock (_sync)
         {
-            (prepared ? _prepared : _alternate).Add(Key(table, definition.Name), entry);
-            if (prepared) { PreparePublication(); }
-            else { AddMaintenance(manager, owner); }
+            _alternate.Add(Key(table, definition.Name), entry);
+            AddMaintenance(manager, owner);
             _owners.Add(registration.RootPageId, owner);
         }
         return postings;
     }
 
-    internal void MarkPostingBuild(ulong table, string name, bool prepared, TransactionSequence writer)
+    internal void MarkPostingBuild(ulong table, string name, TransactionSequence writer)
     {
         lock (_sync)
         {
-            var entries = prepared ? _prepared : _alternate;
+            var entries = _alternate;
             var key = Key(table, name);
             entries[key] = entries[key] with { Builder = writer };
         }
@@ -145,38 +143,11 @@ internal sealed class SqlIndexManager
         catch { _abandonOwner(owner); throw; }
     }
 
-    internal async ValueTask<BTreeIndex> CreatePreparedAsync(TransactionContext transaction, ulong table, ulong owner,
-        IndexDefinition definition, CancellationToken token)
-    {
-        var manager = CreatePhysical();
-        var tree = await manager.CreateIndexAsync(transaction, owner, definition, token).ConfigureAwait(false);
-        var registration = manager.ExportRegistrations().Single() with { ObjectId = table };
-        lock (_sync)
-        {
-            _prepared.Add(Key(table, definition.Name), new Entry(manager, registration, tree));
-            _alternate.EnsureCapacity(_alternate.Count + _prepared.Count);
-            _maintenance.EnsureCapacity(_maintenance.Count + _prepared.Count);
-            _maintenancePositions.EnsureCapacity(_maintenance.Count + _prepared.Count);
-            _owners[registration.RootPageId] = owner;
-        }
-        return tree;
-    }
-
     internal bool TryGetIndex(ulong table, string name, out BTreeIndex tree)
     {
         lock (_sync)
         {
             if (_alternate.TryGetValue(Key(table, name), out var entry) && entry.Tree is not null) { tree = entry.Tree; return true; }
-            tree = null!;
-            return false;
-        }
-    }
-
-    internal bool TryGetPrepared(ulong table, string name, out BTreeIndex tree)
-    {
-        lock (_sync)
-        {
-            if (_prepared.TryGetValue(Key(table, name), out var entry) && entry.Tree is not null) { tree = entry.Tree; return true; }
             tree = null!;
             return false;
         }
@@ -190,8 +161,7 @@ internal sealed class SqlIndexManager
         lock (_sync)
         {
             var key = Key(registration.ObjectId, registration.Definition.Name);
-            return _alternate.TryGetValue(key, out var live) && Matches(live, registration) ||
-                _prepared.TryGetValue(key, out var prepared) && Matches(prepared, registration);
+            return _alternate.TryGetValue(key, out var live) && Matches(live, registration);
         }
         static bool Matches(Entry entry, BTreeIndexRegistration registration)
             => entry.Registration.RootPageId == registration.RootPageId &&
@@ -199,65 +169,23 @@ internal sealed class SqlIndexManager
                 entry.Registration.Definition.IsUnique == registration.Definition.IsUnique;
     }
 
-    internal BTreeIndexRegistration Registration(ulong table, string name, bool includePrepared = false)
+    internal BTreeIndexRegistration Registration(ulong table, string name)
     {
         lock (_sync)
         {
             var key = Key(table, name);
-            if (includePrepared && _prepared.TryGetValue(key, out var prepared)) { return prepared.Registration; }
             return _alternate[key].Registration;
         }
     }
 
-    internal IReadOnlyList<BTreeIndexRegistration> ExportRegistrations(bool includePrepared = false)
+    internal IReadOnlyList<BTreeIndexRegistration> ExportRegistrations()
     {
         lock (_sync)
         {
             var values = new Dictionary<(ulong, string), BTreeIndexRegistration>(_keys);
             foreach (var pair in _alternate) { values[pair.Key] = pair.Value.Registration; }
-            if (includePrepared) { foreach (var pair in _prepared) { values[pair.Key] = pair.Value.Registration; } }
             return values.Values.ToArray();
         }
-    }
-
-    // Catalog monitor -> directory monitor; no reverse acquisition or tree/page
-    // latch under this monitor. Capacity is reserved before the catalog commit.
-    internal void PreparePublication()
-    {
-        lock (_sync)
-        {
-            _alternate.EnsureCapacity(_alternate.Count + _prepared.Count);
-            _maintenance.EnsureCapacity(_maintenance.Count + _prepared.Count);
-            _maintenancePositions.EnsureCapacity(_maintenance.Count + _prepared.Count);
-        }
-    }
-
-    internal void PublishPrepared()
-    {
-        lock (_sync)
-        {
-            foreach (var pair in _prepared)
-            {
-                var registration = pair.Value.Registration;
-                if (_alternate.TryGetValue(pair.Key, out var old))
-                { RemoveMaintenance(_owners[old.Registration.RootPageId]); _owners.Remove(old.Registration.RootPageId); }
-                _alternate[pair.Key] = pair.Value;
-                AddMaintenance(pair.Value.Manager, _owners[registration.RootPageId]);
-            }
-            _prepared.Clear();
-        }
-    }
-
-    internal void DiscardPrepared(Action<ulong>? abandoned = null)
-    {
-        ulong[] owners;
-        lock (_sync)
-        {
-            owners = _prepared.Values.Select(entry => _owners.TryGetValue(entry.Registration.RootPageId, out ulong owner) ? owner : 0UL).Where(owner => owner != 0).ToArray();
-            foreach (var entry in _prepared.Values) { _owners.Remove(entry.Registration.RootPageId); }
-            _prepared.Clear();
-        }
-        foreach (ulong owner in owners) { abandoned?.Invoke(owner); }
     }
 
     // The catalog has already retired the owner. Only its live name, root mapping

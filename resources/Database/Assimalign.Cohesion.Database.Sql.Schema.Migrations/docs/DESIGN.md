@@ -8,8 +8,8 @@ The two direct dependencies separate document compilation from database access.
 flowchart LR
     Addon["Database.Sql.Schema.Migrations"] --> Sql["Database.Sql"]
     Addon --> Schema["Database.Sql.Schema"]
-    Sql --> Schema
-    Schema --> Language["Database.Sql.Language"]
+    Sql --> Language["Database.Sql.Language"]
+    Schema --> Language
     Tasks["Sdk.Database.Tasks"] --> Schema
 ```
 
@@ -21,11 +21,9 @@ flowchart LR
 | `Assimalign.Cohesion.Database.Sql.Language` | Parse SQL and render expressions |
 | `Assimalign.Cohesion.Sdk.Database.Tasks` | Extract declarations and export migrations with the SDK's own SQL policy |
 
-The engine also implements its own typed provisioning path and still references the schema
-assembly. Its instance methods win overload resolution. Use the
-[explicit extension calls](OVERVIEW.md#declare-a-database) to select this library.
-Use only one provisioning path per database. The weak registration table can observe only
-the add-on's calls. The assembly has no Hosting or DependencyInjection reference. Its extension container uses
+The engine references neither schema assembly. Import the add-on namespace for
+[builder extensions](OVERVIEW.md#declare-a-database). A weak registration table prevents
+duplicate declarations. The add-on has no Hosting or DependencyInjection reference. Its extension container uses
 the project root namespace. Only the owning test assembly has internal access.
 
 ## Build lifecycle

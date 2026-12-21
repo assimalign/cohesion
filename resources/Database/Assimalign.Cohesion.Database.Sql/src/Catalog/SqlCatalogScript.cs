@@ -14,7 +14,6 @@ public sealed record SqlCatalogScript
     /// <param name="completedStatements">The durably completed statement prefix.</param>
     /// <param name="baseGeneration">The catalog generation before this script began.</param>
     /// <param name="generation">The last catalog generation committed by the script.</param>
-    /// <param name="schemaHash">The typed schema hash at execution, or null.</param>
     /// <param name="objects">Table and index identities introduced by this script.</param>
     /// <param name="statementObjects">One catalog-derived target per completed statement, or an empty string for a non-DDL statement.</param>
     /// <param name="statementParameterTypes">One parameter-type vector per completed statement: CREATE FUNCTION retains the definition's types, DROP FUNCTION retains its requested types resolved by SQL to the removed signature, and other statements have an empty vector. Null supplies empty vectors.</param>
@@ -26,7 +25,6 @@ public sealed record SqlCatalogScript
         int completedStatements,
         ulong baseGeneration,
         ulong generation,
-        string? schemaHash,
         IReadOnlyList<string>? objects = null,
         IReadOnlyList<string>? statementObjects = null,
         IReadOnlyList<IReadOnlyList<string>>? statementParameterTypes = null)
@@ -44,7 +42,6 @@ public sealed record SqlCatalogScript
         CompletedStatements = completedStatements;
         BaseGeneration = baseGeneration;
         Generation = generation;
-        SchemaHash = schemaHash;
         Objects = Array.AsReadOnly(objects?.ToArray() ?? []);
         StatementObjects = Array.AsReadOnly(statementObjects?.ToArray() ?? []);
         if (StatementObjects.Count != completedStatements || StatementObjects.Any(value => value is null) ||
@@ -79,6 +76,4 @@ public sealed record SqlCatalogScript
     public ulong BaseGeneration { get; }
     /// <summary>Gets the last generation committed by the script.</summary>
     public ulong Generation { get; }
-    /// <summary>Gets the typed schema hash before script execution.</summary>
-    public string? SchemaHash { get; }
 }

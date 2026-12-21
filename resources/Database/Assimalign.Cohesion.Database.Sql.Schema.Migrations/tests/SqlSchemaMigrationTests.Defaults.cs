@@ -97,7 +97,7 @@ public sealed partial class SqlSchemaMigrationTests
         var builder = Builder();
         builder.Types.Add(SqlType.CreateDomain("short_code", SqlType.VarChar(3)));
         builder.Types.Add(SqlType.CreateDomain("bounded_price", SqlType.Decimal(3, 2)));
-        SqlSchemaExtensions.AddDatabase(builder, SqlSchema.Create("app", declaration => declaration.Table<BoundedDefaultRow>("orders", table =>
+        builder.AddDatabase(SqlSchema.Create("app", declaration => declaration.Table<BoundedDefaultRow>("orders", table =>
         {
             table.Column(row => row.Id);
             table.Column(row => row.Code, codeType);
@@ -201,7 +201,7 @@ public sealed partial class SqlSchemaMigrationTests
         }));
         var builder = Builder();
         builder.Types.Add(SqlType.CreateDomain("status_code", SqlType.Integer));
-        SqlSchemaExtensions.AddDatabase(builder, declaration);
+        builder.AddDatabase(declaration);
 
         // Act
         await using var engine = await builder.BuildAsync();

@@ -260,14 +260,10 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// Build closes configuration provider registration, logging, service and engine registration
     /// and health endpoint configuration. The provider runs each owned engine factory
     /// synchronously in registration order. A SQL engine's factory provisions its declared
-    /// databases here. Open, recovery and schema migration run
-    /// inside Build with no timeout (<see cref="DatabaseApplicationOptions.StartupTimeout"/> bounds
-    /// service start only). Decision 49a passes the caller's cancellation token and defers
-    /// data-scaling SQL migration steps to the engine's worker. The parameterless root
-    /// <see cref="IDatabaseApplicationBuilder.Build"/> forwards here without a token; callers that
-    /// need cancellation retain the concrete builder. A factory's
-    /// exception, for example a SQL schema migration failure led by <c>CS03101</c> to
-    /// <c>CS03105</c>, propagates unchanged after the products built before it are disposed.
+    /// databases here. Recovery and declared scripts run inside Build with the caller's
+    /// cancellation token. <see cref="DatabaseApplicationOptions.StartupTimeout"/> bounds service
+    /// start only. The parameterless <see cref="IDatabaseApplicationBuilder.Build"/> forwards here
+    /// without a token. A factory failure propagates after previously built products are disposed.
     /// </remarks>
     public DatabaseApplication Build(CancellationToken cancellationToken = default)
     {

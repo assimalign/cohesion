@@ -2,7 +2,7 @@ using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 // Deviates from the repo RootNamespace rule per shared-source design: stateless migration
-// DEFAULT admission keeps its owning schema namespace in the engine and SDK task assemblies.
+// DEFAULT admission keeps its owning schema namespace in the schema and SDK task assemblies.
 namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
 internal static class SqlMigrationDefaultLiteral

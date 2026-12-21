@@ -7,8 +7,8 @@ It needs no host or dependency injection container.
 
 ## Declare a database
 
-The engine currently has instance methods with the same names. Call the extension container
-directly to select this implementation. Use one schema declaration per database.
+Import the migrations namespace for the builder extensions. Use one schema declaration
+per database.
 
 ```csharp
 using Assimalign.Cohesion.Database.Sql;
@@ -18,7 +18,7 @@ using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 var builder = SqlDatabaseEngine.CreateBuilder("shop");
 builder.AddDatabase("orders", database =>
 {
-    SqlSchemaExtensions.Schema(database, schema =>
+    database.Schema(schema =>
     {
         schema.Table<Order>("orders", table =>
         {
@@ -33,7 +33,7 @@ sealed record Order(int Id, string? Note);
 ```
 
 A reusable declaration from `SqlSchema.Create` works with
-`SqlSchemaExtensions.Schema(database, schema)` or `SqlSchemaExtensions.AddDatabase(builder, schema)`.
+`database.Schema(schema)` or `builder.AddDatabase(schema)`.
 For verification, set `database.Provisioning = SqlProvisioningMode.Verify`. Verification requires
 the exact recorded document and completed receipts. It runs no statements.
 

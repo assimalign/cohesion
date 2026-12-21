@@ -10,8 +10,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed class SqlProvisioningWorker : DatabaseEngineWorker
 {
     private readonly object _pendingSync = new();
-    private readonly LinkedList<Work> _pending = new();
-    private readonly Dictionary<SqlTableRewrite, LinkedListNode<Work>> _queuedRewrites = new();
+    private readonly LinkedList<SqlTableRewrite> _pending = new();
+    private readonly Dictionary<SqlTableRewrite, LinkedListNode<SqlTableRewrite>> _queuedRewrites = new();
     private readonly ManualResetEventSlim _signal = new();
     private readonly ManualResetEventSlim _ready = new();
     private bool _closed;
@@ -21,10 +21,6 @@ internal sealed class SqlProvisioningWorker : DatabaseEngineWorker
     {
     }
 
-    internal void Enqueue(Action<CancellationToken> run) => Enqueue(new Work(run, null));
-
-    internal void Enqueue(SqlTableRewrite rewrite) => Enqueue(new Work(null, rewrite));
-
     internal int PendingRewriteCount
     {
         get { lock (_pendingSync) { return _queuedRewrites.Count; } }
@@ -33,7 +29,7 @@ internal sealed class SqlProvisioningWorker : DatabaseEngineWorker
     // Test-only producer failure injection, invoked outside the queue monitor.
     internal Action? BeforeEnqueue { get; set; }
 
-    private void Enqueue(Work work)
+    internal void Enqueue(SqlTableRewrite rewrite)
     {
         BeforeEnqueue?.Invoke();
         // Admission may enqueue while holding the rewrite monitor. This queue monitor
@@ -41,16 +37,16 @@ internal sealed class SqlProvisioningWorker : DatabaseEngineWorker
         lock (_pendingSync)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
-            var node = _pending.AddLast(work);
+            var node = _pending.AddLast(rewrite);
             try
             {
-                if (work.Rewrite is { } rewrite) { _queuedRewrites.Add(rewrite, node); }
+                _queuedRewrites.Add(rewrite, node);
                 _signal.Set();
             }
             catch
             {
                 _pending.Remove(node);
-                if (work.Rewrite is { } rewrite) { _queuedRewrites.Remove(rewrite); }
+                _queuedRewrites.Remove(rewrite);
                 throw;
             }
         }
@@ -82,17 +78,16 @@ internal sealed class SqlProvisioningWorker : DatabaseEngineWorker
         _signal.Reset();
         while (!cancellationToken.IsCancellationRequested)
         {
-            Work work;
+            SqlTableRewrite rewrite;
             lock (_pendingSync)
             {
                 if (_pending.First is not { } node) { break; }
-                work = node.Value;
+                rewrite = node.Value;
                 _pending.RemoveFirst();
-                if (work.Rewrite is { } rewrite) { _queuedRewrites.Remove(rewrite); }
+                _queuedRewrites.Remove(rewrite);
             }
             // Work owns its cleanup and failure handling. Never retry a job on the pump.
-            if (work.Rewrite is { } replacement) { replacement.Run(cancellationToken); }
-            else { work.Run!(cancellationToken); }
+            rewrite.Run(cancellationToken);
         }
     }
 
@@ -108,8 +103,6 @@ internal sealed class SqlProvisioningWorker : DatabaseEngineWorker
         }
         return ValueTask.CompletedTask;
     }
-
-    private readonly record struct Work(Action<CancellationToken>? Run, SqlTableRewrite? Rewrite);
 
     private sealed class DebugView
     {

@@ -156,10 +156,8 @@ public sealed class SqlQueryRequest : DatabaseRequest
     private const string parserOutOfStackCode = "CS00007";
 
     /// <summary>
-    /// Parser options at the highest nesting limit any engine can be configured with (#1151), for
-    /// text the engine generates rather than receives: the definitions it persisted, and the
-    /// statements of a schema migration. Those statements still meet the executing engine's own
-    /// limit, which refuses a request nested deeper (<see cref="SqlQueryStatement.ExpressionNestingDepth"/>).
+    /// Parser options at the highest nesting limit any engine can be configured with (#1151).
+    /// Persisted definitions must remain readable if the engine's limit changes.
     /// </summary>
     internal static SqlQueryParserOptions CeilingParserOptions { get; } = new()
     {

@@ -134,7 +134,7 @@ public sealed class SqlJoinFittingAllocationTests
             }
             // Assert: pinned after measurement in the b5602544d temporary copy.
             _output.WriteLine($"JOIN_WAIT_ALLOC|temp={temp}|bytes={minimum}|peak={session.LastStatementMetrics!.PeakHashMemoryBytes}");
-            minimum.ShouldBe(temp ? 1312000 : 1308000); // .NET 11.0.0 x64 re-measure (.NET 10: 1320800 / 1316800).
+            minimum.ShouldBe(temp ? 1310400 : 1306400); // .NET 11.0.0 x64 re-measure after the deferred-table wait left the session path (was 1312000 / 1308000).
             session.LastStatementMetrics.PeakHashMemoryBytes.ShouldBe(824);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
         }

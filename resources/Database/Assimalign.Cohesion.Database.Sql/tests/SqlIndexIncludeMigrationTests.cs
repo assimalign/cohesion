@@ -9,7 +9,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
@@ -93,118 +92,6 @@ public sealed class SqlIndexIncludeMigrationTests
         Index(db).IncludedColumns.ShouldBe(["v"]);
         db.Catalog.TryGetTable("dbo", "items", out var table).ShouldBeTrue();
         table.FindColumn("v").ShouldNotBeNull();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Compiled reconciliation preserves a SQL INCLUDE definition during an owner rewrite")]
-    public async Task ApplySchema_AdhocIncludedIndex_ShouldKeepSqlDefinitionAcrossReconciliation()
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        var token = timeout.Token;
-        await using var engine = SqlDatabaseEngine.Create("include-schema", new());
-        var db = await engine.CreateDatabaseAsync("typed", token);
-        var original = Declaration(DatabaseType.Int32);
-        await db.ApplySchemaAsync(original, token);
-        await using var session = await db.CreateSessionAsync(token);
-        await session.ExecuteAsync("INSERT INTO items VALUES(1,42)", cancellationToken: token);
-        await session.ExecuteAsync("CREATE INDEX ix ON items(k) INCLUDE(v)", cancellationToken: token);
-        var stale = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await db.VerifySchemaAsync(original, token));
-        stale.Message.ShouldContain("DDL generation changed", Case.Sensitive);
-        stale.Message.ShouldNotContain("index", Case.Insensitive);
-        await db.ApplySchemaAsync(original, token);
-        await db.VerifySchemaAsync(original, token);
-        db.SchemaProvisioner.LastPlan!.Operations.ShouldBeEmpty();
-        var stored = SqlCompiledSchemaSerializer.Deserialize(db.Catalog.SchemaState!.CanonicalDocument);
-        stored.Tables.Single().Indexes.ShouldBeEmpty();
-        stored.Hash.ShouldBe(original.Hash);
-
-        ulong oldHeap = Index(db).TableObjectId;
-        var wide = Declaration(DatabaseType.Int64);
-        await db.ApplySchemaAsync(wide, token);
-        await db.VerifySchemaAsync(wide, token);
-        Index(db).TableObjectId.ShouldNotBe(oldHeap);
-        Index(db).IncludedColumns.ShouldBe(["v"]);
-        await CheckPayloadAsync(db, [42L], token);
-
-        var mismatch = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
-            await db.VerifySchemaAsync(Declaration(DatabaseType.Int64, declared: true), token));
-        mismatch.Message.ShouldContain("INCLUDE", Case.Sensitive);
-        var collision = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
-            await db.ApplySchemaAsync(Declaration(DatabaseType.Int64, declared: true), token));
-        collision.Message.ShouldContain("INCLUDE", Case.Sensitive);
-        var drop = await Should.ThrowAsync<DatabaseException>(async () =>
-            await db.ApplySchemaAsync(Declaration(null), token));
-        drop.Message.ShouldContain("ix", Case.Insensitive);
-        await db.VerifySchemaAsync(wide, token);
-        await CheckPayloadAsync(db, [42L], token);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - Reconstruction refuses a schema-owned INCLUDE index without a script receipt")]
-    public async Task ApplySchema_UnrepresentableOwnedIndex_ShouldRefuseLossySnapshot()
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        var token = timeout.Token;
-        await using var engine = SqlDatabaseEngine.Create("include-reconstruct", new());
-        var db = await engine.CreateDatabaseAsync("typed", token);
-        var original = Declaration(DatabaseType.Int32);
-        await db.ApplySchemaAsync(original, token);
-        await using var owner = db.CreateSchemaSession("typed", token);
-        await owner.ExecuteAsync("CREATE INDEX ix ON items(k) INCLUDE(v)", cancellationToken: token);
-
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await db.ApplySchemaAsync(original, token));
-
-        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS03105");
-        failure.Message.ShouldContain("INCLUDE", Case.Sensitive);
-        Index(db).IncludedColumns.ShouldBe(["v"]);
-        db.Catalog.SchemaState!.ContentHash.ShouldBe(original.Hash);
-    }
-
-    private sealed record ScriptRow(int Key, int Value);
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - A typed declaration cannot adopt a script index that includes columns")]
-    public async Task ApplySchema_ScriptOwnedInclude_ShouldRefuseTypedPromotion()
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        var token = timeout.Token;
-        var schema = SqlSchema.Create("typed", declaration => declaration.Table<ScriptRow>("items", table =>
-        { table.Column(row => row.Key); table.Column(row => row.Value); }));
-        var storage = new CrashCaptureSqlStorageStrategy();
-        var builder = SqlDatabaseEngine.CreateBuilder("include-script");
-        builder.Options.StorageStrategy = storage;
-        builder.AddDatabase("typed", database =>
-        {
-            database.Schema(schema);
-            database.Script("001", "CREATE INDEX ix ON items(\"Key\") INCLUDE(\"Value\")");
-        });
-        await using (var seed = await builder.BuildAsync(token))
-        {
-            var seeded = await seed.OpenDatabaseAsync("typed", token);
-            Index(seeded).IncludedColumns.ShouldBe(["Value"]);
-            storage = storage.CaptureDurableImages();
-        }
-        // An undeclared open accepts an imperative migration target. The durable catalog
-        // still identifies the index as belonging to its SQL script.
-        await using var engine = SqlDatabaseEngine.Create("include-script", new() { StorageStrategy = storage });
-        var db = await engine.OpenDatabaseAsync("typed", token);
-        var original = schema.Compile();
-        var prior = original.Tables.Single();
-        var target = new SqlCompiledSchema(original.Format, original.Name, true, original.Types,
-            [new CompiledSchemaTable(prior.Name, prior.RowType, prior.Columns, prior.PrimaryKey, [new("ix", ["Key"])], prior.Constraints)], original.Principals);
-
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await db.ApplySchemaAsync(target, token));
-
-        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS03105");
-        failure.Message.ShouldContain("INCLUDE", Case.Sensitive);
-        Index(db).IncludedColumns.ShouldBe(["Value"]);
-        db.Catalog.SchemaState!.ContentHash.ShouldBe(original.Hash);
-    }
-
-    private static SqlCompiledSchema Declaration(DatabaseType? type, bool declared = false)
-    {
-        var columns = type is { } valueType
-            ? new CompiledSchemaColumn[] { new("k", DatabaseType.Int32, true), new("v", valueType, true) }
-            : [new CompiledSchemaColumn("k", DatabaseType.Int32, true)];
-        return new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "typed", true, [],
-            [new CompiledSchemaTable("items", "items", columns, null, declared ? [new("ix", ["k"])] : [], [])], []);
     }
 
     private static SqlCatalogIndex Index(SqlDatabase db)

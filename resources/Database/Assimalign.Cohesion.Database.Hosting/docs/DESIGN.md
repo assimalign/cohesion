@@ -13,15 +13,11 @@ the pause without reopen inside the failure window. Persistent worker failures r
 recovers the database. A non-failing pending pause never goes offline merely because time passes. Reads retain ordinary snapshot and locking rules. Root close wakes
 paused writers before cleanup, including raw catalog callers.
 
-## Joint SQL migration health (#1447, SQ-A3)
+## SQL startup and maintenance
 
-Hosting keeps its model-neutral Provisioning observation: every unpublished deferred SQL job is Degraded
-while pending/running; CS03402 leaves health Degraded with the database online at its old schema.
-Successful explicit retry restores Healthy. Hosting has no model dependency and does not retry
-failed jobs automatically.
-Constraint scans report an unknown total until completion; health omits totalRows while unknown.
-Provisioning remains the observed reason after a preparation failure, so health tracing deduplicates
-that continuing Degraded condition while health data carries CS03402.
+Engine factories finish declared scripts during Build. A failed script fails Build.
+Reopening with the same script resumes after the last committed statement. Hosting
+observes model-neutral provisioning progress, including a SQL table rewrite.
 
 ## Composition
 
@@ -86,7 +82,7 @@ trigger a restart loop. Configure the orchestrator to restart on `/livez` and ro
 The accept gate is Healthy only in `HostState.Started`, after every server has confirmed
 acceptance. A host with no servers follows the same gate. During startup and orderly drain,
 liveness stays Healthy while readiness is Unhealthy. After startup, readiness can be Degraded
-while a schema is held or a provisioning job is running or has failed. An offline database or
+during a physical table rewrite or after a maintenance failure. An offline database or
 failed open makes readiness Unhealthy. Web.Health returns HTTP 200 for Healthy and Degraded,
 and 503 for Unhealthy. Other paths return 404.
 
@@ -137,7 +133,7 @@ Engine observations retain engine-scoped state, workers and counts, excluding pr
 offline.* and failedOpen.* database detail. Running is Healthy, Faulted is Degraded, and Disposed or unknown
 is Unhealthy. Database status preserves Offline over journal admission pause over provisioning
 over Healthy. Pending reopens remain Unhealthy with cause, attempts and last exception type.
-Held schemas are Degraded with failureCode, hashes and refused steps. Diagnostic values are
+Diagnostic values are
 invariant strings and provisioning detail retains the existing 4,096 UTF-16-unit bound.
 
 The all-component GetHealthAsync evaluates engines independently. Its single-component overload
@@ -256,8 +252,7 @@ already another registered product. The lifecycle list is the application's regi
 registration order, the health listener when configured, the optional reopen service, then servers
 in engine/attachment order. Shutdown reverses that complete order: servers drain before services
 stop. All lifecycle `StartingAsync` callbacks finish before any service starts. Engine open,
-recovery and inline schema migration have already completed inside Build; deferred migrations can
-continue on engine workers.
+recovery and declared scripts have already completed inside Build.
 
 The provider owns what its factories create. Engines are created first, then lifecycle services,
 so the provider's reverse-creation disposal runs the reopen service, the lifecycle services in
@@ -386,7 +381,7 @@ SQL completes an interrupted empty creation during its engine build (#1158). The
 the empty data/catalog state and finishes dbo and the format marker before publication. A catalog
 with user data and no marker is refused.
 
-Decision 49a defers populated-table work to SQL's engine-owned worker. Hosting reads the root
+SQL uses a worker for requested physical table rewrites. Hosting reads the root
 `DatabaseInstance.Provisioning` observation without referencing SQL: operation/object,
 one-based position and total, pending/running, rows processed/total when known, and failure code.
 A pending/running database makes aggregate health Degraded. Offline databases retain their
@@ -410,24 +405,12 @@ token. `Program.cs` retains the concrete builder returned by `DatabaseApplicatio
 it needs cancellable construction; model factories still read `IDatabaseApplicationContext.BuildCancellationToken`.
 
 Each model builder declares its engine's databases. The model verb runs the engine build
-inside application Build. Servers start when the application starts, after inline work and
-reservation of deferred tables. During a deferred migration, statements that need a reserved
-table wait while other tables remain available. The [SQL engine build phases](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#declared-databases-the-engine-builders-build-phases)
-specify how SQL compiles and provisions its declarations.
-
-Every deferred SQL migration retains a metadata lease from Build until worker completion. Definition
-DDL is refused during that whole interval, including time queued behind other databases on the
-engine-wide provisioning worker. Taking the lease in Build prevents unrelated DDL from invalidating
-the migration at worker start. Pending new relation names also refuse session creation or table
-rename with CS03404. A planning/space refusal leaves the old database online; a later successful
-apply or already-applied rollback Build clears the failure observation and restores Healthy when
-no other condition prevents it. Precise page/tree space accounting belongs to the SQL worker; Build
-checks only the metadata floor, so populated Build stays constant-time in table size.
+inside application Build. Servers start when the application starts, after the factories
+finish. See the [SQL engine build phases](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#declared-databases-the-engine-builders-build-phases).
 
 - **What was deleted** (owner decisions 49 to 54 of 2026-10-09): `Provision(engine, schema)` and `Provision(engineName, schema)`, `AddDatabase(engine, name, schema)` and `AddDatabase(engineName, name, schema)`, `Schemas`, their validators, and the internal `DefaultDatabaseProvisioner` host service that opened or created a database and applied a compiled schema in `StartAsync`, under `StartupTimeout`.
-- **The cost, revised by decision 49a and SQ-A5:** open and recovery run in application Build, outside StartupTimeout. Cheap steps run there only when the plan has no deferred work; a deferred plan prepares its complete target jointly. Build accepts a caller cancellation token. Populated-table data-scaling steps run on the engine-owned worker after Build has reserved their tables.
+- **Startup cost.** Open, recovery and scripts run in Build outside StartupTimeout. Build accepts a caller cancellation token.
 - **Failed inline provisioning fails Build.** The model's build disposes its engine before it throws, and the application's Build rollback disposes every product built before it.
-- **Failed deferred provisioning retains the old schema online.** Build may already have returned. Invalid existing rows or another preparation failure discard the unpublished target, report `CS03402` and retain Degraded health. Unrelated databases continue serving. A later explicit apply or Build may retry; storage-safety latches retain Unhealthy precedence and the existing reopen policy.
 
 `DatabaseApplication` remains `Host<DatabaseApplicationContext>` and its context remains `HostContext`. `Run`, `RunAsync`, and `AsService` use the Hosting extensions. Embedded applications can use engines immediately after Build, or Run to wait for host shutdown without a listener.
 
@@ -450,17 +433,9 @@ records. A failed manual reopen, including with ReopenOfflineDatabases=false, re
 until successful open/create/drop, absence or disposal clears it. Exception messages never enter
 health. Hosting has no remote reopen command (the #1243 owner decision remains open).
 
-Held SQL declarations (#1779) remain online with Degraded health. Provisioning.Detail carries
-both schema hashes and every refused step; health includes it in the description and the
-engine.N.provisioning.M.detail data value beside failureCode. CS03405 identifies an unsafe
-rollback, including re-adding a dropped column; CS03105 identifies a never-seen destructive
-change without opt-in. Build succeeds and runs no migration step or declared script. Verify
-remains the strict pipeline path (CS03103). Redeploying the stored schema clears the hold.
 HealthDegraded and HealthRestored append failureCode and detail to their payloads; detail is
 bounded to 4,096 UTF-16 code units including the ellipsis for both events and health (description
-and detail data), with a surrogate-safe cut. The SQL engine's declaration retains a hold across
-offline/reopen, rewrite and refused explicit apply while the stored hash remains held. A restart
-with the stored or a successfully published newer declaration clears it.
+and detail data), with a surrogate-safe cut.
 Restoration on a later observation carries the prior condition's code/detail. A new application's
 observer starts fresh and does not invent a restoration event for an earlier process.
 
@@ -512,11 +487,7 @@ of an unhealthy condition writes 14. Later observations write only on a change o
 offline cause or database instance, or write 15 when the database is observed healthy again.
 Pending-to-running,
 step changes and row progress alone do not repeat a degraded transition. Offline has precedence
-over provisioning. Failed joint preparation keeps the old schema online with a failed
-Provisioning observation (CS03402). Independent storage-safety latches retain Offline precedence;
-`ProvisioningFailure` denotes only an in-memory publication fault after the catalog commit.
-Joint row counts restart at each table and phase. Operation, object name and position retain the
-job's first operation throughout preparation and do not identify later table work. Reopen-service pending entries
+over provisioning. Reopen-service pending entries
 remain Offline through recovery. A failed-open record writes 14 with reason "Open failed" and
 empty cause/progress fields, using the existing payload. Its clearing writes 15 on the next
 observation, including after drop, absence or disposal. Other dropped/closed databases or disposed
@@ -545,11 +516,8 @@ plus an ellipsis. No user exception text is included. Health results and precede
 With tracing disabled, `CheckAsync` returns its existing core directly, with no observer,
 extra inventory pass, semaphore, timer or async wrapper. A paired allocation test invokes the
 real public check and that same core against a real SQL engine, taking the minimum of three
-warmed 100-call rounds and requiring zero added bytes in Debug and Release. The transition
-tests pause a real deferred CHECK, race health polls for at least 150 ms and 32 completed calls,
-assert exact payloads and no event 0, reenter from a listener, capture the gated database before
-releasing the worker (an open after failure schedules another attempt), then test completion, failure
-and offline/reopen transitions. Review coverage also checks disposal, empty and late cancellation,
+warmed 100-call rounds and requiring zero added bytes in Debug and Release. Transition tests
+cover bounded failure details, listener reentry and offline/reopen observations. Review coverage also checks disposal, empty and late cancellation,
 exception identity, same-name replacements, reentrant batches and overlapping observations.
 An identical public-path probe against archived `95d3a7d56` covers empty, healthy and offline
 applications: Release adds zero bytes per check, and Debug allocates 16 fewer bytes after

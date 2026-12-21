@@ -8,7 +8,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -321,7 +320,7 @@ public sealed class SqlTransactionContractTests
     /// On an offline database (#1243) the root bases check before the model: BEGIN on the session
     /// that holds an open transaction is refused "already active", where the model refused it with
     /// <c>CS04004</c>; and a canceled token is refused before the offline database by session
-    /// creation, BEGIN, both execute seams and schema provisioning, where the model reported
+    /// creation, BEGIN, both execute seams, where the model reported
     /// <c>CS04004</c> first. The transaction's own commit still gets the coded refusal.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: the base's checks come before CS04004, a canceled token included")]
@@ -349,7 +348,6 @@ public sealed class SqlTransactionContractTests
 
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
-        var schema = SqlSchema.Compile(databaseName, _ => { });
 
         // Act
         var beginOnHolder = await Should.ThrowAsync<DatabaseException>(async () => await holder.BeginTransactionAsync(TestTimeout.Token()));
@@ -357,10 +355,8 @@ public sealed class SqlTransactionContractTests
         var canceledBegin = await Should.ThrowAsync<OperationCanceledException>(async () => await other.BeginTransactionAsync(canceled.Token));
         var canceledText = await Should.ThrowAsync<OperationCanceledException>(async () => await other.ExecuteAsync("SELECT id FROM t", cancellationToken: canceled.Token));
         var canceledTyped = await Should.ThrowAsync<OperationCanceledException>(async () => await other.ExecuteAsync(SqlQueryRequest.FromSql("SELECT id FROM t"), canceled.Token));
-        var canceledSchema = await Should.ThrowAsync<OperationCanceledException>(async () => await database.ApplySchemaAsync(schema, canceled.Token));
         var begin = await Should.ThrowAsync<DatabaseOfflineException>(async () => await other.BeginTransactionAsync(TestTimeout.Token()));
         var statement = await Should.ThrowAsync<DatabaseOfflineException>(async () => await other.ExecuteAsync("SELECT id FROM t", cancellationToken: TestTimeout.Token()));
-        var provisioning = await Should.ThrowAsync<DatabaseOfflineException>(async () => await database.ApplySchemaAsync(schema, TestTimeout.Token()));
         var commit = await Should.ThrowAsync<DatabaseOfflineException>(async () => await open.CommitAsync(TestTimeout.Token()));
 
         // Assert
@@ -369,8 +365,7 @@ public sealed class SqlTransactionContractTests
         canceledBegin.CancellationToken.ShouldBe(canceled.Token);
         canceledText.CancellationToken.ShouldBe(canceled.Token);
         canceledTyped.CancellationToken.ShouldBe(canceled.Token);
-        canceledSchema.CancellationToken.ShouldBe(canceled.Token);
-        foreach (var refusal in new[] { begin, statement, provisioning, commit })
+        foreach (var refusal in new[] { begin, statement, commit })
         {
             refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         }

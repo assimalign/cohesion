@@ -107,7 +107,7 @@ internal sealed partial class SqlPlanExecutor
                         if (index.Posting is not null)
                         {
                             await _indexManager.CreatePostingAsync(statement.Transaction, index.TableObjectId, treeOwners[index],
-                                definition, false, cancellationToken).ConfigureAwait(false);
+                                definition, cancellationToken).ConfigureAwait(false);
                         }
                         else
                         {
@@ -195,12 +195,6 @@ internal sealed partial class SqlPlanExecutor
             if (description.Predicate is not null) { _definitions.GetIndexPredicate(replacement, description, cancellationToken); }
             return (Metadata: description, Index: index, Ordinals: description.ColumnNames.Select(name => FindColumnOrdinal(replacement, name)).ToArray());
         }).ToArray();
-        // Root identities are stable through splits. Read each prepared tree's
-        // leftmost path per bracket; never infer its height from source rows.
-        var copyRoots = statement.CheckpointCopy ? _indexManager.ExportRegistrations()
-            .Where(registration => registration.ObjectId == replacement.ObjectId)
-            .ToDictionary(registration => registration.Definition.Name, registration => registration, StringComparer.OrdinalIgnoreCase) : null;
-        var maximumEntries = statement.CheckpointCopy ? new int[indexes.Length] : null;
         var snapshot = ConstraintCurrentSnapshot(statement);
         long processed = 0;
         statement.ProvisioningProgress?.Invoke(0, null);
@@ -237,60 +231,17 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var index in indexes) { MatchesIndex(replacement, index.Metadata, converted[i], cancellationToken: cancellationToken); }
             }
             long journalStart = 0;
-            long touches = 0, allocations = 0;
-            byte[][]? records = null;
-            if (statement.CheckpointCopy)
-            {
-                memory.Reserve(24L + 8L * batch.Count);
-                records = new byte[batch.Count][];
-                long encodedBytes = 0;
-                for (int row = 0; row < batch.Count; row++)
-                {
-                    records[row] = SqlRowCodec.Encode(replacement, converted[row], batch[row].Writer);
-                    memory.Reserve((24L + records[row].Length + 7) & ~7L);
-                    encodedBytes += records[row].Length + 4;
-                }
-                // Newly filled pages bound allocations by encoded bytes, but
-                // the emptiest-page search can place every row on a different
-                // EXISTING page. Charge that touch as well as every new page.
-                allocations = Math.Min(batch.Count, 1 + encodedBytes / ((SlottedPage.BodySize - 16) / 2));
-                touches = batch.Count + allocations;
-                for (int tree = 0; tree < indexes.Length; tree++)
-                {
-                    var index = indexes[tree];
-                    for (int row = 0; row < batch.Count; row++)
-                    {
-                        if (MatchesIndex(replacement, index.Metadata, converted[row], prepared: true))
-                        {
-                            maximumEntries![tree] = Math.Max(maximumEntries[tree],
-                                BuildEntryWidth(replacement, index.Metadata, index.Ordinals, converted[row]));
-                        }
-                    }
-                    int height = SqlCopyBudget.TreeHeight(_storage, copyRoots![index.Metadata.Name].RootPageId, _indexManager.PageOwner(copyRoots[index.Metadata.Name]), out int free);
-                    int entryBytes = Math.Max(28, maximumEntries![tree]);
-                    int growth = free >= batch.Count * entryBytes ? 0 : SqlCopyBudget.TreeGrowth(batch.Count, entryBytes);
-                    height += growth;
-                    touches += batch.Count * (4L * height + 3);
-                    allocations += batch.Count * 2L * height;
-                }
-                statement.ObserveCopyJournalStart(_storage.JournalLength);
-                statement.CheckCopySpace(touches, allocations);
-            }
             await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
-                statement.ObserveCopyJournalStart(_storage.JournalLength - 38);
-                statement.CheckCopySpace(touches, allocations);
-                long allocationStart = statement.CaptureCopyAllocations();
-                if (statement.CheckpointCopy) { RewriteStage?.Invoke("CopyAllocationsCaptured", allocationStart); }
                 journalStart = _storage.JournalLength - 38; // Include this bracket's already appended Begin frame.
                 for (int i = 0; i < batch.Count; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var version = batch[i];
                     var values = converted[i];
-                    byte[] record = records is null ? SqlRowCodec.Encode(replacement, values, version.Writer) : records[i];
+                    byte[] record = SqlRowCodec.Encode(replacement, values, version.Writer);
                     long recordBytes = (24L + record.Length + 7) & ~7L;
-                    if (records is null) { memory.Reserve(recordBytes); }
+                    memory.Reserve(recordBytes);
                     try
                     {
                         var location = _storage.InsertRow(bracket, replacement.ObjectId, record);
@@ -302,12 +253,7 @@ internal sealed partial class SqlPlanExecutor
                                 TransactionSequence.None, BuildIndexPayload(replacement, index.Metadata, values), cancellationToken).ConfigureAwait(false);
                         }
                     }
-                    finally { if (records is null) { memory.Release(recordBytes); } }
-                }
-                if (statement.CheckpointCopy)
-                {
-                    statement.AddCopyAllocations(allocationStart);
-                    RewriteStage?.Invoke("CopyAllocationsAdded", statement.CaptureCopyAllocations() - allocationStart);
+                    finally { memory.Release(recordBytes); }
                 }
                 return true;
             }, durable: true, cancellationToken, waitForAdmission: false), false, statement, cancellationToken).ConfigureAwait(false);
@@ -323,7 +269,7 @@ internal sealed partial class SqlPlanExecutor
             if (!_indexManager.TryGetPosting(replacement.ObjectId, description.Name, out var posting))
             { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.PostingIndexUnavailable); }
             var ordinals = description.ColumnNames.Select(name => FindColumnOrdinal(replacement, name)).ToArray();
-            await BuildPostingsAsync(replacement, description, posting, ordinals, statement, false, cancellationToken).ConfigureAwait(false);
+            await BuildPostingsAsync(replacement, description, posting, ordinals, statement, cancellationToken).ConfigureAwait(false);
         }
         foreach (var index in indexes)
         {
@@ -335,39 +281,31 @@ internal sealed partial class SqlPlanExecutor
     private async Task CheckpointReplacementCopyAsync(SqlStatementContext statement, long journalStart, CancellationToken token)
     {
         if (!statement.CheckpointCopy) { return; }
-        try
+        long length = _storage.JournalLength;
+        long added = statement.AddCopyJournalBytes(length - journalStart);
+        RewriteStage?.Invoke("CopyCommitted", length);
+        if (added < statement.CopyCheckpointBytes) { return; }
+        if (length < statement.CopyCheckpointBytes)
         {
-            // Size-due checkpoints run at gate release, before this sample, so a
-            // truncated bracket's delta can clamp to zero. A length below its own
-            // start proves every copy allocation so far was flushed by that checkpoint.
-            long length = _storage.JournalLength;
-            if (length < journalStart) { statement.ClearUnflushedCopyPages(); }
-            long added = statement.AddCopyJournalBytes(length - journalStart);
-            RewriteStage?.Invoke("CopyCommitted", length);
-            if (added < statement.CopyCheckpointBytes) { return; }
-            if (length < statement.CopyCheckpointBytes)
-            {
-                // Only truncation can put the journal below our accumulated deltas.
-                // Re-base on the whole remaining journal, including other writers.
-                statement.SetCopyJournalBytes(length);
-                RewriteStage?.Invoke("CopyCheckpointObserved", length);
-                return;
-            }
-            while (true)
-            {
-                token.ThrowIfCancellationRequested();
-                try { statement.Coordinator.Checkpoint(token); break; }
-                catch (StorageTransactionException busy) when (busy.Code != StorageTransactionErrorCode.ForeignStorage)
-                {
-                    // Reclamation waits at the apply gate. Only ungated brackets (open-time
-                    // scrubs, dispose-time adoption or raw tests) can refuse this checkpoint.
-                    RewriteStage?.Invoke("CheckpointBusy", length);
-                    await Task.Delay(1, token).ConfigureAwait(false);
-                }
-            }
-            statement.ResetCopyJournalBytes();
-            RewriteStage?.Invoke("CopyCheckpointed", length);
+            // Only truncation can put the journal below our accumulated deltas.
+            // Re-base on the whole remaining journal, including other writers.
+            statement.SetCopyJournalBytes(length);
+            RewriteStage?.Invoke("CopyCheckpointObserved", length);
+            return;
         }
-        finally { statement.RememberCopyJournalEnd(_storage.JournalLength); }
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            try { statement.Coordinator.Checkpoint(token); break; }
+            catch (StorageTransactionException busy) when (busy.Code != StorageTransactionErrorCode.ForeignStorage)
+            {
+                // Reclamation waits at the apply gate. Only ungated brackets (open-time
+                // scrubs, dispose-time adoption or raw tests) can refuse this checkpoint.
+                RewriteStage?.Invoke("CheckpointBusy", length);
+                await Task.Delay(1, token).ConfigureAwait(false);
+            }
+        }
+        statement.ResetCopyJournalBytes();
+        RewriteStage?.Invoke("CopyCheckpointed", length);
     }
 }

@@ -47,7 +47,7 @@ internal sealed class SqlReceiptSize
         // after supplier preflight. Every prefix fits if the final receipt fits.
         var targets = new List<string>(_targets) { string.Empty };
         var receipt = new SqlCatalogScript(name, new string('0', 64), targets.Count, targets.Count,
-            ulong.MaxValue, ulong.MaxValue, null, _created, targets);
+            ulong.MaxValue, ulong.MaxValue, _created, targets);
         string json = JsonSerializer.Serialize(receipt, SqlReceiptJsonContext.Default.SqlCatalogScript);
         int size = new DatabaseKeyWriter().AppendInt32(12).AppendString(json, Collation.Binary).Length;
         if (size > SlottedPage.MaxRecordSize)

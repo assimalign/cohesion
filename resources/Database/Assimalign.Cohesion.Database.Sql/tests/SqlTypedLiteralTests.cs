@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -177,26 +176,6 @@ public sealed class SqlTypedLiteralTests
         await session.ExecuteAsync("INSERT INTO added VALUES (1);");
         await session.ExecuteAsync($"ALTER TABLE added ADD COLUMN v {type} NOT NULL DEFAULT {literal};");
         (await RowsAsync(session, "SELECT v FROM added;")).ShouldHaveSingleItem().ShouldBe(new object?[] { expected });
-    }
-
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Typed defaults: compiled schema validation retains literal types")]
-    [MemberData(nameof(Literals))]
-    public async Task ApplySchema_TypedLiteralDefault_ShouldValidateAndSupplyValue(string type, string literal, DatabaseType metadata, object expected)
-    {
-        // Arrange
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "db", false, [],
-            [new CompiledSchemaTable("typed", "Tests.Typed", [new("id", DatabaseType.Int32, false), new("v", metadata, false, DefaultLiteral: literal)],
-                new CompiledSchemaKey("pk_typed", ["id"]), [], [])], []);
-        await using var engine = SqlDatabaseEngine.Create("typed-schema", new SqlDatabaseEngineOptions());
-        var database = await engine.CreateDatabaseAsync("db");
-
-        // Act
-        await database.ApplySchemaAsync(schema, cancellationToken: CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await session.ExecuteAsync("INSERT INTO typed (id) VALUES (1);");
-
-        // Assert
-        (await RowsAsync(session, "SELECT v FROM typed;")).ShouldHaveSingleItem().ShouldBe(new object?[] { expected }, type);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Typed literals: indexed DATE and TIMESTAMP predicates match scans")]

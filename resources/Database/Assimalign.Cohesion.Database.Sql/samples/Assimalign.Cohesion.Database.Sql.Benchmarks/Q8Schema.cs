@@ -1,4 +1,5 @@
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
 namespace Assimalign.Cohesion.Database.Sql.Benchmarks;
 
@@ -17,8 +18,9 @@ internal static class Q8Schema
     /// <summary>Creates a builder that declares the schema's database over a root.</summary>
     /// <param name="root">The engine's root path.</param>
     /// <param name="checks">Whether every table declares a CHECK over a registered function.</param>
+    /// <param name="count">How many tables to declare.</param>
     /// <returns>The builder.</returns>
-    internal static SqlDatabaseEngineBuilder CreateBuilder(string root, bool checks)
+    internal static SqlDatabaseEngineBuilder CreateBuilder(string root, bool checks, int count = Tables)
     {
         var builder = SqlDatabaseEngine.CreateBuilder("sql-benchmark-q8");
         builder.Options.RootPath = root;
@@ -28,14 +30,11 @@ internal static class Q8Schema
             builder.Functions.Add(SqlScalarFunction.Create("has_text", static (string text) => text.Length > 0, SqlFunctionVolatility.Immutable));
         }
 #endif
-        builder.AddDatabase(CreateSchema(checks));
+        builder.AddDatabase(CreateSchema(checks, count));
         return builder;
     }
 
-    /// <summary>Creates the declaration shared by complete Build and isolated provisioning measurements.</summary>
-    /// <param name="checks">Whether every table declares a CHECK over a registered function.</param>
-    /// <returns>The schema declaration; the isolated measurement compiles it once outside its timed regions.</returns>
-    internal static SqlSchema CreateSchema(bool checks)
+    private static SqlSchema CreateSchema(bool checks, int count)
         => SqlSchema.Create("q8", schema =>
         {
             schema.Table<R00>("t00", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); Check(table, checks, "t00"); });
@@ -48,6 +47,7 @@ internal static class Q8Schema
             schema.Table<R07>("t07", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R06>(row => row.ParentId); Check(table, checks, "t07"); });
             schema.Table<R08>("t08", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R07>(row => row.ParentId); Check(table, checks, "t08"); });
             schema.Table<R09>("t09", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R08>(row => row.ParentId); Check(table, checks, "t09"); });
+            if (count == 10) { return; }
             schema.Table<R10>("t10", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R09>(row => row.ParentId); Check(table, checks, "t10"); });
             schema.Table<R11>("t11", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R10>(row => row.ParentId); Check(table, checks, "t11"); });
             schema.Table<R12>("t12", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R11>(row => row.ParentId); Check(table, checks, "t12"); });
@@ -58,6 +58,7 @@ internal static class Q8Schema
             schema.Table<R17>("t17", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R16>(row => row.ParentId); Check(table, checks, "t17"); });
             schema.Table<R18>("t18", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R17>(row => row.ParentId); Check(table, checks, "t18"); });
             schema.Table<R19>("t19", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R18>(row => row.ParentId); Check(table, checks, "t19"); });
+            if (count == 20) { return; }
             schema.Table<R20>("t20", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R19>(row => row.ParentId); Check(table, checks, "t20"); });
             schema.Table<R21>("t21", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R20>(row => row.ParentId); Check(table, checks, "t21"); });
             schema.Table<R22>("t22", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R21>(row => row.ParentId); Check(table, checks, "t22"); });
@@ -68,6 +69,7 @@ internal static class Q8Schema
             schema.Table<R27>("t27", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R26>(row => row.ParentId); Check(table, checks, "t27"); });
             schema.Table<R28>("t28", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R27>(row => row.ParentId); Check(table, checks, "t28"); });
             schema.Table<R29>("t29", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R28>(row => row.ParentId); Check(table, checks, "t29"); });
+            if (count == 30) { return; }
             schema.Table<R30>("t30", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R29>(row => row.ParentId); Check(table, checks, "t30"); });
             schema.Table<R31>("t31", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R30>(row => row.ParentId); Check(table, checks, "t31"); });
             schema.Table<R32>("t32", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R31>(row => row.ParentId); Check(table, checks, "t32"); });
@@ -78,6 +80,7 @@ internal static class Q8Schema
             schema.Table<R37>("t37", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R36>(row => row.ParentId); Check(table, checks, "t37"); });
             schema.Table<R38>("t38", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R37>(row => row.ParentId); Check(table, checks, "t38"); });
             schema.Table<R39>("t39", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R38>(row => row.ParentId); Check(table, checks, "t39"); });
+            if (count == 40) { return; }
             schema.Table<R40>("t40", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R39>(row => row.ParentId); Check(table, checks, "t40"); });
             schema.Table<R41>("t41", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R40>(row => row.ParentId); Check(table, checks, "t41"); });
             schema.Table<R42>("t42", table => { table.Key(row => row.Id); table.Column(row => row.Name); table.Column(row => row.Value); table.Column(row => row.ParentId); table.Index(row => row.Name); table.References<R41>(row => row.ParentId); Check(table, checks, "t42"); });

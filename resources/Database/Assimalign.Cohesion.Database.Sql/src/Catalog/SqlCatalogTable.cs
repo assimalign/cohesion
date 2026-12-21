@@ -42,8 +42,8 @@ public sealed class SqlCatalogTable
     /// <param name="name">The table name, unique within its schema.</param>
     /// <param name="columns">The ordered live column definitions.</param>
     /// <param name="primaryKeyColumns">The primary-key column names, or empty when the table has no primary key.</param>
-    /// <param name="owner">Whether a compiled schema or an ad-hoc statement created the table.</param>
-    /// <param name="owningSchema">The compiled schema that provisioned the table, or null for an ad-hoc table.</param>
+    /// <param name="owner">Whether a declared script or an ad-hoc statement created the table.</param>
+    /// <param name="owningSchema">The database whose scripts provisioned the table, or null for an ad-hoc table.</param>
     /// <param name="constraints">The foreign-key and check constraints; unique constraints are catalog indexes.</param>
     /// <param name="droppedColumnOrdinals">
     /// The physical ordinals of the table's dropped columns, in any order, or null when no
@@ -150,13 +150,13 @@ public sealed class SqlCatalogTable
     public string Name { get; }
 
     /// <summary>
-    /// Gets what created this table. Code-first schema tables can only be changed by
-    /// schema application; tables created by ad-hoc statements remain mutable by those statements.
+    /// Gets what created this table. Script-owned tables can only be changed by
+    /// declared scripts. Ad-hoc tables remain mutable through sessions.
     /// </summary>
     public DatabaseObjectOwner Owner { get; }
 
     /// <summary>
-    /// Gets the compiled schema that provisioned this table, or null for an ad-hoc table.
+    /// Gets the database whose scripts provisioned this table, or null for an ad-hoc table.
     /// This is distinct from <see cref="Schema"/>, which is the table's SQL namespace.
     /// </summary>
     public string? OwningSchema { get; }

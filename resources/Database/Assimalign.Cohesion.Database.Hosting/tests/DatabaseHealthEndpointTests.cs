@@ -24,9 +24,9 @@ public sealed class DatabaseHealthEndpointTests
     [InlineData("healthy", "Healthy", "engineCount", "1")]
     [InlineData("offline", "Unhealthy", "engine.0.offlineDatabases", "paused")]
     [InlineData("failed open", "Unhealthy", "engine.0.failedOpenDatabases", "stored")]
-    [InlineData("held schema", "Degraded", "engine.0.provisioning.0.failureCode", "CS03105")]
+    [InlineData("maintenance failure", "Degraded", "engine.0.provisioning.0.failureCode", "TEST001")]
     [InlineData("provisioning", "Degraded", "engine.0.provisioning.0.state", "Running")]
-    [InlineData("provisioning failed", "Degraded", "engine.0.provisioning.0.failureCode", "CS03402")]
+    [InlineData("provisioning failed", "Degraded", "engine.0.provisioning.0.failureCode", "TEST002")]
     [InlineData("throwing inventory", "Unhealthy", null, null)]
     [InlineData("zero engines", "Healthy", "engineCount", "0")]
     public async Task AddHealthEndpoint_WithDatabaseConditions_ShouldKeepProcessHealthy(
@@ -46,8 +46,8 @@ public sealed class DatabaseHealthEndpointTests
                 await Should.ThrowAsync<NotSupportedException>(() => engine.OpenDatabaseAsync("stored", guard.Token).AsTask());
                 engine.FailedOpens.ShouldHaveSingleItem();
                 break;
-            case "held schema":
-                database.HoldSchema();
+            case "maintenance failure":
+                database.ReportMaintenanceFailure();
                 break;
             case "provisioning":
             case "provisioning failed":
