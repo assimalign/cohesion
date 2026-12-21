@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed class SqlCollationSubqueryTerm : SqlCollationTerm
 {
     private readonly int _slot;
-    private readonly Collation _collation;
+    private readonly SqlCollationCandidate _nonempty;
     private readonly SqlCollationCandidate _empty;
 
     /// <summary>Initializes the term.</summary>
@@ -19,16 +19,19 @@ internal sealed class SqlCollationSubqueryTerm : SqlCollationTerm
     /// <param name="collation">The subquery column's collation, which its values carry.</param>
     /// <param name="empty">The candidate when the subquery returned no rows.</param>
     internal SqlCollationSubqueryTerm(int slot, Collation collation, SqlCollationCandidate empty)
+        : this(slot, new SqlCollationCandidate(collation, 2), empty) { }
+
+    internal SqlCollationSubqueryTerm(int slot, SqlCollationCandidate nonempty, SqlCollationCandidate empty)
     {
         _slot = slot;
-        _collation = collation;
+        _nonempty = nonempty;
         _empty = empty;
     }
 
     /// <inheritdoc />
     internal override SqlCollationCandidate Resolve(SqlSubqueryValues? subqueries)
         => subqueries is not null && subqueries.TryGet(_slot, out var values) && values.Length > 0
-            ? new SqlCollationCandidate(_collation, 2)
+            ? _nonempty
             : _empty.Resolve(subqueries);
 
     private sealed class DebugView

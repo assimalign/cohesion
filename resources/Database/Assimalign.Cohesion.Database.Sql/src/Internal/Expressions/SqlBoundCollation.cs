@@ -11,10 +11,10 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Precedence is unchanged (<see cref="SqlExpressionEvaluator.ResolveCollation"/>): an explicit
+/// Precedence (<see cref="SqlExpressionEvaluator.ResolveCollation"/>): an explicit
 /// <c>COLLATE</c> (priority 3) over an explicitly collated column or a subquery's value (2) over an
-/// implicitly collated column (1), the first operand winning a tie, the database default when
-/// neither operand has one.
+/// implicitly collated column (1). Different collations at equal strength conflict. With no
+/// candidate the database default applies.
 /// </para>
 /// <para>
 /// Two shapes cannot be decided when the expression is bound, and resolve when the comparison runs:
@@ -58,9 +58,15 @@ internal readonly struct SqlBoundCollation
     internal Collation Resolve(SqlSubqueryValues? subqueries) => _deferred is null ? _collation! : _deferred.Resolve(subqueries);
 
     /// <summary>
-    /// Combines the collations of two operands the way a comparison of them resolves its collation:
-    /// the second wins only with a strictly higher priority, and the database default applies when
-    /// neither has one.
+    /// A value may be projected without being compared. Its candidate retains any conflict
+    /// for a subsequent key or comparison. Only the executor's unused fallback is fixed here.
+    /// </summary>
+    internal static SqlBoundCollation ForValue(SqlCollationCandidate candidate, Collation defaultCollation)
+        => candidate.IsDeferred ? Of(candidate, default, defaultCollation)
+            : new SqlBoundCollation(candidate.Collation ?? defaultCollation);
+
+    /// <summary>
+    /// Resolves the collation required by a comparison or key.
     /// </summary>
     /// <param name="first">The first operand's collation.</param>
     /// <param name="second">The second operand's collation, or <see langword="default"/> for none.</param>
@@ -69,7 +75,7 @@ internal readonly struct SqlBoundCollation
     internal static SqlBoundCollation Of(SqlCollationCandidate first, SqlCollationCandidate second, Collation defaultCollation)
         => first.IsDeferred || second.IsDeferred
             ? new SqlBoundCollation(new SqlDeferredCollation(first, second, defaultCollation))
-            : new SqlBoundCollation(SqlCollationCandidate.Choose(first, second) ?? defaultCollation);
+            : new SqlBoundCollation(SqlCollationCandidate.Choose(first, second).Require() ?? defaultCollation);
 
     private sealed class DebugView
     {

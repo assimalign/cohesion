@@ -236,16 +236,19 @@ public sealed partial class SqlCteExecutionTests
         await using var engine = SqlDatabaseEngine.Create("recursive-collation", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await session.ExecuteAsync("CREATE TABLE inputs (ci TEXT COLLATE case_insensitive, normal TEXT COLLATE binary);", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("CREATE TABLE inputs (ci TEXT COLLATE case_insensitive, normal TEXT COLLATE binary, inherited TEXT);", cancellationToken: CancellationToken.None);
 
         // Act
         var valid = await RowsAsync(session,
+            "WITH RECURSIVE r(n) AS (SELECT ci FROM inputs UNION ALL SELECT inherited FROM r CROSS JOIN inputs) SELECT n FROM r;");
+        var reversed = await RecursiveDiagnosticAsync(session,
             "WITH RECURSIVE r(n) AS (SELECT ci FROM inputs UNION ALL SELECT normal FROM r CROSS JOIN inputs) SELECT n FROM r;");
         var invalid = await RecursiveDiagnosticAsync(session,
             "WITH RECURSIVE r(n) AS (SELECT normal FROM inputs UNION ALL SELECT ci FROM r CROSS JOIN inputs) SELECT n FROM r;");
 
         // Assert
         valid.ShouldBeEmpty();
+        reversed.Code.ShouldBe("CS02067");
         invalid.Code.ShouldBe("CS02067");
     }
 }

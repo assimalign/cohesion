@@ -35,7 +35,10 @@ internal sealed partial class SqlPlanner
         var binding = new ViewBinding();
         var declaration = new SqlPlanner(_catalog, null, _functions.WithViewCalls(binding.Calls), _cancellationToken);
         declaration.ViewDefinitionBinding = binding;
-        var child = declaration.PlanOnce(query);
+        SqlPlan child;
+        try { child = declaration.PlanOnce(query); }
+        catch (SqlPlanningException failure) when (SqlPlanningException.IsCollationMismatch(failure))
+        { throw SqlViewQuery.LocateMismatch(failure, query, create.Query); }
         var output = declaration.BindDerivedOutput(child, create.View.TableName, create.Columns, query).Columns;
         if (output.Select(column => column.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != output.Count) { throw ViewError(ErrorMessages.ViewDuplicateColumns); }
         var expanded = new StringBuilder(text);
@@ -92,7 +95,7 @@ internal sealed partial class SqlPlanner
         try { return BindCatalogViewCore(view); }
         // Stored bodies may fail after application registrations change, or expose a binder
         // defect. Isolate every recoverable failure to this view, preserving its original cause.
-        catch (Exception exception) when (IsViewBindingFailure(exception))
+        catch (Exception exception) when (!SqlPlanningException.IsCollationMismatch(exception) && IsViewBindingFailure(exception))
         {
             string code = exception is DatabaseException { Diagnostics.Count: > 0 } database
                 ? database.Diagnostics[0].Code ?? "CS03033" : "CS03033";

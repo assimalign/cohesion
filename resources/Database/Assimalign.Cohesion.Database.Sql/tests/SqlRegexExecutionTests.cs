@@ -299,8 +299,8 @@ public sealed class SqlRegexExecutionTests
         session.LastStatementMetrics!.RecordsExamined.ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - The leftmost explicit collation decides the scalar regex match")]
-    public async Task Execute_RegexFunctionConflictingCollations_ShouldUseTheFirstExplicitCollation()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Regex functions reject conflicting explicit collations in either order")]
+    public async Task Execute_RegexFunctionConflictingCollations_ShouldRejectBothOrders()
     {
         // PostgreSQL 16.15 reports 42P21 for conflicting explicit collations, including "C" and "POSIX".
         await using var engine = SqlPredicateExecutionTests.CreateEngine();
@@ -308,14 +308,14 @@ public sealed class SqlRegexExecutionTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
 
         // Act
-        var result = await SqlPredicateExecutionTests.RowsAsync(session,
-            "SELECT regexp_like('a' COLLATE binary, 'a' COLLATE case_insensitive)");
-        var error = await Should.ThrowAsync<DatabaseException>(() => SqlPredicateExecutionTests.RowsAsync(session,
+        var first = await Should.ThrowAsync<DatabaseException>(() => SqlPredicateExecutionTests.RowsAsync(session,
+            "SELECT regexp_like('a' COLLATE binary, 'a' COLLATE case_insensitive)"));
+        var second = await Should.ThrowAsync<DatabaseException>(() => SqlPredicateExecutionTests.RowsAsync(session,
             "SELECT regexp_like('a' COLLATE case_insensitive, 'a' COLLATE binary)"));
 
         // Assert
-        result.ShouldHaveSingleItem().ShouldBe(new object?[] { true });
-        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02088");
+        first.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02100");
+        second.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02100");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - REGEXP_REPLACE admits its exact UTF-16 output ceiling, then refuses before scanning")]

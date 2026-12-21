@@ -4166,8 +4166,8 @@ COLLATE over a column captures that bound column's metadata, preserving its doma
 and type modifiers even when an inner relation has a same-named column of another type.
 Projection collation candidates retain provenance, so default-only computed text
 does not become a declared override. Declared source columns and explicit inner
-COLLATE become declared strength (2); ties between declared collations keep the
-existing left-operand rule. IN/NOT IN expression types are Boolean while
+COLLATE become declared strength (2). Indeterminate outputs become columns
+without a declaration, as for CTEs and views (#1660). IN/NOT IN expression types are Boolean while
 their subquery slots retain the membership element type. Empty or whitespace-only
 derived output names and partial or excessive output-name lists fail planning with
 CS05013, before row reads, preserving wire sessions and open transactions.
@@ -4360,8 +4360,8 @@ flowchart TD
 - **Collations in one pass.** Each node's collation candidate (the collation and its
   priority: COLLATE 3, an explicitly collated column or a subquery's value 2, an
   implicitly collated column 1) is computed from its operands' as the binding walk
-  returns, so a statement binds in time linear in its size however deeply its
-  comparisons nest. Two shapes resolve when the comparison runs instead
+  returns. Conflicting peers follow the [collation rules](#collation-phase-17-1025)
+  even when the comparison is deferred. Two shapes resolve when the comparison runs instead
   (`SqlDeferredCollation`): a term under `IN (subquery)`, whose collation was the
   subquery's when it returned rows and the operand's when it returned none, and a term
   whose collation failed to resolve, which still fails only when the comparison is
@@ -9646,6 +9646,34 @@ Grouping and DISTINCT use the effective collation for both equality and hashing.
 Foreign-key string columns require equal effective collations so forward and reverse
 checks agree. Default changes after table creation reject until index rebuild support
 exists. Other model defaults are unaffected.
+
+### Conflicting collations (#1660)
+
+The binder follows PostgreSQL 16
+[`parse_collate.c`](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/parser/parse_collate.c)
+(`merge_collation_state` and `select_common_collation`). `SqlCollationCandidate`
+combines operands by strength. An explicit clause (3) overrides a declared
+column or subquery value (2), which overrides an inherited default (1).
+All inherited candidates use the same database default. Equal peers agree.
+Distinct explicit peers fail at combination with CS02100 (42P21). Distinct
+implicit peers carry their names and the second operand's location until a
+stronger candidate replaces them or a consumer requires a choice (CS02101,
+42P22). Recursive UNION checks the same state against its anchor with CS02067.
+
+A projection can carry an indeterminate candidate through concatenation,
+CASE results, COALESCE or UNION ALL. A derived table, CTE or view publishes
+no column override for such a result. ORDER BY (including set ordinals),
+GROUP BY, DISTINCT, window keys, extrema, comparisons, pattern matches,
+membership and USING or NATURAL joins all require a determinate collation.
+Each BETWEEN bound and each simple CASE test compares independently. The
+PostgreSQL 16 reference cases for #1660 have no deviations.
+
+The planner, bound expressions and deferred terms use the same combination
+rule. A fixed `SqlBoundCollation` retains the resolved comparer. An IN subquery
+contributing to a larger text expression can still depend on whether it
+returned rows. Its deferred term checks the resolved candidates at that point.
+DDL and subsequent binding of persisted predicates, generated expressions,
+views and SQL functions report the same conflicts before row evaluation.
 
 ## Temporal key identity (#1099)
 

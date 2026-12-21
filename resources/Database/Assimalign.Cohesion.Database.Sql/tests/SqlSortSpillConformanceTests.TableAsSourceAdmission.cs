@@ -274,7 +274,8 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("SELECT id,app_binary(id) AS cell FROM t ORDER BY id", "CS05067")]
     [InlineData("SELECT id FROM t ORDER BY CASE WHEN id%2=0 THEN id ELSE note END", "CS02080")]
     [InlineData("SELECT id FROM t ORDER BY unproved_result(id,CAST(NULL AS BIGINT))", "CS05067")]
-    [InlineData("SELECT id FROM t ORDER BY note IN (SELECT 'a' COLLATE binary)", "CS05067")]
+    [InlineData("SELECT id FROM t ORDER BY note IN (SELECT 'a' COLLATE binary)", "CS02101")]
+    [InlineData("SELECT id FROM t ORDER BY note IN (SELECT 'a' COLLATE case_insensitive)", "CS05067")]
     public async Task ExecuteAsync_TableAsCodecRefusal_ShouldLeaveNoTable(string query, string code)
     {
         // Arrange

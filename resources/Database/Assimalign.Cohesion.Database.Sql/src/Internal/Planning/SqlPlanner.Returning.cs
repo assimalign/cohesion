@@ -81,7 +81,7 @@ internal sealed partial class SqlPlanner
                 for (int i = 0; i < (outputOrdinals?.Count ?? columns.Count); i++)
                 {
                     int ordinal = outputOrdinals is null ? i : outputOrdinals[i];
-                    projections.Add(PassThrough(columns[ordinal].Name, ordinal, columns, evaluator, merged: true));
+                    projections.Add(PassThrough(columns[ordinal].Name, ordinal, columns, evaluator, merged: true, location: column.Expression.Location));
                 }
             }
             else if (column.Expression is SqlQualifiedStarExpression star)
@@ -93,7 +93,7 @@ internal sealed partial class SqlPlanner
                 EnsureTargetCapacity(projections, 1, column.Expression.Location);
                 int ordinal = evaluator.ResolveColumn(reference);
                 projections.Add(PassThrough(column.Alias ?? columns[ordinal].Name, ordinal, columns, evaluator,
-                    merged: reference.TableAlias is null && reference.SchemaName is null, explicitName: column.Alias is not null));
+                    merged: reference.TableAlias is null && reference.SchemaName is null, explicitName: column.Alias is not null, location: reference.Location));
             }
             else
             {

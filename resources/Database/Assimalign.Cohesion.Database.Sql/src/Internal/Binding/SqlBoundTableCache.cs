@@ -572,7 +572,7 @@ internal sealed class SqlBoundTableCache
         {
             bound = SqlPlanExecutor.BindPersistedCheck(predicate, table, scope, constraint.CheckFunctionCalls);
         }
-        catch (DatabaseException failure)
+        catch (DatabaseException failure) when (!SqlPlanningException.IsCollationMismatch(failure))
         {
             bound = SqlStoredDefinitionFailure.Create(predicate, scope, failure, subject, "CHECK", constraint.CheckExpression!,
                 ErrorMessages.CheckRepairRequired, table: table, name: constraint.Name, required: SqlFunctionVolatility.Immutable);

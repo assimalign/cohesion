@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
@@ -390,7 +391,7 @@ internal sealed partial class SqlPlanner
 
     /// <summary>A projection that passes a source column through, with the collation <c>DISTINCT</c> compares it under.</summary>
     private SqlProjection PassThrough(string name, int ordinal, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator scope, bool merged = false, bool explicitName = false)
+        SqlExpressionEvaluator scope, bool merged = false, bool explicitName = false, Location? location = null)
     {
         var output = merged ? scope.MergedColumn(ordinal) : null;
         var column = output?.Column ?? columns[ordinal];
@@ -403,7 +404,7 @@ internal sealed partial class SqlPlanner
         return new(name, value is null ? ordinal : null, null, column.Type.Type)
         {
             Value = value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
-            Metadata = CaptureProjectionMetadata(new SqlCollationCandidate(column.Collation, column.Collation is null ? 0 : 2), column),
+            Metadata = CaptureProjectionMetadata(new SqlCollationCandidate(column.Collation, column.Collation is null ? 0 : 2, location), column),
             ElementType = column.Type.ElementType?.Type, MaxLength = column.Type.MaxLength, IsNullable = column.IsNullable,
             HasSynthesizedName = (!explicitName || ambiguousStoredAlias) && column.HasSynthesizedName,
         };

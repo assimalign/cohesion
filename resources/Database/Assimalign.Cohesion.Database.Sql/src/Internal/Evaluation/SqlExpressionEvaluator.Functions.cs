@@ -131,9 +131,10 @@ internal sealed partial class SqlExpressionEvaluator
     /// <param name="statisticsInput">Whether to normalize every numeric CASE/COALESCE boundary.</param>
     /// <param name="alternativeTypes">Resolved alternative types for NULLIF's first operand, when applicable.</param>
     /// <param name="jsonPosition">Whether to report JSON operand signature errors.</param>
+    /// <param name="requiresCollation">Whether the operation compares its inputs.</param>
     /// <returns>The bound arguments.</returns>
     internal SqlBoundExpression[] BindArguments(IReadOnlyList<SqlExpression> arguments, out SqlBoundCollation collation, bool statisticsInput = false,
-        Dictionary<SqlExpression, DatabaseType>? alternativeTypes = null, bool jsonPosition = false)
+        Dictionary<SqlExpression, DatabaseType>? alternativeTypes = null, bool jsonPosition = false, bool requiresCollation = true)
     {
         if (arguments.Count == 1 && arguments[0] is SqlStarExpression star)
         {
@@ -144,7 +145,8 @@ internal sealed partial class SqlExpressionEvaluator
         {
             var value = alternativeTypes is null ? Bind(arguments[0], out SqlCollationCandidate candidate, statisticsInput: statisticsInput)
                 : BindAlternativeOperand(arguments[0], out candidate, statisticsInput, alternativeTypes, jsonPosition);
-            collation = SqlBoundCollation.Of(candidate, default, _defaultCollation);
+            collation = requiresCollation ? SqlBoundCollation.Of(candidate.Comparand, default, _defaultCollation)
+                : new SqlBoundCollation(_defaultCollation);
             return [value];
         }
 
@@ -155,9 +157,11 @@ internal sealed partial class SqlExpressionEvaluator
             // NULLIF returns its first operand; the second remains an ordinary comparand.
             bound[index] = index == 0 && alternativeTypes is not null ? BindAlternativeOperand(arguments[index], out candidates[index], statisticsInput, alternativeTypes, jsonPosition)
                 : Bind(arguments[index], out candidates[index], statisticsInput: statisticsInput);
+            candidates[index] = candidates[index].Comparand;
         }
 
-        collation = SqlBoundCollation.Of(SqlCollationCandidate.Fold(candidates), default, _defaultCollation);
+        collation = requiresCollation ? SqlBoundCollation.Of(SqlCollationCandidate.Fold(candidates), default, _defaultCollation)
+            : new SqlBoundCollation(_defaultCollation);
         return bound;
     }
 

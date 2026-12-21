@@ -186,8 +186,8 @@ internal sealed partial class SqlPlanner
             typeInfo = new DatabaseTypeInfo(DatabaseType.Array, elementType: element);
             type = DatabaseType.Array;
         }
-        var collation = kind == SqlSubqueryKind.Exists ? _catalog.DefaultCollation : SubqueryCollation(child);
-        var slot = new SqlSubquerySlot(_subquerySlotCount++, kind, collation, type, typeInfo, domainName) { SearchValue = searchValue };
+        var slot = new SqlSubquerySlot(_subquerySlotCount++, kind, kind == SqlSubqueryKind.Exists ? null : projections[0],
+            type, typeInfo, domainName) { SearchValue = searchValue };
         // The slot keeps the membership element type; the predicate itself produces BOOLEAN.
         _subqueryTypes[source] = kind is SqlSubqueryKind.Scalar or SqlSubqueryKind.Array ? type : DatabaseType.Boolean;
         _subquerySlots[source] = slot;
@@ -328,7 +328,4 @@ internal sealed partial class SqlPlanner
 
     /// <summary>Reads output metadata without executing a child query, including empty results.</summary>
     private static IReadOnlyList<SqlProjection> SubqueryProjections(SqlPlan plan) => QueryOutput(plan).Projections;
-
-    /// <summary>Preserves the child column's comparison collation across materialization.</summary>
-    private static Collation SubqueryCollation(SqlPlan plan) => QueryOutput(plan).Projections[0].Collation.Resolve(null);
 }

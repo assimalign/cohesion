@@ -159,13 +159,13 @@ public sealed class SqlDerivedTableExecutionTests
         var rows = await RowsAsync(session, $"SELECT d.n FROM (SELECT LOWER(name) COLLATE binary AS n FROM names) d JOIN names p ON {condition}");
         var direct = await RowsAsync(session, "SELECT b.name FROM names b JOIN names p ON " +
             condition.Replace("d.n", "LOWER(b.name) COLLATE binary", StringComparison.Ordinal));
-        var declaredOther = await RowsAsync(session,
-            "SELECT d.n FROM (SELECT LOWER(name) COLLATE binary AS n FROM names) d JOIN ci_names c ON d.n = c.name");
+        var declaredOther = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session,
+            "SELECT d.n FROM (SELECT LOWER(name) COLLATE binary AS n FROM names) d JOIN ci_names p ON " + condition));
 
         // Assert
         rows.ShouldBeEmpty();
         direct.ShouldBeEmpty();
-        declaredOther.ShouldBeEmpty();
+        declaredOther.Diagnostics[0].Code.ShouldBe("CS02101");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Derived tables: unknown references retain their coded exact spans")]

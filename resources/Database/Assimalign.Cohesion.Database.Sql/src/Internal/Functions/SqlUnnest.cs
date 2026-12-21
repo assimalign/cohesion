@@ -18,9 +18,9 @@ internal static class SqlUnnest
         for (int i = 0; i < count; i++)
         {
             var input = call.Arguments[i];
-            arguments[i] = evaluator.Bind(input, out SqlBoundCollation collation);
+            arguments[i] = evaluator.Bind(input, out SqlBoundCollation collation, out var candidate);
             var type = evaluator.ElementOf(input) ?? throw Signature();
-            outputs[i] = new(type, true, type.Type is DatabaseType.String or DatabaseType.Character && collation.IsFixed
+            outputs[i] = new(type, true, type.Type is DatabaseType.String or DatabaseType.Character && collation.IsFixed && !candidate.IsIndeterminate
                 ? collation.Resolve(null) : null);
         }
         return new SqlTableFunction(outputs, arguments, Scan);
