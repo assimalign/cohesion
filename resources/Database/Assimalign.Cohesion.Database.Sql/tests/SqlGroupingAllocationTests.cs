@@ -21,12 +21,12 @@ public sealed class SqlGroupingAllocationTests
     public SqlGroupingAllocationTests(ITestOutputHelper output) { _output = output; }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Grouping: plain keys and expression keys retain their base allocations (#1720)")]
-    [InlineData("SELECT a,COUNT(*),SUM(b) FROM t GROUP BY a ORDER BY a", 62_360_000L)]
-    [InlineData("SELECT a+1,COUNT(*),SUM(b) FROM t GROUP BY a+1 HAVING COUNT(*)>0 ORDER BY a+1", 90_560_000L)]
+    [InlineData("SELECT a,COUNT(*),SUM(b) FROM t GROUP BY a ORDER BY a", 55_960_000L)]
+    [InlineData("SELECT a+1,COUNT(*),SUM(b) FROM t GROUP BY a+1 HAVING COUNT(*)>0 ORDER BY a+1", 80_400_000L)]
     public async Task ExecuteAsync_PlainGrouping_ShouldRetainBaseAllocations(string sql, long baseBytes)
     {
-        // Arrange: the SQ-H2 baseline probe measured these budgets at both 46803a9ba
-        // and 967254bbd: 1,000 warmups, then the minimum of three 5,000-query rounds.
+        // Arrange. The direct aggregate slots (#1849) lower both budgets.
+        // Warm up 1,000 queries and take the minimum of three 5,000-query rounds.
         SqlDatabaseEventSource.Log.IsEnabled().ShouldBeFalse();
         await using var engine = SqlDatabaseEngine.Create("group-alloc", new() { TempDirectory = SqlAllocationTemp.Directory });
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);

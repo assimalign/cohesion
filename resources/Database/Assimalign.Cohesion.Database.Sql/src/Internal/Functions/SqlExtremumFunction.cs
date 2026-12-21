@@ -27,25 +27,23 @@ internal sealed class SqlExtremumFunction : SqlAggregateFunction
 
     /// <inheritdoc />
     protected override SqlAggregateAccumulator CreateAccumulatorCore(scoped in SqlFunctionContext context)
-        => new Accumulator(Name, _maximum ? 1 : -1, context.Collation);
+        => new Accumulator(context.Collation);
 
     /// <summary>One group's extreme value.</summary>
     [global::System.Diagnostics.DebuggerDisplay("Accumulator")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlExtremumFunction.Accumulator.DebugView))]
-    private sealed class Accumulator : SqlAggregateAccumulator
+    internal sealed class Accumulator : SqlAggregateAccumulator
     {
-        private readonly string _name;
-        private readonly int _direction;
         private readonly Collation _collation;
-        private long _count;
-        private SqlValue _extreme;
+        internal SqlValue Value { get; private set; }
 
-        internal Accumulator(string name, int direction, Collation collation)
+        internal Accumulator(Collation collation)
         {
-            _name = name;
-            _direction = direction;
             _collation = collation;
         }
+
+        internal bool Replaces(in SqlValue value)
+            => Value.IsNull || Math.Sign(SqlValue.Compare(value, Value, _collation)) == (((SqlExtremumFunction)Function)._maximum ? 1 : -1);
 
         /// <inheritdoc />
         /// <exception cref="SqlEvaluationException">The row count overflowed (<c>CS02002</c>).</exception>
@@ -54,24 +52,24 @@ internal sealed class SqlExtremumFunction : SqlAggregateFunction
             var value = arguments[0];
             try
             {
-                _count = checked(_count + 1);
+                CountRow();
             }
             catch (OverflowException exception)
             {
                 throw SqlEvaluationException.NumericValueOutOfRange(
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreSqlEvaluation2, _name), exception);
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreSqlEvaluation2, Function.Name), exception);
             }
 
             // A value the engine read from a row keeps the box it was read from, so comparing and
             // keeping it allocates nothing.
-            if (_extreme.IsNull || Math.Sign(SqlValue.Compare(value, _extreme, _collation)) == _direction)
+            if (Replaces(value))
             {
-                _extreme = value;
+                Value = value;
             }
         }
 
         /// <inheritdoc />
-        protected override SqlValue FinishCore() => _extreme;
+        protected override SqlValue FinishCore() => Value;
 
         private sealed class DebugView
         {

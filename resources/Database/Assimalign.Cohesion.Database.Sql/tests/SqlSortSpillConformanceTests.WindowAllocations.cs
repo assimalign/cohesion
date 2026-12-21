@@ -79,20 +79,20 @@ public sealed partial class SqlSortSpillConformanceTests
             { Directory.CreateDirectory(record); await File.WriteAllTextAsync(Path.Combine(record, key), measured.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
             if (Environment.GetEnvironmentVariable("SQ_L4B_ALLOCATION_BASELINE") is { } baseline)
             { measured.ShouldBe(long.Parse(await File.ReadAllTextAsync(Path.Combine(baseline, key)), System.Globalization.CultureInfo.InvariantCulture)); }
-            // Pins use 9973a4e36 plus the allocation-free Selecting hook at TableAs.cs:62,
-            // on each architecture, including a file engine.
+            // Shape 2 includes the direct COUNT slots (#1849). Other pins use
+            // 9973a4e36 plus the allocation-free Selecting hook at TableAs.cs:62.
             // Recording a reference archive is the only mode that omits the committed guard.
             if (Environment.GetEnvironmentVariable("SQ_L4B_ALLOCATION_RECORD") is null)
             {
                 if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
                 {
-                    // b135bfb6, linux-x64 Release. All engine, registration and
+                    // Linux x64 Release. All engine, registration and
                     // temp-directory configurations recorded the same total per shape.
                     measured.ShouldBe(shape switch
                     {
                         0 => 172616000L,
                         1 => 90448000L,
-                        2 => 145064000L,
+                        2 => 134664000L,
                         3 => 17272000L,
                         4 => 137096000L,
                         5 => 76168000L,
@@ -157,7 +157,7 @@ public sealed partial class SqlSortSpillConformanceTests
     {
         (0, Architecture.Arm64 or Architecture.X64) => 172712000,
         (1, Architecture.Arm64 or Architecture.X64) => 90560000,
-        (2, Architecture.Arm64 or Architecture.X64) => 145160000,
+        (2, Architecture.Arm64 or Architecture.X64) => 134664000,
         (3, Architecture.Arm64 or Architecture.X64) => 17281600,
         _ => throw new InvalidOperationException("Record the reference allocation pin for this architecture and shape."),
     };

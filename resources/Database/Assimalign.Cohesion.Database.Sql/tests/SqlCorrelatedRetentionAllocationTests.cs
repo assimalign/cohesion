@@ -21,7 +21,7 @@ public sealed class SqlCorrelatedRetentionAllocationTests
     public SqlCorrelatedRetentionAllocationTests(ITestOutputHelper output) { _output = output; }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT retention: correlated scalar and EXISTS retain reference thread allocations (#1776)")]
-    [InlineData("SELECT k,(SELECT SUM(id+1) FROM u WHERE u.k=t.k) FROM t", 82_442_368L)]
+    [InlineData("SELECT k,(SELECT SUM(id+1) FROM u WHERE u.k=t.k) FROM t", 80_138_368L)]
     [InlineData("SELECT k,EXISTS(SELECT id+1 FROM u WHERE u.k=t.k) FROM t", 60_426_368L)]
     public async Task ExecuteAsync_CorrelatedBodies_ShouldKeepReferenceAllocations(string sql, long maximum)
     {

@@ -21,6 +21,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed class SqlGroupAggregate
 {
     private readonly object _ordering;
+
     /// <summary>Initializes a bound aggregate call.</summary>
     /// <param name="call">The aggregate call as written.</param>
     /// <param name="function">The overload the call resolved to.</param>
@@ -36,7 +37,22 @@ internal sealed class SqlGroupAggregate
         SqlBoundExpression? filter)
     {
         ArgumentCollations = argumentCollations;
-        _ordering = filter is null ? orderBy : new FilteredOrdering(orderBy, filter);
+        // Sort buffered rows by their evaluated slots. The immutable keys are shared by
+        // every group, including ARRAY_AGG's implicit ordering of DISTINCT arguments.
+        if (orderBy.Count > 0)
+        {
+            var slots = new SqlBoundOrdering[orderBy.Count];
+            for (int i = 0; i < slots.Length; i++)
+            {
+                slots[i] = orderBy[i] with { Key = new SqlBoundSlot(arguments.Length + i) };
+            }
+            _ordering = new OrderedInputs(orderBy, filter, slots);
+        }
+        else if (call.Quantifier == SqlSetQuantifier.Distinct && function is SqlArrayAggregateFunction)
+        {
+            _ordering = new OrderedInputs(orderBy, filter, [new SqlBoundOrdering(new SqlBoundSlot(0), false, false, argumentCollations[0])]);
+        }
+        else { _ordering = filter is null ? orderBy : new FilteredOrdering(orderBy, filter); }
         Call = call;
         Function = function;
         Arguments = arguments;
@@ -72,6 +88,9 @@ internal sealed class SqlGroupAggregate
     /// <summary>Gets input ordering bound over the source row.</summary>
     internal IReadOnlyList<SqlBoundOrdering> OrderBy => _ordering is FilteredOrdering filtered ? filtered.OrderBy : (IReadOnlyList<SqlBoundOrdering>)_ordering;
 
+    internal bool IsBuffered => Call.Quantifier == SqlSetQuantifier.Distinct || _ordering is OrderedInputs;
+    internal IReadOnlyList<SqlBoundOrdering> InputOrdering => (_ordering as OrderedInputs)?.Slots ?? [];
+
     /// <summary>Gets the aggregate call as written.</summary>
     internal SqlFunctionCallExpression Call { get; }
 
@@ -96,7 +115,9 @@ internal sealed class SqlGroupAggregate
     /// <summary>Gets the database whose statement runs the aggregate.</summary>
     internal DatabaseName Database { get; }
 
-    private sealed record FilteredOrdering(IReadOnlyList<SqlBoundOrdering> OrderBy, SqlBoundExpression Filter);
+    private record FilteredOrdering(IReadOnlyList<SqlBoundOrdering> OrderBy, SqlBoundExpression? Filter);
+    private sealed record OrderedInputs(IReadOnlyList<SqlBoundOrdering> OrderBy, SqlBoundExpression? Filter, IReadOnlyList<SqlBoundOrdering> Slots)
+        : FilteredOrdering(OrderBy, Filter);
 
     private sealed class DebugView
     {

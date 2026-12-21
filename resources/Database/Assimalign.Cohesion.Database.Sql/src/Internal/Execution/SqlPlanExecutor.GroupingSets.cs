@@ -47,13 +47,7 @@ internal sealed partial class SqlPlanExecutor
                 aggregateCollations[i] = aggregates[i].Collation.Resolve(_subqueryValues);
             }
             var groups = new Dictionary<object?[], GroupAggregateState[]>(new GroupKeyComparer(keyCollations));
-            long stateBytes = 128L + 8L * keyCollations.Length;
-            foreach (var aggregate in aggregates)
-            {
-                // Includes each state's ordering records/slots and DISTINCT comparer vector,
-                // including empty groups that never retain an input tuple.
-                stateBytes += 320L + 128L * aggregate.OrderBy.Count + 32L * aggregate.ArgumentCollations.Count;
-            }
+            long stateBytes = GroupStateBytes(aggregates, groupingSets: true) + 8L * keyCollations.Length;
             if (groupingSets is not null)
             {
                 for (int set = 0; set < groupingSets.Length; set++)

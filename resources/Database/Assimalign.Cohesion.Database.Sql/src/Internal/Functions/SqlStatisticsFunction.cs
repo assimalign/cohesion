@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Types;
 
@@ -25,7 +26,57 @@ internal sealed class SqlStatisticsFunction : SqlAggregateFunction
             ? ReturnType == SqlType.Double : SqlFunctionResolver.IsNumeric(type) && ReturnType == SqlType.Numeric;
 
     protected override SqlAggregateAccumulator CreateAccumulatorCore(scoped in SqlFunctionContext context)
-        => new Accumulator(_sample, _squareRoot);
+        => ReturnType == SqlType.Double ? new FloatingAccumulator() : new Accumulator();
+
+    [System.Diagnostics.DebuggerDisplay("FloatingAccumulator")]
+    [System.Diagnostics.DebuggerTypeProxy(typeof(FloatingAccumulator.DebugView))]
+    private sealed class FloatingAccumulator : SqlAggregateAccumulator
+    {
+        private double _sum;
+        private double _squares;
+
+        protected override void AddCore(scoped in SqlArguments arguments)
+        {
+            var value = arguments[0];
+            try
+            {
+                long previous = RowCount;
+                CountRow();
+                double number = value.Type == DatabaseType.Float32 ? value.AsSingle() : value.AsDouble();
+                double oldSum = _sum;
+                _sum += number;
+                // PostgreSQL float.c:3090-3142, Youngs-Cramer transition.
+                if (previous > 0)
+                {
+                    double delta = number * RowCount - _sum;
+                    _squares += delta * delta / ((double)RowCount * previous);
+                    if (double.IsInfinity(_sum) || double.IsInfinity(_squares))
+                    {
+                        if (!double.IsInfinity(oldSum) && !double.IsInfinity(number)) { throw new OverflowException(); }
+                        _squares = double.NaN;
+                    }
+                }
+                else if (!double.IsFinite(number)) { _squares = double.NaN; }
+            }
+            catch (OverflowException exception)
+            {
+                throw SqlEvaluationException.NumericValueOutOfRange(ErrorMessages.StatisticsOutOfRange, exception);
+            }
+        }
+
+        protected override SqlValue FinishCore()
+        {
+            var statistics = (SqlStatisticsFunction)Function;
+            if (RowCount == 0 || statistics._sample && RowCount == 1) { return SqlValue.Null; }
+            double variance = _squares / (statistics._sample ? RowCount - 1 : RowCount);
+            return SqlValue.FromDouble(statistics._squareRoot ? Math.Sqrt(variance) : variance);
+        }
+
+        private sealed class DebugView
+        {
+            public DebugView(FloatingAccumulator value) { _ = value; }
+        }
+    }
 
     [System.Diagnostics.DebuggerDisplay("Accumulator")]
     [System.Diagnostics.DebuggerTypeProxy(typeof(Accumulator.DebugView))]
@@ -33,19 +84,19 @@ internal sealed class SqlStatisticsFunction : SqlAggregateFunction
     {
         private static readonly BigInteger _unit = BigInteger.Pow(10, 28);
         private static readonly BigInteger _maximum = (BigInteger.One << 96) - 1;
-        private readonly bool _sample;
-        private readonly bool _squareRoot;
-        private long _count;
-        private BigInteger _sum;
-        private BigInteger _squares;
-        private bool _floating;
-        private double _floatSum;
-        private double _floatSquares;
 
-        internal Accumulator(bool sample, bool squareRoot)
+        // At scale 28 a Decimal's magnitude is < 2^96 * 10^28 < 2^190.
+        // Even Int64.MaxValue inputs need only 254 signed bits for the sum
+        // and 443 magnitude bits for the sum of squares. Keep the two integers
+        // inline between transitions so no BigInteger limb arrays survive.
+        private const int sumBytes = 32;
+        private Totals _totals;
+
+        [InlineArray(sumBytes + 56)]
+        private struct Totals
         {
-            _sample = sample;
-            _squareRoot = squareRoot;
+            [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
+            private byte _element;
         }
 
         protected override void AddCore(scoped in SqlArguments arguments)
@@ -53,29 +104,7 @@ internal sealed class SqlStatisticsFunction : SqlAggregateFunction
             var value = arguments[0];
             try
             {
-                long previous = _count;
-                _count = checked(_count + 1);
-                if (value.Type is DatabaseType.Float32 or DatabaseType.Float64)
-                {
-                    _floating = true;
-                    double number = value.Type == DatabaseType.Float32 ? value.AsSingle() : value.AsDouble();
-                    double oldSum = _floatSum;
-                    _floatSum += number;
-                    // PostgreSQL float.c:3090-3142, Youngs-Cramer transition.
-                    if (previous > 0)
-                    {
-                        double delta = number * _count - _floatSum;
-                        _floatSquares += delta * delta / ((double)_count * previous);
-                        if (double.IsInfinity(_floatSum) || double.IsInfinity(_floatSquares))
-                        {
-                            if (!double.IsInfinity(oldSum) && !double.IsInfinity(number)) { throw new OverflowException(); }
-                            _floatSquares = double.NaN;
-                        }
-                    }
-                    else if (!double.IsFinite(number)) { _floatSquares = double.NaN; }
-                    return;
-                }
-
+                CountRow();
                 decimal numberExact = value.Type switch
                 {
                     DatabaseType.Int8 => value.AsSByte(),
@@ -89,8 +118,8 @@ internal sealed class SqlStatisticsFunction : SqlAggregateFunction
                 BigInteger scaled = ((BigInteger)(uint)bits[2] << 64) | ((BigInteger)(uint)bits[1] << 32) | (uint)bits[0];
                 scaled *= BigInteger.Pow(10, 28 - ((bits[3] >> 16) & 0xff));
                 if (bits[3] < 0) { scaled = -scaled; }
-                _sum += scaled;
-                _squares += scaled * scaled;
+                Add(_totals[..sumBytes], scaled);
+                Add(_totals[sumBytes..], scaled * scaled);
             }
             catch (OverflowException exception)
             {
@@ -98,24 +127,29 @@ internal sealed class SqlStatisticsFunction : SqlAggregateFunction
             }
         }
 
+        private static void Add(Span<byte> destination, BigInteger value)
+        {
+            BigInteger total = new BigInteger(destination) + value;
+            if (!total.TryWriteBytes(destination, out int written)) { throw new OverflowException(); }
+            destination[written..].Fill(total.Sign < 0 ? byte.MaxValue : (byte)0);
+        }
+
         protected override SqlValue FinishCore()
         {
-            if (_count == 0 || _sample && _count == 1) { return SqlValue.Null; }
-            if (_floating)
-            {
-                double variance = _floatSquares / (_sample ? _count - 1 : _count);
-                return SqlValue.FromDouble(_squareRoot ? Math.Sqrt(variance) : variance);
-            }
+            var statistics = (SqlStatisticsFunction)Function;
+            if (RowCount == 0 || statistics._sample && RowCount == 1) { return SqlValue.Null; }
 
             // numeric.c:6060-6139: (N * sum(x*x) - sum(x)^2) / (N * (N-1 or N)).
             // Values are integers at scale 28; neither transition nor cancellation rounds.
-            BigInteger numerator = _count * _squares - _sum * _sum;
-            BigInteger denominator = (BigInteger)_count * (_sample ? _count - 1 : _count) * _unit * _unit;
+            var sum = new BigInteger(_totals[..sumBytes]);
+            var squares = new BigInteger(_totals[sumBytes..]);
+            BigInteger numerator = RowCount * squares - sum * sum;
+            BigInteger denominator = (BigInteger)RowCount * (statistics._sample ? RowCount - 1 : RowCount) * _unit * _unit;
             for (int scale = 28; scale >= 0; scale--)
             {
                 BigInteger factor = BigInteger.Pow(10, scale);
                 BigInteger coefficient;
-                if (_squareRoot)
+                if (statistics._squareRoot)
                 {
                     BigInteger radicand = numerator * factor * factor;
                     coefficient = IntegerSquareRoot(radicand / denominator);

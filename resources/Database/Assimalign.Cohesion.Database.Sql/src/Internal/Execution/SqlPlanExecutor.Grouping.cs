@@ -80,7 +80,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 aggregateCollations[i] = aggregates[i].Collation.Resolve(_subqueryValues);
             }
-            var groups = new Dictionary<object?[], GroupAggregateState[]>(new GroupKeyComparer(keyCollations));
+            var groups = new Dictionary<object?[], GroupAggregateSlot[]>(new GroupKeyComparer(keyCollations));
             if (keys.Count == 0)
             {
                 // The implicit global group exists even on empty input.
@@ -154,10 +154,9 @@ internal sealed partial class SqlPlanExecutor
                     {
                         await PrepareSubqueriesAsync(ordering.Key, row, statement, cancellationToken).ConfigureAwait(false);
                     }
-                    var state = states[i];
-                    if (state.Inputs is null && state.Distinct is null)
+                    if (states[i].Buffer is not { } state)
                     {
-                        AddPlainGroupRow(state, aggregates[i], aggregateCollations[i], evaluator, row, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
+                        AddPlainGroupRow(states[i].Accumulator, aggregates[i], aggregateCollations[i], evaluator, row, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
                     }
                     else
                     {
@@ -200,24 +199,21 @@ internal sealed partial class SqlPlanExecutor
                 for (int i = 0; i < states.Length; i++)
                 {
                     // Once per group, the implicit empty group included.
-                    var state = states[i];
-                    if (state.Inputs is not null)
+                    if (states[i].Buffer is { Inputs: not null } state)
                     {
                         var ordered = SortRows(state.Inputs, state.Ordering, evaluator, cancellationToken);
                         long orderedBytes = AdmitSelectRows(ordered, cancellationToken, includeWindow: true);
-                        if (ChargesAdditionalSelectBuffers && aggregates[i].Function is SqlStringAggregateFunction)
-                        { state.StringLength = 0; state.HasString = false; }
                         try
                         {
                             foreach (var values in ordered)
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                AddPlainAggregateValues(state, aggregates[i], aggregateCollations[i], values, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
+                                AddPlainAggregateValues(state.Accumulator, aggregates[i], aggregateCollations[i], values, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
                             }
                         }
                         finally { ReleaseSelectMemory(ref orderedBytes); }
                     }
-                    row[key.Length + i] = aggregates[i].Finish(state.Accumulator, cancellationToken);
+                    row[key.Length + i] = aggregates[i].Finish(states[i].Accumulator, cancellationToken);
                 }
                 await PrepareSubqueriesAsync(plan.Having, row, statement, cancellationToken).ConfigureAwait(false);
                 if (!evaluator.Matches(plan.Having, row))
@@ -273,22 +269,11 @@ internal sealed partial class SqlPlanExecutor
                 plan.IsDistinct, evaluator, cancellationToken, projectionCollations);
 
             // One accumulator per group, per aggregate call, per statement, owned here and never shared.
-            GroupAggregateState[] CreateStates()
+            GroupAggregateSlot[] CreateStates()
             {
-                RecursiveScratch?.Reserve(128L + 128L * aggregates.Count);
-                if (ChargesAdditionalSelectBuffers) { ReserveSelectMemory(ref retainedBytes, PlainGroupStateBytes(aggregates), includeWindow: true); }
-                var states = new GroupAggregateState[aggregates.Count];
-                for (int i = 0; i < states.Length; i++)
-                {
-                    var aggregate = aggregates[i];
-                    var accumulator = aggregate.Function.CreateAccumulator(
-                        new SqlFunctionContext(aggregate.Database, aggregateCollations[i], cancellationToken, statement.TransactionStart));
-                    states[i] = ChargesAdditionalSelectBuffers && aggregate.Function is SqlExtremumFunction
-                        ? new ExtremumGroupAggregateState(accumulator, aggregate, _subqueryValues)
-                        : new GroupAggregateState(accumulator, aggregate, _subqueryValues);
-                }
-
-                return states;
+                RecursiveScratch?.Reserve(GroupStateBytes(aggregates, recursive: true));
+                if (ChargesAdditionalSelectBuffers) { ReserveSelectMemory(ref retainedBytes, GroupStateBytes(aggregates), includeWindow: true); }
+                return CreateGroupStates(aggregates, aggregateCollations, _subqueryValues, cancellationToken, statement.TransactionStart);
             }
         }
         catch (Exception failure) { hashFailure = failure; if (hashInput is not null) { hashInput.Failure = failure; } throw; }
@@ -333,7 +318,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     aggregateCollations[i] = aggregates[i].Collation.Resolve(_subqueryValues);
                 }
-                var groups = new Dictionary<object?[], GroupAggregateState[]>(new GroupKeyComparer(keyCollations));
+                var groups = new Dictionary<object?[], GroupAggregateSlot[]>(new GroupKeyComparer(keyCollations));
                 if (keys.Count == 0)
                 {
                     // The implicit global group exists even on empty input.
@@ -395,10 +380,9 @@ internal sealed partial class SqlPlanExecutor
                         {
                             await PrepareSubqueriesAsync(ordering.Key, row, statement, cancellationToken).ConfigureAwait(false);
                         }
-                        var state = states[i];
-                        if (state.Inputs is null && state.Distinct is null)
+                        if (states[i].Buffer is not { } state)
                         {
-                            AddPlainGroupRow(state, aggregates[i], aggregateCollations[i], evaluator, row, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
+                            AddPlainGroupRow(states[i].Accumulator, aggregates[i], aggregateCollations[i], evaluator, row, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
                         }
                         else
                         {
@@ -437,24 +421,21 @@ internal sealed partial class SqlPlanExecutor
                     for (int i = 0; i < states.Length; i++)
                     {
                         // Once per group, the implicit empty group included.
-                        var state = states[i];
-                        if (state.Inputs is not null)
+                        if (states[i].Buffer is { Inputs: not null } state)
                         {
                             var ordered = SortRows(state.Inputs, state.Ordering, evaluator, cancellationToken);
                             long orderedBytes = AdmitSelectRows(ordered, cancellationToken, includeWindow: true);
-                            if (ChargesAdditionalSelectBuffers && aggregates[i].Function is SqlStringAggregateFunction)
-                            { state.StringLength = 0; state.HasString = false; }
                             try
                             {
                                 foreach (var values in ordered)
                                 {
                                     cancellationToken.ThrowIfCancellationRequested();
-                                    AddPlainAggregateValues(state, aggregates[i], aggregateCollations[i], values, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
+                                    AddPlainAggregateValues(state.Accumulator, aggregates[i], aggregateCollations[i], values, cancellationToken, statement.TransactionStart, ref retainedBytes, ref aggregateMemory, aggregates, i);
                                 }
                             }
                             finally { ReleaseSelectMemory(ref orderedBytes); }
                         }
-                        row[key.Length + i] = aggregates[i].Finish(state.Accumulator, cancellationToken);
+                        row[key.Length + i] = aggregates[i].Finish(states[i].Accumulator, cancellationToken);
                     }
                     await PrepareSubqueriesAsync(plan.Having, row, statement, cancellationToken).ConfigureAwait(false);
                     if (!evaluator.Matches(plan.Having, row))
@@ -509,22 +490,11 @@ internal sealed partial class SqlPlanExecutor
                     plan.IsDistinct, evaluator, cancellationToken, projectionCollations);
 
                 // One accumulator per group, per aggregate call, per statement, owned here and never shared.
-                GroupAggregateState[] CreateStates()
+                GroupAggregateSlot[] CreateStates()
                 {
-                    RecursiveScratch?.Reserve(128L + 128L * aggregates.Count);
-                    if (ChargesAdditionalSelectBuffers) { ReserveSelectMemory(ref retainedBytes, PlainGroupStateBytes(aggregates), includeWindow: true); }
-                    var states = new GroupAggregateState[aggregates.Count];
-                    for (int i = 0; i < states.Length; i++)
-                    {
-                        var aggregate = aggregates[i];
-                        var accumulator = aggregate.Function.CreateAccumulator(
-                            new SqlFunctionContext(aggregate.Database, aggregateCollations[i], cancellationToken, statement.TransactionStart));
-                        states[i] = ChargesAdditionalSelectBuffers && aggregate.Function is SqlExtremumFunction
-                            ? new ExtremumGroupAggregateState(accumulator, aggregate, _subqueryValues)
-                            : new GroupAggregateState(accumulator, aggregate, _subqueryValues);
-                    }
-
-                    return states;
+                    RecursiveScratch?.Reserve(GroupStateBytes(aggregates, recursive: true));
+                    if (ChargesAdditionalSelectBuffers) { ReserveSelectMemory(ref retainedBytes, GroupStateBytes(aggregates), includeWindow: true); }
+                    return CreateGroupStates(aggregates, aggregateCollations, _subqueryValues, cancellationToken, statement.TransactionStart);
                 }
             }
             catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
@@ -553,32 +523,55 @@ internal sealed partial class SqlPlanExecutor
         for (int i = 0; i < aggregateMemory.Length; i++) { aggregateMemory[i].Clear(); }
     }
 
-    private static long PlainGroupStateBytes(IReadOnlyList<SqlGroupAggregate> aggregates)
+    // The key, the replay entry and the data retained by each call are separate reservations.
+    // Grouping sets buffer all calls. Recursive scratch accounts for its input buffers separately.
+    internal static long GroupStateBytes(IReadOnlyList<SqlGroupAggregate> aggregates, bool groupingSets = false, bool recursive = false)
     {
-        long bytes = 128;
-        for (int index = 0; index < aggregates.Count; index++)
+        long bytes = 128L + 128L * aggregates.Count;
+        if (recursive) { return bytes; }
+        for (int i = 0; i < aggregates.Count; i++)
         {
-            var aggregate = aggregates[index];
-            bytes += aggregate.Call.Quantifier == Language.SqlSetQuantifier.Distinct || aggregate.OrderBy.Count > 0
-                ? 320L + 128L * aggregate.OrderBy.Count + 32L * aggregate.ArgumentCollations.Count : 128L;
+            var aggregate = aggregates[i];
+            if (groupingSets || aggregate.IsBuffered)
+            {
+                bytes += 192L + 128L * aggregate.OrderBy.Count + 32L * aggregate.ArgumentCollations.Count;
+            }
         }
         return bytes;
     }
 
-    // Replay alone charges the measured native state; input retains the original admission boundary.
-    private static long HashGroupStateBytes(IReadOnlyList<SqlGroupAggregate> aggregates)
+    internal static GroupAggregateSlot[] CreateGroupStates(IReadOnlyList<SqlGroupAggregate> aggregates, Collation[] collations,
+        SqlSubqueryValues? subqueries, CancellationToken token, DateTimeOffset timestamp)
     {
-        long bytes = 128;
-        for (int index = 0; index < aggregates.Count; index++)
+        var states = new GroupAggregateSlot[aggregates.Count];
+        for (int i = 0; i < states.Length; i++)
         {
-            var aggregate = aggregates[index];
-            // Marginal live-heap tests include the wrapper, native accumulator, retained
-            // scalar box and array slot. Extrema also mirror their current value here.
-            bytes += aggregate.Function is SqlExtremumFunction ? 256L : aggregate.Function is SqlSumFunction ? 144L : 128L;
-            if (aggregate.Call.Quantifier == Language.SqlSetQuantifier.Distinct || aggregate.OrderBy.Count > 0)
-            { bytes += 192L + 128L * aggregate.OrderBy.Count + 32L * aggregate.ArgumentCollations.Count; }
+            var aggregate = aggregates[i];
+            var accumulator = aggregate.Function.CreateAccumulator(new SqlFunctionContext(aggregate.Database, collations[i], token, timestamp));
+            states[i] = new GroupAggregateSlot(accumulator, aggregate, subqueries);
         }
-        return bytes;
+        return states;
+    }
+
+    // One reference per call. FILTER needs no storage in the group.
+    [System.Diagnostics.DebuggerDisplay("Group aggregate")]
+    [System.Diagnostics.DebuggerTypeProxy(typeof(GroupAggregateSlot.DebugView))]
+    internal readonly struct GroupAggregateSlot
+    {
+        private readonly object _state;
+
+        internal GroupAggregateSlot(SqlAggregateAccumulator accumulator, SqlGroupAggregate aggregate, SqlSubqueryValues? subqueries)
+        {
+            _state = aggregate.IsBuffered ? new GroupAggregateState(accumulator, aggregate, subqueries) : accumulator;
+        }
+
+        internal GroupAggregateState? Buffer => _state as GroupAggregateState;
+        internal SqlAggregateAccumulator Accumulator => _state as SqlAggregateAccumulator ?? ((GroupAggregateState)_state).Accumulator;
+
+        private sealed class DebugView
+        {
+            public DebugView(GroupAggregateSlot value) { _ = value; }
+        }
     }
 
     // DISTINCT belongs to the executor so an application's accumulator sees the same
@@ -586,14 +579,13 @@ internal sealed partial class SqlPlanExecutor
     // tuples when requested, choosing their first representative in stable sorted order.
     [global::System.Diagnostics.DebuggerDisplay("GroupAggregateState")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlanExecutor.GroupAggregateState.DebugView))]
-    private class GroupAggregateState
+    internal class GroupAggregateState
     {
         internal readonly SqlAggregateAccumulator Accumulator;
         internal readonly Dictionary<object?[], object?[]>? Distinct;
         internal readonly List<object?[]>? Inputs;
         internal readonly IReadOnlyList<SqlBoundOrdering> Ordering;
         internal long StringLength;
-        internal bool HasString;
         private int _longestDelimiter;
 
         internal void CheckOrderedLength(object?[] tuple)
@@ -612,13 +604,11 @@ internal sealed partial class SqlPlanExecutor
             Accumulator = accumulator;
             if (aggregate.Call.Quantifier == Language.SqlSetQuantifier.Distinct)
             {
-                Distinct = new(new GroupKeyComparer(aggregate.ArgumentCollations.Select(collation => collation.Resolve(subqueries)).ToArray()));
+                var collations = new Collation[aggregate.ArgumentCollations.Count];
+                for (int i = 0; i < collations.Length; i++) { collations[i] = aggregate.ArgumentCollations[i].Resolve(subqueries); }
+                Distinct = new(new GroupKeyComparer(collations));
             }
-            Ordering = aggregate.OrderBy.Count == 0 ? [] : aggregate.OrderBy.Select((key, i) => key with { Key = new SqlBoundSlot(aggregate.Arguments.Length + i) }).ToArray();
-            // PostgreSQL sorts DISTINCT aggregate arguments even without
-            // an explicit ordering. Reuse the evaluated argument for that key.
-            if (Ordering.Count == 0 && Distinct is not null && aggregate.Function is SqlArrayAggregateFunction)
-            { Ordering = [new SqlBoundOrdering(new SqlBoundSlot(0), false, false, aggregate.ArgumentCollations[0])]; }
+            Ordering = aggregate.InputOrdering;
             if (Ordering.Count > 0) { Inputs = new List<object?[]>(); }
         }
 
@@ -629,16 +619,6 @@ internal sealed partial class SqlPlanExecutor
                 _ = value;
             }
         }
-    }
-
-    // The value mirrors the native accumulator's current extreme. No previous value
-    // survives replacement. Other aggregate states keep their original layout.
-    private sealed class ExtremumGroupAggregateState : GroupAggregateState
-    {
-        internal SqlValue Value;
-
-        internal ExtremumGroupAggregateState(SqlAggregateAccumulator accumulator, SqlGroupAggregate aggregate, SqlSubqueryValues? subqueries)
-            : base(accumulator, aggregate, subqueries) { }
     }
 
     private static long AddAggregateInput(GroupAggregateState state, SqlGroupAggregate aggregate, Collation collation,
@@ -658,8 +638,14 @@ internal sealed partial class SqlPlanExecutor
         var values = new SqlValue[aggregate.Arguments.Length];
         EvaluateArguments(aggregate, evaluator, source, values);
         var tuple = values.Select(value => SqlBinaryValue.CopyShared(value.ToObject())).ToArray();
-        var row = new object?[tuple.Length + aggregate.OrderBy.Count];
-        tuple.CopyTo(row, 0);
+        // Without ordering keys the tuple is its own representative. Only an
+        // explicit ordering can replace the representative of an equal tuple.
+        var row = tuple;
+        if (aggregate.OrderBy.Count != 0)
+        {
+            row = new object?[tuple.Length + aggregate.OrderBy.Count];
+            tuple.CopyTo(row, 0);
+        }
         for (int i = 0; i < aggregate.OrderBy.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -707,7 +693,7 @@ internal sealed partial class SqlPlanExecutor
         }
         if (state.Inputs is null)
         {
-            long credit = AdmitNativeAggregateState(state, aggregate, collation, values, cancellationToken, ref reserved, metrics, budget, ref aggregateMemory, null, aggregateIndex, skip);
+            long credit = AdmitNativeAggregateState(state.Accumulator, values, ref reserved, metrics, budget, ref aggregateMemory, null, aggregateIndex, skip);
             state.Accumulator.AddResolved(new SqlArguments(values, aggregate.Database, collation, cancellationToken, transactionTimestamp));
             if (credit != 0) { metrics!.ReleasePlainSelectMemory(credit); reserved -= credit; }
             return 0;
@@ -731,35 +717,32 @@ internal sealed partial class SqlPlanExecutor
         return bytes;
     }
 
-    private void AddPlainGroupRow(GroupAggregateState state, SqlGroupAggregate aggregate, Collation collation,
+    private void AddPlainGroupRow(SqlAggregateAccumulator accumulator, SqlGroupAggregate aggregate, Collation collation,
         SqlExpressionEvaluator evaluator, object?[] row, CancellationToken cancellationToken, DateTimeOffset timestamp, ref long reserved,
         ref SqlSelectMemory[]? aggregateMemory, IReadOnlyList<SqlGroupAggregate>? aggregates, int aggregateIndex)
     {
         if (!ChargesAdditionalSelectBuffers || aggregate.Function is not (SqlExtremumFunction or SqlStringAggregateFunction))
-        { AddRow(state.Accumulator, aggregate, collation, evaluator, row, cancellationToken, timestamp); return; }
+        { AddRow(accumulator, aggregate, collation, evaluator, row, cancellationToken, timestamp); return; }
         SqlValueBuffer buffer = default;
         Span<SqlValue> values = buffer[..aggregate.Arguments.Length];
         EvaluateArguments(aggregate, evaluator, row, values);
-        long credit = AdmitNativeAggregateState(state, aggregate, collation, values, cancellationToken, ref reserved, _metrics, _definitions.StatementMemoryBudget,
+        long credit = AdmitNativeAggregateState(accumulator, values, ref reserved, _metrics, _definitions.StatementMemoryBudget,
             ref aggregateMemory, aggregates, aggregateIndex, _isDml ? SkipDmlSourceReservation : null);
-        state.Accumulator.AddResolved(new SqlArguments(values, aggregate.Database, collation, cancellationToken, timestamp));
+        accumulator.AddResolved(new SqlArguments(values, aggregate.Database, collation, cancellationToken, timestamp));
         if (credit != 0) { _metrics!.ReleasePlainSelectMemory(credit); reserved -= credit; }
     }
 
-    private static long AdmitNativeAggregateState(GroupAggregateState state, SqlGroupAggregate aggregate, Collation collation,
-        ReadOnlySpan<SqlValue> values, CancellationToken cancellationToken, ref long reserved, SqlStatementMetrics? metrics, long budget,
+    internal static long AdmitNativeAggregateState(SqlAggregateAccumulator accumulator, ReadOnlySpan<SqlValue> values, ref long reserved, SqlStatementMetrics? metrics, long budget,
         ref SqlSelectMemory[]? aggregateMemory, IReadOnlyList<SqlGroupAggregate>? aggregates, int aggregateIndex,
         Func<string, SqlStatementMetrics, bool>? skip = null)
     {
-        if (metrics is null || aggregate.Function is not (SqlExtremumFunction or SqlStringAggregateFunction)) { return 0; }
-        if (values[0].IsNull) { return 0; }
+        if (metrics is null || values.IsEmpty || values[0].IsNull) { return 0; }
         long credit = 0;
-        if (aggregate.Function is SqlExtremumFunction)
+        if (accumulator is SqlExtremumFunction.Accumulator extreme)
         {
             if (skip?.Invoke("aggregate-extremum", metrics) == true) { return 0; }
-            var extreme = (ExtremumGroupAggregateState)state;
             var previous = extreme.Value;
-            if (previous.IsNull || Math.Sign(SqlValue.Compare(values[0], previous, collation)) == (aggregate.Function.Name == "MAX" ? 1 : -1))
+            if (extreme.Replaces(values[0]))
             {
                 long currentPayload = PayloadBytes(values[0], out long currentRaw);
                 long previousPayload = PayloadBytes(previous, out long previousRaw);
@@ -784,17 +767,13 @@ internal sealed partial class SqlPlanExecutor
                     if (previousRaw >= SqlSelectMemory.WideValueThreshold) { memory.RemoveValue(previous.ToObject()!); }
                     if (currentRaw >= SqlSelectMemory.WideValueThreshold) { memory.AddValue(values[0].ToObject()!); }
                 }
-                extreme.Value = values[0];
             }
         }
-        else
+        else if (accumulator is SqlStringAggregateFunction.Accumulator text)
         {
-            long characters = ((string)values[0].ToObject()!).Length
-                + (!state.HasString || values.Length == 1 ? 0 : ((string?)values[1].ToObject())?.Length ?? 0);
-            SqlBuiltinScalarFunction.CheckLength(state.StringLength + characters);
+            long characters = text.AdditionalCharacters(new SqlArguments(values));
             if (skip?.Invoke("aggregate-string", metrics) != true)
             { metrics.ReservePlainSelectMemory(2L * characters, budget); reserved += 2L * characters; }
-            state.StringLength += characters; state.HasString = true;
         }
 
         return credit;
@@ -808,16 +787,16 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private void AddPlainAggregateValues(GroupAggregateState state, SqlGroupAggregate aggregate, Collation collation,
+    private void AddPlainAggregateValues(SqlAggregateAccumulator accumulator, SqlGroupAggregate aggregate, Collation collation,
         object?[] row, CancellationToken cancellationToken, DateTimeOffset timestamp, ref long reserved,
         ref SqlSelectMemory[]? aggregateMemory, IReadOnlyList<SqlGroupAggregate>? aggregates, int aggregateIndex)
     {
         var values = new SqlValue[aggregate.Arguments.Length];
         for (int i = 0; i < values.Length; i++) { values[i] = SqlValue.FromObject(row[i]); }
-        long credit = AdmitNativeAggregateState(state, aggregate, collation, values, cancellationToken, ref reserved,
+        long credit = AdmitNativeAggregateState(accumulator, values, ref reserved,
             ChargesAdditionalSelectBuffers ? _metrics : null, _definitions.StatementMemoryBudget, ref aggregateMemory, aggregates, aggregateIndex,
             _isDml ? SkipDmlSourceReservation : null);
-        state.Accumulator.AddResolved(new SqlArguments(values, aggregate.Database, collation, cancellationToken, timestamp));
+        accumulator.AddResolved(new SqlArguments(values, aggregate.Database, collation, cancellationToken, timestamp));
         if (credit != 0) { _metrics!.ReleasePlainSelectMemory(credit); reserved -= credit; }
     }
 

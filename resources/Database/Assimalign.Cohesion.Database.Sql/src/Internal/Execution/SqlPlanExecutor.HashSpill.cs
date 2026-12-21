@@ -438,7 +438,7 @@ internal sealed partial class SqlPlanExecutor
             target.Append(SqlHashSpillPartitioning.HashAt(hash, depth), Encode(row), token);
         }
 
-        internal void EmitGroups(Dictionary<object?[], GroupAggregateState[]> groups, CancellationToken token)
+        internal void EmitGroups(Dictionary<object?[], GroupAggregateSlot[]> groups, CancellationToken token)
         {
             long ordinal = 0;
             foreach (var entry in groups) { Validate(entry.Key); Emit(entry.Key, entry.Value, ordinal++, token); }
@@ -450,7 +450,7 @@ internal sealed partial class SqlPlanExecutor
             foreach (var row in rows) { Validate(row); Emit(row, [], ordinal++, token); }
         }
 
-        private void Emit(object?[] key, GroupAggregateState[] states, long ordinal, CancellationToken token)
+        private void Emit(object?[] key, GroupAggregateSlot[] states, long ordinal, CancellationToken token)
         {
             var row = new object?[1 + key.Length + states.Length]; row[0] = ordinal; key.CopyTo(row, 1);
             for (int i = 0; i < states.Length; i++) { row[1 + key.Length + i] = _plan!.Aggregates[i].Finish(states[i].Accumulator, token); }
@@ -542,20 +542,13 @@ internal sealed partial class SqlPlanExecutor
                         var key = row[1..(1 + _families.Length)];
                         if (!groups.TryGetValue(key, out var entry))
                         {
-                            long bytes = memory.RowBytes(key, out bool wide) + (_plan is null ? 64 : HashGroupStateBytes(_plan.Aggregates) + 32);
+                            long bytes = memory.RowBytes(key, out bool wide) + (_plan is null ? 64 : GroupStateBytes(_plan.Aggregates) + 32);
                             if (next is null && bytes <= _budget - _executor._metrics!.HashMemoryBytes)
                             {
                                 _executor._metrics.ReservePlainSelectMemory(bytes, _budget); statesBytes += bytes;
                                 if (wide) { memory.AddRow(key); }
-                                var states = _plan is null ? [] : new GroupAggregateState[_plan.Aggregates.Count];
-                                for (int i = 0; i < states.Length; i++)
-                                {
-                                    var aggregate = _plan!.Aggregates[i];
-                                    var accumulator = aggregate.Function.CreateAccumulator(new SqlFunctionContext(aggregate.Database, _aggregateCollations[i], token, _context!.Value.TransactionStart));
-                                    states[i] = aggregate.Function is SqlExtremumFunction
-                                        ? new ExtremumGroupAggregateState(accumulator, aggregate, _executor._subqueryValues)
-                                        : new GroupAggregateState(accumulator, aggregate, _executor._subqueryValues);
-                                }
+                                var states = _plan is null ? [] : CreateGroupStates(_plan.Aggregates, _aggregateCollations,
+                                    _executor._subqueryValues, token, _context!.Value.TransactionStart);
                                 entry = new HashSpillEntry(states, ordinal); groups.Add(key, entry);
                             }
                             else
@@ -577,7 +570,7 @@ internal sealed partial class SqlPlanExecutor
                             if (accepted)
                             {
                                 var values = row[position..(position + aggregate.Arguments.Length)];
-                                _executor.AddPlainAggregateValues(entry.States[i], aggregate, _aggregateCollations[i], values, token, _context!.Value.TransactionStart,
+                                _executor.AddPlainAggregateValues(entry.States[i].Accumulator, aggregate, _aggregateCollations[i], values, token, _context!.Value.TransactionStart,
                                     ref statesBytes, ref aggregateMemory, _plan.Aggregates, i);
                             }
                             position += aggregate.Arguments.Length;
@@ -732,5 +725,5 @@ internal sealed partial class SqlPlanExecutor
         private sealed class DebugView { public DebugView(HashSpill target) { } }
     }
 
-    private sealed record HashSpillEntry(GroupAggregateState[] States, long Ordinal);
+    private sealed record HashSpillEntry(GroupAggregateSlot[] States, long Ordinal);
 }
