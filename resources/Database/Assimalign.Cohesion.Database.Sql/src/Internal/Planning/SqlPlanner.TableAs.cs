@@ -54,6 +54,11 @@ internal sealed partial class SqlPlanner
                         defaultFunctionCalls: domainDefinition?.DefaultFunctionCalls ?? DefaultCalls(domainType?.DefaultLiteral))
                         { Enum = domainType?.Enum, Spatial = column.Spatial ?? domainType?.Spatial };
                 }).ToArray();
+            if (create.WithData)
+            {
+                for (int i = 0; i < columns.Length; i++)
+                { SqlWindowBinding.Assignment(columns[i], output[i].Type, output[i].Metadata?.DomainName); }
+            }
             return new(schema, create.Table.TableName, columns, child, create.WithData, create.IfNotExists);
         }
         finally { _inferringTableOutput = false; _tableAsWithData = false; }

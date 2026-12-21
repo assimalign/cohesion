@@ -143,10 +143,12 @@ internal sealed partial class SqlPlanner
                     // A warmed view survives the planning scope that built it. Keep its
                     // SQL call depths and apply the caller's limit on every use.
                     using var nesting = new SqlFunctionNesting.PlanningScope(SqlQueryParserOptions.MaximumExpressionNestingLimit);
+                    using var window = new SqlWindowBinding(functions);
                     var child = planner.PlanOnce(query);
                     var columns = planner.BindDerivedOutput(child, view.Name, view.Columns.Select(column => column.Name).ToArray(), query, storedNames: true).Columns;
                     if (columns.Count != view.Columns.Count || columns.Where((column, index) => !SameViewOutput(column, view.Columns[index])).Any())
                     { throw new SqlPlanningException("CS01009", ErrorMessages.ViewContractChanged); }
+                    child.WindowUsage = window.Usage;
                     return new ViewPlan(child, columns, planner.ViewDefinitionBinding.SystemRelations, planner._commonTableState?.HasRecursion == true,
                         planner.UsesSqlFunctions, nesting.Measured);
                 });
@@ -154,6 +156,7 @@ internal sealed partial class SqlPlanner
             }
         }
         var bound = entry.Get(_cancellationToken);
+        SqlWindowBinding.Include(bound.Query.WindowUsage | SqlWindowUsage.View);
         if (bound.UsesSqlFunctions)
         {
             UsesSqlFunctions = true;

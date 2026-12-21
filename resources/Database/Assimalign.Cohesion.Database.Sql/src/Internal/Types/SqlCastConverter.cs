@@ -54,8 +54,7 @@ internal static class SqlCastConverter
                 if (value is SqlArray input && cast.Target.Storage.ElementType is { } element && input.Element.Type != element.Type)
                 {
                     var target = SqlType.ForStorage(element);
-                    var conversion = new SqlBoundCast(cast.Operand, target.Name, target, cast.Casts, cast.Database,
-                        cast.Collation, cast.Location, input.Element.Type, cast.Assignment);
+                    var conversion = cast.ForElement(target, input.Element.Type);
                     return SqlArray.Create(element, input.Values, !cast.Assignment, conversion, cancellationToken);
                 }
                 return SqlArray.ConvertTo(value, cast.Target.Storage, !cast.Assignment);

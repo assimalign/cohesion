@@ -1058,8 +1058,8 @@ existing refusal. CTAS uses the same source path. INSERT SELECT uses the in-memo
 | Deferred collation, unsupported key family or unencodable cell | Refusals follow the rule below; no approximate encoding or spilled-stage restart |
 | Non-membership correlated/deferred frames and SQL/JSON | Existing ownership and refusal |
 | DML source | In-memory window state and SELECT buffers share the statement grant |
-| Catalog with application or SQL-defined reference/pseudo-type function parameters, application casts, or checked application/SQL domains | Existing window owner; opaque code can observe reference identity that decoded values do not preserve, even if a registration is unused |
-| Catalog with a SQL-defined function taking only value-type parameters | Keeps batch 6 spill for explicit partitions that fit. Unpartitioned windows and partitions that need indexed rows retain the original path |
+| Statement reaching application or SQL-defined reference/pseudo-type parameters, application casts or checked application/SQL domains | Keeps the existing window owner because callbacks can observe reference identity. Binding includes nested calls, views, writes and unevaluated branches. Uncertain calls and conversions count as reachable. Unused registrations have no effect |
+| Statement reaching a SQL-defined function taking only value-type parameters | Keeps batch 6 spill for explicit partitions that fit. Unpartitioned windows retain their original path and partitions needing indexed rows retain their refusal |
 
 OVER () treats all input rows as peers and retains their encounter order. OVER (ORDER BY ...)
 uses the same single partition and orders ties by input ordinal. Ordinary window memory refusals preserve the first

@@ -1,4 +1,5 @@
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -25,8 +26,22 @@ internal sealed class SqlBoundCast : SqlBoundExpression
     /// <param name="location">The source expression span, if available.</param>
     /// <param name="sourceType">The source SQL identity when known, retaining JSON and JSONB.</param>
     /// <param name="assignment">Whether target modifiers enforce assignment overflow rules.</param>
+    /// <param name="syntax">The source for runtime dispatch analysis, when available.</param>
+    /// <param name="scope">The scope binding the source.</param>
     internal SqlBoundCast(SqlBoundExpression operand, string targetText, SqlType target, SqlCast?[] casts, DatabaseName database,
-        Collation collation, Location? location = null, DatabaseType sourceType = DatabaseType.Null, bool assignment = false)
+        Collation collation, Location? location = null, DatabaseType sourceType = DatabaseType.Null, bool assignment = false,
+        SqlExpression? syntax = null, SqlExpressionEvaluator? scope = null)
+        : this(operand, targetText, target, casts, database, collation, sourceType, assignment, location)
+    {
+        SqlWindowBinding.Cast(target, casts, sourceType, syntax, scope);
+    }
+
+    // Array conversion uses the binding already recorded for its element slots.
+    internal SqlBoundCast ForElement(SqlType target, DatabaseType source)
+        => new(Operand, target.Name, target, Casts, Database, Collation, source, Assignment, Location);
+
+    private SqlBoundCast(SqlBoundExpression operand, string targetText, SqlType target, SqlCast?[] casts, DatabaseName database,
+        Collation collation, DatabaseType sourceType, bool assignment, Location? location)
         : base(SqlBoundExpressionKind.Cast)
     {
         SourceType = sourceType;

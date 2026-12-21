@@ -18,7 +18,15 @@ internal sealed partial class SqlPlanExecutor
     // Unsupported operator owners keep their dispatcher and their existing ledger.
     internal Task<DatabaseResult> ExecuteRootAsync(SqlPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlDatabaseSession? spillOwner, Location? location = null)
-        => (_expressionFlags & functionStatement) != 0
+    {
+        // Install the whole statement's answer once. Nested roots and child
+        // executors inherit it, including consumers outside the window itself.
+        if (_metrics is null && (plan.WindowUsage & SqlWindowUsage.Window) != 0)
+        {
+            var mode = plan.WindowSpillMode;
+            _expressionFlags = (byte)((_expressionFlags & ~6) | ((byte)mode << 1));
+        }
+        return (_expressionFlags & functionStatement) != 0
             ? ExecuteFunctionStatementAsync(plan, statement, cancellationToken, spillOwner, location)
             : plan is SqlCreateTableAsPlan tableAs && spillOwner?.Database.Engine.TempSpace is not null
             && !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken) && CanSpillTableAs(tableAs, cancellationToken)
@@ -34,6 +42,7 @@ internal sealed partial class SqlPlanExecutor
                     : ExecuteAsync(plan, spillOwner is { Database.Engine.TempSpace: null } &&
                         plan is SqlJoinPlan join && HasComputedHash(join)
                         ? statement.WithSession(spillOwner).WithoutSession() : statement, cancellationToken);
+    }
 
     private Task<DatabaseResult> ExecuteIndexedRootAsync(SqlPlan plan, SqlStatementContext statement, CancellationToken token, Location? location)
     {

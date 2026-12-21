@@ -106,11 +106,11 @@ public sealed partial class SqlSortSpillConformanceTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - A catalog with a numeric SQL body keeps the archived unpartitioned window owner (#1789)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - A reached numeric SQL body keeps the archived unpartitioned window owner (#1789)")]
     public async Task ExecuteAsync_UnpartitionedWindowWithSqlFunction_ShouldKeepArchivedOwner()
     {
-        // Arrange: archive and head both have an unused value-type SQL function.
-        string sql = UnpartitionedQuery(0);
+        // Arrange: reach the function while preserving the archived output.
+        const string sql = "SELECT numeric_id(id),LENGTH(pad),ROW_NUMBER() OVER(ORDER BY k DESC NULLS LAST) FROM t";
         foreach (long quota in new[] { 0L, partitionTempQuota })
         {
             // Act

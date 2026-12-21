@@ -19,6 +19,7 @@ internal sealed partial class SqlPlanExecutor
         SqlExpression? declaration = null, IReadOnlyList<SqlColumnDefinition>? declarations = null,
         bool isVirtual = false, int offset = 0, bool deferBindingFailure = false)
     {
+        using var window = new SqlWindowBinding(functions);
         var column = table.Columns[ordinal];
         isVirtual |= column.IsVirtual;
         var expression = declaration ?? SqlPersistedExpression.Load(column.Generation!.Text, column.Name);
@@ -51,7 +52,7 @@ internal sealed partial class SqlPlanExecutor
             }
             generation = declaration is null ? column.Generation! : new SqlStoredGeneration(
                 SqlPersistedExpression.Canonicalize(expression, column.Name), SqlDefinitionBinder.FunctionCalls(expression, scope), isVirtual);
-            return new SqlBoundGeneration(ordinal, value, SqlBoundTableCache.ColumnOrdinals(table, expression));
+            return new SqlBoundGeneration(ordinal, value, SqlBoundTableCache.ColumnOrdinals(table, expression), window.Usage);
         }
         catch (DatabaseException failure) when (deferBindingFailure && !SqlPlanningException.IsCollationMismatch(failure))
         {
@@ -61,7 +62,7 @@ internal sealed partial class SqlPlanExecutor
             var bound = SqlStoredDefinitionFailure.Create(expression, scope, failure, subject, ErrorMessages.GenerationResultContext,
                 generation.Text, isVirtual ? ErrorMessages.VirtualGenerationRepairRequired : ErrorMessages.StoredGenerationRepairRequired,
                 (column.Type.ElementType ?? column.Type).Type, table, column.Name, SqlFunctionVolatility.Immutable);
-            return new SqlBoundGeneration(ordinal, bound, SqlBoundTableCache.ColumnOrdinals(table, expression));
+            return new SqlBoundGeneration(ordinal, bound, SqlBoundTableCache.ColumnOrdinals(table, expression), SqlWindowUsage.KeepBase);
         }
 
         void Validate(SqlExpression node)

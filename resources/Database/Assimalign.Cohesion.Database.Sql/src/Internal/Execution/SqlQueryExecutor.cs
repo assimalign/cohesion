@@ -106,7 +106,7 @@ internal sealed partial class SqlQueryExecutor
         if (cache is not null && request.Statement.SqlExpression is SqlSelectExpression select &&
             cache.TryKey(select, parameters, _catalog, functions, statement, out key))
         {
-            if (cache.Find(key) is { } entry && _catalog.BindingGeneration == key.Generation)
+            if (cache.Find(key, _catalog) is { } entry && _catalog.BindingGeneration == key.Generation)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (entry.Plan is { } template)
@@ -141,7 +141,7 @@ internal sealed partial class SqlQueryExecutor
             else
             {
                 if (binding is not null) { planner = new SqlPlanner(_catalog, parameters, functions, cancellationToken, statement); }
-                plan = planner.Plan(request.Statement.SqlExpression, statement.Snapshot, out copyCasts, definitions.ExpressionNestingLimit);
+                plan = planner.Plan(request.Statement.SqlExpression, statement.Snapshot, out copyCasts, definitions.ExpressionNestingLimit, definitions);
             }
         }
         catch (SqlUnsupportedQueryException exception) when (copy is null)

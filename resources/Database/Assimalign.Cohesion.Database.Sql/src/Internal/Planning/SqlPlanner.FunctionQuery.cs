@@ -17,6 +17,7 @@ internal sealed record SqlFunctionQuery(SqlSubqueryExpression Body, SqlTableRefe
     IReadOnlyList<string> Names, SqlType[] Types, IReadOnlyDictionary<SqlFunctionCallExpression, string> Pins,
     SqlFunctionNesting ViewNesting)
 {
+    internal SqlWindowUsage WindowUsage { get; init; }
     internal SqlBoundCast? ArrayResult { get; init; }
 }
 
@@ -95,6 +96,7 @@ internal sealed partial class SqlPlanner
         var binding = new ViewBinding();
         var image = new ViewImage(snapshot ?? catalog.CaptureSnapshot(), new SqlBindingEntry<SqlFunctionEnvironment>(environment));
         using var nesting = new SqlFunctionNesting.PlanningScope(SqlQueryParserOptions.MaximumExpressionNestingLimit);
+        using var window = new SqlWindowBinding(environment);
         var plan = PlanFunctionQuery(catalog, image, query, catalog.DefaultCollation, binding, token, resultSet is not null);
         SqlBoundCast? arrayResult = null;
         if (resultSet is { IsRecord: false })
@@ -111,7 +113,11 @@ internal sealed partial class SqlPlanner
         ValidateQueryVolatility(function.Name, environment, SqlDefinitionBinder.Volatility(function.Volatility),
             function.BodyFunctionCalls, binding.Dependencies, image.Snapshot.Views,
             readsRelation: resultSet is null || ReadsCatalogRelation(binding));
-        return query with { ViewNesting = nesting.Measured, ArrayResult = arrayResult };
+        // A scalar query is re-planned against the caller's relation image.
+        // Its pinned functions survive, but a referenced view can be replaced.
+        var usage = window.Usage;
+        if ((usage & SqlWindowUsage.View) != 0) { usage |= SqlWindowUsage.KeepBase; }
+        return query with { ViewNesting = nesting.Measured, ArrayResult = arrayResult, WindowUsage = usage };
     }
 
     internal static void ValidateViewReplacement(SqlCatalog catalog, SqlCatalogView proposed, SqlFunctionEnvironment environment)

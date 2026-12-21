@@ -121,11 +121,11 @@ public sealed partial class SqlSortSpillConformanceTests
             try
             {
                 await using var result = (DatabaseResultSet)await session.ExecuteAsync(
-                    "WITH earlier AS (SELECT id,note FROM t), later AS (SELECT id,ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY id) AS rn FROM t) SELECT later.id,later.rn FROM earlier JOIN later ON earlier.id=later.id");
+                    "WITH earlier AS (SELECT id,gate_marker(note) AS note FROM t), later AS (SELECT id,ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY id) AS rn FROM t) SELECT later.id,later.rn FROM earlier JOIN later ON earlier.id=later.id");
                 count = (await Rows(result)).Length;
             }
             catch (DatabaseException failure) { code = failure.Diagnostics[0].Code!; }
-            // Assert: archived base completes with 4,000 rows; statement capture safely refuses.
+            // Assert: the original binding still reaches gate_marker after the DROP.
             _output.WriteLine($"WINDOW_GATE_REVIEW|afterPlan={afterPlan}|code={code}|rows={count}|flipped={flipped}");
             flipped.ShouldBeTrue(); code.ShouldBe("CS05079");
             TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);

@@ -666,9 +666,9 @@ changing its condition. One bit in the executor's existing byte slot snapshots t
 from the same catalog-state read as the function environment, before planning; dispatch,
 admission filters and final set output
 all use it. A concurrent definition refresh cannot redirect later operands or buffers.
-Window admission retains this capture too: a later DROP of the last reference-parameter
-function cannot admit window spilling that the statement's original environment excluded.
-Catalogs with reference-bearing or pseudo-type application/SQL
+For statements with windows the bound statement supplies this gate, including for its
+nested consumers. A later DROP cannot change the decision for an execution in progress.
+Outside window statements, catalogs with reference-bearing or pseudo-type application/SQL
 parameters, application casts or checked domains keep the base owner. Joined DML,
 parameterized LATERAL inputs, SQL/JSON and window ledgers have separate memory owners. Recursive tables and membership slots have separate spill owners.
 Except for statement quota exhaustion on chained rows, temporary failures following a new handoff preserve the original CS05067 and message,
@@ -2639,17 +2639,45 @@ Non-membership correlated/deferred frames and SQL/JSON keep their existing paths
 DML sources use the in-memory window path and charge additional SELECT buffers to the same grant.
 Grouped input uses hash aggregation's existing eligibility; grouping sets, ordered or opaque
 group state and unproved hash expressions keep refusing rather than replaying expressions.
-Application callbacks can observe CLR reference identity even for immutable TEXT. Because
-the value codec does not preserve aliases across runs or downstream CTE consumers, a catalog
-with an application or SQL-defined TEXT/CHAR/binary/JSON/pseudo-type parameter, application
-cast, or checked application or SQL domain keeps the base window owner. This catalog-wide check is conservative even for unused
-registrations; the bound function generation caches this eligibility at binding, so fitting statements do not enumerate the catalog. Fitting statements still complete. Numeric application aggregates/functions
-remain eligible. Narrowing this exclusion requires an explicit value-only callback contract
-or an alias-preserving spill representation, not a change in observed callback results.
-The same catalog snapshot distinguishes SQL-defined functions with exclusively value-type
-parameters. Their statements retain batch 6 window spill when each explicit partition fits.
-Unpartitioned windows in those catalogs keep their original evaluation path. A partition
-that would require indexed rows retains its batch 6 refusal, even when the function is unused.
+Application callbacks can observe CLR reference identity even for immutable TEXT.
+The value codec preserves values but can lose aliases between runs and downstream
+CTE consumers. The entire statement keeps its base window owner if it can reach
+an application or SQL-defined function, operator implementation or aggregate with
+a TEXT, CHAR, binary, JSON, JSONB or pseudo-type parameter (including variadics),
+an application cast, or a checked application or SQL domain. Fitting statements
+still complete. Unused registrations have no effect. Numeric application functions
+and aggregates remain eligible. Changing the callback rule would require a
+value-only contract or a codec that preserves aliases.
+
+Binding records the selected overloads and conversions before constant folding,
+including branches the executor might skip. The decision covers all query blocks,
+window definitions, ordering, referenced CTEs, expanded views, lateral inputs,
+set operands and subqueries. Writes include assignment conversions, target
+domains, applicable defaults, generated expressions and table checks. Each
+SQL function body contributes the decisions of its callees in dependency order.
+The definition binder rejects cycles. SQL/JSON in a reached body or domain check
+keeps its existing refusal.
+
+A reached SQL-defined function with only value-type parameters still permits
+batch 6 spill when each explicit partition fits and the other conditions hold.
+Unpartitioned windows keep their original evaluation path. A partition needing
+indexed rows retains its batch 6 refusal. An unused SQL function imposes neither
+restriction.
+
+A deferred call collation, unavailable body, stored binding failure or unresolved
+domain keeps the base owner. So does a scalar SQL query body whose view can bind
+again at invocation. Late cast dispatch includes every possible source slot,
+including array elements. Writes with unavailable table bindings, partial indexes,
+branch-dependent actions or cascading updates also keep the base owner when the
+binder cannot prove which callbacks will run.
+
+The plan and its cached binding retain the decision. Ordinary hits use the captured
+generation without scanning the catalogs. After a definition change a reusable
+single-table window entry must still have the same table and indexes, overload sets
+for its call names, and reached function and domain definitions, including pinned
+dependencies. An added overload can change resolution. A visited set bounds this
+comparison even for shared dependencies. Application registrations are frozen
+when the engine is built.
 
 Sequential stage writers grow reusable scratch only when needed. The sort arena
 uses the grant left after the active reader, fixed metadata and 32,768 bytes of
@@ -12428,7 +12456,7 @@ for every execution.
 | Statement | Ordinal equality of the entire session-parsed text, including whitespace, comments, literals, aliases and case. The hash selects a bucket only. |
 | Bindings | Compare the length and every element of the ordered vector of normalized bare names and exact `DatabaseType` values. `ParameterBindings.Normalize` snapshots the supplied enumeration with ordinal matching and removes a leading sigil. The vector includes surplus bindings. `SqlPlanner.GroupValueType` gives a supplied null the type `Null`. An absent binding contributes no element. Missing references and unsupported CLR values cannot seed a template. |
 | Definitions | `BindingGeneration.Definition` advances even for unrelated logical DDL. This includes new indexes, columns, generated expressions, views, functions and domains. `BindingGeneration.Storage` covers TRUNCATE and rewrites even without logical drift. |
-| Functions and casts | The captured base `SqlFunctionEnvironment` must be the same instance. Refreshing it invalidates old entries. The execution captures its own transaction instant and spill mode. |
+| Functions and casts | A hit requires the captured base `SqlFunctionEnvironment`. On refresh only single-table window entries whose dependency checks succeed can move to the new generation. Each execution captures its own transaction instant. |
 
 Auto-commit and explicit transactions use the same entries. A clean transaction
 can publish and read under a savepoint and after DML. The executor always uses
@@ -12461,6 +12489,12 @@ concatenation, ordinary DISTINCT, ORDER BY and row counts. Plain column grouping
 standard aggregates and HAVING share the stored input bindings. Stored generated
 values are ordinary columns. Virtual columns and partial indexes use the second
 form below.
+
+A single stored table with an unparameterized window can also use either
+form. The syntax check includes window arguments, frame bounds, filters,
+partition keys and ordering. Scalar calls, aggregate calls and casts use the
+binding form to refresh execution state. Both forms retain the statement's
+spill decision. See the dependency rules in **Partitioned window spill**.
 
 - **Bound plan.** For simple statements whose predicates and ordering have no
   parameter dependency, retain the pre-cost plan. Direct parameter outputs with
@@ -12516,12 +12550,13 @@ for this exception.
   and subqueries carry additional scopes, slots or materialization identities.
 - RIGHT, FULL, nested, NATURAL and USING joins can swap inputs, introduce join
   trees or merge columns. Larger joins exceed the binding limit. Grouping sets,
-  expression grouping keys, aggregate FILTER or local ordering, windows and
-  DISTINCT ON require extra slot or ordering rules.
+  expression grouping keys, group aggregate FILTER or local ordering, named
+  and parameterized windows and DISTINCT ON require extra slot or ordering rules.
 - User-defined functions, non-immutable scalars, clocks, sequences, regex and
   JSON programs, casts and other expression forms outside the allowlist can
-  require execution state, application code or separate validation. A call name
-  must resolve exclusively to admitted standard overloads. The join-search test
+  require execution state, application code or separate validation. Outside
+  the window binding form, call names must resolve exclusively to admitted
+  standard overloads. The join-search test
   override disables reuse.
 
 #### Publication and bounds
@@ -12545,7 +12580,9 @@ Each bucket holds at most 2 MiB of estimated weight, 16 MiB in total. Text over
 plus four per text character, 48 per binding plus two per name character, 256
 per projected or ordered item, 1,024 per relation plus 64 per column and 512
 per index plus 128 per key column. Expression charges include 512 per binary
-operation or call and 64 per logical operand. Catalog descriptors are shared.
+operation or call and 64 per logical operand. Window entries charge 2,048
+units plus four per text character, 256 per column, 512 per index and 512 per
+expression node. Catalog descriptors are shared.
 
 #### Planning ceilings
 
