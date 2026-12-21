@@ -11,6 +11,31 @@ namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 
 public sealed class SqlWindowFrameWireTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Window grouping keys and FILTER diagnostics survive both transports")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_GroupingWindow_ShouldPreserveRowsAndFilterDiagnosticsAsync(bool tcp)
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout(30));
+        await connection.ExecuteAsync("CREATE TABLE t(p INT)", cancellationToken: SqlClientTestHarness.Timeout(30));
+        await connection.ExecuteAsync("INSERT INTO t VALUES (1),(1),(2)", cancellationToken: SqlClientTestHarness.Timeout(30));
+
+        // Act
+        var rows = await connection.QueryAsync(
+            "SELECT p,COUNT(*) OVER (ORDER BY GROUPING(p)) AS n FROM t GROUP BY p ORDER BY p",
+            cancellationToken: SqlClientTestHarness.Timeout(30));
+        var failure = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(
+            "SELECT COUNT(*) FILTER (WHERE GROUPING(p)=0) OVER () FROM t GROUP BY ROLLUP(p)",
+            cancellationToken: SqlClientTestHarness.Timeout(30)));
+
+        // Assert
+        rows.Select(row => (row["p"], row["n"])).ShouldBe([(1, 2L), (2, 2L)]);
+        failure.Diagnostics.ShouldContain(d => d.Code == "CS05074");
+        failure.ConnectionUsable.ShouldBeTrue();
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - Frames: ROWS, default peers, value functions, FILTER and refusals survive both transports")]
     [InlineData(false)]
     [InlineData(true)]

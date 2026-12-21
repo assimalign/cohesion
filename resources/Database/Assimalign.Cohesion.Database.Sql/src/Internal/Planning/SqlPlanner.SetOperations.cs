@@ -103,11 +103,15 @@ internal sealed partial class SqlPlanner
                 ? CommonSpatial(first.Projections[i], second.Projections[i]) : null;
             var output = new SqlCatalogColumn(first.Projections[i].Name, type, nullable,
                 collation: candidate.Priority >= 2 ? candidate.Collation : null, domainName: domain)
-            { Spatial = spatial };
+            {
+                Spatial = spatial,
+                HasUnresolvedResult = first.Projections[i].HasUnresolvedResult || second.Projections[i].HasUnresolvedResult,
+            };
             columns.Add(output);
             projections.Add(new SqlProjection(first.Projections[i].Name, null, null, type.Type)
             {
                 Value = new SqlBoundSlot(i), Collation = collation, IsNullable = nullable,
+                HasUnresolvedResult = output.HasUnresolvedResult,
                 HasOutputName = first.Projections[i].HasOutputName,
                 HasSynthesizedName = first.Projections[i].HasSynthesizedName,
                 ElementType = type.ElementType?.Type, MaxLength = type.MaxLength,
