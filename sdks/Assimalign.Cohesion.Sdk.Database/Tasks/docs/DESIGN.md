@@ -371,15 +371,16 @@ dependency closure.
 
 Declared scripts are outside the SDK's typed schema artifact. They require runtime statement
 receipts and checksummed history that generated SQL alone cannot establish. The extractor emits
-COHDBSDK110 for SqlDatabaseBuilder.Script, preventing incomplete artifacts: migration files that
-carried a script without its receipt would leave a Verify-mode application unable to start, and a
-later Apply run would execute the script a second time. Typed runtime/SDK document and hash parity
+COHDBSDK110 for both `SqlDatabaseBuilder.Script` and `SqlDatabaseBuilder.Scripts`.
+It never invokes a supplier. A migration file carrying a script without its receipt would
+leave a Verify-mode application unable to start, and a later Apply run would execute the
+script a second time. Typed runtime/SDK document and hash parity
 remain unchanged; this decision requires no schema-document format bump. The owner kept the refusal
 (decision 82, 2026-10-15).
 
 **Scripts with SDK migrations, today.** Declare the scripts in a separate small executable that does
 not set `CohesionDatabaseProject`: it declares the same database with the same typed schema plus its
-`Script(...)` calls, and runs once in Apply mode during deployment. The application keeps the SDK
+`Script(...)` or `Scripts(...)` calls, and runs once in Apply mode during deployment. The application keeps the SDK
 pipeline and the typed schema only, and starts in Verify mode. Verify checks receipts only for the
 scripts the application itself declares, and typed reconciliation tracks script-created objects, so
 the migrator's tables, functions, domains and data serve the application without drift. The SQL

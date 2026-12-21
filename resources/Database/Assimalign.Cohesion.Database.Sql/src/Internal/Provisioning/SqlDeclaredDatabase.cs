@@ -152,17 +152,18 @@ internal sealed partial class SqlDeclaredDatabase
             }
         }
 
-        var scripts = declaration.Scripts.ConvertAll(script => new SqlDeclaredScript(script.Name, script.Sql, parserOptions));
+        var scripts = declaration.DeclaredScripts.ConvertAll(script => new SqlDeclaredScript(script.Name, script.Sql, parserOptions));
         ValidateScriptOwnership(compiled, scripts);
         return new SqlDeclaredDatabase(
             declaration.Name,
             collation,
             declaration.Provisioning,
             compiled,
-            declaration.RunMigrationsInline || scripts.Count > 0)
+            declaration.RunMigrationsInline || scripts.Count > 0 || declaration.ScriptSuppliers.Count > 0)
         {
             _scripts = scripts.AsReadOnly(),
-            _scriptHash = SqlDeclaredScript.Hash(scripts),
+            _suppliers = declaration.ScriptSuppliers.ToArray(),
+            _scriptHash = declaration.ScriptSuppliers.Count == 0 ? SqlDeclaredScript.Hash(scripts) : null,
         };
     }
 
@@ -192,6 +193,12 @@ internal sealed partial class SqlDeclaredDatabase
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeclaredDatabaseProvisionAsyncFailure, SqlProvisioningCodes.CollationMismatch, engine.Name, Name, existing.Name, Collation.Name));
         }
 
+        if (_suppliers.Length != 0)
+        {
+            _scripts = await ExpandScriptsAsync(database, engine.ParserOptions, cancellationToken).ConfigureAwait(false);
+            _suppliers = []; // The engine retains the declaration, but only the build needs the callbacks.
+            ValidateScriptOwnership(Schema, _scripts);
+        }
         await ValidateScriptsAsync(database, cancellationToken).ConfigureAwait(false);
         if (Schema is not null)
         {

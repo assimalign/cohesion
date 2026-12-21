@@ -277,7 +277,7 @@
   <data name="EngineNamespaceDependentObjects" xml:space="preserve"><value>Cannot drop schema '{0}' because other objects depend on it. Use DROP SCHEMA ... CASCADE to drop the dependent objects too.</value></data>
   <data name="DefaultNamespaceProtected" xml:space="preserve"><value>Cannot drop schema 'dbo': code-first provisioning depends on this pre-existing SQL namespace.</value></data>
   <data name="SystemNamespaceReadOnly" xml:space="preserve"><value>System namespace '{0}' is read-only.</value></data>
-  <data name="ScriptNamespaceTypedObjects" xml:space="preserve"><value>CS03205: Declared script '{0}' cannot DROP SCHEMA '{1}' CASCADE over typed schema objects; declare the change in the typed schema. Nothing was opened or written.</value></data>
+  <data name="ScriptNamespaceTypedObjects" xml:space="preserve"><value>CS03205: Declared script '{0}' cannot DROP SCHEMA '{1}' CASCADE over typed schema objects; declare the change in the typed schema. {2}</value></data>
   <data name="CteDuplicateName" xml:space="preserve"><value>Common table expression name '{0}' is declared more than once.</value></data>
   <data name="CteMutualRecursion" xml:space="preserve"><value>Mutual recursion between WITH items is not implemented.</value></data>
   <data name="CteRecursiveForm" xml:space="preserve"><value>Recursive query '{0}' must have the form non-recursive term UNION [ALL] recursive term.</value></data>
@@ -907,7 +907,14 @@
   <data name="DeclaredDatabaseProvisionAsyncFailure3" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2}. The engine declares this database, so its build fails before the engine accepts work: register the domain on the engine's builder (SqlDatabaseEngineBuilder.Types), or drop the column through an engine that does not declare the database.</value></data>
   <data name="DatabaseOpenOrCreateAsyncFailure" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': the database does not exist. It is declared in Verify mode, so it is not created; create and migrate it out of band, or declare it in Apply mode.</value></data>
   <data name="SqlDeclaredDatabaseRefuseFailure" xml:space="preserve"><value>{0}: SQL engine '{1}' cannot provision database '{2}': {3} Nothing was opened or written.</value></data>
-  <data name="ValidateScriptOwnershipFailure" xml:space="preserve"><value>CS03205: Declared script '{0}' cannot alter or drop typed schema object '{1}'; declare the change in the typed schema. Nothing was opened or written.</value></data>
+  <data name="ValidateScriptOwnershipFailure" xml:space="preserve"><value>CS03205: Declared script '{0}' cannot alter or drop typed schema object '{1}'; declare the change in the typed schema. {2}</value></data>
+  <data name="ScriptBeforeOpen" xml:space="preserve"><value>Nothing was opened or written.</value></data>
+  <data name="ScriptBeforeApply" xml:space="preserve"><value>No declared script ran for this database.</value></data>
+  <data name="ScriptSupplierNullList" xml:space="preserve"><value>Database '{0}', script supplier {1} returned a null list. Return an empty list for no scripts.</value></data>
+  <data name="ScriptSupplierInvalidName" xml:space="preserve"><value>Database '{0}', script supplier {1}, entry {2} requires a nonblank name of at most {4} characters.</value></data>
+  <data name="ScriptSupplierInvalidBody" xml:space="preserve"><value>Database '{0}', script supplier {1}, entry {2} ('{3}') requires nonblank SQL.</value></data>
+  <data name="ScriptSupplierDuplicateName" xml:space="preserve"><value>Database '{0}', script supplier {1}, entry {2} duplicates the declared script name '{3}'.</value></data>
+  <data name="ScriptSupplierParseFailure" xml:space="preserve"><value>Database '{0}' could not parse supplied script '{1}'. {2}</value></data>
   <data name="DatabaseValidateScriptsAsyncFailure" xml:space="preserve"><value>CS03201: Declared script '{0}' has a different body from its recorded SHA-256. Use a new name for forward-only changes.</value></data>
   <data name="DatabaseValidateScriptsAsyncFailure2" xml:space="preserve"><value>CS03201: Declared script '{0}' has an inconsistent recorded statement count or target list.</value></data>
   <data name="DatabaseValidateScriptsAsyncFailure3" xml:space="preserve"><value>CS03201: Declared script '{0}', statement {1} targets '{2}' but its receipt records '{3}'.</value></data>

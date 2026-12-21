@@ -17,7 +17,78 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlDeclaredDatabase
 {
     private IReadOnlyList<SqlDeclaredScript> _scripts = [];
-    private string _scriptHash = string.Empty;
+    private SqlScriptSupplier[] _suppliers = [];
+    // Only a fully static declaration can use or publish the constant-time marker.
+    private string? _scriptHash;
+
+    private async ValueTask<IReadOnlyList<SqlDeclaredScript>> ExpandScriptsAsync(
+        SqlDatabase database, SqlQueryParserOptions options, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var recorded = database.Catalog.Scripts;
+        var snapshot = new SqlScriptReceipt[recorded.Count];
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            var receipt = recorded[i];
+            snapshot[i] = new SqlScriptReceipt(receipt.Name, receipt.CompletedStatements == receipt.StatementCount);
+        }
+        Array.Sort(snapshot, static (left, right) => string.CompareOrdinal(left.Name, right.Name));
+        var receipts = Array.AsReadOnly(snapshot);
+
+        // Include even the static names that follow the last supplier.
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var script in _scripts) { names.Add(script.Name); }
+        var expanded = new List<SqlDeclaredScript>(_scripts.Count);
+        int next = 0;
+        for (int index = 0; index < _suppliers.Length; index++)
+        {
+            var supplier = _suppliers[index];
+            while (next < supplier.PrecedingScriptCount) { expanded.Add(_scripts[next++]); }
+            cancellationToken.ThrowIfCancellationRequested();
+            IReadOnlyList<SqlScript> batch;
+            await using (var session = await database.CreateSessionAsync(cancellationToken).ConfigureAwait(false))
+            {
+                batch = await supplier.Supply(session, receipts, cancellationToken).ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (batch is null) { throw InvalidResult(ErrorMessages.ScriptSupplierNullList, index); }
+            // Consume the list before another callback can reuse or change it.
+            for (int item = 0; item < batch.Count; item++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var script = batch[item];
+                if (string.IsNullOrWhiteSpace(script.Name) || script.Name.Length > SqlDatabaseBuilder.MaximumScriptNameLength)
+                {
+                    throw InvalidResult(ErrorMessages.ScriptSupplierInvalidName, index, item);
+                }
+                if (string.IsNullOrWhiteSpace(script.Sql))
+                {
+                    throw InvalidResult(ErrorMessages.ScriptSupplierInvalidBody, index, item, script.Name);
+                }
+                if (!names.Add(script.Name))
+                {
+                    throw InvalidResult(ErrorMessages.ScriptSupplierDuplicateName, index, item, script.Name);
+                }
+                try
+                {
+                    expanded.Add(new SqlDeclaredScript(script.Name, script.Sql, options) { IsSupplied = true });
+                }
+                catch (DatabaseException error) when (error is not SqlScriptException)
+                {
+                    throw new SqlScriptException(string.Format(CultureInfo.CurrentCulture,
+                        ErrorMessages.ScriptSupplierParseFailure, Name, script.Name, error.Message), error);
+                }
+            }
+        }
+        while (next < _scripts.Count) { expanded.Add(_scripts[next++]); }
+        cancellationToken.ThrowIfCancellationRequested();
+        return expanded.AsReadOnly();
+
+        SqlScriptException InvalidResult(string format, int supplier, int item = 0, string? name = null)
+            => new(SqlProvisioningCodes.InvalidScriptDeclaration, string.Format(CultureInfo.CurrentCulture,
+                format, Name, supplier + 1, item + 1, name, SqlDatabaseBuilder.MaximumScriptNameLength));
+    }
 
     private static void ValidateScriptOwnership(SqlCompiledSchema? schema, IReadOnlyList<SqlDeclaredScript> scripts)
     {
@@ -30,7 +101,8 @@ internal sealed partial class SqlDeclaredDatabase
                     dropSchema.Name.Equals(SqlPlanner.DefaultSchema, StringComparison.OrdinalIgnoreCase) && schema.Tables.Count != 0)
                 {
                     throw new SqlScriptException("CS03205", string.Format(CultureInfo.CurrentCulture,
-                        ErrorMessages.ScriptNamespaceTypedObjects, script.Name, dropSchema.Name), dropSchema.Location);
+                        ErrorMessages.ScriptNamespaceTypedObjects, script.Name, dropSchema.Name,
+                        script.IsSupplied ? ErrorMessages.ScriptBeforeApply : ErrorMessages.ScriptBeforeOpen), dropSchema.Location);
                 }
                 SqlTableReference? target = request.Statement.SqlExpression switch
                 {
@@ -49,13 +121,16 @@ internal sealed partial class SqlDeclaredDatabase
                         !string.Equals(table.PrimaryKey?.Name, index.IndexName, StringComparison.OrdinalIgnoreCase)) { continue; }
                     objectName += "." + index.IndexName;
                 }
-                throw new SqlScriptException("CS03205", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateScriptOwnershipFailure, script.Name, objectName), request.Statement.SqlExpression.Location);
+                throw new SqlScriptException("CS03205", string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.ValidateScriptOwnershipFailure, script.Name, objectName,
+                    script.IsSupplied ? ErrorMessages.ScriptBeforeApply : ErrorMessages.ScriptBeforeOpen), request.Statement.SqlExpression.Location);
             }
         }
     }
 
     private bool ScriptsApplied(SqlDatabase database)
-        => database.Catalog.ScriptState is { } state && state.ContentHash == _scriptHash && state.Generation == database.Catalog.DdlGeneration;
+        => _scriptHash is not null && database.Catalog.ScriptState is { } state &&
+            state.ContentHash == _scriptHash && state.Generation == database.Catalog.DdlGeneration;
 
     private async ValueTask ValidateScriptsAsync(SqlDatabase database, CancellationToken cancellationToken)
     {
@@ -63,7 +138,13 @@ internal sealed partial class SqlDeclaredDatabase
         var receipts = database.Catalog.Scripts.ToDictionary(receipt => receipt.Name, StringComparer.Ordinal);
         foreach (var script in _scripts)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             receipts.TryGetValue(script.Name, out var receipt);
+            if (Mode == SqlProvisioningMode.Verify && script.IsSupplied &&
+                (receipt is null || receipt.ContentHash != script.ContentHash || receipt.CompletedStatements != script.Statements.Count))
+            {
+                throw IncompleteReceipt(script.Name);
+            }
             if (receipt is not null && receipt.ContentHash != script.ContentHash)
             {
                 throw new SqlScriptException("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure, script.Name));
@@ -93,7 +174,7 @@ internal sealed partial class SqlDeclaredDatabase
             }
             if (Mode == SqlProvisioningMode.Verify && (receipt is null || receipt.CompletedStatements != script.Statements.Count))
             {
-                throw new SqlScriptException("CS03202", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure5, script.Name));
+                throw IncompleteReceipt(script.Name);
             }
         }
         if (Mode == SqlProvisioningMode.Verify) { return; }
@@ -121,6 +202,9 @@ internal sealed partial class SqlDeclaredDatabase
             }
         }
     }
+
+    private static SqlScriptException IncompleteReceipt(string name)
+        => new("CS03202", string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure5, name));
 
     private async ValueTask ApplyScriptsAsync(SqlDatabase database, CancellationToken cancellationToken)
     {
@@ -203,7 +287,10 @@ internal sealed partial class SqlDeclaredDatabase
         {
             await database.Catalog.SaveSchemaStateAsync(new SqlCatalogSchemaState(Schema.Hash, Schema.CanonicalDocument, database.Catalog.DdlGeneration), cancellationToken).ConfigureAwait(false);
         }
-        await database.Catalog.SaveScriptStateAsync(new SqlCatalogScriptState(_scriptHash, database.Catalog.DdlGeneration), cancellationToken).ConfigureAwait(false);
+        if (_scriptHash is not null)
+        {
+            await database.Catalog.SaveScriptStateAsync(new SqlCatalogScriptState(_scriptHash, database.Catalog.DdlGeneration), cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static string ScriptTarget(SqlDatabase database, SqlDeclaredScript script, int position, SqlCatalogScript receipt)

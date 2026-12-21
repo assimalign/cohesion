@@ -67,6 +67,7 @@ internal sealed class SqlDeclaredScript
         SqlDropDomainExpression domain => SqlDefinitionBinder.DomainKey(domain.Name),
         _ => string.Empty,
     };
+    internal bool IsSupplied { get; init; }
     internal string Name { get; }
     internal string ContentHash { get; }
     internal IReadOnlyList<SqlQueryRequest> Statements { get; }

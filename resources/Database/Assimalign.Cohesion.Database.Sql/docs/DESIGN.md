@@ -5406,9 +5406,9 @@ DIALECT.md records precision 1..28, scale 0..precision, and explicit string/bina
 1..10485760. Bare VARCHAR/TEXT retain their unbounded meaning; CHAR defaults to one and pads (#1437).
 Invalid SQL modifiers are CS00005 naming the column, domain, function parameter/result or CAST
 target. Text execution throws DatabaseParseException; the server sends ParseFailure and keeps the
-connection usable. Declared scripts parse in Build before database I/O, so the same failure precedes
-any script effects. Typed schema declarations use their existing UnsupportedType validation enum.
-Script receipts and ownership use CS03201–CS03205. There is no persisted-catalog upgrade
+connection usable. Build parses static scripts before database I/O and supplied scripts after open.
+Both checks precede script effects. Typed schema declarations use their existing UnsupportedType
+validation enum. Script validation and ownership use CS03201–CS03206. There is no persisted-catalog upgrade
 or compatibility reader: nothing has shipped. Both the full-definition ALTER COLUMN form and
 PostgreSQL's TYPE/USING form use this modifier admission; TYPE/USING rewrites through #1447's
 shared exclusive copier.
@@ -10654,6 +10654,49 @@ requested normalized name and parameter signature, not every overload sharing th
 an unknown function signature is CS01009 (42883); a duplicate function is CS03065 (42723). No interface, new project reference,
 shipped-to-shipped internal grant or assembly scanning was added.
 
+### Supplying scripts during the engine build
+
+A caller may compute scripts from database state with `SqlDatabaseBuilder.Scripts(supply)`.
+The callback receives a borrowed `SqlDatabaseSession`, an `IReadOnlyList<SqlScriptReceipt>`
+and the build cancellation token. It returns a `ValueTask<IReadOnlyList<SqlScript>>`.
+The engine processes each declared database in order.
+
+1. Before opening files, Build parses static `Script(name, sql)` declarations and checks typed
+   ownership. It preserves the position of each supplier among those declarations.
+2. Build opens the database, creating it only in Apply mode, loads definitions and checks the
+   collation. Before typed apply or verification and before any script, it takes one immutable
+   snapshot of all recorded script names for this database, sorted by `StringComparer.Ordinal`.
+   It includes static and supplied names omitted by this build. `IsComplete` is true when the
+   recorded prefix covers every statement. An interrupted script can have an empty prefix
+   because its receipt precedes the first statement.
+3. Build awaits suppliers once each in registration order. Each sees the same snapshot and
+   pre-script database, even after an earlier static declaration. Each callback gets a fresh
+   ordinary session without provisioning privileges. Use it for reads only. SQL sessions
+   have no read-only execution mode. Await all work and dispose results before returning.
+   The engine disposes the session on return, exception or cancellation.
+4. Each result replaces its registration in list order. An empty list contributes nothing.
+   Build consumes each list before invoking the next supplier. A null list, a default entry,
+   blank or null name or SQL, a name over 128 characters, or a duplicate name anywhere in the
+   declaration is refused with `SqlScriptException` and `CS03206`. Names are case-sensitive.
+5. Static and supplied bodies share the engine parser options, statement splitter, exact UTF-8
+   SHA-256, transaction-control refusal (`CS03203`) and typed ownership checks (`CS03205`).
+   A supplied parse failure carries its parser diagnostics and cause in `SqlScriptException`.
+   Build validates receipts for the whole expanded declaration before executing any script.
+   Statements still bind against the database at their own point of execution.
+6. Verify invokes suppliers and requires a complete, matching receipt for every returned script
+   (`CS03202`). It executes no scripts. In Apply, a changed body under a recorded name fails
+   with `CS03201`. Omission leaves the receipt as it stands, including an interrupted prefix.
+7. Apply runs the typed schema inline first. A held schema prevents script execution. Otherwise
+   the usual receipt runner executes the expanded list in order and resumes identical scripts
+   after their committed prefixes. A declaration with any supplier neither consults nor writes
+   the static script-set marker, even if every supplier returns an empty list.
+8. Callback failures propagate to Build. Cancellation is checked around callbacks, during
+   expansion and between statements. Build stops, disposes the engine and keeps prior commits,
+   including those of earlier databases. A callback or preflight failure leaves this database's
+   scripts unstarted. Opening or creating the database may already have taken place.
+
+### Statement receipts and recovery
+
 Scripts use statement-granular recovery. An internal `ExecuteScriptAsync(request, publication)`
 call carries the statement's expected object, exact preceding receipt and observed catalog
 generation through its context. Ordinary catalog mutations retain their pre-E4 signatures;
@@ -10682,7 +10725,8 @@ diagnostics, source spans and inner exception. Constraint violations, cancellati
 and storage failures keep their execution exception types. Typed migrations continue to report
 SqlSchemaMigrationException.
 
-The ordered script-set digest is computed before I/O. A matching digest plus DDL generation
+For static-only declarations the ordered script-set digest is computed before I/O.
+A matching digest plus DDL generation
 skips reconciliation in O(1), without parsing, hashing, receipt scans or catalog walks. Verify
 requires complete checksum-matching receipts and executes nothing. Outside the O(1) skip, Apply
 and Verify compare every completed statement's recorded target with its declared SQL and refuse
@@ -10695,10 +10739,11 @@ verifiable after a domain or its declaration is removed or redefined. The receip
 unreleased catalog format 10. Script-created table/index identities keep typed reconciliation
 from dropping raw-owned objects. A continuous receipt
 generation chain repairs the typed marker after a crash between typed apply and script completion.
-The typed schema exclusively owns its declared objects (owner decision 78, 2026-10-15). Before any database is opened, declaration
-compilation refuses script ALTER TABLE/DROP TABLE of a typed table and DROP INDEX of a typed index,
-including the primary key, with `CS03205` naming the object and directing the change to the typed
-schema. Thus refusal leaves the database exactly as it was before Build. Scripts may create and
+The typed schema exclusively owns its declared objects (owner decision 78, 2026-10-15).
+Declaration compilation refuses static ALTER TABLE/DROP TABLE of a typed table and DROP INDEX
+of a typed index, including the primary key, before any database opens. The same check runs for
+supplied scripts after open. Both report `CS03205` naming the object and directing the change to
+the typed schema. Scripts may create and
 later alter their own tables, add their own indexes to typed tables, and run DML. The typed marker
 records only typed objects, whose structure scripts cannot change; it is safe to advance its
 generation after script execution or receipt-chain recovery.
@@ -13089,8 +13134,8 @@ including its retained function type spellings, and validate created table/index
 inconsistency is `CS03201`. No multi-statement catalog transaction was introduced. History is
 forward-only.
 
-The engine preflights declared scripts against the typed schema before opening files: scripts
-cannot ALTER/DROP typed tables or DROP typed indexes (`CS03205`). Script-created tables may
+The engine checks typed ownership before opening files for static scripts and during expansion
+for supplied scripts. Neither can ALTER/DROP typed tables or DROP typed indexes (`CS03205`). Script-created tables may
 evolve through later scripts, and script-created indexes on typed tables remain separately
 tracked. The typed schema document therefore stays an accurate record of its own objects when
 the engine advances its generation after a script commit.

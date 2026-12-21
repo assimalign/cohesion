@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// The engine refused a declared SQL script or failed to apply one of its statements.
 /// </summary>
 /// <remarks>
-/// Script checks report CS03201 through CS03205. When a statement failure is wrapped,
+/// Script checks report CS03201 through CS03206. When a statement failure is wrapped,
 /// <see cref="DatabaseException.Diagnostics"/> retains the original codes and source spans
 /// and <see cref="System.Exception.InnerException"/> carries the cause. Earlier committed
 /// statements keep their receipts and are skipped when the same script resumes.

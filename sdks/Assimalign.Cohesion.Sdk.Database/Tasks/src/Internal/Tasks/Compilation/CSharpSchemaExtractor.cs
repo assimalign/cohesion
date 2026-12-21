@@ -147,7 +147,7 @@ internal sealed class CSharpSchemaExtractor
                     continue;
                 }
 
-                if (method.Name == "Script" && DisplayTypeName(method.ContainingType) == databaseBuilderType)
+                if (method.Name is "Script" or "Scripts" && DisplayTypeName(method.ContainingType) == databaseBuilderType)
                 {
                     Error("COHDBSDK110", "Declared scripts are runtime journaled migrations and are not extracted into the typed-schema artifact. Provision them with an Apply-mode deployment before Verify-mode startup; keep this declaration outside the SDK schema compilation.", invocation.GetLocation());
                 }
