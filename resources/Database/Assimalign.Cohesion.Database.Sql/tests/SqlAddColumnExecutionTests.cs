@@ -8,7 +8,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -115,14 +114,10 @@ public sealed class SqlAddColumnExecutionTests
     public async Task ExecuteAsync_SchemaOwnedTable_ShouldRejectDefaultedAdditionAndPreserveRows()
     {
         // Arrange
-        await using var engine = SqlDatabaseEngine.Create("add-column-owner", new SqlDatabaseEngineOptions());
-        var database = await engine.CreateDatabaseAsync("additions", cancellationToken: CancellationToken.None);
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "additions", false, [],
-            [new CompiledSchemaTable("additions", "Tests.Additions",
-                [new CompiledSchemaColumn("id", DatabaseType.Int32, IsNullable: false),
-                 new CompiledSchemaColumn("label", DatabaseType.String, IsNullable: true)], null, [], [])], []);
-        await database.ApplySchemaAsync(schema,
-            cancellationToken: CancellationToken.None);
+        await using var engine = await SqlDatabaseEngine.CreateBuilder("add-column-owner")
+            .AddDatabase("additions", builder => builder.Script("create", "CREATE TABLE additions (id INT NOT NULL, label TEXT)"))
+            .BuildAsync();
+        var database = await engine.OpenDatabaseAsync("additions");
         await using var session = await database.CreateSessionAsync(cancellationToken: CancellationToken.None);
         await ExecuteAsync(session, "INSERT INTO additions VALUES (1, 'original'), (2, NULL)");
 

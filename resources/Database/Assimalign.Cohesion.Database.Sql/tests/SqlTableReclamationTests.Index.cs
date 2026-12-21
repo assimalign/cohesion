@@ -37,16 +37,23 @@ public sealed partial class SqlTableReclamationTests
             var builder = Builder(storage);
             builder.AddDatabase("db", declaration =>
             {
-                declaration.Schema(schema =>
+                if (source == "schema")
                 {
-                    schema.AllowDestructiveChanges();
-                    schema.Table<Item>("t", table =>
+                    declaration.Schema(schema =>
                     {
-                        table.Key(row => row.Id);
-                        table.Column(row => row.Payload, "VARCHAR(1000)");
-                        if (source == "schema" && !dropping) { table.Index(row => row.Payload); }
+                        schema.AllowDestructiveChanges();
+                        schema.Table<Item>("t", table =>
+                        {
+                            table.Key(row => row.Id);
+                            table.Column(row => row.Payload, "VARCHAR(1000)");
+                            if (!dropping) { table.Index(row => row.Payload); }
+                        });
                     });
-                });
+                }
+                else
+                {
+                    declaration.Script("table", "CREATE TABLE t (Id INT NOT NULL, Payload VARCHAR(1000), CONSTRAINT PK_t PRIMARY KEY (Id))");
+                }
                 if (source == "script")
                 {
                     declaration.Script("create", create);
@@ -149,8 +156,8 @@ public sealed partial class SqlTableReclamationTests
                 (live ? new[] { kept, lost } : new[] { kept }).OrderBy(index => index.RootPageId));
             AssertPageAccounting(database, live ? null : owner);
             foreach (var page in treePages) { database.DataStorage.FreeSpaceMap.IsAllocated(page).ShouldBe(live); }
-            await SqlJointTypeMigrationTests.ReadSurvivingTreeAsync(database, kept, rows, token);
-            if (live) { await SqlJointTypeMigrationTests.ReadSurvivingTreeAsync(database, lost, rows, token); }
+            await ReclamationWait.ReadSurvivingTreeAsync(database, kept, rows, token);
+            if (live) { await ReclamationWait.ReadSurvivingTreeAsync(database, lost, rows, token); }
             engine.Workers.OfType<SqlVersionPurgeWorker>().Single().FailureCount.ShouldBe(0);
         }
     }

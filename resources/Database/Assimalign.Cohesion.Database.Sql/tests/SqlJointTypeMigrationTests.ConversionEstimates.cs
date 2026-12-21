@@ -200,7 +200,7 @@ public sealed partial class SqlJointTypeMigrationTests
             await using var reader = await database.CreateSessionAsync(guard.Token);
             (await RowsAsync(reader, "SELECT COUNT(*) FROM items", guard.Token)).Single()[0].ShouldBe(16384L);
             _output.WriteLine($"opaque cast: N={database.SchemaProvisioner.JointSpaceNeed}; capacity={storage.VolumeCapacityBytes}; peak={storage.PeakAllocatedBytes}; actual={storage.AllocatedBytes}; code={failure.Diagnostics[0].Code}");
-            await DrainReclamationAsync(database, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(database, guard.Token);
             database.Coordinator.Checkpoint(guard.Token);
             checkpoints.ShouldBeGreaterThan(0);
             storage.CapacityFailures.ShouldBe(0);

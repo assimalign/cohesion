@@ -94,7 +94,7 @@ public sealed partial class SqlJointTypeMigrationTests
             batches.ShouldBeGreaterThan(0);
             busy.ShouldBe(0);
             checkpoints.ShouldBeGreaterThan(0);
-            peak.ShouldBeLessThanOrEqualTo(SqlSchemaProvisioner.JointCopyCheckpointBytes + 128L * 2 * (Page.Size + 46) + 152);
+            peak.ShouldBeLessThanOrEqualTo(SqlCopyBudget.CopyCheckpointBytes + 128L * 2 * (Page.Size + 46) + 152);
             database.Catalog.SchemaState!.ContentHash.ShouldBe(cancel ? source.Hash : target.Hash);
             database.Catalog.PendingMigration.ShouldBeNull();
             database.IsOffline.ShouldBeFalse();
@@ -157,7 +157,7 @@ public sealed partial class SqlJointTypeMigrationTests
             // Assert: retry preserves the copied schema; cancellation preserves its predecessor.
             busy.ShouldBeGreaterThan(0);
             checkpoints.ShouldBe(cancel ? 0 : 1);
-            peak.ShouldBeLessThanOrEqualTo(SqlSchemaProvisioner.JointCopyCheckpointBytes + 128L * 2 * (Page.Size + 46) + 152);
+            peak.ShouldBeLessThanOrEqualTo(SqlCopyBudget.CopyCheckpointBytes + 128L * 2 * (Page.Size + 46) + 152);
             database.Catalog.SchemaState!.ContentHash.ShouldBe(cancel ? source.Hash : target.Hash);
             database.Catalog.PendingMigration.ShouldBeNull();
             database.IsOffline.ShouldBeFalse();
@@ -244,7 +244,7 @@ public sealed partial class SqlJointTypeMigrationTests
             bracket.Commit();
         }
         long before = database.DataStorage.Journal.Length;
-        before.ShouldBeGreaterThan(SqlSchemaProvisioner.JointCopyCheckpointBytes);
+        before.ShouldBeGreaterThan(SqlCopyBudget.CopyCheckpointBytes);
 
         // Act
         await database.ApplySchemaAsync(NarrowDeclaration(true, false), guard.Token);

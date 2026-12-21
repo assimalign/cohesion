@@ -84,14 +84,17 @@ public sealed partial class SqlJointTypeMigrationTests
         using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         const string script = "CREATE TABLE script_marker (Value INT); INSERT INTO script_marker VALUES (1); " +
             "CREATE TABLE copied AS SELECT Payload FROM items ORDER BY Payload; INSERT INTO script_marker VALUES (2);";
-        var storage = await SeedIntegrationAsync(guard.Token);
+        var storage = new CrashCaptureSqlStorageStrategy();
         var builder = Builder(storage);
         builder.Options.StatementMemoryBudget = integrationSmallBudget;
         CrashCaptureSqlStorageStrategy crash;
         await using (var engine = await builder.BuildAsync(guard.Token))
         {
-            var database = await engine.OpenDatabaseAsync("typed", guard.Token);
-            await database.ApplySchemaAsync(IntegrationSchema(true), guard.Token);
+            var database = await engine.CreateDatabaseAsync("typed", guard.Token);
+            await ExecuteOwnedDdlAsync(database, guard.Token,
+                "CREATE TABLE items (Value BIGINT NOT NULL, Payload TEXT NOT NULL)");
+            SeedRaw(database, [1L, new string('x', 256)], integrationRows);
+            await ExecuteOwnedDdlAsync(database, guard.Token, "CREATE INDEX ix_value ON items(Value)");
             var declaration = new SqlDatabaseBuilder(SqlDatabaseEngine.CreateBuilder("script-declaration"), "typed");
             declaration.Script("001", script);
             var compiled = SqlDeclaredDatabase.Compile(engine.Name, declaration, null, engine.Functions, engine.Types, engine.ParserOptions);

@@ -46,7 +46,6 @@ internal sealed partial class SqlSchemaProvisioner
 
     private readonly SqlDatabase _database;
     private readonly SqlCatalog _catalog;
-    private readonly SemaphoreSlim _applyGate = new(1, 1);
     private string? _validatedHash;
     private string? _formatCheckedStateDocument;
     private string? _formatCheckedPendingDocument;
@@ -120,7 +119,7 @@ internal sealed partial class SqlSchemaProvisioner
         }
         // The worker retains this gate after handoff. Never queue outside the lock
         // manager: a caller may own a transaction the current migration needs.
-        if (!TryEnterApply(cancellationToken))
+        if (!_database.Maintenance.TryEnter(cancellationToken))
         {
             throw new DatabaseObjectLockedException(schema.Name, schema.Name, "APPLY SCHEMA");
         }
@@ -280,7 +279,7 @@ internal sealed partial class SqlSchemaProvisioner
             }
             finally
             {
-                if (!transferred) { _applyGate.Release(); }
+                if (!transferred) { _database.Maintenance.Release(); }
             }
         }
     }
@@ -300,7 +299,7 @@ internal sealed partial class SqlSchemaProvisioner
     {
         ArgumentNullException.ThrowIfNull(schema);
         _database.Definitions.EnsureDefinitions(cancellationToken);
-        if (!TryEnterApply(cancellationToken))
+        if (!_database.Maintenance.TryEnter(cancellationToken))
         {
             throw new DatabaseObjectLockedException(schema.Name, schema.Name, "VERIFY SCHEMA");
         }
@@ -338,7 +337,7 @@ internal sealed partial class SqlSchemaProvisioner
         finally
         {
             EndTrace();
-            _applyGate.Release();
+            _database.Maintenance.Release();
         }
     }
 

@@ -8,24 +8,55 @@ using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-internal sealed partial class SqlSchemaProvisioner
+// Table rewrites and schema jobs share exclusive admission. A job may release
+// the semaphore during a checkpoint wait while keeping its reservation.
+[System.Diagnostics.DebuggerDisplay("SqlTableMaintenance")]
+[System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
+internal sealed class SqlTableMaintenance
 {
-    private readonly object _rewriteSync = new();
+    private readonly SqlDatabase _database;
+    private readonly SemaphoreSlim _applyGate = new(1, 1);
+    private int _reserved;
+    internal object LifecycleSync { get; } = new();
     private SqlTableRewrite? _rewrite;
     // Instance-local test observation at the final transaction cleanup boundary.
     internal Action? RewriteRolledBack { get; set; }
     internal bool RewriteCancellationRequested
     {
-        get { lock (_rewriteSync) { return _rewrite?.IsCancellationRequested == true; } }
+        get { lock (LifecycleSync) { return _rewrite?.IsCancellationRequested == true; } }
+    }
+
+    internal SqlTableMaintenance(SqlDatabase database) => _database = database;
+
+    internal bool TryEnter(CancellationToken token)
+    {
+        if (!_applyGate.Wait(0, token)) { return false; }
+        if (Volatile.Read(ref _reserved) == 0) { return true; }
+        _applyGate.Release();
+        return false;
+    }
+
+    internal void Release() => _applyGate.Release();
+
+    internal void Suspend()
+    {
+        Volatile.Write(ref _reserved, 1);
+        _applyGate.Release();
+    }
+
+    internal async Task ResumeAsync()
+    {
+        await _applyGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        Volatile.Write(ref _reserved, 0);
     }
 
     internal ValueTask RewriteAsync(SqlCatalogTable table, CancellationToken cancellationToken)
     {
         SqlTableRewrite? rewrite = null;
-        lock (_rewriteSync)
+        lock (LifecycleSync)
         {
             ObjectDisposedException.ThrowIf(_database.IsClosed, _database);
-            if (!TryEnterApply(cancellationToken))
+            if (!TryEnter(cancellationToken))
             {
                 throw new DatabaseObjectLockedException(_database.Name, _database.Name, "REWRITE TABLE");
             }
@@ -59,17 +90,17 @@ internal sealed partial class SqlSchemaProvisioner
 
     internal void ReleaseRewrite()
     {
-        lock (_rewriteSync)
+        lock (LifecycleSync)
         {
             _rewrite = null;
             _applyGate.Release();
         }
     }
 
-    private ValueTask StopRewriteAsync()
+    internal ValueTask StopRewriteAsync()
     {
         SqlTableRewrite? rewrite;
-        lock (_rewriteSync) { rewrite = _rewrite; }
+        lock (LifecycleSync) { rewrite = _rewrite; }
         return rewrite?.StopAsync() ?? ValueTask.CompletedTask;
     }
 
@@ -131,7 +162,7 @@ internal sealed partial class SqlSchemaProvisioner
                     provisioningProgress: (processed, total) => _database.ReportProvisioning(
                         new DatabaseProvisioningProgress("RewriteTable", table.Name, 1, 1, true, processed, total)));
                 metrics = statement.Metrics;
-                var executor = new SqlPlanExecutor(_database.DataStorage, _catalog, _database.IndexManager, _database.Definitions);
+                var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, _database.Definitions);
                 await executor.RewriteTableAsync(table, statement, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception failure)
@@ -149,7 +180,7 @@ internal sealed partial class SqlSchemaProvisioner
                 {
                     throw new AggregateException(operationFailure, cleanupFailure);
                 }
-                finally { _database.ReportProvisioning(_database.HeldProvisioning); }
+                finally { _database.RestoreProvisioningProgress(); }
             }
         }
         catch (Exception failure) when (_database.TranslateFailure(failure, metrics.SelfCommits != 0) is var translated && !ReferenceEquals(failure, translated))
@@ -161,5 +192,10 @@ internal sealed partial class SqlSchemaProvisioner
             _database.TableReclamation.ExitStatement(epoch);
             _database.TableReclamation.Request();
         }
+    }
+
+    private sealed class DebugView
+    {
+        public DebugView(SqlTableMaintenance value) { _ = value; }
     }
 }

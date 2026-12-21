@@ -188,7 +188,7 @@ public sealed partial class SqlJointTypeMigrationTests
                 if (!publication)
                 {
                     storage.MigrationAvailableBytes = database.SchemaProvisioner.JointSpaceDiscardBytes +
-                        Math.Max(SqlSchemaProvisioner.JointBracketBytes(128, 64), database.SchemaProvisioner.JointSpacePublicationBytes) + 256 * 1024;
+                        Math.Max(SqlCopyBudget.BracketBytes(128, 64), database.SchemaProvisioner.JointSpacePublicationBytes) + 256 * 1024;
                 }
             };
             database.SchemaProvisioner.JointStage = stage =>

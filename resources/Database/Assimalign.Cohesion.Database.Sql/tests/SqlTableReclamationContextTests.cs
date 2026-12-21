@@ -245,7 +245,7 @@ public sealed class SqlTableReclamationContextTests
             // lock holds the first fence open before any pending count is visible.
             TransactionContext? discovery = null;
             using var stop = new CancellationTokenSource();
-            var drain = SqlJointTypeMigrationTests.DrainReclamationAsync(database, stop.Token, () =>
+            var drain = ReclamationWait.DrainReclamationAsync(database, stop.Token, () =>
             {
                 releaseRun.Set();
                 while (discovery is null)

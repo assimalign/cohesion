@@ -44,7 +44,7 @@ public sealed partial class SqlJointTypeMigrationTests
             {
                 await writer.ExecuteAsync("INSERT INTO items VALUES" + string.Join(',', Enumerable.Repeat($"(1,'{payload}')", 64)), cancellationToken: guard.Token);
             }
-            await DrainReclamationAsync(database, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(database, guard.Token);
             storage = storage.CaptureDurableImages();
         }
         var builder = Builder(storage);
@@ -114,7 +114,7 @@ public sealed partial class SqlJointTypeMigrationTests
         finally { SqlPlanExecutor.IndexBuildBoundary = null; current.SchemaProvisioner.DeferredFailed = null; }
 
         // Assert: both routes keep the heap and clean every abandoned owner.
-        await DrainReclamationAsync(current, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(current, guard.Token);
         rebuiltOwner.ShouldNotBe(0UL);
         var ownerEvents = recorder.Events.Where(entry => Equals(entry.Payload?[0], engine.Name.ToString()) && Equals(entry.Payload?[2], (long)rebuiltOwner)).ToArray();
         ownerEvents.Where(entry => entry.EventId == 27).ShouldHaveSingleItem();

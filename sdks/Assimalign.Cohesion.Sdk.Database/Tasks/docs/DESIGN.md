@@ -84,17 +84,21 @@ The SDK accepts one declaration per database through either anchor below.
 | `SqlDatabaseBuilder.Schema(Action<SqlSchemaBuilder> declare)` | The constant first argument of the `SqlDatabaseEngineBuilder.AddDatabase(name, configure)` whose callback parameter receives the call. |
 | `SqlSchema.Create(name, configure)` or `SqlSchema.Compile(name, configure)` | Its constant `name`. A `SqlSchema` value reaches an engine through `AddDatabase(SqlSchema)` or `database.Schema(SqlSchema)`, neither of which is a second anchor. |
 
-The runtime's `database.Schema(declare)` is `SqlSchema.Create(<database name>, declare)`, so both
-anchors compile to the document the engine's build provisions and records.
+The extractor resolves both the engine instance members and the extension blocks in
+`Assimalign.Cohesion.Database.Sql.Schema.Migrations.SqlSchemaExtensions`. For a block member
+Roslyn supplies the receiver type through the extension parameter. For an explicit static call
+such as `SqlSchemaExtensions.Schema(database, declare)`, the first method parameter carries
+the receiver. In both cases the receiver must be the database parameter of the enclosing
+`AddDatabase` callback. Passing an existing schema value to either builder uses its original
+factory as the single declaration, even when the factory call is nested in the registration.
 
-The extractor recognizes the declaration DSL by metadata name: the two anchors, then calls on the
-sealed `SqlSchemaBuilder`, `SqlTableBuilder<TRow>` (``SqlTableBuilder`1``), `SqlTypeBuilder` and
-`SqlPrincipalBuilder` (`CSharpSchemaExtractor.cs`). Those strings change in the same commit as the
-types they name: a stale one compiles and then rejects every schema at build time. The task
-project references `Database.Sql.Schema` and `Database.Sql.Language`, so `SqlDatabaseBuilder` and
-`SqlDatabaseEngineBuilder` are names it matches in the consumer's compilation, never symbols it
-links against. The test project compiles its consumer sources against the real `Database.Sql`
-assembly, so renaming either builder fails the SDK tests in the same change.
+`CSharpSchemaExtractor` checks the declaring assembly and type of each registration, then
+reads calls on `SqlSchemaBuilder`, `SqlTableBuilder<TRow>`, `SqlTypeBuilder` and
+`SqlPrincipalBuilder` from the consumer's compilation. The task references
+`Database.Sql.Schema` and `Database.Sql.Language`. The engine and migrations assemblies
+are consumer metadata. Tests use both assemblies and additionally bind the real extension
+metadata against a minimal builder surface to exercise block syntax while the instance
+members take precedence.
 
 The C# function, trigger and extension declarations, their extraction and the expression
 canonicalizer that turned their lambdas into canonical C# text are gone (owner decision 57 of

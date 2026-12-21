@@ -6,9 +6,6 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Transactions;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
@@ -28,28 +25,16 @@ public sealed partial class SqlJointTypeMigrationTests
         var storage = new CrashCaptureSqlStorageStrategy();
         await using var engine = await Builder(storage).BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(OwnerDeclaration(false), guard.Token);
+        await using var writer = await database.CreateSessionAsync(guard.Token);
+        await writer.ExecuteAsync("CREATE TABLE rewrite (v BIGINT NOT NULL)", cancellationToken: guard.Token);
+        await writer.ExecuteAsync("CREATE TABLE items (v INT, w INT)", cancellationToken: guard.Token);
         SeedRaw(database, [7, 8], 256);
-        await database.ApplySchemaAsync(OwnerDeclaration(true, [new("ix_w", ["w"], false, Predicate: "v > 0")]), guard.Token);
+        await writer.ExecuteAsync("CREATE INDEX ix_w ON items(w) WHERE v > 0", cancellationToken: guard.Token);
         var registration = database.IndexManager.ExportRegistrations().Single();
         ulong owner = database.IndexManager.PageOwner(registration);
         owner.ShouldNotBe(Table(database).ObjectId);
         IndexOwnerPages(database, owner).ShouldBeGreaterThan(0);
-        await DrainReclamationAsync(database, guard.Token);
-        // The catalog fixture relinquishes typed ownership to exercise ordinary SQL DDL.
-        // The heap, registrations and physical trees are those built by the joint path.
-        foreach (var table in database.Catalog.Tables.ToArray())
-        {
-            var adhoc = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, table.Columns, table.PrimaryKeyColumns,
-                DatabaseObjectOwner.Adhoc, null, table.Constraints, table.DroppedColumnOrdinals);
-            var indexes = database.Catalog.GetIndexes(table.ObjectId).Select(index => new SqlCatalogIndex(index.TableObjectId,
-                index.Name, index.ColumnNames, index.IsUnique, DatabaseObjectOwner.Adhoc, null, index.IsPrimaryKey,
-                index.Predicate, index.PredicateColumns, index.PredicateFunctionCalls, index.KeyOrders)).ToArray();
-            await database.Catalog.PublishStorageReplacementAsync([], null, [], indexes, database.IndexManager.ExportRegistrations(),
-                new(), false, Assimalign.Cohesion.Database.Transactions.TransactionSequence.None, string.Empty, null, guard.Token,
-                definitionChange: true, kept: [adhoc], expectedKept: [table]);
-        }
-        await using var writer = await database.CreateSessionAsync(guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
 
         // Act
         await writer.ExecuteAsync(kind switch
@@ -57,7 +42,7 @@ public sealed partial class SqlJointTypeMigrationTests
             "table" => "DROP TABLE items",
             _ => "ALTER TABLE items DROP COLUMN v",
         }, cancellationToken: guard.Token);
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
 
         // Assert
         IndexOwnerPages(database, owner).ShouldBe(0);
@@ -154,15 +139,14 @@ public sealed partial class SqlJointTypeMigrationTests
         // Assert
         encoded.ShouldBe((owner, "dbo", "items"));
         (await RowsAsync(reader, "SELECT v,w FROM items", guard.Token)).Single().ShouldBe([7, 8]);
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         IndexOwnerPages(database, owner).ShouldBe(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - DROP SCHEMA CASCADE retires alternate owners in its namespace")]
     public async Task ExecuteAsync_AlternateOwnerDropSchema_ShouldReclaimTreePages()
     {
-        // Arrange: use the same alternate-owner reservation/build/publication path
-        // in an ad-hoc namespace, since typed tables live in protected dbo.
+        // Arrange an ordinary index with its own physical owner in an ad-hoc namespace.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var storage = new CrashCaptureSqlStorageStrategy();
         await using var engine = await Builder(storage).BuildAsync(guard.Token);
@@ -171,23 +155,14 @@ public sealed partial class SqlJointTypeMigrationTests
         await writer.ExecuteAsync("CREATE SCHEMA retirement", cancellationToken: guard.Token);
         await writer.ExecuteAsync("CREATE TABLE retirement.items(v INTEGER)", cancellationToken: guard.Token);
         database.Catalog.TryGetTable("retirement", "items", out var table).ShouldBeTrue();
-        ulong owner = database.Catalog.ReserveJointTreeOwner(table, guard.Token);
-        var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, guard.Token);
-        try
-        {
-            await database.Coordinator.ApplyStatementAsync(transaction, bracket => database.IndexManager.CreatePreparedAsync(transaction,
-                table.ObjectId, owner, new IndexDefinition("ix_v", IndexKind.BTree), guard.Token), durable: true, guard.Token);
-            var index = new SqlCatalogIndex(table.ObjectId, "ix_v", ["v"], false);
-            await database.Catalog.PublishStorageReplacementAsync([], null, [], [index], database.IndexManager.ExportRegistrations(includePrepared: true),
-                new(), false, TransactionSequence.None, string.Empty, null, guard.Token, definitionChange: true,
-                kept: [table], expectedKept: [table], treeOwners: [owner], publishTrees: database.IndexManager.PublishPrepared);
-        }
-        finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
+        await writer.ExecuteAsync("CREATE INDEX ix_v ON retirement.items(v)", cancellationToken: guard.Token);
+        ulong owner = database.IndexManager.PageOwner(database.IndexManager.ExportRegistrations().Single());
+        owner.ShouldNotBe(table.ObjectId);
         IndexOwnerPages(database, owner).ShouldBeGreaterThan(0);
 
         // Act
         await writer.ExecuteAsync("DROP SCHEMA retirement CASCADE", cancellationToken: guard.Token);
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
 
         // Assert
         IndexOwnerPages(database, owner).ShouldBe(0);

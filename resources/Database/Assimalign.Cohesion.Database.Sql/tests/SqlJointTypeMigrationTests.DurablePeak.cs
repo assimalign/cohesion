@@ -42,8 +42,8 @@ public sealed partial class SqlJointTypeMigrationTests
             }
         }
         db.Coordinator.Checkpoint(guard.Token);
-        int height = SqlSchemaProvisioner.JointTreeHeight(db.DataStorage, db.IndexManager.ExportRegistrations().Single().RootPageId, db.IndexManager.PageOwner(db.IndexManager.ExportRegistrations().Single()), out _);
-        long reserve = SqlSchemaProvisioner.JointCopyCheckpointBytes + 64L * (2 + 4 * height + 3) * 2 * (Page.Size + 46) + 152;
+        int height = SqlCopyBudget.TreeHeight(db.DataStorage, db.IndexManager.ExportRegistrations().Single().RootPageId, db.IndexManager.PageOwner(db.IndexManager.ExportRegistrations().Single()), out _);
+        long reserve = SqlCopyBudget.CopyCheckpointBytes + 64L * (2 + 4 * height + 3) * 2 * (Page.Size + 46) + 152;
         using var events = new EventSourceRecorder(EventSource.GetSources().Single(e => e.Name == "Assimalign.Cohesion.Database.Storage"), EventLevel.Informational);
         using var reclamations = new EventSourceRecorder(SqlDatabaseEventSource.Log, EventLevel.Verbose);
         var sampleGate = new object();
@@ -114,14 +114,14 @@ public sealed partial class SqlJointTypeMigrationTests
             lock (sampleGate) { sampling = false; }
 
             // Assert: both bounds include durable crossing brackets through CatalogPublished.
-            _output.WriteLine($"wide keyed seed=177804 rows={rows} T={SqlSchemaProvisioner.JointCopyCheckpointBytes} beforePeak={beforePeak} publicationLength={publicationLength} afterPeak={afterPeak} largest={largest} height={height} bound={SqlSchemaProvisioner.JointCopyCheckpointBytes + largest} J={reserve} completed={completed} forced={forced} observed={observed} busy={busy} published={published} failure={db.Provisioning?.FailureCode}");
+            _output.WriteLine($"wide keyed seed=177804 rows={rows} T={SqlCopyBudget.CopyCheckpointBytes} beforePeak={beforePeak} publicationLength={publicationLength} afterPeak={afterPeak} largest={largest} height={height} bound={SqlCopyBudget.CopyCheckpointBytes + largest} J={reserve} completed={completed} forced={forced} observed={observed} busy={busy} published={published} failure={db.Provisioning?.FailureCode}");
             _output.WriteLine($"overall peak={peak}; peakStage={peakStage}; publicationCommitted={peakPublished}; peakDuringBracket={peakDuringBracket}; reclaimedAtPeak={reclaimedAtPeak}; reclamationsAtPeak={string.Join(',', reclamations.Events.Where(e => e.TimeStamp.ToUniversalTime() <= peakTime && e.EventName!.StartsWith("TableReclamation", StringComparison.Ordinal)).Select(e => e.EventName))}");
             deferredFailure.ShouldBeNull();
             publicationCommitted.ShouldBeTrue();
             db.Provisioning.ShouldBeNull(); published.ShouldBe(rows); busy.ShouldBe(0);
-            beforePeak.ShouldBeGreaterThan(SqlSchemaProvisioner.JointCopyCheckpointBytes);
+            beforePeak.ShouldBeGreaterThan(SqlCopyBudget.CopyCheckpointBytes);
             largest.ShouldBeGreaterThan(0);
-            beforePeak.ShouldBeLessThanOrEqualTo(SqlSchemaProvisioner.JointCopyCheckpointBytes + largest);
+            beforePeak.ShouldBeLessThanOrEqualTo(SqlCopyBudget.CopyCheckpointBytes + largest);
             beforePeak.ShouldBeLessThanOrEqualTo(reserve);
             forced.ShouldBeGreaterThan(0); observed.ShouldBe(0);
             db.Catalog.SchemaState!.ContentHash.ShouldBe(Declare(true).Hash); db.IsOffline.ShouldBeFalse();

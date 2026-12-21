@@ -99,8 +99,7 @@ public sealed partial class SqlJointTypeMigrationTests
         builder.Options.CheckpointJournalSize = 0; builder.Options.CheckpointInterval = TimeSpan.FromHours(1);
         await using var engine = await builder.BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(Compiled(new CompiledSchemaTable("items", "row",
-            [new("Value", DatabaseType.Int32, false)], null, [], [])), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token, "CREATE TABLE items (Value INT NOT NULL)");
         SeedRaw(database, [1], 128); database.Coordinator.Checkpoint(guard.Token);
         var gate = TransactionCheckpointInterlock.ForStorage(database.DataStorage);
         gate.JournalSizeLimit = 0;

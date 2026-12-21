@@ -23,7 +23,7 @@ public sealed partial class SqlDefinedFunctionTests
         // Arrange
         const string sql = "CREATE TABLE \"script.rows:one\"(id INT); CREATE INDEX \"ix.id:one\" ON \"script.rows:one\"(id)";
         var storage = new CrashCaptureSqlStorageStrategy();
-        await using (var engine = await ScriptBuilder(storage, sql: sql).BuildAsync(CancellationToken.None))
+        await using (var engine = await TypedScriptBuilder(storage, sql: sql).BuildAsync(CancellationToken.None))
         {
             var database = await engine.OpenDatabaseAsync("functions", CancellationToken.None);
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
@@ -31,7 +31,7 @@ public sealed partial class SqlDefinedFunctionTests
         }
 
         // Act
-        var reopen = ScriptBuilder(storage.CaptureDurableImages(), sql: sql);
+        var reopen = TypedScriptBuilder(storage.CaptureDurableImages(), sql: sql);
         await using var reopened = await reopen.BuildAsync(CancellationToken.None);
         var result = await reopened.OpenDatabaseAsync("functions", CancellationToken.None);
 

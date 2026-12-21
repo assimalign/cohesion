@@ -117,7 +117,7 @@ public sealed partial class SqlJointTypeMigrationTests
 
             // Assert
             peak.ShouldBeGreaterThan(0);
-            peak.ShouldBeLessThanOrEqualTo(SqlSchemaProvisioner.JointCopyCheckpointBytes + 128L * 2 * (Page.Size + 46) + 152);
+            peak.ShouldBeLessThanOrEqualTo(SqlCopyBudget.CopyCheckpointBytes + 128L * 2 * (Page.Size + 46) + 152);
             chunks.ShouldBe(128);
             truncations.ShouldBeGreaterThan(0);
             database.Catalog.SchemaState!.ContentHash.ShouldBe(target.Hash);

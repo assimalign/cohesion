@@ -33,7 +33,7 @@ public sealed partial class SqlTableRewriteTests
         var expected = new InvalidOperationException("Injected enqueue failure");
         var cleanup = new StorageIOException("Injected preparation rollback failure");
         worker.BeforeEnqueue = () => throw expected;
-        database.SchemaProvisioner.RewriteRolledBack = () => { if (cleanupFailure) { throw cleanup; } };
+        database.Maintenance.RewriteRolledBack = () => { if (cleanupFailure) { throw cleanup; } };
         try
         {
             // Act
@@ -56,7 +56,7 @@ public sealed partial class SqlTableRewriteTests
         finally
         {
             worker.BeforeEnqueue = null;
-            database.SchemaProvisioner.RewriteRolledBack = null;
+            database.Maintenance.RewriteRolledBack = null;
         }
         await database.RewriteTableAsync(Table(database), timeout.Token);
     }
@@ -117,7 +117,7 @@ public sealed partial class SqlTableRewriteTests
         var primary = new InvalidOperationException("Injected copy failure");
         var cleanup = new StorageIOException("Injected final cleanup failure");
         int cleaned = 0;
-        database.SchemaProvisioner.RewriteRolledBack = () => { cleaned++; throw cleanup; };
+        database.Maintenance.RewriteRolledBack = () => { cleaned++; throw cleanup; };
         SqlPlanExecutor.RewriteStage = (stage, _) => { if (primaryFailure && stage == "Copied") { throw primary; } };
         try
         {
@@ -135,7 +135,7 @@ public sealed partial class SqlTableRewriteTests
         }
         finally
         {
-            database.SchemaProvisioner.RewriteRolledBack = null;
+            database.Maintenance.RewriteRolledBack = null;
             SqlPlanExecutor.RewriteStage = null;
         }
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
@@ -269,7 +269,7 @@ public sealed partial class SqlTableRewriteTests
                 if (asynchronous) { await database.DisposeAsync(); }
                 else { database.Dispose(); }
             }, timeout.Token);
-            while (!database.SchemaProvisioner.RewriteCancellationRequested) { timeout.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+            while (!database.Maintenance.RewriteCancellationRequested) { timeout.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
             disposing.IsCompleted.ShouldBeFalse();
             release.Set();
             await disposing.WaitAsync(timeout.Token);

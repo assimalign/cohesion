@@ -219,7 +219,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
             {
                 long databases = Math.Max(1, GetInstanceSnapshot().Length);
                 long perDatabase = _options.BufferPoolCapacity + CatalogBufferPoolPages * (long)Page.Size +
-                    2 * (JournalSizeLimit + SqlSchemaProvisioner.JointBracketBytes(SqlTableReclamation.BatchSize, 0));
+                    2 * (JournalSizeLimit + SqlCopyBudget.BracketBytes(SqlTableReclamation.BatchSize, 0));
                 long components = 1024 * 1024 + databases * perDatabase;
                 return components + Math.Max(1024 * 1024, components / 4 + (components % 4 == 0 ? 0 : 1));
             }
@@ -270,7 +270,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// </summary>
     internal ManualResetEventSlim UndoDeferredSignal => _undoDeferredSignal;
 
-    internal void ScheduleProvisioning(SqlDeferredMigration migration) => _provisioningWorker.Enqueue(migration);
+    internal void ScheduleProvisioning(SqlDeferredMigration migration) => _provisioningWorker.Enqueue(migration.Run);
     internal void ScheduleProvisioning(SqlTableRewrite rewrite) => _provisioningWorker.Enqueue(rewrite);
     internal void UnscheduleProvisioning(SqlTableRewrite rewrite) => _provisioningWorker.Remove(rewrite);
 

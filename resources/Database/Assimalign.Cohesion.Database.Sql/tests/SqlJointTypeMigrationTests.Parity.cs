@@ -111,7 +111,7 @@ public sealed partial class SqlJointTypeMigrationTests
                     await ApplyOrdinaryParityAsync(database, source, target, guard.Token);
                 }
                 else { await database.ApplySchemaAsync(target, guard.Token); }
-                if (kind == "drop-index") { await DrainReclamationAsync(database, guard.Token); }
+                if (kind == "drop-index") { await ReclamationWait.DrainReclamationAsync(database, guard.Token); }
                 database.Coordinator.Checkpoint(guard.Token);
                 database.CatalogStorage.Checkpoint();
                 written[mode] = image.PageWrites("typed") - before;

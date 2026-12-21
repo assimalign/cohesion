@@ -10,7 +10,6 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -283,11 +282,10 @@ public sealed class SqlAlterTableExecutionTests
     public async Task ExecuteAsync_SchemaOwnedTable_ShouldRefuseAlter(string action)
     {
         // Arrange
-        await using var engine = SqlDatabaseEngine.Create("alter-owned", new SqlDatabaseEngineOptions());
-        var database = await engine.CreateDatabaseAsync("db", cancellationToken: CancellationToken.None);
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "db", false, [],
-            [new CompiledSchemaTable("t", "Tests.Owned", [new CompiledSchemaColumn("id", DatabaseType.Int32, IsNullable: false)], null, [], [])], []);
-        await database.ApplySchemaAsync(schema, cancellationToken: CancellationToken.None);
+        await using var engine = await SqlDatabaseEngine.CreateBuilder("alter-owned")
+            .AddDatabase("db", builder => builder.Script("create", "CREATE TABLE t (id INT NOT NULL)"))
+            .BuildAsync();
+        var database = await engine.OpenDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
 
         // Act / Assert

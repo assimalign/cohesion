@@ -75,7 +75,7 @@ public sealed partial class SqlJointTypeMigrationTests
         database.DataStorage.GetOwnerIndexPages(survivor).ShouldBe(keptPages);
         SqlTableReclamationTests.AssertPageAccounting(database, owner);
         foreach (var page in pages) { database.DataStorage.FreeSpaceMap.IsAllocated(page).ShouldBeFalse(); }
-        await ReadSurvivingTreeAsync(database, kept, 256, guard.Token);
+        await ReclamationWait.ReadSurvivingTreeAsync(database, kept, 256, guard.Token);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Ad-hoc DROP INDEX resumes its exact intent after two reopens (#1808)")]
@@ -117,7 +117,7 @@ public sealed partial class SqlJointTypeMigrationTests
             SqlTableReclamationTests.AssertPageAccounting(current, owner);
             await using var reader = await current.CreateSessionAsync(guard.Token);
             (await RowsAsync(reader, "SELECT COUNT(*) FROM items WHERE v=1", guard.Token)).Single()[0].ShouldBe(256L);
-            await ReadSurvivingTreeAsync(current, kept, 256, guard.Token);
+            await ReclamationWait.ReadSurvivingTreeAsync(current, kept, 256, guard.Token);
             image = currentStorage.CaptureDurableImages();
         }
     }
@@ -196,7 +196,7 @@ public sealed partial class SqlJointTypeMigrationTests
             await using var reader = await current.CreateSessionAsync(guard.Token);
             (await RowsAsync(reader, "SELECT COUNT(*) FROM items", guard.Token)).Single()[0].ShouldBe(130L);
             (await RowsAsync(reader, "SELECT COUNT(*) FROM items WHERE v=1", guard.Token)).Single()[0].ShouldBe(130L);
-            await ReadSurvivingTreeAsync(current, kept, 130, guard.Token);
+            await ReclamationWait.ReadSurvivingTreeAsync(current, kept, 130, guard.Token);
             image = reopenedStorage.CaptureDurableImages();
         }
     }
@@ -211,19 +211,5 @@ public sealed partial class SqlJointTypeMigrationTests
             await Task.Yield();
         }
         await ReclamationWait.WaitDoneAsync(database, owners, token);
-    }
-
-    internal static async Task ReadSurvivingTreeAsync(SqlDatabase database, BTreeIndexRegistration registration, int count, CancellationToken token)
-    {
-        database.IndexManager.TryGetIndex(registration.ObjectId, registration.Definition.Name, out var tree).ShouldBeTrue();
-        var pin = await database.Coordinator.BeginSnapshotPinAsync(token);
-        try
-        {
-            await using var cursor = tree.OpenCursor(pin.Snapshot, IndexKeyRange.All, cancellationToken: token);
-            int read = 0;
-            while (await cursor.MoveNextAsync(token)) { read++; }
-            read.ShouldBe(count);
-        }
-        finally { await database.Coordinator.RollbackAsync(pin, token); }
     }
 }

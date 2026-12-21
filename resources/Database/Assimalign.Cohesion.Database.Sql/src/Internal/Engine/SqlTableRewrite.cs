@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlTableRewrite
 {
-    private readonly SqlSchemaProvisioner _owner;
+    private readonly SqlTableMaintenance _owner;
     private readonly SqlCatalogTable _table;
     private readonly IDisposable _admission;
     private readonly CancellationTokenSource _stopping;
@@ -23,7 +23,7 @@ internal sealed class SqlTableRewrite
     private int _claimed;
     private bool _finished;
 
-    internal SqlTableRewrite(SqlSchemaProvisioner owner, SqlCatalogTable table, IDisposable admission,
+    internal SqlTableRewrite(SqlTableMaintenance owner, SqlCatalogTable table, IDisposable admission,
         CancellationToken cancellationToken)
     {
         _owner = owner;

@@ -9,7 +9,6 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -169,20 +168,19 @@ public sealed class SqlSystemViewTests
         }
     }
 
-    /// <summary>Ad-hoc and compiled objects share the ISO surface and retain their ownership separately.</summary>
+    /// <summary>Ad-hoc and script-owned objects share the ISO surface and retain their ownership separately.</summary>
     /// <returns>The asynchronous test operation.</returns>
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - System views: Ad-hoc and compiled objects retain distinct ownership")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - System views: Ad-hoc and script-owned objects retain distinct ownership")]
     public async Task TablesAndOwnership_ShouldIncludeAdhocAndCompiledObjects()
     {
         // Arrange
-        await using var engine = CreateEngine();
-        var database = await engine.CreateDatabaseAsync("app");
-        var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", false,
-            [], [new CompiledSchemaTable("managed", "Tests.Managed",
-                [new("id", DatabaseType.Int32, false), new("label", DatabaseType.String, true)],
-                new CompiledSchemaKey("pk_managed", ["id"]),
-                [new CompiledSchemaIndex("ix_managed_label", ["label"])], [])], []);
-        await database.ApplySchemaAsync(schema);
+        await using var engine = await SqlDatabaseEngine.CreateBuilder("system-views")
+            .AddDatabase("app", builder => builder.Script("create", """
+                CREATE TABLE managed (id INT NOT NULL, label TEXT, CONSTRAINT pk_managed PRIMARY KEY (id));
+                CREATE INDEX ix_managed_label ON managed(label);
+                """))
+            .BuildAsync();
+        var database = await engine.OpenDatabaseAsync("app");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE adhoc (id INT PRIMARY KEY, label VARCHAR(20))");
         await session.ExecuteAsync("CREATE INDEX ix_adhoc_label ON adhoc(label)");

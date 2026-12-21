@@ -26,7 +26,7 @@ internal sealed partial class SqlPlanExecutor
         int[] ordinals, SqlStatementContext statement, Action created, CancellationToken cancellationToken, SqlCatalogIndex? metadata = null,
         ulong physicalOwner = 0, bool retryRootAdmission = false)
     {
-        ulong eventOwner = physicalOwner == 0 ? await WithCatalogMigrationAdmissionAsync(
+        ulong eventOwner = physicalOwner == 0 ? await WithCatalogCheckpointAdmissionAsync(
             () => _catalog.ReserveIndexTreeOwner(table.ObjectId, cancellationToken), statement, cancellationToken).ConfigureAwait(false) : physicalOwner;
         bool buildSucceeded = false;
         try
@@ -47,7 +47,7 @@ internal sealed partial class SqlPlanExecutor
             // posting builds have their own checkpoint and publication protocols.
             bool waitPerBracket = physicalOwner != 0 || definition.Kind == IndexKind.Posting;
             PostingIndex? posting = null;
-            var index = await WithMigrationAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction,
+            var index = await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction,
                 async bracket =>
                 {
                     IndexBuildBracketOpened?.Invoke(bracket);
@@ -98,15 +98,15 @@ internal sealed partial class SqlPlanExecutor
                 {
                     foreach (var version in included)
                     { maximumEntry = Math.Max(maximumEntry, BuildEntryWidth(table, metadata, ordinals, version.Values)); }
-                    int height = SqlSchemaProvisioner.JointTreeHeight(_storage, root, owner, out int free);
-                    if (free < included.Length * maximumEntry) { height += SqlSchemaProvisioner.JointTreeGrowth(included.Length, maximumEntry); }
+                    int height = SqlCopyBudget.TreeHeight(_storage, root, owner, out int free);
+                    if (free < included.Length * maximumEntry) { height += SqlCopyBudget.TreeGrowth(included.Length, maximumEntry); }
                     touches = included.Length * (4L * height + 3);
                     allocations = included.Length * 2L * height;
                     statement.ObserveCopyJournalStart(_storage.JournalLength);
                     statement.CheckCopySpace(touches, allocations);
                 }
                 IndexBuildBoundary?.Invoke("chunk-start", batch.Length, _storage.JournalLength);
-                await WithMigrationAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
+                await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
                 {
                     IndexBuildBracketOpened?.Invoke(bracket);
                     statement.ObserveCopyJournalStart(_storage.JournalLength - 38);

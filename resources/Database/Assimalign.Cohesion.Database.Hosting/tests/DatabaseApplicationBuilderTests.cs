@@ -188,8 +188,8 @@ public class DatabaseApplicationBuilderTests
         builder.AddSqlEngine("orders-sql", sql =>
         {
             sql.AddServer(engine => server = new RecordingServer(log, "server", engine));
-            sql.AddDatabase("orders", database => database.Schema(schema =>
-                schema.Table<Order>("orders", table => table.Key(order => order.Id))));
+            sql.AddDatabase("orders", database => database.Script("create",
+                "CREATE TABLE orders (Id INT NOT NULL, CONSTRAINT PK_orders PRIMARY KEY (Id))"));
         });
 
         // Act

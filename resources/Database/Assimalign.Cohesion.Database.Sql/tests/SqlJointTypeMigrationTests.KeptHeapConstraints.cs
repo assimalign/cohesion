@@ -162,7 +162,7 @@ public sealed partial class SqlJointTypeMigrationTests
         try
         {
             await database.ApplySchemaAsync(Declaration(true, replace ? [new("ix_v", ["v"], false)] : []), guard.Token);
-            await DrainReclamationAsync(database, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         }
         finally { SqlPlanExecutor.RewriteStage = null; }
 
@@ -209,7 +209,8 @@ public sealed partial class SqlJointTypeMigrationTests
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await using var engine = await Builder(new CrashCaptureSqlStorageStrategy()).BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(OwnerDeclaration(false), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token,
+            "CREATE TABLE rewrite (v INT NOT NULL)", "CREATE TABLE items (v INT, w INT)");
         var old = Table(database);
         var reordered = new SqlCatalogTable(old.ObjectId, old.Schema, old.Name, old.Columns.Reverse().ToArray(),
             old.PrimaryKeyColumns, old.Owner, old.OwningSchema, old.Constraints, old.DroppedColumnOrdinals);
@@ -239,7 +240,7 @@ public sealed partial class SqlJointTypeMigrationTests
         await writer.ExecuteAsync("INSERT INTO rewrite VALUES(1)", cancellationToken: guard.Token);
         var source = OwnerDeclaration(true, [new("ix_v", ["v"], true)]);
         await database.ApplySchemaAsync(source, guard.Token);
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         var old = Table(database);
         var registration = database.IndexManager.ExportRegistrations().Single();
         database.IndexManager.TryGetIndex(old.ObjectId, "ix_v", out var oldTree).ShouldBeTrue();
@@ -254,7 +255,7 @@ public sealed partial class SqlJointTypeMigrationTests
         var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await database.ApplySchemaAsync(
             OwnerDeclaration(false, [new("ix_v", ["w"], false)]), guard.Token));
         storage.MigrationAvailableBytes = long.MaxValue;
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
 
         // Assert
         failure.Message.ShouldContain("0 bytes available");
@@ -351,8 +352,9 @@ public sealed partial class SqlJointTypeMigrationTests
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         await using var engine = await Builder(new CrashCaptureSqlStorageStrategy()).BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(OwnerDeclaration(false), guard.Token);
-        await database.ApplySchemaAsync(OwnerDeclaration(true, [new("uq", ["v"], true)]), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token,
+            "CREATE TABLE rewrite (v BIGINT NOT NULL)", "CREATE TABLE items (v INT, w INT)",
+            "CREATE UNIQUE INDEX uq ON items(v)");
         var registration = database.IndexManager.ExportRegistrations().Single();
         database.IndexManager.PageOwner(registration).ShouldNotBe(Table(database).ObjectId);
         int successes = 0, conflicts = 0, rounds = 0, waits = 0;

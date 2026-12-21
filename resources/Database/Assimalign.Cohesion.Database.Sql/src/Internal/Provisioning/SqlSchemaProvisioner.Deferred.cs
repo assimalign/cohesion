@@ -108,14 +108,14 @@ internal sealed partial class SqlSchemaProvisioner
                 migration.JointMetadata?.Dispose();
                 ddl.Dispose();
             }
-            try { await RollbackRewriteAsync(migration.Locks).ConfigureAwait(false); }
+            try { await _database.Maintenance.RollbackRewriteAsync(migration.Locks).ConfigureAwait(false); }
             finally
             {
                 if (migration.InlineDdl is null) { migration.JointMetadata?.Dispose(); }
                 Volatile.Write(ref _deferred, null);
                 // Inline execution retains admission through preparation and trace
                 // cleanup in ApplyAsync. Only a handed-off worker releases it here.
-                if (migration.ReleaseApplyGate) { _applyGate.Release(); }
+                if (migration.ReleaseApplyGate) { _database.Maintenance.Release(); }
             }
         }
     }
@@ -129,7 +129,6 @@ internal sealed partial class SqlSchemaProvisioner
 
     internal async ValueTask StopDeferredAsync()
     {
-        await StopRewriteAsync().ConfigureAwait(false);
         await StopJointPreparationAsync().ConfigureAwait(false);
         if (Deferred is { } pending)
         {

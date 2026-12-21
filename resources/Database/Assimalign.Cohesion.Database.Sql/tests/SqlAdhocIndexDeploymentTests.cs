@@ -478,12 +478,12 @@ public sealed class SqlAdhocIndexDeploymentTests
     {
         // Arrange
         using var deployment = new Deployment();
-        var source = Declare<int>();
+        var create = ("create_items", createItems);
         var index = Index(kind);
-        var original = await SeedAsync(deployment, index, integerRows, source);
+        var original = await SeedAsync(deployment, index, integerRows, null, create);
 
         // Act
-        await using (var engine = await deployment.BuildAsync(source, ("add_items_index", CreateIndexSql(index, declaredIndexName))))
+        await using (var engine = await deployment.BuildAsync(null, create, ("add_items_index", CreateIndexSql(index, declaredIndexName))))
         {
             // Assert
             var database = await engine.OpenDatabaseAsync("app", deployment.Token);
@@ -577,8 +577,7 @@ public sealed class SqlAdhocIndexDeploymentTests
     {
         // Arrange
         using var deployment = new Deployment();
-        var source = Declare<int>();
-        await using (var engine = await deployment.BuildAsync(source))
+        await using (var engine = await deployment.BuildAsync(null, ("create_items", createItems)))
         {
             var database = await engine.OpenDatabaseAsync("app", deployment.Token);
             await using var session = await database.CreateSessionAsync(deployment.Token);
@@ -876,8 +875,11 @@ public sealed class SqlAdhocIndexDeploymentTests
             {
                 builder.AddDatabase("app", database =>
                 {
-                    database.RunMigrationsInline = true;
-                    if (schema is not null) { database.Schema(schema); }
+                    if (schema is not null)
+                    {
+                        database.RunMigrationsInline = true;
+                        database.Schema(schema);
+                    }
                     foreach (var (name, text) in scripts) { database.Script(name, text); }
                 });
             }
