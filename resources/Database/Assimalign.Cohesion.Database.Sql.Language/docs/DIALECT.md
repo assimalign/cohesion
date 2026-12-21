@@ -169,7 +169,7 @@ comparison. UNION ALL keeps operand order; UNION keeps the first occurrence. INT
 and EXCEPT keep left order and the original qualifying spelling under the common collation.
 INTERSECT ALL keeps the first min(m,n) left copies; EXCEPT ALL keeps the copies after the
 first n. NULL keys compare equal. ORDER BY, DISTINCT, LIMIT, CTAS and CTE consumers retain
-their existing semantics and capacity requirements; ordered DISTINCT's seen set must fit.
+their existing semantics. Ordered DISTINCT over a spilled result can also spill its seen set.
 
 Nested-loop inners spool their pushed-filter rows once and reread in the same order for
 each outer row. Filters, volatile calls, sequences, ON pair order and stored-record visit
@@ -366,7 +366,13 @@ row/key family, a binary value returned by an application function (including th
 or a projected cell), or insufficient reader and merge workspace. Binary columns, binary parameters and
 built-in binary results remain eligible. Fitting statements keep their existing results.
 A statement also refuses before publication if one reader and its maximum decoded row,
-including decoding overlap, would exceed the grant. Ordered DISTINCT's seen set must itself fit the grant.
+including decoding overlap, would exceed the grant.
+
+When ordered DISTINCT over a spilled result fills its seen set, it can sort the computed
+rows' comparison keys and restore the first representatives to their original sorted order.
+This preserves spelling, numeric representation and stable ties before OFFSET and LIMIT.
+The key and merge workspace must fit the statement grant. The additional runs share the
+statement temp quota and report CK05002 if it is exhausted.
 
 Temporary rows use consecutive fragments of at most 16,384 bytes under one length.
 Only physical 8,192-byte pages count against quota. Each reader reserves its page and

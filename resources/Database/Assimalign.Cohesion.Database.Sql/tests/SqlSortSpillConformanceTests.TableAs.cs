@@ -116,7 +116,6 @@ public sealed partial class SqlSortSpillConformanceTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - CTAS source roots retain root SELECT's unsupported spill refusals (#1789)")]
-    [InlineData("SELECT DISTINCT id FROM t ORDER BY k", "CS05067")]
     [InlineData("SELECT id,COUNT(*) AS n FROM t GROUP BY GROUPING SETS ((id)) ORDER BY id", "CS05067")]
     [InlineData("SELECT id,(SELECT u.id FROM u WHERE u.id=t.id) AS n FROM t ORDER BY id", "CS05067")]
     [InlineData("SELECT nextval('s') AS n,id FROM t ORDER BY k", "CS05067")]
@@ -213,6 +212,7 @@ public sealed partial class SqlSortSpillConformanceTests
             "SELECT id,CAST(note AS CHAR(10)) AS padded FROM t ORDER BY id",
             "SELECT id,k FROM t ORDER BY k DESC NULLS FIRST,id",
             "SELECT id,k FROM t ORDER BY k LIMIT 2500 OFFSET 13",
+            "SELECT DISTINCT id FROM t ORDER BY k",
             "SELECT DISTINCT note FROM t ORDER BY id DESC",
             "SELECT DISTINCT k FROM t ORDER BY id DESC LIMIT 10 OFFSET 2",
             "SELECT stamp(id) AS observed,k FROM t ORDER BY observed DESC",

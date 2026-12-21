@@ -240,7 +240,7 @@ internal sealed partial class SqlPlanExecutor
                     { projectionCollations[i] = projections[i].Collation.Resolve(evaluator.SubqueryValues); }
                 }
                 result.Deduplicate(new GroupKeyComparer(projectionCollations),
-                    _metrics!, _definitions.StatementMemoryBudget, cancellationToken);
+                    _metrics!, _definitions.StatementMemoryBudget, cancellationToken, ordered: collector.HasOrderBy);
             }
             result.CaptureMetrics(_metrics!);
             return (DatabaseResult)result;

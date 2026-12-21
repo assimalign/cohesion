@@ -32,6 +32,12 @@ internal sealed class SqlSortSpillMetrics
         value.PhysicalBytes = statement.PhysicalBytes; value.PeakBytes = statement.PeakBytes;
         value.Runs = sorter.RunsCreated; value.MergePasses = sorter.MergePasses;
     }
+    internal static void AddSort(SqlStatementMetrics metrics, StorageTempSorter sorter)
+    {
+        var value = _values.GetValue(metrics, _ => new());
+        value.Runs += sorter.RunsCreated;
+        value.MergePasses += sorter.MergePasses;
+    }
     internal static void Refresh(SqlStatementMetrics metrics, StorageTempStatement statement)
     {
         if (For(metrics) is { } value) { value.PhysicalBytes = statement.PhysicalBytes; value.PeakBytes = statement.PeakBytes; }

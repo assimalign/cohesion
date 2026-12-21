@@ -40,7 +40,12 @@ internal static class SqlOperatorSpillRefusal
         {
             // Location wrapping keeps the original exception as its inner cause.
             for (Exception? current = sql; current is not null; current = current.InnerException)
-            { if (current.Data.Contains(nameof(SqlExecutionException.SpillRowBudget))) { return sql; } }
+            {
+                // An ordered DISTINCT handoff can outgrow the enclosing operator's
+                // quota. Keep that specific CK05002 across set and window wrappers.
+                if (current.Data.Contains(nameof(SqlExecutionException.SpillRowBudget))
+                    || current.Data.Contains(nameof(SqlSpilledResultSet.Deduplicate))) { return sql; }
+            }
         }
         if (_chained?.TryGetValue(metrics, out _) != true) { return null; }
         return cause switch

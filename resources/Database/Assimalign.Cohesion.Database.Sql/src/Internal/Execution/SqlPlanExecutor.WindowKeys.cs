@@ -14,7 +14,16 @@ internal sealed partial class SqlPlanExecutor
         ReadOnlySpan<SqlTempSortKeyCodec.Column> columns, Span<byte> families,
         Span<byte> destination, out byte[] encoded, out bool compatible)
     {
-        encoded = []; compatible = true;
+        bool success = TryWriteSortKey(values, columns, families, destination, out int length, out compatible);
+        encoded = success ? destination[..length].ToArray() : [];
+        return success;
+    }
+
+    internal static bool TryWriteSortKey(ReadOnlySpan<object?> values,
+        ReadOnlySpan<SqlTempSortKeyCodec.Column> columns, Span<byte> families,
+        Span<byte> destination, out int length, out bool compatible)
+    {
+        length = 0; compatible = true;
         if (values.Length != columns.Length || families.Length != columns.Length) { compatible = false; return false; }
         int position = 0;
         Span<byte> utf8 = stackalloc byte[4];
@@ -71,7 +80,7 @@ internal sealed partial class SqlPlanExecutor
             if (!AppendWindowKeyByte(destination, ref position, 0, column.IsDescending)
                 || !AppendWindowKeyByte(destination, ref position, 0, column.IsDescending)) { return false; }
         }
-        encoded = destination[..position].ToArray(); return true;
+        length = position; return true;
     }
 
     private static bool AppendWindowKeyBytes(Span<byte> destination, ref int position, ReadOnlySpan<byte> value, bool descending)
