@@ -9609,7 +9609,9 @@ for every declared name and rejects evidence for undeclared names. OQL's
 ## Shared migration lowering
 
 Database.Sql and Sdk.Database.Tasks compile Sql.Schema's stateless `shared/MigrationLowering`
-module and Sql.Language's shared Types module. Each assembly binds its own diagnostic resources.
+module and Sql.Language's shared Types module. Built-in type resolution, domain-name checks,
+cast rules, the persisted expression walk and the literal and sequence predicates live under
+`Types/Semantics`. Each assembly binds its own diagnostic resources.
 Both writers use the same ALTER COLUMN phase order, rewrite classification and SQL. The engine's
 CREATE TABLE and ADD COLUMN use the same column writer as full ALTER COLUMN definitions.
 A single-column primary key renders inline. Composite keys render at table level, and every
@@ -10673,6 +10675,12 @@ statements add an MVCC receipt in the same logical transaction, in a reserved in
 (owner ulong.MaxValue, which the checked catalog allocator cannot hand out), never exposed as a SQL table. If data commits before catalog progress,
 recovery finds that receipt and advances without replay. The ordinary row recovery protocol
 handles these versions. The cold reconciliation path reads the committed receipt chain once; statement lookups use a hash set. Every applied statement keeps its receipt, so catalog usage grows with the script history (owner decision 79, 2026-10-15).
+
+The declared-script runner reports receipt, Verify, transaction control, statement and ownership
+refusals (CS03201 through CS03205) as SqlScriptException. A wrapped statement retains its
+diagnostics, source spans and inner exception. Constraint violations, cancellation, corruption
+and storage failures keep their execution exception types. Typed migrations continue to report
+SqlSchemaMigrationException.
 
 The ordered script-set digest is computed before I/O. A matching digest plus DDL generation
 skips reconciliation in O(1), without parsing, hashing, receipt scans or catalog walks. Verify
@@ -13038,6 +13046,16 @@ digest and reconciled generation. These changes retain the unreleased format 10.
 source-generated System.Text.Json metadata with unknown-member refusal; no reflection serializer.
 Definitions and receipts must fit the existing one-page record bound. The declaration's body stays
 in application code, not the receipt.
+
+Format 50 still reads and writes one kind-12 record per script. The isolated
+`SqlCatalog.ScriptReceiptCodec` exercises a continuation layout in tests only. All logical
+records carry kind 12, the binary-collated script name and body hash, and a section number.
+Section zero stores the scalar receipt fields and exact byte lengths of the three lists.
+Sections one through three carry created objects, statement targets and parameter vectors in
+that order. Each nonempty list is a single UTF-8 JSON array split at byte boundaries with
+zero-based ordinals. Only the last chunk of each list can be short. Empty lists use no chunks.
+The decoder checks identity, order, exact lengths and end of input before accepting a receipt.
+Malformed records report CS06059. Physical page and slot attribution belongs to catalog load.
 
 Object identities use the catalog's stateless `SqlObjectIdentity` encoder, compiled once under Internal/Catalog for catalog and engine callers. Each identifier component is SQL-delimited with double quotes and
 every embedded double quote is doubled: `T:"a"."b.c"` and `T:"a.b"."c"` identify different tables,

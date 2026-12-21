@@ -38,9 +38,9 @@ internal sealed class SqlDeclaredScript
         void Add(string text)
         {
             var request = SqlQueryRequest.FromSql(text, null, options);
-            if (request.Statement.SqlExpression is SqlTransactionExpression)
+            if (request.Statement.SqlExpression is SqlTransactionExpression transaction)
             {
-                throw DatabaseException.CreateEngineFailure("CS03203", ErrorMessages.SqlDeclaredScriptDatabase);
+                throw new SqlScriptException("CS03203", ErrorMessages.SqlDeclaredScriptDatabase, transaction.Location);
             }
             statements.Add(request);
         }

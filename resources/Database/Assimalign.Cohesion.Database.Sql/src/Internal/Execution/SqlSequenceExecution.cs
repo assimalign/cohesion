@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -275,21 +275,31 @@ internal sealed class SqlSequenceExecution : IDisposable
     internal static string Name(SqlTableReference name)
         => "\"" + (name.SchemaName ?? SqlPlanner.DefaultSchema).Replace("\"", "\"\"", StringComparison.Ordinal) + "\".\"" + name.TableName.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 
-    internal static bool IsFunction(string name) => SqlMigrationDefaultLiteral.IsSequenceFunction(name);
+    internal static bool IsFunction(string name) => SqlPersistedExpressionRules.IsSequenceFunction(name);
 
     internal static void CheckCall(SqlFunctionCallExpression call)
     {
         int count = call.Arguments.Count;
         bool valid = call.FunctionName.ToUpperInvariant() switch
         { "LASTVAL" => count == 0, "SETVAL" => count is 2 or 3, _ => count == 1 };
-        if (!valid || call.Arguments.Any(a => a is SqlStarExpression) || call.Quantifier != SqlSetQuantifier.Default || call.OrderBy.Count != 0 || call.Filter is not null)
+        for (int index = 0; valid && index < count; index++)
+        {
+            valid = call.Arguments[index] is not SqlStarExpression;
+        }
+        if (!valid || call.Quantifier != SqlSetQuantifier.Default || call.OrderBy.Count != 0 || call.Filter is not null)
         { throw SqlEvaluationException.FunctionSignatureMismatch(call.FunctionName, "sequence arguments", count.ToString(CultureInfo.InvariantCulture), "nextval(name), currval(name), setval(name, integer [, boolean]), lastval()"); }
     }
 
     internal static Action? PersistedNodeVisited { get; set; }
 
     internal static void RefusePersistedNode(SqlExpression expression)
-        => SqlMigrationDefaultLiteral.RefusePersistedNode(expression);
+    {
+        PersistedNodeVisited?.Invoke();
+        if (SqlPersistedExpressionRules.IsSequenceReference(expression))
+        {
+            throw new SqlPlanningException("CS03074", ErrorMessages.SequencePersistedUnsupported, expression.Location);
+        }
+    }
 
     internal static void RefusePersisted(SqlExpression? expression)
     {

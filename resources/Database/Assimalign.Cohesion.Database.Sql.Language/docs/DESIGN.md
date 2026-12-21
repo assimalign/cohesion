@@ -1068,6 +1068,9 @@ common-typed merged expressions and modifier clearing for USING. Qualified SELEC
   `SqlTypeModifiers`; `SqlTypeNames.TryResolve` refuses invalid modifiers and defaults an
   explicit decimal precision to scale zero. SQL, Sql.Schema and Sdk.Database compile the same
   source through `CohesionSharedSource`, with no new public seam or assembly-access grant.
+  The Semantics folder of the Types module also supplies built-in resolution, domain-name and
+  automatic cast rules, the persisted expression walk and classification of literals and sequence
+  references. The engine binds its table function registry and reports sequence diagnostics locally.
   A name outside the table is not this package's error (phase E3):
   an engine's type catalog may register it as a domain, so a CAST target that is not
   a built-in name parses with no resolved type and no diagnostic when it has no

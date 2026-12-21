@@ -133,7 +133,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         }
 
         // Act
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await CreateBuilder("verify")
+        var failure = await Should.ThrowAsync<SqlScriptException>(async () => await CreateBuilder("verify")
             .AddDatabase("sales", database =>
             {
                 database.Provisioning = SqlProvisioningMode.Verify;

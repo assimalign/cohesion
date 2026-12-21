@@ -1,7 +1,7 @@
 using Assimalign.Cohesion.Database.Types;
 
 // Deviates from the repo RootNamespace rule per shared-source design: both writers compile the same cast rules.
-namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
+namespace Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 internal static class SqlBuiltInCastRules
 {

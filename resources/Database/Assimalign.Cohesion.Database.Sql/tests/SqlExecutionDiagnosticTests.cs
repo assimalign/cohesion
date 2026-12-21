@@ -84,10 +84,13 @@ public sealed class SqlExecutionDiagnosticTests
     public void DeclaredScript_TransactionControl_ShouldReportScriptRefusal()
     {
         // Act
-        var failure = Should.Throw<DatabaseException>(() => new SqlDeclaredScript("init", "BEGIN;", new SqlQueryParserOptions()));
+        var failure = Should.Throw<SqlScriptException>(() => new SqlDeclaredScript("init", "BEGIN;", new SqlQueryParserOptions()));
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03203");
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CS03203");
+        diagnostic.Location.ShouldBe(DiagnosticLocation.Absolute);
+        diagnostic.Start.ShouldBe(0);
         failure.Message.ShouldStartWith("CS03203:", Case.Sensitive);
     }
 

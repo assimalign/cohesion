@@ -6,7 +6,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -58,7 +57,7 @@ public sealed partial class SqlDefinedFunctionTests
         var builder = ScriptBuilder(storage, sql: "DROP SCHEMA dbo CASCADE");
 
         // Act
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync(CancellationToken.None));
+        var failure = await Should.ThrowAsync<SqlScriptException>(async () => await builder.BuildAsync(CancellationToken.None));
 
         // Assert
         failure.Message.ShouldContain("CS03205");

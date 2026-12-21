@@ -19,19 +19,8 @@ internal static class SqlMigrationDefaultBindings
             string.Format(CultureInfo.CurrentCulture, ModelErrorMessages.ExpressionDeclarationInvalid, text, problem));
     internal static Exception LiteralRequired()
         => new SqlExecutionException(SqlProvisioningCodes.PolicyRefused, ModelErrorMessages.ProvisionerCanonicalDefaultDatabase);
-    internal static Exception SequenceUnsupported(SqlExpression expression)
-        => new SqlPlanningException("CS03074", ModelErrorMessages.SequencePersistedUnsupported, expression.Location);
-    internal static void ObserveNode(SqlExpression expression)
-    {
-        _ = expression;
-        SqlSequenceExecution.PersistedNodeVisited?.Invoke();
-    }
+    internal static void RefusePersistedNode(SqlExpression expression)
+        => SqlSequenceExecution.RefusePersistedNode(expression);
     internal static string CanonicalizeLiteral(SqlExpression expression)
         => SqlPersistedExpression.Canonicalize(expression, ModelErrorMessages.CompiledDefaultSubject);
-}
-
-internal static partial class SqlPersistedExpressionWalk
-{
-    static partial void BindTableFunctions(ref Func<string, bool>? isRegistered)
-        => isRegistered = SqlTableFunctions.IsRegistered;
 }

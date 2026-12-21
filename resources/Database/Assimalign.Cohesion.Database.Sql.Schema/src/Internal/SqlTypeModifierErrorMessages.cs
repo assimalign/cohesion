@@ -23,4 +23,10 @@ internal static class SqlTypeModifierErrorMessages
     internal static string DecimalScaleInvalid => ModelErrorMessages.DecimalScaleInvalid;
     internal static string TypeLengthInvalid => ModelErrorMessages.TypeLengthInvalid;
     internal static string TypeArgumentsUnsupported => ModelErrorMessages.TypeArgumentsUnsupported;
+    internal static string RulesValidateSqlDomainNameArgument => ModelErrorMessages.RulesValidateSqlDomainNameArgument;
+    internal static string RulesValidateSqlDomainNameArgument2 => ModelErrorMessages.RulesValidateSqlDomainNameArgument2;
+    internal static string RulesValidateSqlDomainNameArgument3 => ModelErrorMessages.RulesValidateSqlDomainNameArgument3;
+    internal static string RulesValidateSqlDomainNameArgument4 => ModelErrorMessages.RulesValidateSqlDomainNameArgument4;
+    internal static string TypeRulesValidateDomainNameArgument => ModelErrorMessages.TypeRulesValidateDomainNameArgument;
+    internal static string TypeRulesValidateDomainNameArgument2 => ModelErrorMessages.TypeRulesValidateDomainNameArgument2;
 }

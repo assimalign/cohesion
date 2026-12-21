@@ -29,8 +29,8 @@ internal sealed partial class SqlDeclaredDatabase
                 if (request.Statement.SqlExpression is SqlDropSchemaExpression { Cascade: true } dropSchema &&
                     dropSchema.Name.Equals(SqlPlanner.DefaultSchema, StringComparison.OrdinalIgnoreCase) && schema.Tables.Count != 0)
                 {
-                    throw SqlSchemaMigrationException.Create("CS03205", string.Format(CultureInfo.CurrentCulture,
-                        ErrorMessages.ScriptNamespaceTypedObjects, script.Name, dropSchema.Name));
+                    throw new SqlScriptException("CS03205", string.Format(CultureInfo.CurrentCulture,
+                        ErrorMessages.ScriptNamespaceTypedObjects, script.Name, dropSchema.Name), dropSchema.Location);
                 }
                 SqlTableReference? target = request.Statement.SqlExpression switch
                 {
@@ -49,7 +49,7 @@ internal sealed partial class SqlDeclaredDatabase
                         !string.Equals(table.PrimaryKey?.Name, index.IndexName, StringComparison.OrdinalIgnoreCase)) { continue; }
                     objectName += "." + index.IndexName;
                 }
-                throw SqlSchemaMigrationException.Create("CS03205", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateScriptOwnershipFailure, script.Name, objectName));
+                throw new SqlScriptException("CS03205", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateScriptOwnershipFailure, script.Name, objectName), request.Statement.SqlExpression.Location);
             }
         }
     }
@@ -66,13 +66,13 @@ internal sealed partial class SqlDeclaredDatabase
             receipts.TryGetValue(script.Name, out var receipt);
             if (receipt is not null && receipt.ContentHash != script.ContentHash)
             {
-                throw SqlSchemaMigrationException.Create("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure, script.Name));
+                throw new SqlScriptException("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure, script.Name));
             }
             if (receipt is not null)
             {
                 if (receipt.StatementCount != script.Statements.Count || receipt.StatementObjects.Count != receipt.CompletedStatements)
                 {
-                    throw SqlSchemaMigrationException.Create("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure2, script.Name));
+                    throw new SqlScriptException("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure2, script.Name));
                 }
                 var expected = new string[receipt.CompletedStatements];
                 for (int position = 0; position < receipt.CompletedStatements; position++)
@@ -80,7 +80,7 @@ internal sealed partial class SqlDeclaredDatabase
                     expected[position] = ScriptTarget(database, script, position, receipt);
                     if (!string.Equals(receipt.StatementObjects[position], expected[position], StringComparison.OrdinalIgnoreCase))
                     {
-                        throw SqlSchemaMigrationException.Create("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure3, script.Name, position + 1, expected[position], receipt.StatementObjects[position]));
+                        throw new SqlScriptException("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure3, script.Name, position + 1, expected[position], receipt.StatementObjects[position]));
                     }
                 }
                 var created = Enumerable.Range(0, receipt.CompletedStatements)
@@ -88,12 +88,12 @@ internal sealed partial class SqlDeclaredDatabase
                     .Select(position => expected[position]).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 if (!created.SetEquals(receipt.Objects))
                 {
-                    throw SqlSchemaMigrationException.Create("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure4, script.Name));
+                    throw new SqlScriptException("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure4, script.Name));
                 }
             }
             if (Mode == SqlProvisioningMode.Verify && (receipt is null || receipt.CompletedStatements != script.Statements.Count))
             {
-                throw SqlSchemaMigrationException.Create("CS03202", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure5, script.Name));
+                throw new SqlScriptException("CS03202", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure5, script.Name));
             }
         }
         if (Mode == SqlProvisioningMode.Verify) { return; }
@@ -152,7 +152,7 @@ internal sealed partial class SqlDeclaredDatabase
                         if (request.Statement.SqlExpression is SqlCreateTableExpression create &&
                             database.Catalog.TryGetTable(create.Table.SchemaName ?? SqlPlanner.DefaultSchema, create.Table.TableName, out _))
                         {
-                            throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.ScriptStatementRefused, string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure, script.Name, create.Table.TableName));
+                            throw new SqlScriptException(SqlProvisioningCodes.ScriptStatementRefused, string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure, script.Name, create.Table.TableName), create.Location);
                         }
                         if (request.Statement.SqlExpression is SqlCreateIndexExpression index &&
                             database.Catalog.TryGetTable(index.Table.SchemaName ?? SqlPlanner.DefaultSchema, index.Table.TableName, out var indexedTable) &&
@@ -167,7 +167,7 @@ internal sealed partial class SqlDeclaredDatabase
                         if (result is DatabaseResultSet rows) { await rows.DisposeAsync().ConfigureAwait(false); }
                         if (result.Status != DatabaseResultStatus.Success)
                         {
-                            throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.ScriptStatementRefused, string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure3, script.Name, position + 1));
+                            throw new SqlScriptException(SqlProvisioningCodes.ScriptStatementRefused, string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure3, script.Name, position + 1), request.Statement.SqlExpression.Location);
                         }
                     }
                     if (receipt.ExpectedObject.Length == 0)
@@ -177,11 +177,13 @@ internal sealed partial class SqlDeclaredDatabase
                     existing = database.Catalog.Scripts.Single(recorded => recorded.Name == script.Name);
                     if (existing.CompletedStatements != position + 1)
                     {
-                        throw SqlSchemaMigrationException.Create("CS03201", string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure4, script.Name, position + 1));
+                        throw new SqlScriptException("CS03201", string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure4, script.Name, position + 1));
                     }
                 }
-                catch (DatabaseException failure) when (Schema is not null ||
-                    failure is not SqlSchemaMigrationException && failure.Diagnostics is [{ Code: SqlProvisioningCodes.ScriptStatementRefused }])
+                catch (DatabaseException failure) when (
+                    (Schema is not null || failure is not SqlScriptException && failure.Diagnostics is [{ Code: SqlProvisioningCodes.ScriptStatementRefused }]) &&
+                    failure is not (DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException) &&
+                    failure.Diagnostics is not [{ Code: "CS06041" or "CK06003" }, ..] && !SqlDatabase.IsStorageFailure(failure))
                 {
                     string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScriptStatementFailure,
                         script.Name, position + 1, failure.Message);
@@ -189,7 +191,7 @@ internal sealed partial class SqlDeclaredDatabase
                         ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.AppliedSchemaScriptFailure, schema.Name, message)
                         : $"{SqlProvisioningCodes.ScriptStatementRefused}: {message}";
                     if (failure is SqlConstraintViolationException violation) { throw violation.WithMessage(message); }
-                    throw new SqlSchemaMigrationException(message, failure.Diagnostics, failure);
+                    throw new SqlScriptException(message, failure);
                 }
             }
             if (completed != script.Statements.Count)
@@ -247,7 +249,7 @@ internal sealed partial class SqlDeclaredDatabase
                 }
             }
             if (database.Definitions.Functions.Types.Resolve(name, out string? error) is { } type && error is null) { return type; }
-            throw SqlSchemaMigrationException.Create("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeclaredDatabaseScriptTargetFailure, script.Name, position + 1, name));
+            throw new SqlScriptException("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeclaredDatabaseScriptTargetFailure, script.Name, position + 1, name), expression.Location);
         }
     }
 }
