@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Execution;
@@ -14,7 +13,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [System.Diagnostics.DebuggerTypeProxy(typeof(SqlOutputSpool.DebugView))]
 internal sealed class SqlOutputSpool : IDisposable
 {
-    private static ConditionalWeakTable<List<object?[]>, SqlOutputSpool>? _outputs;
     private const long writerBytes = StorageTempSpace.PageSize + 1792;
     private readonly SqlDatabaseSession _owner;
     private readonly SqlStatementMetrics _metrics;
@@ -30,7 +28,7 @@ internal sealed class SqlOutputSpool : IDisposable
     private SqlOutputSpool(SqlDatabaseSession owner, SqlStatementMetrics metrics, long budget)
     {
         if (SqlWindowMemory.For(metrics) is { } window)
-        { SqlWindowInputSpool.RecordRefusal(window, SqlExecutionException.StatementMemoryBudget(budget)); }
+        { window.RecordSpillRefusal(SqlExecutionException.StatementMemoryBudget(budget)); }
         else if (!metrics.IsInternalResult) { SqlSpillLifetime.CheckCapacity(owner); }
         _owner = owner; _metrics = metrics; _budget = budget;
         var shared = metrics.IsStageResult ? SqlHashSpillMetrics.JoinTemp(metrics, owner) : SqlHashSpillMetrics.For(metrics)?.JoinStatement;
@@ -40,8 +38,6 @@ internal sealed class SqlOutputSpool : IDisposable
         catch (Exception failure)
         { if (!_shared) { SqlSpilledResultSet.ReleaseAfterFailure(_statement, failure); } throw; }
     }
-
-    internal static SqlOutputSpool? For(List<object?[]> rows) => _outputs?.TryGetValue(rows, out var output) == true ? output : null;
 
     internal static SqlSpilledResultSet SpillMaterialized(SqlMaterializedResultSet source, SqlStatementMetrics metrics,
         long budget, SqlDatabaseSession owner, ref long reserved, CancellationToken token)
@@ -61,7 +57,7 @@ internal sealed class SqlOutputSpool : IDisposable
     internal static SqlOutputSpool Add(List<object?[]> rows, object?[] pending, ref SqlSelectMemory memory,
         SqlStatementMetrics metrics, long budget, SqlDatabaseSession owner, CancellationToken token)
     {
-        if (_outputs?.TryGetValue(rows, out var existing) == true) { existing.Append(pending, token); return existing; }
+        if (memory.Spool is SqlOutputSpool existing) { existing.Append(pending, token); return existing; }
         var output = new SqlOutputSpool(owner, metrics, budget);
         try
         {
@@ -80,7 +76,8 @@ internal sealed class SqlOutputSpool : IDisposable
             rows.Clear(); rows.Capacity = 0; memory.Clear();
             output._reserved = output.ReserveFixed(writerBytes + output._scratch!.Length + 24L);
             SqlRowCollector.ObserveSpill?.Invoke("output-drained");
-            output.Append(pending, token); LazyInitializer.EnsureInitialized(ref _outputs).Add(rows, output);
+            output.Append(pending, token);
+            memory.Spool = output;
             return output;
         }
         catch (Exception failure) { output.DisposeAfterFailure(failure); throw; }
@@ -172,11 +169,10 @@ internal sealed class SqlOutputSpool : IDisposable
         catch (StorageTempException failure) { throw SqlSpilledResultSet.Translate(failure); }
     }
 
-    internal static void Release(List<object?[]> rows, Exception? failure = null)
+    internal static void Release(ref SqlSelectMemory memory, Exception? failure = null)
     {
-        var outputs = _outputs;
-        if (outputs is null || !outputs.TryGetValue(rows, out var output)) { return; }
-        outputs.Remove(rows);
+        if (memory.Spool is not SqlOutputSpool output) { return; }
+        memory.Spool = null;
         if (failure is not null) { output.DisposeAfterFailure(failure); }
         else { output.Dispose(); }
     }

@@ -18,7 +18,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlMaterializedResultSet.DebugView))]
 internal sealed class SqlMaterializedResultSet : DatabaseResultSet
 {
-    private static ConditionalWeakTable<SqlMaterializedResultSet, ConsumedMemory>? _consumed;
     private readonly IReadOnlyList<DatabaseColumn> _columns;
     private readonly List<object?[]> _rows;
 
@@ -53,32 +52,38 @@ internal sealed class SqlMaterializedResultSet : DatabaseResultSet
     // CTAS begins consuming ownership only after its original copy admission fails.
     // Keep the result's arrays/list (and their charges) until enumeration ends; clearing
     // consumed cells does not invalidate List's enumerator or retain wide identities.
-    internal void ReleaseConsumedMemory(SqlStatementMetrics metrics, ref long reserved, long count)
-    {
-        if (_consumed?.TryGetValue(this, out var consumed) != true)
-        {
-            consumed = new ConsumedMemory();
-            foreach (var row in _rows)
-            {
-                consumed.Memory.Bytes += consumed.Memory.RowBytes(row, out bool wide);
-                if (wide) { consumed.Memory.AddRow(row); }
-            }
-            LazyInitializer.EnsureInitialized(ref _consumed).Add(this, consumed);
-        }
-        while (consumed!.Count < count)
-        {
-            var row = _rows[consumed.Count++];
-            long bytes = consumed.Memory.RemoveConsumedPayload(row);
-            Array.Clear(row); metrics.ReleaseHashMemory(bytes); reserved -= bytes;
-        }
-    }
-
     [System.Diagnostics.DebuggerDisplay("SQL consumed result memory")]
     [System.Diagnostics.DebuggerTypeProxy(typeof(ConsumedMemory.DebugView))]
-    private sealed class ConsumedMemory
+    internal sealed class ConsumedMemory
     {
-        internal SqlSelectMemory Memory;
-        internal int Count;
+        private readonly SqlMaterializedResultSet _source;
+        private SqlSelectMemory _memory;
+        private int _count;
+
+        internal ConsumedMemory(SqlMaterializedResultSet source)
+        {
+            _source = source;
+            foreach (var row in source._rows)
+            {
+                _memory.Bytes += _memory.RowBytes(row, out bool wide);
+                if (wide) { _memory.AddRow(row); }
+            }
+        }
+
+        internal void ReleaseThrough(SqlStatementMetrics metrics, ref long reserved, long count)
+        {
+            while (_count < count)
+            {
+                var row = _source._rows[_count++];
+                long bytes = _memory.RemoveConsumedPayload(row);
+                Array.Clear(row);
+                metrics.ReleaseHashMemory(bytes);
+                reserved -= bytes;
+            }
+        }
+
+        internal void Clear() => _source.ClearRows();
+
         private sealed class DebugView { public DebugView(ConsumedMemory value) { } }
     }
 
@@ -127,11 +132,7 @@ internal sealed class SqlMaterializedResultSet : DatabaseResultSet
     }
 
     /// <inheritdoc />
-    public override ValueTask DisposeAsync()
-    {
-        if (_consumed?.Remove(this) == true) { ClearRows(); }
-        return default;
-    }
+    public override ValueTask DisposeAsync() => default;
 
     private sealed class DebugView
     {

@@ -12,33 +12,47 @@ internal struct SqlSelectMemory
     internal const long WideValueEntryBytes = 64;
 
     internal long Bytes;
-    private Dictionary<object, int>? _wideCells;
+    // The prefix drains and releases its last wide identity before the writer
+    // takes over. These two states never coexist, even for a deferred sort.
+    private object? _storage;
+    private readonly Dictionary<object, int>? WideCells => (Dictionary<object, int>?)_storage;
+
+    internal IDisposable? Spool
+    {
+        readonly get => _storage as IDisposable;
+        set
+        {
+            System.Diagnostics.Debug.Assert(value is null || _storage is not Dictionary<object, int>);
+            _storage = value;
+        }
+    }
 
     // A narrow owner never creates a map.
-    internal readonly bool HasWideCells => _wideCells is not null;
+    internal readonly bool HasWideCells => _storage is Dictionary<object, int>;
 
     internal readonly long ValueBytes(object? value, out bool wide)
     {
         long bytes = SqlHashJoinTable.ValueBytes(value);
         wide = bytes >= WideValueThreshold;
-        return !wide ? bytes : _wideCells is not null && _wideCells.ContainsKey(value!) ? 0 : bytes + WideValueEntryBytes;
+        return !wide ? bytes : WideCells is not null && WideCells.ContainsKey(value!) ? 0 : bytes + WideValueEntryBytes;
     }
 
     internal void AddValue(object value)
     {
-        _wideCells ??= new(ReferenceEqualityComparer.Instance);
-        _wideCells.TryGetValue(value, out int count);
-        _wideCells[value] = count + 1;
+        var cells = WideCells;
+        if (cells is null) { _storage = cells = new(ReferenceEqualityComparer.Instance); }
+        cells.TryGetValue(value, out int count);
+        cells[value] = count + 1;
     }
 
     internal readonly long LastValueBytes(object value)
-        => _wideCells![value] == 1 ? SqlHashJoinTable.ValueBytes(value) + WideValueEntryBytes : 0;
+        => WideCells![value] == 1 ? SqlHashJoinTable.ValueBytes(value) + WideValueEntryBytes : 0;
 
     internal void RemoveValue(object value)
     {
-        int count = _wideCells![value];
-        if (count == 1) { _wideCells.Remove(value); }
-        else { _wideCells[value] = count - 1; }
+        int count = WideCells![value];
+        if (count == 1) { WideCells.Remove(value); }
+        else { WideCells[value] = count - 1; }
     }
 
     internal static long VectorBytes(object?[] values)
@@ -79,7 +93,7 @@ internal struct SqlSelectMemory
                 if (payload < WideValueThreshold) { bytes -= payload; continue; }
                 if (SeenBefore(value, removed, i) || array == 1 && Contains(previousOutput, value)
                     || Contains(output, value) || Contains(keys, value)) { continue; }
-                if (_wideCells![value!] == Count(previousOutput, value) + Count(previousKeys, value))
+                if (WideCells![value!] == Count(previousOutput, value) + Count(previousKeys, value))
                 { bytes -= payload + WideValueEntryBytes; }
             }
         }
@@ -102,13 +116,13 @@ internal struct SqlSelectMemory
         {
             long payload = SqlHashJoinTable.ValueBytes(value);
             if (payload < WideValueThreshold) { bytes += payload; continue; }
-            int count = _wideCells![value!];
+            int count = WideCells![value!];
             if (count == 1)
             {
-                _wideCells.Remove(value!);
+                WideCells.Remove(value!);
                 bytes += payload + WideValueEntryBytes;
             }
-            else { _wideCells[value!] = count - 1; }
+            else { WideCells[value!] = count - 1; }
         }
         // Keep the empty allocation for the next heap replacement, but no dead key.
         return bytes;
@@ -121,7 +135,7 @@ internal struct SqlSelectMemory
         {
             object? value = row[i];
             if (SqlHashJoinTable.ValueBytes(value) >= WideValueThreshold && !SeenBefore(value, row, i)
-                && !_wideCells!.ContainsKey(value!))
+                && !WideCells!.ContainsKey(value!))
             { bytes -= WideValueEntryBytes; }
         }
         // The emptied map retains its capacity until the source is disposed. Keep
@@ -137,7 +151,7 @@ internal struct SqlSelectMemory
         AddRow(keys);
     }
 
-    internal void Clear() { Bytes = 0; _wideCells = null; }
+    internal void Clear() { Bytes = 0; _storage = null; }
 
     private readonly long AdmissionArrayBytes(object?[] row, object?[] earlier, out bool wide)
     {
@@ -151,7 +165,7 @@ internal struct SqlSelectMemory
             else
             {
                 wide = true;
-                if (_wideCells is not null && _wideCells.ContainsKey(value!) || SeenBefore(value, row, i) || Contains(earlier, value)) { continue; }
+                if (WideCells is not null && WideCells.ContainsKey(value!) || SeenBefore(value, row, i) || Contains(earlier, value)) { continue; }
                 bytes += payload + WideValueEntryBytes;
             }
         }

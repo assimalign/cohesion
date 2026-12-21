@@ -374,19 +374,18 @@ internal sealed partial class SqlPlanExecutor
     [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
     private sealed class RecursiveRows : IDisposable
     {
-        private static ConditionalWeakTable<RecursiveRows, SqlRecursiveSpool>? _spools;
         private readonly SqlWindowMemory _memory;
-        private List<object?[]> _rows = [];
+        // Once migrated, the spool replaces the ring. No reader needs both.
+        private object _storage = new List<object?[]>();
+        private List<object?[]> Rows => (List<object?[]>)_storage;
         private long _start;
         private int _head;
         private long _bytes;
         internal RecursiveRows(SqlWindowMemory memory) { _memory = memory; }
         internal long Count { get; private set; }
-        // A negative ring head means the row array has been handed to temp.
-        // Fitting readers do not enter the spill registry on any lookup.
-        internal SqlRecursiveSpool? Spool => _head < 0 && _spools!.TryGetValue(this, out var spool) ? spool : null;
+        internal SqlRecursiveSpool? Spool => _storage as SqlRecursiveSpool;
         internal object?[] this[long index] => Spool is { } spool ? spool.Read(index - (Count - spool.Count))
-            : _rows[(int)((_head + index - _start) % _rows.Capacity)];
+            : Rows[(int)((_head + index - _start) % Rows.Capacity)];
         internal void Migrate(SqlRecursiveSpool spool, RecursiveDistinct? seen, object?[] pending)
         {
             spool.Validate(pending);
@@ -401,37 +400,36 @@ internal sealed partial class SqlPlanExecutor
             Dispose();
             _start = Count = end;
             seen?.Migrate(spool);
-            LazyInitializer.EnsureInitialized(ref _spools).Add(this, spool);
-            _head = -1;
+            _storage = spool;
         }
         internal void Append(SqlRecursiveSpool spool, object?[] row)
         { spool.Append(row); _start++; Count++; }
         internal void Add(object?[] row)
         {
             int retained = checked((int)(Count - _start));
-            if (retained == _rows.Capacity)
+            if (retained == Rows.Capacity)
             {
-                int capacity = _rows.Capacity == 0 ? 4 : checked(_rows.Capacity * 2);
+                int capacity = Rows.Capacity == 0 ? 4 : checked(Rows.Capacity * 2);
                 long next = 24L + 8L * capacity;
                 _memory.Reserve(next);
                 var rows = new List<object?[]>(capacity);
                 for (int index = 0; index < retained; index++) { rows.Add(this[_start + index]); }
-                _rows = rows; _head = 0;
+                _storage = rows; _head = 0;
                 _memory.Release(_bytes); _bytes = next;
             }
             _memory.Retain(row);
-            int slot = (_head + retained) % _rows.Capacity;
-            if (slot == _rows.Count) { _rows.Add(row); }
-            else { _rows[slot] = row; }
+            int slot = (_head + retained) % Rows.Capacity;
+            if (slot == Rows.Count) { Rows.Add(row); }
+            else { Rows[slot] = row; }
             Count++;
         }
         internal void ReleaseBefore(long end)
         {
             while (_start < end)
             {
-                var row = _rows[_head];
-                _rows[_head] = null!;
-                _head = (_head + 1) % _rows.Capacity; _start++;
+                var row = Rows[_head];
+                Rows[_head] = null!;
+                _head = (_head + 1) % Rows.Capacity; _start++;
                 _memory.ReleaseRow(row);
             }
         }
@@ -441,9 +439,9 @@ internal sealed partial class SqlPlanExecutor
             {
                 // Materialized output has never discarded a prefix. Transfer its
                 // existing list without allocating another reference buffer.
-                var rows = _rows;
+                var rows = Rows;
                 foreach (var row in rows) { _memory.ReleaseRow(row); }
-                _memory.Release(_bytes); _bytes = 0; _rows = []; Count = 0;
+                _memory.Release(_bytes); _bytes = 0; _storage = new List<object?[]>(); Count = 0;
                 return rows;
             }
             long transferBytes = 24L + 8L * (Count - _start);
@@ -459,9 +457,9 @@ internal sealed partial class SqlPlanExecutor
         }
         public void Dispose()
         {
-            if (Spool is { } spool) { _spools!.Remove(this); spool.Dispose(); }
-            ReleaseBefore(Count);
-            _memory.Release(_bytes); _bytes = 0; _rows = []; _start = 0; Count = 0; _head = 0;
+            if (Spool is { } spool) { spool.Dispose(); }
+            else { ReleaseBefore(Count); }
+            _memory.Release(_bytes); _bytes = 0; _storage = new List<object?[]>(); _start = 0; Count = 0; _head = 0;
         }
         private sealed class DebugView { public DebugView(RecursiveRows value) { _ = value; } }
     }

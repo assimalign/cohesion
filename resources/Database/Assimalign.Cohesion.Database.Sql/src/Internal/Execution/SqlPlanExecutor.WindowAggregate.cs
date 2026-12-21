@@ -42,7 +42,7 @@ internal sealed partial class SqlPlanExecutor
             || failure.Diagnostics[0].Code is StorageTempException.EngineQuotaCode or StorageTempException.StatementQuotaCode or StorageTempException.FreeSpaceCode))
         {
             if (SqlOperatorSpillRefusal.RowFailure(statement.Metrics, failure) is not null) { throw; }
-            var original = SqlWindowInputSpool.RefusalFor(memory);
+            var original = memory.SpillRefusal;
             if (original is not null && !ReferenceEquals(original, failure))
             { original.Data[nameof(SqlWindowInputSpool)] = failure; ExceptionDispatchInfo.Throw(original); }
             if (!SqlWindowInputSpool.IsMemoryRefusal(failure))
@@ -182,7 +182,7 @@ internal sealed partial class SqlPlanExecutor
         }
         catch (SqlExecutionException failure) when (spillOwner is not null && SqlWindowInputSpool.IsMemoryRefusal(failure))
         {
-            var original = SqlWindowInputSpool.RefusalFor(memory) ?? failure;
+            var original = memory.SpillRefusal ?? failure;
             if (expressionsStarted && !CanRestartWindow(plan))
             {
                 if (!ReferenceEquals(original, failure)) { original.Data[nameof(SqlWindowInputSpool)] = failure; }

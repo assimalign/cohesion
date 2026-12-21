@@ -222,7 +222,6 @@ internal sealed partial class SqlPlanExecutor
             { return await FinishUnorderedHashGroupAsync(spill, summaries, plan, evaluator, statement, token).ConfigureAwait(false); }
             var ordering = plan.OrderBy;
             using var collected = new SqlRowCollector(ordering, _subqueryValues, plan.Limit, plan.Offset, token, _metrics, SelectBufferBudget);
-            collected.ShareSpillStatement(spill.Statement);
             long ordinal = 0;
             foreach (var summary in spill.Read(summaries, token))
             {
@@ -241,7 +240,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 var keys = new object?[ordering.Count];
                 for (int i = 0; i < keys.Length; i++) { keys[i] = plan.OrderBy.Count == 0 ? ordinal++ : evaluator.Evaluate(ordering[i].Key, row); }
-                collected.Add(row[start..], keys, spill.Owner);
+                collected.Add(row[start..], keys, spill.Owner, spill.Statement);
             }
             var result = FinishCollected(collected, plan.Projections, plan.Limit, plan.Offset, false, evaluator, token);
             try { summaries.Dispose(); }
@@ -305,7 +304,7 @@ internal sealed partial class SqlPlanExecutor
         {
             var metrics = _metrics!;
             var staged = new SqlWindowInputSpool(metrics, _definitions.StatementMemoryBudget, spill.Statement, output,
-                maximumDecoded, visited, SqlWindowInputSpool.RefusalFor(window) ?? SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget));
+                maximumDecoded, visited, window.SpillRefusal ?? SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget));
             SqlHashSpillMetrics.Refresh(metrics, spill.Statement); spill.Transfer(); return staged;
         }
         var result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(plan.Projections, [])).Columns,

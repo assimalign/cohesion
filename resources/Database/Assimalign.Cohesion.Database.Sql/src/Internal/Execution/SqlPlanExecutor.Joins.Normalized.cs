@@ -61,7 +61,7 @@ internal sealed partial class SqlPlanExecutor
                         if ((mode & SqlJoinRowMode.StreamRoot) != 0 && ReferenceEquals(node, plan.Tree)) { yield return frame; }
                         else { Retain(node, frame, rows, dmlTarget); }
                     }
-                    SqlJoinInnerSpool.For(rows)?.Seal(cancellationToken);
+                    (rows.Memory.Spool as SqlJoinInnerSpool)?.Seal(cancellationToken);
                     continue;
                 }
                 bool seek = indexes.TryGetValue(step, out var index);
@@ -76,7 +76,7 @@ internal sealed partial class SqlPlanExecutor
                 var outer = results[node.Left!];
                 if (next.Phase == 1)
                 {
-                    if (outer.Rows.Count == 0 && SqlStagedSortSource.For(outer.Rows) is null && SqlJoinInnerSpool.For(outer.Rows) is null && step.Kind != SqlJoinType.FullOuter)
+                    if (outer.Rows.Count == 0 && outer.Rows.Memory.Spool is null && step.Kind != SqlJoinType.FullOuter)
                     {
                         var leaves = node.Leaves().ToArray();
                         var last = plan.Bindings[leaves.Max()];
@@ -189,7 +189,7 @@ internal sealed partial class SqlPlanExecutor
                             foreach (int entry in hash.ProbeEntries(left, cancellationToken, owner, step)) { yield return (hash.RowAt(entry), entry); }
                             yield break;
                         }
-                        IEnumerable<object?[]> candidates = ReadNestedLoopInner(inner.Rows, cancellationToken);
+                        IEnumerable<object?[]> candidates = ReadNestedLoopInner(inner.Rows, inner.Rows.Memory, cancellationToken);
                         if (seek)
                         {
                             var access = step.Access!;
@@ -213,7 +213,7 @@ internal sealed partial class SqlPlanExecutor
                     ReleaseSpool(inner.Rows);
                     inner.Rows.Clear();
                 }
-                SqlJoinInnerSpool.For(output)?.Seal(cancellationToken);
+                (output.Memory.Spool as SqlJoinInnerSpool)?.Seal(cancellationToken);
                 results.Remove(node.Left!);
                 results.Remove(node.Right!);
             }
@@ -231,15 +231,17 @@ internal sealed partial class SqlPlanExecutor
 
         void ReleaseSpool(SelectJoinBuffer buffer)
         {
-            SqlJoinInnerSpool.Release(buffer);
-            try { SqlStagedSortSource.Release(buffer); }
+            var spool = buffer.Memory.Spool;
+            if (spool is null) { return; }
+            buffer.Memory.Spool = null;
+            try { spool.Dispose(); }
             catch (SqlExecutionException cleanup) when (cleanup.Diagnostics[0].Code == "CK05005")
             { SqlHashSpillMetrics.JoinCleanup(statement.Metrics, cleanup); }
         }
         SelectJoinRows ReadRows(SelectJoinBuffer buffer)
         {
-            if (SqlJoinInnerSpool.For(buffer) is { } innerSpool) { return new(innerSpool.Read(cancellationToken).GetEnumerator()); }
-            if (SqlStagedSortSource.For(buffer) is not { } source) { return new(buffer); }
+            if (buffer.Memory.Spool is SqlJoinInnerSpool innerSpool) { return new(innerSpool.Read(cancellationToken).GetEnumerator()); }
+            if (buffer.Memory.Spool is not SqlStagedSortSource source) { return new(buffer); }
             source.Seal(cancellationToken); return new(source.Read(cancellationToken).GetEnumerator());
         }
 
@@ -274,8 +276,8 @@ internal sealed partial class SqlPlanExecutor
                     buffer.Add(row);
                     return;
                 }
-                if (SqlJoinInnerSpool.For(buffer) is { } spool) { spool.Append(row, cancellationToken); return; }
-                if (buffer.Count == 0 && SqlStagedSortSource.For(buffer) is { } source) { source.Append(row, cancellationToken); return; }
+                if (buffer.Memory.Spool is SqlJoinInnerSpool spool) { spool.Append(row, cancellationToken); return; }
+                if (buffer.Memory.Spool is SqlStagedSortSource source) { source.Append(row, cancellationToken); return; }
                 try { RetainSelectRow(ref buffer.Memory, row, includeWindow: true); buffer.Add(row); }
                 catch (SqlExecutionException error) when ((mode & SqlJoinRowMode.AllowSpill) != 0
                     && error.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode

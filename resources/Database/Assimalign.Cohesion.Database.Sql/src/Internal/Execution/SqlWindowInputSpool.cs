@@ -17,8 +17,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
 {
-    private static ConditionalWeakTable<List<object?[]>, SqlWindowInputSpool>? _inputs;
-    private static ConditionalWeakTable<SqlWindowMemory, SqlExecutionException>? _refusals;
     private readonly SqlStatementMetrics _metrics;
     private readonly long _budget;
     private readonly StorageTempRun? _run;
@@ -59,9 +57,6 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
         _maximumDecoded = maximumDecoded; Count = count; _sealed = true; Refusal = refusal;
     }
 
-    internal static SqlWindowInputSpool? For(List<object?[]> rows)
-        => _inputs?.TryGetValue(rows, out var input) == true ? input : null;
-
     // Keep the fitting admission exactly where it was. Retain is atomic, so a
     // refused row owns no partial references when the handoff drains the list.
     internal static bool Retain(List<object?[]> rows, object?[] row, SqlWindowMemory? memory, SqlStatementMetrics? metrics,
@@ -72,11 +67,11 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
         try { memory.Retain(row); return false; }
         catch (SqlExecutionException failure) when (owner is not null && IsMemoryRefusal(failure))
         {
-            RecordRefusal(memory, failure);
+            memory.RecordSpillRefusal(failure);
             SqlWindowInputSpool? spool = null;
             try
             {
-                spool = new SqlWindowInputSpool(metrics!, budget, owner, token) { Refusal = RefusalFor(memory) };
+                spool = new SqlWindowInputSpool(metrics!, budget, owner, token) { Refusal = memory.SpillRefusal };
                 // Transfer each row out of the retiring list before charging
                 // any growth of the single writer buffer.
                 for (int i = 0; i < rows.Count; i++)
@@ -89,7 +84,6 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
                 }
                 rows.Clear(); rows.Capacity = 0;
                 spool.Append(row, token);
-                LazyInitializer.EnsureInitialized(ref _inputs).Add(rows, spool);
                 input = spool;
                 return true;
             }
@@ -105,27 +99,11 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
 
     internal static bool IsMemoryRefusal(SqlExecutionException failure)
         => failure.Diagnostics[0].Code is "CS05079" or SqlExecutionException.StatementMemoryBudgetCode;
-    internal static SqlExecutionException? RefusalFor(SqlWindowMemory memory)
-        => _refusals?.TryGetValue(memory, out var failure) == true ? failure : null;
-    internal static void RecordRefusal(SqlWindowMemory memory, SqlExecutionException failure)
-        => LazyInitializer.EnsureInitialized(ref _refusals).GetValue(memory, _ => failure);
-    internal static void ForgetRefusal(SqlWindowMemory memory) => _refusals?.Remove(memory);
 
-    internal static SqlWindowInputSpool Take(List<object?[]> rows, IReadOnlyList<DatabaseColumn> columns)
+    internal SqlWindowInputSpool Take(IReadOnlyList<DatabaseColumn> columns)
     {
-        var input = For(rows)!; _inputs!.Remove(rows); input._columns = columns; return input;
-    }
-
-    internal static void Release(List<object?[]> rows)
-    {
-        if (For(rows) is not { } input) { return; }
-        _inputs!.Remove(rows); input.Dispose();
-    }
-
-    internal static void Release(List<object?[]> rows, SqlWindowInputSpool? input)
-    {
-        if (input is null) { return; }
-        _inputs!.Remove(rows); input.Dispose();
+        _columns = columns;
+        return this;
     }
 
     internal void Append(object?[] row, CancellationToken token)

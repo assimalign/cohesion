@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Storage;
@@ -15,7 +14,6 @@ internal sealed class SqlStagedSortSource : IDisposable
 {
     internal const long WriterBytes = 8704;
     internal const long OperatorBytes = 1280;
-    private static readonly ConditionalWeakTable<List<object?[]>, SqlStagedSortSource> _sources = new();
     private readonly StorageTempRun _run;
     private readonly int _bound;
     private readonly long _budget;
@@ -48,11 +46,10 @@ internal sealed class SqlStagedSortSource : IDisposable
         { var failure = SqlSpilledResultSet.Translate(exception); if (!_sharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(Statement, failure); } throw failure; }
         catch (Exception exception) { if (!_sharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(Statement, exception); } throw; }
     }
-    internal static SqlStagedSortSource? For(List<object?[]> rows) => _sources.TryGetValue(rows, out var value) ? value : null;
     internal static void Add(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,
         SqlStatementMetrics metrics, long budget, SqlDatabaseSession owner, CancellationToken token, bool sequential = false)
     {
-        if (_sources.TryGetValue(rows, out var existing)) { existing.Append(row, token); return; }
+        if (memory.Spool is SqlStagedSortSource existing) { existing.Append(row, token); return; }
         var source = new SqlStagedSortSource(owner, metrics, budget, budget - metrics.HashMemoryBytes + memory.Bytes, sequential);
         try
         {
@@ -65,7 +62,8 @@ internal sealed class SqlStagedSortSource : IDisposable
             rows.Clear(); rows.Capacity = 0; memory.Clear();
             source.ReserveWriter();
             SqlRowCollector.ObserveSpill?.Invoke("staged-drained");
-            source.Append(row, token); _sources.Add(rows, source);
+            source.Append(row, token);
+            memory.Spool = source;
         }
         catch (Exception exception) { source.DisposeAfterFailure(exception); throw; }
     }
@@ -126,14 +124,12 @@ internal sealed class SqlStagedSortSource : IDisposable
         finally { ReleaseOperator(); }
     }
     internal StorageTempRun TransferOutput() { _transferred = true; ReleaseOperator(); return _run; }
-    internal static void Detach(List<object?[]> rows) => _sources.Remove(rows);
-    internal static void Release(List<object?[]> rows)
+    internal static void Release(ref SqlSelectMemory memory, Exception? failure = null)
     {
-        if (_sources.TryGetValue(rows, out var source)) { _sources.Remove(rows); source.Dispose(); }
-    }
-    internal static void ReleaseAfterFailure(List<object?[]> rows, Exception failure)
-    {
-        if (_sources.TryGetValue(rows, out var source)) { _sources.Remove(rows); source.DisposeAfterFailure(failure); }
+        if (memory.Spool is not SqlStagedSortSource source) { return; }
+        memory.Spool = null;
+        if (failure is null) { source.Dispose(); }
+        else { source.DisposeAfterFailure(failure); }
     }
     internal void DisposeAfterFailure(Exception failure)
     {

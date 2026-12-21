@@ -4,6 +4,7 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -30,8 +31,7 @@ internal sealed partial class SqlRowCollector : IDisposable
     private long _visited;
     private int _comparisons;
     private bool _collationsInitialized;
-    // These states belong to mutually exclusive ordered and unordered collectors.
-    private bool _hasHeapOrWindowInput;
+    private bool _hasHeap;
 
     internal SqlRowCollector(IReadOnlyList<SqlBoundOrdering> orderBy, SqlSubqueryValues? subqueries,
         SqlRowCount? limit, SqlRowCount? offset, CancellationToken cancellationToken, SqlStatementMetrics? metrics, long budget, bool publishPeak = true)
@@ -66,20 +66,21 @@ internal sealed partial class SqlRowCollector : IDisposable
         return true;
     }
 
-    internal object?[]? Add(object?[] output, object?[] keys, SqlDatabaseSession? spillOwner = null)
+    internal object?[]? Add(object?[] output, object?[] keys, SqlDatabaseSession? spillOwner = null,
+        StorageTempStatement? sharedStatement = null)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         if (_orderBy is SqlDistinctOnOrdering distinct)
         { distinct.CaptureKeys(output, keys); }
         var windowMemory = SqlWindowMemory.For(_metrics);
-        if (windowMemory is null && spillOwner is not null && _spills.TryGetValue(this, out var spill))
+        if (_memory.Spool is Spill spill)
         { AppendSpilled(spill, output, keys); _visited++; return output; }
         bool chargesPlainMemory = _budget != 0 && _metrics is not null && windowMemory is null;
         if (_orderBy.Count == 0 && windowMemory is not null)
         {
-            var input = _hasHeapOrWindowInput ? SqlWindowInputSpool.For(_rows) : null;
+            var input = _memory.Spool as SqlWindowInputSpool;
             if (SqlWindowInputSpool.Retain(_rows, output, windowMemory, _metrics, _budget, spillOwner, _cancellationToken, ref input))
-            { _hasHeapOrWindowInput = true; _visited++; return output; }
+            { _memory.Spool = input; _visited++; return output; }
         }
         if (_orderBy.Count > 0) { windowMemory?.Retain(output); }
         if (keys.Length > 0) { windowMemory?.Retain(keys); }
@@ -88,7 +89,7 @@ internal sealed partial class SqlRowCollector : IDisposable
         {
             if (ordinal >= _offset)
             {
-                if (windowMemory is null && spillOwner is not null && SqlOutputSpool.For(_rows) is { } spooled)
+                if (_memory.Spool is SqlOutputSpool spooled)
                 { spooled.Append(output, _cancellationToken); return output; }
                 try { if (chargesPlainMemory) { ReserveRow(output); } }
                 catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
@@ -109,7 +110,7 @@ internal sealed partial class SqlRowCollector : IDisposable
         if (!_canBound)
         {
             windowMemory?.Reserve(24); // stable-sort entry capacity and growth
-            if (chargesPlainMemory && !AdmitEntry(entry, spillOwner)) { return output; }
+            if (chargesPlainMemory && !AdmitEntry(entry, spillOwner, sharedStatement)) { return output; }
             _ordered.Add(entry);
             RecordRetainedCount();
             return null;
@@ -120,12 +121,12 @@ internal sealed partial class SqlRowCollector : IDisposable
         if (_ordered.Count < Bound)
         {
             windowMemory?.Reserve(24); // stable-sort entry capacity and growth
-            if (chargesPlainMemory && !AdmitEntry(entry, spillOwner)) { return output; }
+            if (chargesPlainMemory && !AdmitEntry(entry, spillOwner, sharedStatement)) { return output; }
             _ordered.Add(entry);
             RecordRetainedCount();
             return null;
         }
-        if (!_hasHeapOrWindowInput)
+        if (!_hasHeap)
         {
             // Build only when the bound is exceeded: LIMIT >= input pays for one sort,
             // without per-row sifting. Unlike tuplesort.c:1126-1144's 2x staging,
@@ -134,7 +135,7 @@ internal sealed partial class SqlRowCollector : IDisposable
             {
                 SiftDown(parent, _ordered[parent]);
             }
-            _hasHeapOrWindowInput = true;
+            _hasHeap = true;
         }
         if (_ordered.Count > 0 && Compare(entry, _ordered[0]) < 0)
         {
@@ -147,7 +148,7 @@ internal sealed partial class SqlRowCollector : IDisposable
             {
                 try { Reserve(difference); }
                 catch (SqlExecutionException exception) when (exception.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
-                { if (TrySpill(entry, spillOwner, exception)) { return output; } throw; }
+                { if (TrySpill(entry, spillOwner, sharedStatement, exception)) { return output; } throw; }
             }
             SiftDown(0, entry);
             if (chargesPlainMemory && (_memory.HasWideCells || wide))
@@ -197,9 +198,13 @@ internal sealed partial class SqlRowCollector : IDisposable
         return _rows;
     }
 
-    internal bool HasWindowInput => SqlWindowInputSpool.For(_rows) is not null;
+    internal bool HasWindowInput => _memory.Spool is SqlWindowInputSpool;
     internal SqlWindowInputSpool? TakeWindowInput(IReadOnlyList<DatabaseColumn> columns)
-        => SqlWindowInputSpool.For(_rows) is not null ? SqlWindowInputSpool.Take(_rows, columns) : null;
+    {
+        if (_memory.Spool is not SqlWindowInputSpool input) { return null; }
+        _memory.Spool = null;
+        return input.Take(columns);
+    }
 
     private void ReserveRow(object?[] output)
     {
@@ -233,10 +238,12 @@ internal sealed partial class SqlRowCollector : IDisposable
     {
         try
         {
-            SqlWindowInputSpool.Release(_rows);
-            try { SqlOutputSpool.Release(_rows); }
-            catch (SqlExecutionException) { /* Preserve the initiating evaluator/cancellation failure. */ }
-            if (_spills.TryGetValue(this, out var spill)) { _spills.Remove(this); try { spill.Dispose(); } catch (SqlExecutionException) { /* Storage counted cleanup; preserve the statement outcome during unwinding. */ } }
+            var spool = _memory.Spool;
+            if (spool is null) { return; }
+            _memory.Spool = null;
+            if (spool is SqlWindowInputSpool) { spool.Dispose(); return; }
+            try { spool.Dispose(); }
+            catch (SqlExecutionException) { /* Storage counted cleanup. Preserve the initiating failure. */ }
         }
         finally { _metrics?.ReleasePlainSelectMemory(_memory.Bytes); _memory.Clear(); }
     }

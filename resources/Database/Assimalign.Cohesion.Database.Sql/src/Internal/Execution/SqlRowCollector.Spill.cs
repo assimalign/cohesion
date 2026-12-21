@@ -1,7 +1,6 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 
 using Assimalign.Cohesion.Database.Execution;
@@ -11,33 +10,28 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlRowCollector
 {
-    // Only a refused reservation creates spill state. Fitting collectors retain their exact layout.
-    private static readonly ConditionalWeakTable<SqlRowCollector, Spill> _spills = new();
-    private static readonly ConditionalWeakTable<SqlRowCollector, StorageTempStatement> _sharedStatements = new();
     internal const long DeferredWriterBytes = 8704;
     internal const long SpillObjectBytes = 1280;
     internal static long SpillObjectCharge(int columns) => SpillObjectBytes + 48 + 16L * columns + ((columns + 7L) & ~7L);
     internal static long DeferredBufferBytes(int bound) => 24 + ((bound + 7L) & ~7L);
-    internal void ShareSpillStatement(StorageTempStatement statement)
-    { if (!_sharedStatements.TryGetValue(this, out _)) { _sharedStatements.Add(this, statement); } }
     internal static Action<string>? ObserveSpill { get; set; }
     internal static Action<string, object>? ObserveBuffer { get; set; }
-    internal bool HasSpilled => _spills.TryGetValue(this, out _) || SqlOutputSpool.For(_rows) is not null;
+    internal bool HasSpilled => _memory.Spool is Spill or SqlOutputSpool;
 
-    private bool AdmitEntry(Entry entry, SqlDatabaseSession? owner)
+    private bool AdmitEntry(Entry entry, SqlDatabaseSession? owner, StorageTempStatement? sharedStatement)
     {
         try { ReserveEntry(entry); return true; }
         catch (SqlExecutionException exception) when (exception.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
-        { if (TrySpill(entry, owner, exception)) { return false; } throw; }
+        { if (TrySpill(entry, owner, sharedStatement, exception)) { return false; } throw; }
     }
 
-    private bool TrySpill(Entry pending, SqlDatabaseSession? owner, SqlExecutionException refusal)
+    private bool TrySpill(Entry pending, SqlDatabaseSession? owner, StorageTempStatement? sharedStatement, SqlExecutionException refusal)
     {
         if (owner?.Database.Engine.TempSpace is not { } space || _orderBy.Count == 0) { return false; }
         foreach (var order in _orderBy) { if (!order.Collation.IsFixed) { return false; } }
         bool deferred = SqlHashSpillMetrics.For(_metrics!)?.FullJoin == true;
         var joinStatement = _metrics!.IsStageResult ? SqlHashSpillMetrics.JoinTemp(_metrics, owner) : SqlHashSpillMetrics.For(_metrics)?.JoinStatement;
-        var statement = _sharedStatements.TryGetValue(this, out var shared) ? shared : joinStatement;
+        var statement = sharedStatement ?? joinStatement;
         bool chargeResidue = deferred || joinStatement is not null && ReferenceEquals(statement, joinStatement);
         System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_metrics!)?.HasOptionalArenas != true);
         long grant = Math.Min(int.MaxValue, deferred ? _budget : _budget - (_metrics!.HashMemoryBytes - _memory.Bytes));
@@ -75,7 +69,7 @@ internal sealed partial class SqlRowCollector
                 ObserveSpill?.Invoke("deferred");
                 foreach (var encoded in Drain()) { AppendDeferred(state, encoded.Key.Span, encoded.Value.Span); }
                 Reserve(DeferredWriterBytes + DeferredBufferBytes(state.Bound));
-                _spills.Add(this, state); AppendSpilled(state, pending.Output, pending.Keys);
+                _memory.Spool = state; AppendSpilled(state, pending.Output, pending.Keys);
                 return true;
             }
             // Scan/join iterators return detached rows after releasing their page latch. Order:
@@ -84,7 +78,7 @@ internal sealed partial class SqlRowCollector
             ObserveSpill?.Invoke("handoff");
             state.Sorter = StorageTempSorter.CreateWithSortedPrefix(state.Statement, grant, state.Bound, Drain(), 64, _cancellationToken);
             Reserve(grant); // the arena uses the statement's remaining grant, on the plain ledger
-            _spills.Add(this, state);
+            _memory.Spool = state;
             ObserveSpill?.Invoke("arena");
             AppendSpilled(state, pending.Output, pending.Keys);
             return true;
@@ -130,7 +124,7 @@ internal sealed partial class SqlRowCollector
 
     private void RevokeSpill(Spill state, Exception failure)
     {
-        _spills.Remove(this);
+        _memory.Spool = null;
         try { state.Dispose(); }
         catch (SqlExecutionException cleanup) { failure.Data[nameof(SqlRowCollector)] = cleanup; }
         finally { _metrics?.ReleasePlainSelectMemory(_memory.Bytes); _memory.Clear(); _ordered.Clear(); _ordered.Capacity = 0; }
@@ -160,7 +154,7 @@ internal sealed partial class SqlRowCollector
         if (grant < 65536 || bound < 16)
         { throw SqlExecutionException.StatementMemoryBudget(_budget); }
         state.DeferredBuffer = null;
-        Release(_memory.Bytes); _memory.Clear(); Reserve(SpillObjectCharge(state.Columns.Length));
+        Release(_memory.Bytes); Reserve(SpillObjectCharge(state.Columns.Length));
         _metrics.ReservePlainSelectMemory(scratch, _budget);
         try
         {
@@ -185,9 +179,9 @@ internal sealed partial class SqlRowCollector
 
     internal SqlSpilledResultSet TakeSpilled(IReadOnlyList<DatabaseColumn> columns, long offset, long limit)
     {
-        if (SqlOutputSpool.For(_rows) is { } output)
+        if (_memory.Spool is SqlOutputSpool output)
         { return output.Take(columns, _cancellationToken, Math.Max(0, offset - _offset), limit); }
-        var state = _spills.GetValue(this, _ => throw new InvalidOperationException());
+        var state = _memory.Spool as Spill ?? throw new InvalidOperationException();
         try
         {
             if (state.Deferred is not null) { SortDeferred(state); }
@@ -198,7 +192,7 @@ internal sealed partial class SqlRowCollector
             Release(_memory.Bytes);
             var result = new SqlSpilledResultSet(columns, state.Statement, reader, offset, limit, state.Owner, state.Grant, state.MaximumDecodedRowBytes,
                 ownsStatement: !ReferenceEquals(state.Statement, SqlHashSpillMetrics.For(_metrics!)?.JoinStatement), stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult);
-            _spills.Remove(this);
+            _memory.Spool = null;
             return result;
         }
         catch (StorageTempException exception) { var failure = SqlSpilledResultSet.Translate(exception); RevokeSpill(state, failure); throw failure; }

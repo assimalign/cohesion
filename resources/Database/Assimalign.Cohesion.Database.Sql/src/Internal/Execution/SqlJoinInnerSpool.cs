@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
@@ -14,7 +13,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlJoinInnerSpool : IDisposable
 {
-    private static ConditionalWeakTable<List<object?[]>, SqlJoinInnerSpool>? _buffers;
     private readonly SqlStatementMetrics _metrics;
     private readonly long _budget;
     private readonly StorageTempStatement _statement;
@@ -34,9 +32,6 @@ internal sealed class SqlJoinInnerSpool : IDisposable
         _run = _statement.CreateRun(token);
     }
 
-    internal static SqlJoinInnerSpool? For(List<object?[]> rows)
-        => _buffers?.TryGetValue(rows, out var spool) == true ? spool : null;
-
     internal static void Add(List<object?[]> rows, object?[] pending, ref SqlSelectMemory memory,
         SqlStatementMetrics metrics, long budget, SqlDatabaseSession owner, SqlExecutionException refusal, CancellationToken token)
     {
@@ -55,7 +50,7 @@ internal sealed class SqlJoinInnerSpool : IDisposable
             }
             rows.Clear(); rows.Capacity = 0; memory.Clear();
             spool.Append(pending, token);
-            LazyInitializer.EnsureInitialized(ref _buffers).Add(rows, spool);
+            memory.Spool = spool;
         }
         catch (StorageTempException failure)
         { spool?.Dispose(); refusal.Data[nameof(SqlJoinInnerSpool)] = failure; ExceptionDispatchInfo.Throw(refusal); }
@@ -129,11 +124,6 @@ internal sealed class SqlJoinInnerSpool : IDisposable
         _refusal.Data[nameof(SqlJoinInnerSpool)] = cause; ExceptionDispatchInfo.Throw(_refusal);
     }
 
-    internal static void Release(List<object?[]>? rows)
-    {
-        if (rows is null || For(rows) is not { } spool) { return; }
-        _buffers!.Remove(rows); spool.Dispose();
-    }
     public void Dispose()
     {
         _scratch = null;

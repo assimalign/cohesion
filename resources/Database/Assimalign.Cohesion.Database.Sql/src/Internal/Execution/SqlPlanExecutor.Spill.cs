@@ -252,8 +252,8 @@ internal sealed partial class SqlPlanExecutor
         IReadOnlyList<SqlBoundOrdering> orderBy, SqlDatabaseSession? owner, CancellationToken token, bool includeWindow = true, SqlGroupPlan? hashInput = null,
         [CallerMemberName] string retentionOwner = "", [CallerArgumentExpression(nameof(memory))] string buffer = "")
     {
-        if (owner is not null && hashInput is null && SqlOutputSpool.For(rows) is { } output) { output.Append(row, token); return false; }
-        if (owner is not null && (hashInput is null || rows.Count == 0) && SqlStagedSortSource.For(rows) is { } source) { source.Append(row, token); return false; }
+        if (owner is not null && hashInput is null && memory.Spool is SqlOutputSpool output) { output.Append(row, token); return false; }
+        if (owner is not null && (hashInput is null || rows.Count == 0) && memory.Spool is SqlStagedSortSource source) { source.Append(row, token); return false; }
         try { RetainSelectRow(ref memory, row, includeWindow: includeWindow, owner: retentionOwner, buffer: buffer); return true; }
         catch (SqlExecutionException exception) when (exception.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
         {

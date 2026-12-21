@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Storage;
 
@@ -9,7 +8,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [System.Diagnostics.DebuggerTypeProxy(typeof(SqlHashSpillMetrics.DebugView))]
 internal sealed class SqlHashSpillMetrics
 {
-    private static readonly ConditionalWeakTable<SqlStatementMetrics, SqlHashSpillMetrics> _values = new();
     internal long PhysicalBytes { get; private set; }
     internal long PeakBytes { get; private set; }
     internal long Runs { get; private set; }
@@ -65,8 +63,8 @@ internal sealed class SqlHashSpillMetrics
     }
     internal static void JoinCleanup(SqlStatementMetrics metrics, Exception failure)
     { Begin(metrics); For(metrics)!.JoinCleanupFailure ??= failure; }
-    internal static SqlHashSpillMetrics? For(SqlStatementMetrics metrics) => _values.TryGetValue(metrics, out var value) ? value : null;
-    internal static void Begin(SqlStatementMetrics metrics) => _values.GetValue(metrics, _ => new());
+    internal static SqlHashSpillMetrics? For(SqlStatementMetrics metrics) => metrics.Spill?.Hash;
+    internal static void Begin(SqlStatementMetrics metrics) => metrics.BeginSpill().Hash ??= new();
     internal static StorageTempStatement JoinTemp(SqlStatementMetrics metrics, SqlDatabaseSession owner, bool reportJoin = true)
     {
         Begin(metrics);

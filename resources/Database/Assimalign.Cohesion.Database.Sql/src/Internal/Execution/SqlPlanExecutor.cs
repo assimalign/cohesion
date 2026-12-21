@@ -469,7 +469,7 @@ internal sealed partial class SqlPlanExecutor
                 cancellationToken.ThrowIfCancellationRequested();
                 if (retainRows is not null) { _definitions.ObserveSelectRetention?.Invoke("subquery-body", true, projected.Count); }
                 if (windowSpool is not null)
-                { spilled = SqlWindowInputSpool.Take(projected, ((DatabaseResultSet)MaterializeProjected(projections, [])).Columns); windowSpool = null; return []; }
+                { spilled = windowSpool.Take(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns); windowSpool = null; return []; }
                 if (outputSpool is { } completed)
                 {
                     var result = completed.Take(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns, cancellationToken,
@@ -525,7 +525,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     foreach (var source in matches)
                     { if (RetainStagedSortSource(sources, source, ref sourceBytes, orderBy, spillOwner, cancellationToken)) { sources.Add(source); } }
-                    if (SqlStagedSortSource.For(sources) is { } spooled)
+                    if (sourceBytes.Spool is SqlStagedSortSource spooled)
                     { spilled = MaterializeStagedSort(spooled, projections, orderBy, resultLimit, resultOffset, isDistinct, evaluator, outputSlots, cancellationToken, deferProjection: true); return []; }
                     if (_metrics is not null) { _metrics.PeakOrderedRows = Math.Max(_metrics.PeakOrderedRows, sources.Count); }
                     if (sources.Count == 0) { return []; }
@@ -549,7 +549,7 @@ internal sealed partial class SqlPlanExecutor
                             if (RetainStagedSortSource(projected, output, ref outputBytes, orderBy, spillOwner, cancellationToken, includeWindow: false)) { projected.Add(output); }
                         }
                         cancellationToken.ThrowIfCancellationRequested();
-                        if (SqlStagedSortSource.For(projected) is { } outputSpool)
+                        if (outputBytes.Spool is SqlStagedSortSource outputSpool)
                         {
                             sources.Clear(); sources.Capacity = 0; sorted.Clear(); sorted.Capacity = 0;
                             ReleaseSelectMemory(ref sourceBytes); ReleaseSelectMemory(ref sortedBytes);
@@ -558,11 +558,11 @@ internal sealed partial class SqlPlanExecutor
                         }
                         return ApplyRowWindow(projected, limit, offset);
                     }
-                    catch (Exception exception) { SqlStagedSortSource.ReleaseAfterFailure(projected, exception); throw; }
-                    finally { SqlStagedSortSource.Release(projected); }
+                    catch (Exception exception) { SqlStagedSortSource.Release(ref outputBytes, exception); throw; }
+                    finally { SqlStagedSortSource.Release(ref outputBytes); }
                 }
-                catch (Exception exception) { SqlStagedSortSource.ReleaseAfterFailure(sources, exception); throw; }
-                finally { SqlStagedSortSource.Release(sources); }
+                catch (Exception exception) { SqlStagedSortSource.Release(ref sourceBytes, exception); throw; }
+                finally { SqlStagedSortSource.Release(ref sourceBytes); }
             }
             using var rows = new SqlRowCollector(orderBy, evaluator.SubqueryValues, limit, offset, cancellationToken, _metrics, SelectBufferBudget);
             if (rows.IsComplete) { return []; }
@@ -592,10 +592,10 @@ internal sealed partial class SqlPlanExecutor
             { spilled = FinishCollected(rows, projections, resultLimit, resultOffset, isDistinct, evaluator, cancellationToken, resolveEmptyCollations: false); return []; }
             return rows.Finish(resolveEmptyCollations: false);
         }
-        catch (Exception failure) { if (unorderedRows is not null) { SqlOutputSpool.Release(unorderedRows, failure); } throw; }
+        catch (Exception failure) { if (unorderedRows is not null) { SqlOutputSpool.Release(ref outputBytes, failure); } throw; }
         finally
         {
-            try { if (unorderedRows is not null) { SqlWindowInputSpool.Release(unorderedRows, windowSpool); SqlOutputSpool.Release(unorderedRows); } }
+            try { if (unorderedRows is not null) { windowSpool?.Dispose(); SqlOutputSpool.Release(ref outputBytes); } }
             finally { ReleaseSelectMemory(ref sortedBytes); ReleaseSelectMemory(ref sourceBytes); ReleaseSelectMemory(ref outputBytes); }
         }
     }
