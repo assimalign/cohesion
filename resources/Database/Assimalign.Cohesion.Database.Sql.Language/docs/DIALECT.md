@@ -1110,7 +1110,8 @@ their numeric values are not a planning-time ordering restriction. Offsets accep
 integer expressions and parameters, evaluated once per window execution and shared across
 partitions; a named specification shares initialization across its functions. Empty input
 does not initialize offsets. Current-query row variables, aggregate and window functions
-are prohibited; outer-query values remain constant for each child-window execution.
+are prohibited. GROUPING in a frame offset fails with CS05081 on plain GROUP BY,
+ROLLUP, CUBE and GROUPING SETS. Outer-query values remain constant for each child-window execution.
 Offsets use the engine's signed integer domain; numeric/text assignment coercions require
 an explicit CAST. PostgreSQL uses assignment coercion at this boundary. Noninteger, NULL and
 negative offsets report CS02070 (42804), CS02071 (22004) and CS02072 (22013).
@@ -1128,7 +1129,10 @@ All catalog aggregates execute over frames, including FILTER, Boolean/statistica
 STRING_AGG, LISTAGG and application aggregates. DISTINCT inside an aggregate window is
 CK00001. Existing engine aggregate-input ORDER BY and WITHIN GROUP execute as well;
 this extends PostgreSQL, which refuses aggregate-local ORDER BY with OVER. FILTER runs
-before input expressions. Empty frames return COUNT zero and other native aggregates NULL.
+before input expressions. On grouped rows a window aggregate can take an aggregate
+result as an argument, as in `SUM(SUM(v)) OVER w`. Its FILTER cannot use an aggregate
+or GROUPING of the window's query level. Empty frames return COUNT zero and other
+native aggregates NULL.
 The result type, collation, coercions and numeric rounding are the ordinary aggregate's.
 FIRST_VALUE, LAST_VALUE and NTH_VALUE default to RESPECT NULLS and read the selected frame member;
 an empty frame or missing nth member returns NULL. NTH_VALUE's index is evaluated per
@@ -2562,8 +2566,10 @@ parameter types. Among the overloads whose count matches, the planner chooses th
 the arguments' types fit best: an exact type, then an implicit widening along INT8 →
 INT16 → INT32 → INT64 → DECIMAL → DOUBLE (nothing converts to or from text, and REAL does
 not widen), then a polymorphic overload. An integer literal has the smallest of INTEGER
-and BIGINT that holds it; a NULL literal, a NULL parameter and a grouped value match any
-type. A call no overload's types accept also reports `CS01006`, and one that several
+and BIGINT that holds it. A NULL literal or NULL parameter matches any type.
+A grouping key or aggregate result keeps its source type. CASE and COALESCE supply
+their common result type to overload selection in scalar queries, grouped projections,
+HAVING, ORDER BY and windows over groups. A call no overload's types accept also reports `CS01006`, and one that several
 accept equally well reports `CS01008` (SQLSTATE 42725); a `CAST` on an argument
 chooses. Both are raised while planning:
 
@@ -4088,13 +4094,15 @@ aggregates only: a window function's own volatile input in a whole ORDER BY wind
 per window call.
 
 The FILTER condition binds over input columns and may reference enclosing columns or contain
-subqueries; aggregates local to those child queries belong to the child scope. Calls owned
-entirely by an enclosing query retain the existing outer-only aggregate CK00001 boundary.
-FILTER on a scalar call fails with CS05072 (42809), a same-scope aggregate in the condition with CS05073
-(42803), and a non-Boolean condition with CS02003 (42804). Window calls inside a plain aggregate's
-FILTER fail with CS05076; inside a window aggregate's FILTER they fail with CS05077 (both 42P20).
-FILTER on a window aggregate executes with the
-same predicate-first rule.
+subqueries. An aggregate or GROUPING local to a child SELECT is legal. A same-level
+aggregate anywhere in FILTER fails with CS05073 (42803), and GROUPING with CS05074
+(42803). Both codes apply to a window aggregate's FILTER on plain GROUP BY and on
+ROLLUP, CUBE and GROUPING SETS, including calls inside a subquery that belong to
+the window's query level. Other outer-only aggregates report CK00001.
+FILTER on a scalar call fails with CS05072 (42809) and a non-Boolean condition with
+CS02003 (42804). Window calls inside a plain aggregate's FILTER fail with CS05076.
+Inside a window aggregate's FILTER they fail with CS05077 (both 42P20).
+FILTER on a window aggregate executes with the same predicate-first rule.
 EXPLAIN reports `filtered_aggregates=N` on a grouping node only when N is nonzero.
 
 | Aggregate | Non-NULL input and result |
@@ -4297,9 +4305,13 @@ bit. `GROUPING_ID` is a documented Cohesion alias of GROUPING, not a separate Po
 primitive. Plain GROUP BY returns zero masks. `COHESION_SCHEMA.FUNCTIONS` lists
 GROUPING and GROUPING_ID as SPECIAL FORM entries, with no catalog overloads or
 independently invocable scalar callback. GROUPING is allowed in grouped SELECT,
-HAVING and ORDER BY, outside aggregate inputs and grouping keys. Reference mismatch
-is CS01062 / 42803, argument count/star is CS01063 / 54023 and invalid placement is
-CS05074 / 42803. Existing CS05072/CS05032 reject FILTER/aggregate modifiers on GROUPING.
+HAVING and ORDER BY, outside ordinary aggregate inputs and grouping keys. In inline,
+named and inherited window specifications, PARTITION BY and ORDER BY read zero on
+plain GROUP BY and the current set's mask on ROLLUP, CUBE and GROUPING SETS.
+Frame offsets reject GROUPING with CS05081 / 42P20. Reference mismatch is
+CS01062 / 42803, argument count/star is CS01063 / 54023 and other invalid placement,
+including a window aggregate's FILTER on either grouping path, is CS05074 / 42803.
+CS05072/CS05032 reject FILTER/aggregate modifiers on GROUPING.
 
 Grouping-set and grouping-mask plans charge retained state to StatementMemoryBudget and refuse with CS05067;
 there is no spill. Plain GROUP BY uses its own state and the eligible hash spill path described above. EXPLAIN adds expanded
@@ -5543,25 +5555,19 @@ can retain Null metadata. A string literal paired with a number or Boolean can
 fail the comparability check with CS01006.
 
 Parameters take their type from their value. A NULL-valued parameter is untyped,
-like PostgreSQL's unknown. An application polymorphic call whose result depends only on
-untyped parameters stays unresolved and refuses with CS02080. PostgreSQL refuses an untyped
-parameter in that position with 42804, regardless of its eventual value. CAST(@p AS BIGINT)
-types the parameter independently of its value and resolves the polymorphic result.
-Unresolved polymorphic result alternatives of application functions and parameters with
-unsupported CLR values refuse at planning with CS02080, rather than adopting a type and
-failing at a row. Within one expression, this source check looks through wrappers that
-return their argument's value in its type: COLLATE, NULLIF's first operand, nested CASE and
-COALESCE, unary + and -, DATE_TRUNC's temporal argument, and native MIN/MAX arguments.
-Reading a completed grouping slot or a window call does not bypass the source check.
-Scalar subqueries, derived-table/view/CTE columns and output aliases form query boundaries.
-A Null-typed value crossing one of these boundaries adopts the common type and can
-fail at a row with CS02011 when its runtime family cannot convert implicitly. For example,
-a DOUBLE value in such a column cannot adopt INTEGER in COALESCE(v,0). These boundaries do
-not add planning refusal sources; PostgreSQL refuses the unresolved inner polymorphic call
-with 42804.
-Integer arithmetic and ROUND, FLOOR, CEIL, CEILING, POWER and MOD type an unresolved
-application polymorphic operand by their own rules, so its value can fail the common-type
-conversion at a row with CS02011; PostgreSQL refuses the inner call with 42804.
+like PostgreSQL's unknown. A typed ANYELEMENT argument determines an application
+function's polymorphic result type. For example, CAST(@p AS BIGINT) supplies BIGINT
+even when @p is NULL. With no typed element argument the result stays unresolved.
+A common-type expression containing such a result refuses at planning with CS02080
+(PostgreSQL 42804), including in a skipped branch. Unsupported CLR parameter values
+in alternatives also refuse with CS02080.
+
+The planner retains an unresolved result through computed expressions, including
+arithmetic, ROUND, FLOOR, CEIL, CEILING, POWER and MOD. It also follows the result
+through grouping and window slots, scalar subqueries, derived tables, CTEs, views
+and output aliases. A built-in's own result type cannot supply the missing argument
+type of an inner application call.
+
 COALESCE(NULL * TRUE,2) returns INTEGER 2 here versus PostgreSQL 42883.
 Scalar subqueries, derived columns and native MIN/MAX can supply an untyped NULL.
 COALESCE((SELECT NULL),2), COALESCE(v,2) FROM (SELECT NULL AS v) q,
@@ -5590,8 +5596,9 @@ including skipped alternatives: invalid numeric/Boolean text is CS02022 (22P02),
 numeric value outside the selected type is CS02002 (22003). Each alternative converts at
 its own node before an enclosing cast, function, comparison, grouping key or ordering key.
 Overload selection, native function arguments and result metadata use the resolved type.
-An application function returning text under a numeric declaration fails the implicit
-conversion with CS02011 in both plain and grouped queries.
+A typed NULL can determine a numeric output type for a function called on NULL input.
+If the function returns text, the implicit conversion fails with CS02011 in plain
+queries, grouped queries and grouping sets, including after spill.
 
 Creation binds column DEFAULTs, table/domain CHECKs, view bodies, SQL function bodies and
 partial-index predicates before publication. Thus CREATE TABLE defaulted

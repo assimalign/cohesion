@@ -33,6 +33,7 @@ public sealed class SqlFunctionCatalog : IReadOnlyCollection<SqlFunction>
             .GroupBy(function => function.Name, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(group => group.Key, group => group.ToArray(), StringComparer.OrdinalIgnoreCase);
         HasApplicationFunctions = _functions.Any(function => !SqlStandardLibrary.Contains(function));
+        HasPolymorphicResults = HasApplicationFunctions && _functions.Any(function => function.HasPolymorphicResult);
     }
 
     /// <summary>
@@ -40,6 +41,8 @@ public sealed class SqlFunctionCatalog : IReadOnlyCollection<SqlFunction>
     /// cancellation token, so a statement of a catalog without one needs no evaluator to carry it.
     /// </summary>
     internal bool HasApplicationFunctions { get; }
+
+    internal bool HasPolymorphicResults { get; }
 
     /// <summary>
     /// Gets the standard library alone: the catalog of an engine created by
