@@ -118,18 +118,22 @@ internal sealed partial class SqlPlanner
                     planner.UseTruncateSnapshot(snapshot);
                 }
                 using var nesting = new SqlFunctionNesting.PlanningScope(expressionNestingLimit);
-                using var window = new SqlWindowBinding(planner._functions);
+                bool insertSelect = expression is SqlInsertExpression { SelectSource: not null };
+                using var window = new SqlWindowBinding(planner._functions, collectTables: insertSelect);
                 var plan = copyQuery is null ? planner.PlanOnce(expression) : planner.PlanCopyQuery(copyQuery, out copyCasts);
-                if ((window.Usage & SqlWindowUsage.Window) != 0 &&
+                if (insertSelect || (window.Usage & SqlWindowUsage.Window) != 0 &&
                     expression is SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression)
                 {
-                    SqlWindowBinding.Write(SqlPlanExecutor.StatementInput(plan is SqlSequenceScopePlan sequence ? sequence.Input : plan),
-                        definitions, _catalog);
+                    var write = SqlPlanExecutor.StatementInput(plan is SqlSequenceScopePlan sequence ? sequence.Input : plan);
+                    SqlWindowBinding.Write(write, definitions, _catalog);
+                    if (write is SqlInsertSelectPlan insert) { insert.StreamSource = window.CanStream(insert); }
                 }
                 if (_catalog.BindingGeneration == generation)
                 {
                     UsesSqlFunctions = planner.UsesSqlFunctions;
-                    plan.WindowUsage = window.Usage;
+                    // UnknownRead is consumed by the INSERT decision above. It
+                    // must not change specialization of a cached plain SELECT.
+                    plan.WindowUsage = window.Usage & ~SqlWindowUsage.UnknownRead;
                     if (plan is SqlSequenceScopePlan scope) { scope.Input.WindowUsage = plan.WindowUsage; }
                     return plan;
                 }
@@ -388,6 +392,7 @@ internal sealed partial class SqlPlanner
         // queries allocate no encoded view identity, even when the catalog contains views.
         if (TryReadTable(named.SchemaName ?? DefaultSchema, named.TableName, out var readTable))
         {
+            SqlWindowBinding.Read(readTable);
             ViewDefinitionBinding?.Tables.Add(readTable.ObjectId);
             if (ViewDefinitionBinding is { Rename: { ColumnName: null } rename } binding && rename.Table.ObjectId == readTable.ObjectId)
             { binding.RenamedSources!.Add(named); }
@@ -402,6 +407,7 @@ internal sealed partial class SqlPlanner
             throw new SqlPlanningException("CS01026", string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.CteForwardReference, named.TableName), owner?.Location);
         }
+        SqlWindowBinding.Include(SqlWindowUsage.UnknownRead);
         return new SqlRelationSource(ResolveTable(named));
     }
 

@@ -13,12 +13,130 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    /// <summary>
-    /// Materializes the entire source at the outer statement's MVCC snapshot
-    /// before writing. Reading the destination is supported without feeding newly
-    /// inserted rows back into the query.
-    /// </summary>
-    private async Task<DatabaseResult> ExecuteInsertSelectAsync(SqlInsertSelectPlan plan, SqlStatementContext statement,
+    private Task<DatabaseResult> ExecuteInsertSelectAsync(SqlInsertSelectPlan plan, SqlStatementContext statement,
+        CancellationToken cancellationToken)
+        => plan.StreamSource ? ExecuteStreamingInsertAsync(plan, statement, cancellationToken)
+            : ExecuteMaterializedInsertAsync(plan, statement, cancellationToken);
+
+    // Keep DML definition checks and locks even when the source can use SELECT
+    // operators. Projection identity survives costing and LIMIT initialization.
+    private bool CanPipelineSource => !_isDml || _metrics?.Spill?.Insert is not null;
+
+    private bool IsInsertOutput(IReadOnlyList<SqlProjection> projections)
+        => _metrics?.Spill?.Insert is { } insert && RecursiveState is null &&
+            ReferenceEquals(insert.Output, projections);
+
+    private long OutputBudget(IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> ordering, bool distinct)
+        => !distinct && ordering.Count == 0 && IsInsertOutput(projections) ? 0 : SelectBufferBudget;
+
+    // A fitting operator transfers its list to the writer. No client result set,
+    // column descriptors or second set of row arrays crosses this boundary.
+    private sealed class InsertRows(List<object?[]> rows) : SqlQueryResult(DatabaseResultStatus.Success, rows.Count)
+    {
+        internal List<object?[]> Rows => rows;
+    }
+
+    private DatabaseResult FinishOutput(IReadOnlyList<SqlProjection> projections, List<object?[]> rows)
+        => IsInsertOutput(projections) ? new InsertRows(rows) : MaterializeProjected(projections, rows);
+
+    private InsertRows ReadInsertInput(IEnumerable<object?[]> matches, IReadOnlyList<SqlProjection> projections,
+        SqlExpressionEvaluator evaluator, SqlRowCount? limit, SqlRowCount? offset, CancellationToken token)
+    {
+        var rows = InsertInput(_metrics!.Spill!.Insert!.Plan);
+        long skip = offset?.Count ?? 0;
+        long remaining = limit?.Count ?? long.MaxValue;
+        token.ThrowIfCancellationRequested();
+        if (remaining == 0) { return new InsertRows(rows); }
+        foreach (var source in matches)
+        {
+            // Evaluate skipped rows too, including their sequence calls.
+            var row = ProjectRow(source, projections, evaluator, token);
+            if (skip > 0) { skip--; continue; }
+            rows.Add(row);
+            if (--remaining == 0) { break; }
+        }
+        return new InsertRows(rows);
+    }
+
+    private async Task<DatabaseResult> ExecuteStreamingInsertAsync(SqlInsertSelectPlan plan, SqlStatementContext statement,
+        CancellationToken cancellationToken)
+    {
+        var metrics = statement.Metrics;
+        var output = (SqlRelationPlan)StatementInput(plan.Source);
+        var scope = metrics.BeginSpill();
+        scope.Insert = new(plan, output.OutputProjections);
+        metrics.BeginInternalResult();
+        IReadOnlyList<object?[]> rows;
+        try
+        {
+            if (RecursiveState is not null)
+            {
+                var input = InsertInput(plan);
+                await foreach (var row in ReadRecursiveQueryAsync(plan.Source, _subqueryValues, statement, cancellationToken).ConfigureAwait(false))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    input.Add(row);
+                }
+                rows = input;
+            }
+            else
+            {
+                var result = await ExecuteRootAsync(plan.Source, statement, cancellationToken, statement.ExecutionSession).ConfigureAwait(false);
+                if (result is SqlSpilledResultSet spilled)
+                {
+                    await using var reader = spilled;
+                    // The reader belongs to a blocking operator (for example an
+                    // external sort). Drain and close it before taking write locks.
+                    var input = InsertInput(plan);
+                    foreach (var row in spilled.ReadValues(metrics, _definitions.StatementMemoryBudget, cancellationToken, rawValues: true))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        input.Add(row);
+                    }
+                    rows = input;
+                }
+                else
+                {
+                    rows = ((InsertRows)result).Rows;
+                    if (plan.Overriding != Language.SqlIdentityOverride.None && rows is not SqlSequenceInsertValues)
+                    {
+                        var identity = new SqlSequenceInsertValues(rows.Count, plan.Overriding);
+                        identity.AddRange(rows);
+                        rows = identity;
+                    }
+                }
+            }
+            // Preserve the old typed handoff after all source expressions have
+            // run, before any coercion, identity reservation or target default.
+            for (int index = 0; index < rows.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var row = rows[index];
+                for (int i = 0; i < row.Length; i++)
+                { row[i] = SqlMaterializedRow.ReadValue(row[i], output.OutputProjections[i].Type); }
+            }
+        }
+        catch (System.Exception failure)
+        {
+            CloseJoinTemp(metrics, failure, null);
+            throw;
+        }
+        finally
+        {
+            metrics.EndInternalResult();
+            scope.Insert = null;
+        }
+        CloseJoinTemp(metrics, null, null);
+        return await ExecuteInsertRowsAsync(plan.Table, plan.TargetOrdinals, rows, statement, cancellationToken, plan.Returning,
+            onConflict: plan.OnConflict).ConfigureAwait(false);
+    }
+
+    private static List<object?[]> InsertInput(SqlInsertSelectPlan plan)
+        => SqlSequenceExecution.Current is not null || plan.Overriding != Language.SqlIdentityOverride.None
+            ? new SqlSequenceInsertValues(0, plan.Overriding) : [];
+
+    // Preserve both admissions and their order for sources that may read the destination.
+    private async Task<DatabaseResult> ExecuteMaterializedInsertAsync(SqlInsertSelectPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
         await using var source = (DatabaseResultSet)await ExecuteAsync(plan.Source, statement, cancellationToken).ConfigureAwait(false);

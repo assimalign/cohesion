@@ -320,7 +320,7 @@ internal sealed partial class SqlPlanExecutor
                 evaluator, statement, cancellationToken, where).ConfigureAwait(false);
         }
         using var input = matches.GetEnumerator();
-        if (!input.MoveNext()) { return MaterializeProjected(projections, []); }
+        if (!input.MoveNext()) { return FinishOutput(projections, []); }
         var slots = OrderingOutputSlots(orderBy, input.Current.Length);
         var candidates = SequenceRows(input);
         return !OrderingUsesSequence(projections, slots)
@@ -336,9 +336,9 @@ internal sealed partial class SqlPlanExecutor
         SqlBoundExpression? where = null)
     {
         using var collected = new SqlRowCollector(orderBy, _subqueryValues,
-            distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget);
+            distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, OutputBudget(projections, orderBy, distinct));
         Collation[]? projectionCollations = null;
-        if (collected.IsComplete) { return MaterializeProjected(projections, []); }
+        if (collected.IsComplete) { return FinishOutput(projections, []); }
         foreach (var source in matches)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -404,7 +404,7 @@ internal sealed partial class SqlPlanExecutor
             var returned = new List<object?[]>();
             long skip = offset?.Count ?? 0;
             long remaining = limit?.Count ?? long.MaxValue;
-            if (remaining == 0) { return MaterializeProjected(projections, returned); }
+            if (remaining == 0) { return FinishOutput(projections, returned); }
             foreach (var source in matches)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -427,12 +427,15 @@ internal sealed partial class SqlPlanExecutor
                     }
                 }
                 if (skip > 0) { skip--; continue; }
-                SqlWindowMemory.For(statement.Metrics)?.Retain(output);
-                RetainSelectRow(ref retainedBytes, output);
+                if (!IsInsertOutput(projections))
+                {
+                    SqlWindowMemory.For(statement.Metrics)?.Retain(output);
+                    RetainSelectRow(ref retainedBytes, output);
+                }
                 returned.Add(output);
                 if (--remaining == 0) { break; }
             }
-            return MaterializeProjected(projections, returned);
+            return FinishOutput(projections, returned);
         }
         finally { ReleaseSelectMemory(ref retainedBytes); }
     }
@@ -467,10 +470,10 @@ internal sealed partial class SqlPlanExecutor
         long selectedBytes = 0;
         try
         {
-            if (limit?.Count == 0) { return MaterializeProjected(projections, []); }
+            if (limit?.Count == 0) { return FinishOutput(projections, []); }
             using var collected = new SqlRowCollector(orderBy, _subqueryValues, limit,
                 offset, cancellationToken, statement.Metrics, SelectBufferBudget);
-            if (collected.IsComplete) { return MaterializeProjected(projections, []); }
+            if (collected.IsComplete) { return FinishOutput(projections, []); }
             foreach (var source in matches)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -520,11 +523,14 @@ internal sealed partial class SqlPlanExecutor
                         }
                     }
                 }
-                SqlWindowMemory.For(statement.Metrics)?.Retain(output);
-                RetainSelectRow(ref retainedBytes, output);
+                if (!IsInsertOutput(projections))
+                {
+                    SqlWindowMemory.For(statement.Metrics)?.Retain(output);
+                    RetainSelectRow(ref retainedBytes, output);
+                }
                 returned.Add(output);
             }
-            return MaterializeProjected(projections, ApplyRowWindow(returned, limit, offset));
+            return FinishOutput(projections, ApplyRowWindow(returned, limit, offset));
         }
         finally { ReleaseSelectMemory(ref selectedBytes); ReleaseSelectMemory(ref retainedBytes); }
     }

@@ -56,9 +56,9 @@ public sealed class SqlCteAllocationTests
             return GC.GetAllocatedBytesForCurrentThread() - before;
         }
     }
-    // #1660 walks COUNT(*) directly, saving 256 bytes per statement.
+    // #1660 walks COUNT(*) directly. #1880 saves another 40 bytes per group query by deferring the correlated projection closure.
     [Theory(DisplayName = "Cohesion Test [Sql] - Nested grouping and derived joins with temp space retain batch-base allocations (#1789)")]
-    [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 95880000L)]
+    [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 95680000L)]
     [InlineData("SELECT d.a FROM (SELECT a FROM t) d JOIN t ON d.a=t.a", 99320000L)]
     public async Task Execute_NestedSpillPermission_ShouldRetainBaseAllocations(string sql, long pin)
     {

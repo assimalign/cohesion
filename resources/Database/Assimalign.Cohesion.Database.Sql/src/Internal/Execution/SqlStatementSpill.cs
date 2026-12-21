@@ -3,12 +3,21 @@ using System.Diagnostics;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-// Created on first use by a spilling operator. Keep cursors and temporary files
+// Lazily shared by spill operators and direct INSERT consumers. Keep files
 // on their individual buffer owners, independent of last-statement telemetry.
 [DebuggerDisplay("SQL statement spill")]
 [DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlStatementSpill
 {
+    // Only the outer projection can deliver directly into INSERT. Intermediate
+    // results continue to own their SELECT reservations and spool permissions.
+    internal sealed class InsertTarget(SqlInsertSelectPlan plan, IReadOnlyList<SqlProjection> output)
+    {
+        internal SqlInsertSelectPlan Plan => plan;
+        internal IReadOnlyList<SqlProjection> Output { get; set; } = output;
+    }
+
+    internal InsertTarget? Insert;
     internal SqlStatementReferences? References;
     internal SqlHashSpillMetrics? Hash;
     internal SqlSortSpillMetrics? Sort;

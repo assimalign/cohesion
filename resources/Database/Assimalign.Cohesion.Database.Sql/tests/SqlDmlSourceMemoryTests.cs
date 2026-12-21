@@ -26,7 +26,9 @@ public sealed class SqlDmlSourceMemoryTests
     {
         const int rows = 16;
         const long peak = 272 * rows;
-        const string insert = "INSERT INTO dst SELECT id,k FROM src";
+        // Keep the #1828 path with an empty target lookup. It releases its
+        // subquery frame before the two lists reach their original peak.
+        const string insert = "INSERT INTO dst SELECT id,k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0)";
         foreach (long grant in new[] { peak, peak - 1 })
         {
             // Arrange
@@ -62,6 +64,9 @@ public sealed class SqlDmlSourceMemoryTests
                 (await SqlDmlSourceMemoryFixture.ReadAsync(session, "SELECT id,k FROM dst"))
                     .ShouldBe(new int[][] { [-1, -1] });
             }
+            var streamed = await session.ExecuteAsync("INSERT INTO dst SELECT id,k FROM src", cancellationToken: CancellationToken.None);
+            streamed.AffectedCount.ShouldBe(rows);
+            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(0);
         }
     }
 
@@ -119,7 +124,7 @@ public sealed class SqlDmlSourceMemoryTests
         var parameters = new Dictionary<string, object?> { ["payload"] = new string('x', 1024) };
 
         // Act
-        var inserted = await session.ExecuteAsync("INSERT INTO dst SELECT @payload FROM src", parameters, CancellationToken.None);
+        var inserted = await session.ExecuteAsync("INSERT INTO dst SELECT @payload FROM src WHERE NOT EXISTS (SELECT 1 FROM dst)", parameters, CancellationToken.None);
 
         // Assert
         inserted.AffectedCount.ShouldBe(4);
@@ -127,6 +132,9 @@ public sealed class SqlDmlSourceMemoryTests
         metrics.PeakHashMemoryBytes.ShouldBe(grant);
         metrics.PlainSelectMemoryBytes.ShouldBe(0);
         metrics.HashMemoryBytes.ShouldBe(0);
+        var streamed = await session.ExecuteAsync("INSERT INTO dst SELECT @payload FROM src", parameters, CancellationToken.None);
+        streamed.AffectedCount.ShouldBe(4);
+        session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - INSERT SELECT: refusal preserves observed source effects and precedes target defaults and RETURNING (#1828)")]
@@ -169,7 +177,7 @@ public sealed class SqlDmlSourceMemoryTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - DML source: over-grant input preserves indexes, references and prior transaction work (#1828)")]
-    [InlineData(262144, "INSERT INTO target SELECT k,k+100 FROM s RETURNING id")]
+    [InlineData(262144, "INSERT INTO target SELECT k,k+100 FROM s WHERE NOT EXISTS (SELECT 1 FROM target WHERE id=0) RETURNING id")]
     [InlineData(1048576, "DELETE FROM target WHERE id IN (SELECT -k FROM s) RETURNING id")]
     [InlineData(262144, "UPDATE target SET v=v+100 WHERE EXISTS (SELECT k FROM s WHERE k>-target.id) RETURNING id")]
     public async Task ExecuteAsync_OverGrantSource_ShouldPreserveTransaction(long grant, string sql)
@@ -304,8 +312,8 @@ public sealed class SqlDmlSourceMemoryTests
     [InlineData("AppendMembership.retained", "UPDATE dst SET id=42 WHERE id<ALL (SELECT k FROM src)")]
     [InlineData("AdmitMembershipCopy.copy", "UPDATE dst SET id=42 WHERE id<ALL (SELECT k FROM src)")]
     [InlineData("frame", "DELETE FROM dst WHERE id IN (SELECT k FROM src) AND id<=ALL (SELECT k FROM src)")]
-    [InlineData("result", "INSERT INTO dst SELECT k FROM src")]
-    [InlineData("copy", "INSERT INTO dst SELECT k FROM src")]
+    [InlineData("result", "INSERT INTO dst SELECT k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0)")]
+    [InlineData("copy", "INSERT INTO dst SELECT k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0)")]
     public async Task ExecuteAsync_RetainedBuffer_ShouldRejectSkippedReservation(string site, string sql)
     {
         // Arrange: measure the natural statement peak, then execute on both sides of its own grant.

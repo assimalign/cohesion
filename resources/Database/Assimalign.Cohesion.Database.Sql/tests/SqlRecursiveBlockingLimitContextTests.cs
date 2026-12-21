@@ -128,8 +128,11 @@ public sealed class SqlRecursiveBlockingLimitContextTests
         var expected = await fixture.ReadAsync(query);
 
         // Act
+        // The self-read preserves the DML refusal. The same independent frontier
+        // can spill under the SELECT rules and deliver its three groups to INSERT.
+        var guarded = query.Replace("FROM r", "FROM r WHERE NOT EXISTS (SELECT 1 FROM chosen)");
         var failure = await Should.ThrowAsync<DatabaseException>(() =>
-            fixture.Session.ExecuteAsync("INSERT INTO chosen " + fixture.Recursive + query, cancellationToken: CancellationToken.None).AsTask());
+            fixture.Session.ExecuteAsync("INSERT INTO chosen " + fixture.Recursive + guarded, cancellationToken: CancellationToken.None).AsTask());
         var afterRefusal = await fixture.ReadAsync("SELECT k, c FROM chosen");
         var insert = await fixture.Session.ExecuteAsync("INSERT INTO chosen " + narrow + query, cancellationToken: CancellationToken.None);
         var actual = await fixture.ReadAsync("SELECT k, c FROM chosen ORDER BY k");
@@ -139,6 +142,11 @@ public sealed class SqlRecursiveBlockingLimitContextTests
         afterRefusal.ShouldBeEmpty();
         insert.AffectedCount.ShouldBe(3L);
         actual.ShouldBe(expected);
+        await fixture.Session.ExecuteAsync("TRUNCATE TABLE chosen", cancellationToken: CancellationToken.None);
+        var spilled = await fixture.Session.ExecuteAsync("INSERT INTO chosen " + fixture.Recursive + query,
+            cancellationToken: CancellationToken.None);
+        spilled.AffectedCount.ShouldBe(3L);
+        (await fixture.ReadAsync("SELECT k, c FROM chosen ORDER BY k")).ShouldBe(expected);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - EXPLAIN ANALYZE executes a recursive group count once")]

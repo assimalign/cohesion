@@ -80,6 +80,7 @@ internal sealed partial class SqlPlanner
             ? new(StringComparer.OrdinalIgnoreCase) : new(previous.Relations, StringComparer.OrdinalIgnoreCase);
         state.Future = new(StringComparer.OrdinalIgnoreCase);
         var dependencies = new Dictionary<SqlDerivedRelation, HashSet<SqlDerivedRelation>>(ReferenceEqualityComparer.Instance);
+        Dictionary<SqlDerivedRelation, HashSet<string>>? reads = null;
         var ordered = new List<SqlDerivedRelation>();
         try
         {
@@ -109,7 +110,7 @@ internal sealed partial class SqlPlanner
                 state.BindingUnused = !state.Referenced.Contains(definition);
                 // Validate every definition. Only the materialized dependency
                 // closure below contributes to the statement's spill decision.
-                using var window = new SqlWindowBinding(_functions);
+                using var window = new SqlWindowBinding(_functions, SqlWindowBinding.CollectTables);
                 ValidateFunctionCalls(definition.Body, allowNextValue: false);
                 SqlDerivedRelation relation;
                 if (recursive?.Contains(definition) == true) { relation = BindRecursiveDefinition(definition); }
@@ -120,6 +121,7 @@ internal sealed partial class SqlPlanner
                 }
                 relation.Query.WindowUsage = window.Usage;
                 dependencies.Add(relation, state.Dependencies);
+                if (window.Tables is { } tables) { (reads ??= new(ReferenceEqualityComparer.Instance)).Add(relation, tables); }
                 state.Relations[definition.Name] = relation;
                 ordered.Add(relation);
             }
@@ -134,7 +136,7 @@ internal sealed partial class SqlPlanner
                 if (!reachable.Add(relation)) { continue; }
                 if (dependencies.TryGetValue(relation, out var children))
                 {
-                    SqlWindowBinding.Include(relation.Query.WindowUsage);
+                    SqlWindowBinding.Include(relation.Query.WindowUsage, reads?.GetValueOrDefault(relation));
                     foreach (var dependency in children) { pending.Push(dependency); }
                 }
                 else { previous.Dependencies?.Add(relation); }

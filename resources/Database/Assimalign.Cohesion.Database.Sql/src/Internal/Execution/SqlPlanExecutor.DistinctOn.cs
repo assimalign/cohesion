@@ -18,7 +18,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var evaluator = ExecutionEvaluator(_subqueryValues, token);
         using var filter = new DistinctOnFilter(plan, statement.Metrics, _definitions.StatementMemoryBudget, evaluator);
-        if (filter.IsComplete) { return MaterializeProjected(plan.Projections, []); }
+        if (filter.IsComplete) { return FinishOutput(plan.Projections, []); }
 
         var ordered = TryReadDistinctOnIndex(plan, statement, evaluator, token);
         if (ordered is not null) { return Collect(ordered); }
@@ -61,7 +61,7 @@ internal sealed partial class SqlPlanExecutor
 
         DatabaseResult Collect(IEnumerable<object?[]> sorted)
         {
-            using var outputs = new SqlRowCollector([], _subqueryValues, null, null, token, statement.Metrics, SelectBufferBudget);
+            using var outputs = new SqlRowCollector([], _subqueryValues, null, null, token, statement.Metrics, OutputBudget(plan.Projections, [], false));
             foreach (var row in sorted)
             {
                 token.ThrowIfCancellationRequested();

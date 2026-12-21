@@ -48,7 +48,8 @@ public sealed class SqlHashFittingAllocationTests
             // .NET 11.0.0 x64 re-measure (.NET 10: 12128000, 11648000, 11216000, 5168000).
             // #1660 walks call arguments and binary operands directly. Both configurations
             // save 448, 448 and 496 bytes per statement on the three grouping queries.
-            long[] originalBytes = [11192000, 10928000, 10512000, 5144000];
+            // #1880 defers the correlated projection closure, saving another 40 bytes apiece.
+            long[] originalBytes = [11152000, 10888000, 10472000, 5144000];
             long[] originalPeaks = [1440, 1384, 1384, 448];
             for (int index = 0; index < sql.Length; index++)
             {

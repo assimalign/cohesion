@@ -126,7 +126,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private bool CanSpillRecursive(SqlStatementContext statement)
-        => !_isDml && ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions
+        => CanPipelineSource && ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions
             && statement.ExecutionSession?.Database.Engine.TempSpace is not null;
 
     private SqlRecursiveSpool SpillRecursiveRows(RecursiveRows rows, object?[] pending, SqlPlan plan,

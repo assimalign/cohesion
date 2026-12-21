@@ -347,6 +347,8 @@ internal sealed partial class SqlPlanExecutor
     {
         if (isDistinct && incrementalDistinct)
         { return ProjectUnorderedDistinct(matches, projections, limit, offset, evaluator, cancellationToken, spillOwner); }
+        if (!isDistinct && orderBy.Count == 0 && IsInsertOutput(projections))
+        { return ReadInsertInput(matches, projections, evaluator, limit, offset, cancellationToken); }
         var projected = ProjectAndSortRows(matches, projections, orderBy, evaluator, orderByProjections, cancellationToken,
             out var spilled, isDistinct ? null : limit, isDistinct ? null : offset, retainRows, spillOwner, isDistinct, limit, offset, hashInput);
         if (spilled is not null) { return spilled; }
@@ -366,7 +368,7 @@ internal sealed partial class SqlPlanExecutor
                 projected = Deduplicate(projected, projections, evaluator, cancellationToken, projectionCollations);
             }
 
-            return MaterializeProjected(projections, isDistinct ? ApplyRowWindow(projected, limit, offset) : projected);
+            return FinishOutput(projections, isDistinct ? ApplyRowWindow(projected, limit, offset) : projected);
         }
         finally { ReleaseSelectMemory(ref retainedBytes); }
     }
@@ -509,8 +511,11 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var output = ProjectRow(source, projections, evaluator, cancellationToken, completed,
                         completed is { Count: > 0 } ? source.Length - projections.Count : 0);
-                    SqlWindowMemory.For(_metrics)?.Retain(output);
-                    RetainSelectRow(ref outputBytes, output);
+                    if (isDistinct || !IsInsertOutput(projections))
+                    {
+                        SqlWindowMemory.For(_metrics)?.Retain(output);
+                        RetainSelectRow(ref outputBytes, output);
+                    }
                     projected.Add(output);
                 }
                 return ApplyRowWindow(projected, limit, offset);
@@ -545,6 +550,7 @@ internal sealed partial class SqlPlanExecutor
                         foreach (var source in sorted)
                         {
                             var output = ProjectRow(source, projections, evaluator, cancellationToken);
+                            if (!isDistinct && IsInsertOutput(projections)) { projected.Add(output); continue; }
                             SqlWindowMemory.For(_metrics)?.Retain(output);
                             if (RetainStagedSortSource(projected, output, ref outputBytes, orderBy, spillOwner, cancellationToken, includeWindow: false)) { projected.Add(output); }
                         }

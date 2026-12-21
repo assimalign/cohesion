@@ -133,7 +133,7 @@ internal sealed partial class SqlPlanExecutor
             var matches = new List<object?[]>();
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
             using var collected = new SqlRowCollector(plan.OrderBy, _subqueryValues,
-                plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset, cancellationToken, statement.Metrics, SelectBufferBudget);
+                plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset, cancellationToken, statement.Metrics, OutputBudget(plan.Projections, plan.OrderBy, plan.IsDistinct));
             Collation[]? projectionCollations = null;
             foreach (var (key, states) in groups)
             {
@@ -196,11 +196,7 @@ internal sealed partial class SqlPlanExecutor
             }
             if (correlatedOrdering)
             {
-                var output = plan.Projections.Select((projection, i) => projection with
-                {
-                    Value = new SqlBoundSlot(projectionStart + i),
-                    ColumnOrdinal = null,
-                }).ToArray();
+                var output = GroupOutput(plan, projectionStart);
                 return await MaterializeCorrelatedSelectAsync(matches, output, plan.OrderBy, plan.Limit, plan.Offset,
                     plan.IsDistinct, evaluator, statement, cancellationToken).ConfigureAwait(false);
             }
@@ -249,7 +245,7 @@ internal sealed partial class SqlPlanExecutor
             bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
             using var collected = new SqlRowCollector(plan.OrderBy, _subqueryValues,
-                plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset, cancellationToken, statement.Metrics, SelectBufferBudget);
+                plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset, cancellationToken, statement.Metrics, OutputBudget(plan.Projections, plan.OrderBy, plan.IsDistinct));
             Collation[]? projectionCollations = null;
             foreach (var (key, states) in groups)
             {
@@ -320,11 +316,7 @@ internal sealed partial class SqlPlanExecutor
             }
             if (correlatedOrdering)
             {
-                var output = plan.Projections.Select((projection, i) => projection with
-                {
-                    Value = new SqlBoundSlot(projectionStart + i),
-                    ColumnOrdinal = null,
-                }).ToArray();
+                var output = GroupOutput(plan, projectionStart);
                 return await MaterializeCorrelatedSelectAsync(matches, output, plan.OrderBy, plan.Limit, plan.Offset,
                     plan.IsDistinct, evaluator, statement, cancellationToken).ConfigureAwait(false);
             }

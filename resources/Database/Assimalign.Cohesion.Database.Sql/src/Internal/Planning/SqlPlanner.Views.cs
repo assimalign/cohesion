@@ -143,20 +143,20 @@ internal sealed partial class SqlPlanner
                     // A warmed view survives the planning scope that built it. Keep its
                     // SQL call depths and apply the caller's limit on every use.
                     using var nesting = new SqlFunctionNesting.PlanningScope(SqlQueryParserOptions.MaximumExpressionNestingLimit);
-                    using var window = new SqlWindowBinding(functions);
+                    using var window = new SqlWindowBinding(functions, collectTables: true);
                     var child = planner.PlanOnce(query);
                     var columns = planner.BindDerivedOutput(child, view.Name, view.Columns.Select(column => column.Name).ToArray(), query, storedNames: true).Columns;
                     if (columns.Count != view.Columns.Count || columns.Where((column, index) => !SameViewOutput(column, view.Columns[index])).Any())
                     { throw new SqlPlanningException("CS01009", ErrorMessages.ViewContractChanged); }
                     child.WindowUsage = window.Usage;
                     return new ViewPlan(child, columns, planner.ViewDefinitionBinding.SystemRelations, planner._commonTableState?.HasRecursion == true,
-                        planner.UsesSqlFunctions, nesting.Measured);
+                        planner.UsesSqlFunctions, nesting.Measured, window.Tables);
                 });
                 plans.Entries.Add(view, entry);
             }
         }
         var bound = entry.Get(_cancellationToken);
-        SqlWindowBinding.Include(bound.Query.WindowUsage | SqlWindowUsage.View);
+        SqlWindowBinding.Include(bound.Query.WindowUsage | SqlWindowUsage.View, bound.Tables);
         if (bound.UsesSqlFunctions)
         {
             UsesSqlFunctions = true;
@@ -361,7 +361,7 @@ internal sealed partial class SqlPlanner
     private static SqlPlanningException ViewError(string message) => new("CS03033", message);
     private sealed record ParsedView(SqlQueryBodyExpression Query);
     internal sealed record ViewPlan(SqlPlan Query, IReadOnlyList<SqlCatalogColumn> Columns, IReadOnlyList<SqlTableReference> SystemRelations,
-        bool HasRecursion, bool UsesSqlFunctions, SqlFunctionNesting FunctionNesting);
+        bool HasRecursion, bool UsesSqlFunctions, SqlFunctionNesting FunctionNesting, HashSet<string>? Tables);
     [global::System.Diagnostics.DebuggerDisplay("ViewPlans")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlanner.ViewPlans.DebugView))]
     internal sealed class ViewPlans
