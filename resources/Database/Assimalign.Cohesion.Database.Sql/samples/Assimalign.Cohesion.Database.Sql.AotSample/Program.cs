@@ -15,6 +15,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
@@ -161,6 +162,17 @@ internal static class Program
     private static int _passed;
     private static int _failed;
 
+    private static async Task RunSchemaScriptsAsync()
+    {
+        var schema = SqlSchema.Create("store", s => s.Table<Customer>("customers", table => table.Key(row => row.Id)));
+        var builder = SqlDatabaseEngine.CreateBuilder("aot-migrations");
+        await using var engine = await SqlSchemaExtensions.AddDatabase(builder, schema).BuildAsync();
+        var database = await engine.OpenDatabaseAsync("store");
+        await using var session = await database.CreateSessionAsync();
+        Check("schema script applied", await RowsAsync(session, "SELECT digest FROM dbo.__cohesion_schema WHERE part = 0"),
+            [[schema.Compile().Hash]]);
+    }
+
     private static async Task RunScriptsAsync()
     {
         await using var engine = await SqlDatabaseEngine.CreateBuilder("aot-scripts")
@@ -192,6 +204,7 @@ internal static class Program
 
             await listener.DisposeAsync();
             await RunScriptsAsync();
+            await RunSchemaScriptsAsync();
             await RunJointMigrationAsync();
             await RunTempSpaceAsync();
             await RunSpilledOrderAsync();

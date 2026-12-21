@@ -2045,6 +2045,12 @@ projection aliases, including aliases inside scalar expressions, and select-list
 ordinals through the SQL server/client (#1024). At Phase 22 the count remained 33/49 because
 `ALTER TABLE` and `ORDER BY` were already advertised for smaller executable subsets.
 
+Ordinary `ALTER TABLE ... ADD COLUMN` appends a column. The schema script planner keeps
+existing columns in physical order even when a C# declaration moves a property. Both
+`SELECT *` and `INSERT INTO t VALUES (...)` follow that physical order. Prefer explicit
+lists such as `SELECT id, note FROM t` and `INSERT INTO t (id, note) VALUES (1, 'ready')`
+when databases can reach the same schema through different sequences of ALTER statements.
+
 All declared clauses have execution coverage. The boundaries below describe each clause's executable forms.
 
 | Statement | Status | Notes |

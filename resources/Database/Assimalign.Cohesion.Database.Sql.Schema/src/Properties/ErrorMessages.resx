@@ -101,4 +101,29 @@
   <data name="RulesValidateSqlDomainNameArgument2" xml:space="preserve"><value>'{0}' is reserved by the SQL dialect and cannot name a domain.</value></data>
   <data name="RulesValidateSqlDomainNameArgument3" xml:space="preserve"><value>'{0}' is a pseudo-type's name and cannot name a domain.</value></data>
   <data name="RulesValidateSqlDomainNameArgument4" xml:space="preserve"><value>'{0}' is a built-in SQL type name and cannot name a domain.</value></data>
+  <data name="GeneratorRequireMatchingNameFailure" xml:space="preserve"><value>Migration operation '{0}' names '{1}' but carries a {2} definition named '{3}'.</value></data>
+  <data name="MigrationAssignmentCastMissing" xml:space="preserve"><value>A generated migration cannot change column '{0}' from {1} to {2}. No built-in assignment cast applies, and the migration cannot supply a conversion. Add and populate a replacement column in stages. For a SQL-managed table, you can also write a SQL step to convert the values.</value></data>
+  <data name="MigrationScriptGeneratorRenderFailure" xml:space="preserve"><value>Cannot render SQL migration operation '{0}' for '{1}': {2}</value></data>
+  <data name="ProvisionerResolveColumnTypeDatabase2" xml:space="preserve"><value>Column '{0}' is declared with type '{1}', which is stored as {2}, but its member is stored as {3}; declare a type whose storage is the member's.</value></data>
+  <data name="RendererDecimalTypeNameDatabase" xml:space="preserve"><value>Column '{0}' declares a decimal scale without a precision.</value></data>
+  <data name="ResolveAlterColumnTypeDatabase" xml:space="preserve"><value>Column '{0}' is declared with an invalid domain type '{1}'.</value></data>
+  <data name="ScriptGeneratorInvalidPayloadFailure" xml:space="preserve"><value>Migration operation '{0}' for '{1}' does not carry {2}.</value></data>
+  <data name="StatementRendererIdentifierDatabase" xml:space="preserve"><value>Schema identifier '{0}' contains a null character or embedded double quote unsupported by the SQL dialect.</value></data>
+  <data name="StatementRendererTypeNameDatabase" xml:space="preserve"><value>Column '{0}' is declared with '{1}', which is not a SQL type name.</value></data>
+  <data name="StatementRendererTypeNameDatabase2" xml:space="preserve"><value>Column '{0}' uses database type '{1}', which cannot be emitted as SQL DDL.</value></data>
+  <data name="CompiledDefaultSubject" xml:space="preserve"><value>Compiled column DEFAULT</value></data>
+  <data name="ExpressionCanonicalizeFailure" xml:space="preserve"><value>{0} cannot be stored on this thread: reading its canonical text back needs more stack than the thread has left.</value></data>
+  <data name="ExpressionDeclarationInvalid" xml:space="preserve"><value>its SQL text '{0}' is not exactly one SQL expression ({1}).</value></data>
+  <data name="ExpressionParseDeclarationFailure" xml:space="preserve"><value>Reading the declared SQL text needs more stack than the thread has left.</value></data>
+  <data name="ExpressionRoundTripFailed" xml:space="preserve"><value>{0} cannot be stored: its canonical text '{1}' does not reproduce the declared expression{2}. This is an engine defect; nothing was changed.</value></data>
+  <data name="ExpressionStoreUnsupported" xml:space="preserve"><value>{0} cannot be stored: {1}</value></data>
+  <data name="MigrationScalarExpressionRequired" xml:space="preserve"><value>the text is not exactly one scalar expression</value></data>
+  <data name="ProvisionerCanonicalDefaultDatabase" xml:space="preserve"><value>Only literal DEFAULT values are supported.</value></data>
+  <data name="SequencePersistedUnsupported" xml:space="preserve"><value>Sequence operations in persisted DEFAULT, CHECK, view and SQL function expressions are not supported.</value></data>
+  <data name="ScriptPrincipalUnsupported" xml:space="preserve"><value>Cannot script principal '{0}' or its grants on '{1}'.</value></data>
+  <data name="ScriptDomainUnsupported" xml:space="preserve"><value>Cannot redefine domain '{0}' under the same name.</value></data>
+  <data name="ScriptPrimaryKeyUnsupported" xml:space="preserve"><value>Cannot drop or replace primary key '{0}.{1}' through SQL.</value></data>
+  <data name="ScriptColumnBackfill" xml:space="preserve"><value>Adding required column '{0}.{1}' needs a non-null literal default or a backfill.</value></data>
+  <data name="ScriptDependencyCycle" xml:space="preserve"><value>Cannot order dependent migration operations for '{0}'.</value></data>
+  <data name="ScriptInvalidExpression" xml:space="preserve"><value>Cannot render a single SQL expression for '{0}'. {1}</value></data>
 </root>

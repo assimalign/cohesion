@@ -1,18 +1,18 @@
 # Database SDK Design
 
-## Directed index migrations and compiled v12 (#1631, SQ-K1; #1787, SQ-K4)
+## Directed index migrations and compiled v13 (#1631, SQ-K1; #1787, SQ-K4)
 
 CompiledSchemaIndex.KeyOrders reaches migration SQL for initial indexes and drop/add replacements,
 including partial indexes. The writer emits DESC, ASC's NULLS LAST and DESC's NULLS FIRST;
 it omits ASC and each direction's default NULL placement (ASC NULLS FIRST, DESC NULLS LAST).
-Runtime and SDK render identical SQL. Zero-filled and omitted key vectors share the ascending
-default. A rendered v12 schema plans no operations against the resulting catalog, including
+Runtime and SDK render the same key order clauses. Zero-filled and omitted key vectors share the ascending
+default. A rendered v13 schema plans no operations against the resulting catalog, including
 primary keys, UNIQUE indexes, plain/DESC defaults and explicit FIRST/LAST overrides.
 Key-order changes participate in the shared migration planner's equality test. SDK artifacts and
-baselines use v12 and reject v11 and earlier documents before writing a migration or creating
+baselines use v13 and reject v12 and earlier documents before writing a migration or creating
 its directory. All input and SQL-fragment validation finishes before directory creation; malformed
 DEFAULT and predicate tests assert that no output directory exists. Compilation uses the shared
-CurrentFormat, so regenerated artifacts use v12. The source
+CurrentFormat, so regenerated artifacts use v13. The source
 extractor's existing single-member Index declaration stays ascending; directed composite keys
 are expressed by the shared compiled metadata. No project reference or public seam is added.
 
@@ -236,7 +236,7 @@ The outputs are:
 | `CohesionDatabaseSchema` items | Set by `CohesionDatabaseCompileSchema` | One per database the manifest lists (its schema document, full path), with `DatabaseName` and `HashPath` metadata, for downstream targets. |
 | `Schemas` task output | `CompileDatabaseSchemaTask` | One item per database, named for it, with `Hash`, `SchemaPath` and `HashPath` metadata. |
 
-The document format is `cohesion/database-schema/v12`, shared with the runtime compiler and the
+The document format is `cohesion/database-schema/v13`, shared with the runtime compiler and the
 migration baseline writer. B2 introduced `defaultLiteral` in v4; #1438 advanced to v5 because
 decimal scale normalization changes a raw v4 NUMERIC(p) document's identity. #1437 advanced
 to v6 for Character identity, and #1108 to v7 for NCHAR normalization. #1422 advances to v8:
@@ -369,6 +369,12 @@ dependency closure.
 
 ## E4 script artifact decision
 
+The runtime schema add-on calls `PlanForScript`. SDK export continues to use `Plan` and its
+existing SQL writer, including column-order comparisons, domain annotations and unsupported
+operation checks. A column inserted mid-declaration appends on a migrated runtime database.
+Use explicit SELECT and INSERT column lists in application SQL. The runtime history table
+and receipt identities have no place in the generated SQL file.
+
 Declared scripts are outside the SDK's typed schema artifact. They require runtime statement
 receipts and checksummed history that generated SQL alone cannot establish. The extractor emits
 COHDBSDK110 for both `SqlDatabaseBuilder.Script` and `SqlDatabaseBuilder.Scripts`.
@@ -426,7 +432,7 @@ and SDK extraction therefore retain identical ArgumentException text and the `va
 without a resource lookup on successful rendering. SQL explanatory message fragments also use
 resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
 for language syntax and `CS03101` for unsupported principal declarations. Schema format remains
-`cohesion/database-schema/v12`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
+`cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
 
 
 The shared Types module also binds modifier-refusal templates to each consumer's own generated
