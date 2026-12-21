@@ -148,6 +148,7 @@ internal sealed partial class SqlPlanner
         Dictionary<SqlExpression, int> slots, int start)
     {
         var names = NamedWindows(select);
+        SqlWindowBinding.Include(SqlWindowUsage.Window);
         var groups = new List<SqlWindowGroup>();
         var frames = new Dictionary<SqlWindowFrame, SqlWindowFrameBinding>();
         foreach (var window in WindowExpressions(select).Distinct())
@@ -217,7 +218,7 @@ internal sealed partial class SqlPlanner
                     (element is null || scope.ElementOf(call.Arguments[index])?.Type == element.Type)) { return; }
                 var target = SqlType.ForStorage(new DatabaseTypeInfo(type, elementType: element));
                 var cast = new SqlBoundCast(arguments[index], target.Name, target, _functions.Types.ResolveCasts(null, target),
-                    _functions.Database, _catalog.DefaultCollation, sourceType: source);
+                    _functions.Database, _catalog.DefaultCollation, sourceType: source, syntax: call.Arguments[index], scope: scope);
                 arguments[index] = call.Arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String } literal
                     ? new SqlBoundConstant(SqlCastConverter.Convert(literal.Value, cast, _cancellationToken)) : cast;
             }

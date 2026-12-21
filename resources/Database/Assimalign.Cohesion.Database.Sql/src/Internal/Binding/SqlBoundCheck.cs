@@ -24,6 +24,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed record SqlBoundCheck(SqlCatalogConstraint Constraint, SqlExpression Predicate, IReadOnlyList<int> ColumnOrdinals,
     SqlBoundExpression Bound)
 {
+    internal SqlWindowUsage WindowUsage { get; init; }
     internal bool ContainsLike { get; } = SqlViewQuery.Nodes(Predicate).Any(node => node is SqlLikeExpression);
 
     private sealed class DebugView

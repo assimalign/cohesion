@@ -66,7 +66,7 @@ internal sealed partial class SqlExpressionEvaluator
                 if (_bindingContext == SqlBindingContext.IndexPredicate || IsVirtualGeneration)
                 { SqlPartialIndexPredicate.ValidateConversions(conversions, scalar, syntax, this, syntax.Location); }
                 items[i] = new SqlBoundCast(items[i], scalar.Name, scalar, conversions, _functions.Database,
-                    _defaultCollation, syntax.Location, source);
+                    _defaultCollation, syntax.Location, source, syntax: syntax, scope: this);
             }
             if (IsArrayText(element.Type)) { collation = SqlCollationCandidate.Fold(collation, candidate); }
         }

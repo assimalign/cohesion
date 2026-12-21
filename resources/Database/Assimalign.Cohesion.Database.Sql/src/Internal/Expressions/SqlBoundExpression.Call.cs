@@ -40,9 +40,15 @@ internal class SqlBoundCall : SqlBoundExpression
         FirstTarget = targets is { Length: > 0 } ? targets[0] : DatabaseType.Null;
         Collation = collation;
         Database = database;
-        if (function is SqlExpressionFunction expression && collation.IsFixed)
+        if (function is SqlExpressionFunction expression)
         {
-            expression.PrepareBody(collation.Resolve(null), cancellationToken);
+            if (collation.IsFixed)
+            {
+                var fixedCollation = collation.Resolve(null);
+                expression.PrepareBody(fixedCollation, cancellationToken);
+                if (SqlWindowBinding.Collecting) { SqlWindowBinding.Include(expression.WindowUsage(fixedCollation)); }
+            }
+            else { SqlWindowBinding.Include(SqlWindowUsage.KeepBase); }
         }
     }
 

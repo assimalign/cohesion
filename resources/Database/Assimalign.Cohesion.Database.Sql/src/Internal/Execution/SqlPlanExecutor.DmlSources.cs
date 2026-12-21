@@ -17,7 +17,7 @@ internal sealed partial class SqlPlanExecutor
     private static bool JoinedDml(SqlPlan plan)
         => StatementInput(plan) is SqlUpdatePlan { Source: not null } or SqlDeletePlan { Source: not null } or SqlMergePlan;
 
-    private static SqlPlan StatementInput(SqlPlan plan)
+    internal static SqlPlan StatementInput(SqlPlan plan)
     {
         while (true)
         {

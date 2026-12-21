@@ -14,11 +14,15 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlExpressionFunction.DebugView))]
 internal sealed class SqlExpressionFunction : SqlScalarFunction
 {
+    // The overload graph binds in dependency order. Each edge combines its
+    // callee's completed summary, so a shared subtree is visited only once.
+    internal sealed record BoundBody(SqlBoundExpression Expression, SqlWindowUsage WindowUsage);
+
     private readonly SqlBoundExpression? _body;
-    private readonly SqlBindingEntry<SqlBoundExpression>? _defaultBody;
+    private readonly SqlBindingEntry<BoundBody>? _defaultBody;
     private readonly Collation? _bodyCollation;
-    private readonly Func<Collation, CancellationToken, SqlBoundExpression>? _bindBody;
-    private readonly ConcurrentDictionary<Collation, SqlBindingEntry<SqlBoundExpression>> _bodies = new();
+    private readonly Func<Collation, CancellationToken, BoundBody>? _bindBody;
+    private readonly ConcurrentDictionary<Collation, SqlBindingEntry<BoundBody>> _bodies = new();
     private readonly SqlCatalogColumn _result;
     private readonly DatabaseType _resultCheckTarget;
     private readonly bool _notNullCheck;
@@ -26,7 +30,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
 
     internal SqlExpressionFunction(string name, SqlType[] parameters, SqlType returnType,
         SqlFunctionVolatility volatility, bool strict, SqlBoundExpression? body, string? unresolved = null, bool notNullCheck = false,
-        Collation? bodyCollation = null, Func<Collation, CancellationToken, SqlBoundExpression>? bindBody = null)
+        Collation? bodyCollation = null, Func<Collation, CancellationToken, BoundBody>? bindBody = null)
         : base(name, parameters, returnType, volatility,
             strict ? SqlNullBehavior.ReturnsNullOnNullInput : SqlNullBehavior.CalledOnNullInput)
     {
@@ -35,7 +39,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
         _bindBody = bindBody;
         if (body is null)
         {
-            _defaultBody = new SqlBindingEntry<SqlBoundExpression>(token => bindBody!(bodyCollation!, token));
+            _defaultBody = new SqlBindingEntry<BoundBody>(token => bindBody!(bodyCollation!, token));
         }
         _result = new SqlCatalogColumn(name, returnType.Storage) { Enum = returnType.Enum, Spatial = returnType.Spatial };
         _resultCheckTarget = returnType.Check is { } check && SqlFunctionResolver.CoercionTargets(check, 1) is { } targets
@@ -44,7 +48,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
         _unresolved = unresolved;
     }
 
-    internal SqlStoredDefinitionFailure? BindingFailure => (_body ?? _defaultBody?.Value) as SqlStoredDefinitionFailure;
+    internal SqlStoredDefinitionFailure? BindingFailure => (_body ?? _defaultBody?.Value?.Expression) as SqlStoredDefinitionFailure;
     // Callers report their own object, repair and SQLSTATE. Pass on only the cause.
     internal string? Unresolved => _unresolved ?? BindingFailure?.Error.InnerException?.Message;
     internal SqlFunctionNesting Nesting { get; init; }
@@ -56,9 +60,14 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
 
     // Scope discovery must never compile a second collation or wait for a callback.
     internal SqlBoundExpression? PreparedBody(Collation collation)
-        => _bindBody is null || ReferenceEquals(collation, _bodyCollation)
-            ? _body ?? _defaultBody!.Value
+        => _body ?? PreparedBinding(collation)?.Expression;
+
+    private BoundBody? PreparedBinding(Collation collation)
+        => ReferenceEquals(collation, _bodyCollation) ? _defaultBody?.Value
             : _bodies.TryGetValue(collation, out var entry) ? entry.Value : null;
+
+    internal SqlWindowUsage WindowUsage(Collation collation)
+        => Query?.WindowUsage ?? PreparedBinding(collation)?.WindowUsage ?? SqlWindowUsage.KeepBase;
 
     // Fixed call collations prepare this during binding. Deferred collations use the same cache.
     // Coordinate only this collation. Other variants never wait on its application callbacks.
@@ -70,14 +79,14 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
         }
         if (_bindBody is null || ReferenceEquals(collation, _bodyCollation))
         {
-            return _body ?? _defaultBody!.Get(cancellationToken);
+            return _body ?? _defaultBody!.Get(cancellationToken).Expression;
         }
         if (_bodies.TryGetValue(collation, out var body))
         {
-            return body.Get(cancellationToken);
+            return body.Get(cancellationToken).Expression;
         }
-        return _bodies.GetOrAdd(collation, key => new SqlBindingEntry<SqlBoundExpression>(token => _bindBody(key, token)))
-            .Get(cancellationToken);
+        return _bodies.GetOrAdd(collation, key => new SqlBindingEntry<BoundBody>(token => _bindBody(key, token)))
+            .Get(cancellationToken).Expression;
     }
 
     protected override SqlValue InvokeCore(scoped in SqlArguments arguments)

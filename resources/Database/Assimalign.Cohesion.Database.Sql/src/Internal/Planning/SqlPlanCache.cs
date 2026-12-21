@@ -52,9 +52,12 @@ internal sealed class SqlPlanCache
     // A binding stops before value substitution, access paths and join search.
     // Do not retain the producing plan, planner or its parameter dictionary.
     internal sealed record Binding(SqlCatalogTable? First, IReadOnlyList<SqlCatalogColumn> Columns,
-        IReadOnlyList<SqlRelationBinding>? Relations, IReadOnlyList<SqlProjection>? Projections, SqlBoundExpression? Comparisons);
+        IReadOnlyList<SqlRelationBinding>? Relations, IReadOnlyList<SqlProjection>? Projections, SqlBoundExpression? Comparisons)
+    {
+        internal SqlWindowUsage WindowUsage { get; init; }
+    }
 
-    internal sealed record Entry(Key Key, SqlRelationPlan? Plan, Binding? Source, string?[]? Probes, int Weight);
+    internal sealed record Entry(Key Key, SqlRelationPlan? Plan, Binding? Source, string?[]? Probes, int Weight, SqlWindowTemplate? Window = null);
     private sealed record Directory((ulong Definition, ulong Storage) Generation, SqlFunctionEnvironment Functions,
         Entry[]?[] Buckets);
 
@@ -87,9 +90,14 @@ internal sealed class SqlPlanCache
         return true;
     }
 
-    internal Entry? Find(in Key key)
+    internal Entry? Find(in Key key, SqlCatalog? catalog = null)
     {
         var directory = Volatile.Read(ref _directory);
+        if (catalog is not null && directory is not null && directory.Generation.Storage == key.Generation.Storage &&
+            !ReferenceEquals(directory.Functions, key.Functions))
+        {
+            directory = RefreshWindows(directory, key, catalog);
+        }
         if (directory is null || Volatile.Read(ref directory.Buckets[Bucket(key)]) is not { } entries) { return null; }
         foreach (var entry in entries)
         {
@@ -102,12 +110,34 @@ internal sealed class SqlPlanCache
         return null;
     }
 
+    // Only registration changes can preserve a window entry. Re-key the
+    // surviving subset once, keeping both existing directory bounds intact.
+    private Directory? RefreshWindows(Directory previous, in Key key, SqlCatalog catalog)
+    {
+        var next = new Directory(key.Generation, key.Functions, new Entry[buckets][]);
+        for (int i = 0; i < buckets; i++)
+        {
+            if (Volatile.Read(ref previous.Buckets[i]) is not { } entries) { continue; }
+            List<Entry>? retained = null;
+            foreach (var entry in entries)
+            {
+                if (entry.Window is not { } window || !window.Matches(catalog, previous.Functions, key.Functions)) { continue; }
+                var updated = entry.Key with { Generation = key.Generation, Functions = key.Functions };
+                (retained ??= []).Add(entry with { Key = updated });
+            }
+            if (retained is not null) { next.Buckets[i] = retained.ToArray(); }
+        }
+        if (catalog.BindingGeneration != key.Generation ||
+            !ReferenceEquals(Interlocked.CompareExchange(ref _directory, next, previous), previous)) { return null; }
+        return next;
+    }
+
     private static int Bucket(in Key key) => key.Text.GetHashCode(StringComparison.Ordinal) & (buckets - 1);
 
     internal void Publish(in Key key, SqlCatalog catalog, SqlSelectExpression select, SqlPlan bound, SqlPlan costed)
     {
         if (bound is not SqlRelationPlan relation ||
-            !Admit(select, relation, catalog, key, out var source, out int weight)) { return; }
+            !Admit(select, relation, catalog, key, out var source, out int weight, out var window)) { return; }
 
         // Only scan-input searches consume exactly one full-range observation per
         // binding. A seek can have losing alternatives whose counts the winner
@@ -151,7 +181,7 @@ internal sealed class SqlPlanCache
             }
         }
         var next = new Entry[count];
-        next[0] = new(key, source is null ? relation : null, source, probes, weight);
+        next[0] = new(key, source is null ? relation : null, source, probes, weight, window);
         if (count > 1)
         {
             int position = 1;
@@ -241,12 +271,28 @@ internal sealed class SqlPlanCache
     // disappear from the result of binding. Only the small, closed subset
     // below can retain a whole plan (including its pre-cost alternatives).
     private static bool Admit(SqlSelectExpression select, SqlRelationPlan plan, SqlCatalog catalog,
-        in Key key, out Binding? source, out int weight)
+        in Key key, out Binding? source, out int weight, out SqlWindowTemplate? window)
     {
         source = null;
+        window = null;
         weight = 0;
         if (select.CommonTables.Count != 0 || select.Windows.Count != 0 ||
             select.DistinctOn.Count != 0 || select.Locking is not null) { return false; }
+
+        if (plan is SqlWindowAggregatePlan { Input: SqlSelectPlan windowScan })
+        {
+            if (key.Parameters.Length != 0 || select.From.Count != 1 || select.From[0].Table is not SqlTableReference ||
+                select.From[0].Joins.Count != 0 || windowScan.Table.HasVirtualColumns || plan.ContainsLike || plan.ContainsJsonPath ||
+                catalog.ContainsPartialIndex(windowScan.Table.ObjectId)) { return false; }
+            window = SqlWindowTemplate.Create(select, windowScan.Table, catalog, key.Functions, out bool specialize, out long size);
+            if (window is null || size > bucketWeight) { return false; }
+            weight = (int)size;
+            if (specialize)
+            {
+                source = new(windowScan.Table, windowScan.Table.Columns, null, null, null) { WindowUsage = plan.WindowUsage };
+            }
+            return true;
+        }
 
         var input = plan is SqlGroupPlan group ? group.Input : plan;
         if (input is not (SqlConstantPlan or SqlSelectPlan or SqlJoinPlan)) { return false; }

@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanner
 {
-    private bool _inferringEnumAssignment;
+    private bool _inferringAssignment;
 
     /// <summary>
     /// Validates the source shape before execution, including queries that return
@@ -20,16 +20,16 @@ internal sealed partial class SqlPlanner
         SqlQueryBodyExpression source, SqlIdentityOverride overriding, bool implicitList)
     {
         SqlPlan plan;
-        _inferringEnumAssignment = false;
+        _inferringAssignment = _functions.Types.HasApplicationCasts;
         if (_functions.Types.HasEnums)
         {
             for (int i = 0; i < table.Columns.Count; i++)
             {
-                if (table.Columns[i].Enum is not null) { _inferringEnumAssignment = true; break; }
+                if (table.Columns[i].Enum is not null) { _inferringAssignment = true; break; }
             }
         }
         try { plan = PlanQuery(source); }
-        finally { _inferringEnumAssignment = false; }
+        finally { _inferringAssignment = false; }
         var projections = InsertSourceProjections(plan);
         if (table.HasGeneratedColumns && implicitList && projections.Count < targetOrdinals.Count)
         {
@@ -49,6 +49,7 @@ internal sealed partial class SqlPlanner
                 throw SqlPlanningException.IdentityViolation(target.Name, ErrorMessages.IdentityInsertForbidden);
             }
             var sourceType = projections[i].Type;
+            SqlWindowBinding.Assignment(target, sourceType, projections[i].Metadata?.DomainName);
             if (target.Enum is { } enumeration && sourceType != DatabaseType.Null &&
                 projections[i].Expression is not (SqlLiteralExpression { LiteralType: SqlLiteralType.String } or SqlParameterExpression) &&
                 (projections[i].Metadata?.DomainName is not { } name || _functions.Types.Find(name)?.Enum != enumeration))

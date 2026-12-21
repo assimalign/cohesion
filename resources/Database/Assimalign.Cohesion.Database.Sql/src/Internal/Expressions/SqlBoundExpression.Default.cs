@@ -15,6 +15,7 @@ internal sealed class SqlBoundDefault : SqlBoundExpression
     }
     internal SqlBoundExpression Value { get; }
     internal SqlCatalogColumn Column { get; }
+    internal SqlWindowUsage WindowUsage { get; init; }
     internal bool RequiresSourceOrder { get; }
 
     private sealed class DebugView

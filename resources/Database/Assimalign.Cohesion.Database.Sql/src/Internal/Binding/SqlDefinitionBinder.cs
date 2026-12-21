@@ -245,6 +245,7 @@ internal static class SqlDefinitionBinder
         {
             Visit(key);
         }
+        if (!ReferenceEquals(environment, native)) { SqlWindowTemplate.Register(environment, functions, domains); }
         return environment;
 
         void Visit(string key)
@@ -409,19 +410,21 @@ internal static class SqlDefinitionBinder
                 name: function.Name, required: volatility);
         }
 
-        SqlBoundExpression BindBody(Collation inputCollation, CancellationToken bindingToken)
+        SqlExpressionFunction.BoundBody BindBody(Collation inputCollation, CancellationToken bindingToken)
         {
+            using var window = new SqlWindowBinding(environment);
             var evaluator = CreateScope(inputCollation, bindingToken);
             PinCalls(expression, evaluator, function.BodyFunctionCalls);
             try
             {
-                return bindingContext == SqlBindingContext.Domain
+                var body = bindingContext == SqlBindingContext.Domain
                     ? evaluator.BindPredicate(expression)
                     : BindResult(function.Name, result, expression, evaluator, environment, inputCollation);
+                return new(body, window.Usage);
             }
             catch (DatabaseException failure) when (!revalidate && !SqlPlanningException.IsCollationMismatch(failure))
             {
-                return Defer(evaluator, failure);
+                return new(Defer(evaluator, failure), SqlWindowUsage.KeepBase);
             }
         }
 

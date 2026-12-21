@@ -23,6 +23,9 @@ internal class SqlBoundConstant : SqlBoundExpression
     /// <summary>Gets the value every evaluation returns.</summary>
     internal object? Value { get; }
 
+    // An immutable DEFAULT can be folded when the table is declared.
+    internal SqlWindowUsage DefaultWindowUsage { get; init; }
+
     private sealed class DebugView
     {
         public DebugView(global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundConstant value)

@@ -157,6 +157,19 @@ internal static class SqlPartialIndexPredicate
     internal static void ValidateConversions(SqlCast?[] conversions, SqlType target, SqlExpression operand,
         SqlExpressionEvaluator scope, Assimalign.Cohesion.Database.Language.Location? location, DatabaseType? inputType = null)
     {
+        if (ApplicationConversion(conversions, target, operand, scope, inputType) is { } conversion)
+        {
+            if (scope.IsVirtualGeneration) { throw SqlPlanExecutor.VirtualExpression(); }
+            throw new SqlPartialIndexRegistrationException(conversion.Source.Name + " -> " + conversion.Target.Name,
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateCastInvalid, conversion.Source.Name, conversion.Target.Name),
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateCastUnavailable, conversion.Source.Name, conversion.Target.Name), location);
+        }
+        ValidateDomain(target, location);
+    }
+
+    internal static SqlCast? ApplicationConversion(SqlCast?[] conversions, SqlType target, SqlExpression operand,
+        SqlExpressionEvaluator scope, DatabaseType? inputType = null)
+    {
         // Dispatch uses the value's runtime type, not CASE's inferred type. Check the
         // union of all alternatives (including unreachable ones), or every slot if unknown.
         uint types = inputType is { } input ? 1u << (int)input : RuntimeTypes(operand, scope);
@@ -179,13 +192,9 @@ internal static class SqlPartialIndexPredicate
         for (int slot = 0; slot < conversions.Length; slot++)
         {
             if ((slots & (1u << slot)) != 0 && conversions[slot] is { } conversion && !SqlStandardCasts.Contains(conversion))
-            {
-                if (scope.IsVirtualGeneration) { throw SqlPlanExecutor.VirtualExpression(); }
-                throw new SqlPartialIndexRegistrationException(conversion.Source.Name + " -> " + conversion.Target.Name,
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateCastInvalid, conversion.Source.Name, conversion.Target.Name),
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateCastUnavailable, conversion.Source.Name, conversion.Target.Name), location); }
+            { return conversion; }
         }
-        ValidateDomain(target, location);
+        return null;
     }
 
     internal static void ValidateDomain(SqlType target, Assimalign.Cohesion.Database.Language.Location? location, string? functionName = null)

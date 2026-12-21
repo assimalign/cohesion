@@ -18,7 +18,7 @@ internal sealed partial class SqlPlanExecutor
         {
             var group = plan.Groups[i];
             // An empty PARTITION BY key makes every row part of one partition.
-            // Only indexed-partition catalogs can extend the batch 6 owner here.
+            // Only statements eligible for indexed partitions can extend the batch 6 owner here.
             if (group.Partition.Count == 0 && ValueSpillMode != SqlValueSpillMode.ValueRunsAndIndexedPartitions) { return false; }
             for (int k = 0; k < group.Partition.Count; k++) { if (!group.Partition[k].Collation.IsFixed) { return false; } }
             for (int k = 0; k < group.Ordering.Count; k++) { if (!group.Ordering[k].Collation.IsFixed) { return false; } }

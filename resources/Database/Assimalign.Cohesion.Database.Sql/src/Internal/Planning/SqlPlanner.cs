@@ -97,7 +97,7 @@ internal sealed partial class SqlPlanner
         => Plan(expression, snapshot, out _, expressionNestingLimit);
 
     internal SqlPlan Plan(SqlQueryExpression expression, TransactionSnapshot? snapshot, out SqlProjection[]? copyCasts,
-        int expressionNestingLimit = SqlQueryParserOptions.DefaultExpressionNestingLimit)
+        int expressionNestingLimit = SqlQueryParserOptions.DefaultExpressionNestingLimit, SqlBoundTableCache? definitions = null)
     {
         copyCasts = null;
         var copyQuery = (expression as SqlCopyToExpression)?.Query;
@@ -118,10 +118,19 @@ internal sealed partial class SqlPlanner
                     planner.UseTruncateSnapshot(snapshot);
                 }
                 using var nesting = new SqlFunctionNesting.PlanningScope(expressionNestingLimit);
+                using var window = new SqlWindowBinding(planner._functions);
                 var plan = copyQuery is null ? planner.PlanOnce(expression) : planner.PlanCopyQuery(copyQuery, out copyCasts);
+                if ((window.Usage & SqlWindowUsage.Window) != 0 &&
+                    expression is SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression)
+                {
+                    SqlWindowBinding.Write(SqlPlanExecutor.StatementInput(plan is SqlSequenceScopePlan sequence ? sequence.Input : plan),
+                        definitions, _catalog);
+                }
                 if (_catalog.BindingGeneration == generation)
                 {
                     UsesSqlFunctions = planner.UsesSqlFunctions;
+                    plan.WindowUsage = window.Usage;
+                    if (plan is SqlSequenceScopePlan scope) { scope.Input.WindowUsage = plan.WindowUsage; }
                     return plan;
                 }
             }
@@ -154,9 +163,16 @@ internal sealed partial class SqlPlanner
     {
         try
         {
-            // Admission excludes sequence, LIKE, JSON, window and subquery
-            // state. Syntax and function signatures were validated on the miss.
-            if (source is not null) { return PlanSelectCore((SqlSelectExpression)expression, source); }
+            // Window bindings retain the table and spill decision. Rebuild calls
+            // with the current clock, cancellation token and function nesting scope.
+            if (source is not null)
+            {
+                using var cached = new SqlWindowBinding(null);
+                if (source.WindowUsage != default) { ValidateFunctionCalls(expression); }
+                var specialized = PlanSelectCore((SqlSelectExpression)expression, source);
+                specialized.WindowUsage = source.WindowUsage;
+                return specialized;
+            }
             var referenced = FindReferencedCommonTables(expression);
             _commonTableState = referenced is null ? null : new CommonTableState(referenced);
             var plan = PlanCore(expression);
@@ -1113,6 +1129,11 @@ internal sealed partial class SqlPlanner
             }
             ValidateExpression(assignment.Value, evaluator, _subqueryTypes);
             var value = evaluator.Bind(assignment.Value);
+            if (_functions.Types.HasApplicationCasts && value is not SqlBoundDefaultItem)
+            {
+                SqlWindowBinding.Assignment(table.Columns[ordinal], evaluator.StaticTypeOf(assignment.Value),
+                    evaluator.SourceDomain(assignment.Value)?.Name);
+            }
             assignments.Add((ordinal, table.Columns[ordinal].Enum is { } type
                 ? evaluator.BindEnum(assignment.Value, value, type) : value));
         }

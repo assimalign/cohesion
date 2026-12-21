@@ -565,6 +565,7 @@ internal sealed class SqlBoundTableCache
     private SqlBoundCheck BindCheck(SqlCatalogTable table, SqlCatalogConstraint constraint, SqlExpression predicate,
         string subject, SqlFunctionEnvironment functions, CancellationToken cancellationToken)
     {
+        using var window = new SqlWindowBinding(functions);
         var scope = new SqlExpressionEvaluator(table.Columns, null, defaultCollation: _catalog.DefaultCollation,
             functions: functions, cancellationToken: cancellationToken);
         SqlBoundExpression bound;
@@ -578,7 +579,7 @@ internal sealed class SqlBoundTableCache
                 ErrorMessages.CheckRepairRequired, table: table, name: constraint.Name, required: SqlFunctionVolatility.Immutable);
         }
         // Column dependencies survive a failed binding, including for DROP COLUMN.
-        return new SqlBoundCheck(constraint, predicate, ColumnOrdinals(table, predicate), bound);
+        return new SqlBoundCheck(constraint, predicate, ColumnOrdinals(table, predicate), bound) { WindowUsage = window.Usage };
     }
 
     /// <summary>
@@ -629,27 +630,20 @@ internal sealed class SqlBoundTableCache
 
     private static SqlValueSpillMode GetValueSpillMode(SqlFunctionEnvironment functions)
     {
-        // SQL compares values. Opaque application code can additionally observe CLR
-        // reference identity, including through a later consumer of a window CTE.
-        // A value-only temp codec cannot promise that identity. Keep the base owner
-        // for such catalogs, rather than changing the callback's result on decoding.
+        // Non-window owners retain their original catalog gate. A statement
+        // containing a window supplies its own decision for the whole execution.
         if (functions.Types.HasApplicationCasts || functions.Types.HasDomainChecks) { return SqlValueSpillMode.None; }
         var mode = SqlValueSpillMode.ValueRunsAndIndexedPartitions;
         if (!functions.Catalog.HasApplicationFunctions) { return mode; }
         foreach (var function in functions.Catalog)
         {
             if (SqlStandardLibrary.Contains(function)) { continue; }
-            // A numeric SQL function keeps the existing partition-at-a-time window
-            // path. Any SQL-defined body excludes the indexed partition fallback.
             if (function is SqlExpressionFunction) { mode = SqlValueSpillMode.ValueRuns; }
             foreach (var parameter in function.Parameters)
-            { if (ReferenceParameter(parameter)) { return SqlValueSpillMode.None; } }
-            if (function.VariadicParameter is { } variadic && ReferenceParameter(variadic)) { return SqlValueSpillMode.None; }
+            { if (SqlWindowBinding.ReferenceParameter(parameter)) { return SqlValueSpillMode.None; } }
+            if (function.VariadicParameter is { } variadic && SqlWindowBinding.ReferenceParameter(variadic)) { return SqlValueSpillMode.None; }
         }
         return mode;
-
-        static bool ReferenceParameter(SqlType parameter) => parameter.IsPseudo || parameter.Storage.Type is
-            DatabaseType.String or DatabaseType.Character or DatabaseType.Binary or DatabaseType.Json or DatabaseType.JsonBinary;
     }
 
     // A refresh replaces the whole state. A slow binding retains its original environment and

@@ -109,7 +109,13 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
 
     /// <summary>Returns the types in registration order: the built-in types, then the domains.</summary>
     /// <returns>The enumerator.</returns>
-    public IEnumerator<SqlType> GetEnumerator() => ((IEnumerable<SqlType>)_types).GetEnumerator();
+    public IEnumerator<SqlType> GetEnumerator()
+    {
+        Enumerating?.Invoke();
+        return ((IEnumerable<SqlType>)_types).GetEnumerator();
+    }
+
+    internal Action? Enumerating { get; set; }
 
     /// <inheritdoc />
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();

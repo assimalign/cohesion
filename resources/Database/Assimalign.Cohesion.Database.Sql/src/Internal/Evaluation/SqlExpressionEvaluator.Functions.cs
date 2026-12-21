@@ -59,6 +59,7 @@ internal sealed partial class SqlExpressionEvaluator
     {
         if (!from && function is SqlExpressionFunction { ResultSet: not null })
         { throw new SqlPlanningException("CS01094", ErrorMessages.TableFunctionScalar, call.Location); }
+        SqlWindowBinding.Function(function);
         if (function is SqlExpressionFunction sql) { sql.Nesting.ValidateCall(call); }
         if (_functions.ViewCalls is SqlViewCallCapture capture) { capture[call] = SqlDefinitionBinder.Key(function); }
     }

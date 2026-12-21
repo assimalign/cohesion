@@ -10,9 +10,33 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal abstract record SqlPlan
 {
     // Set once before publication, including cached view bodies.
-    internal bool ContainsLike { get; set; }
-    internal bool ContainsRecursion { get; set; }
-    internal bool ContainsJsonPath { get; set; }
+    // Keep the three byte slots shared by all plans, including costed CTAS sources.
+    private byte _features;
+    internal SqlValueSpillMode WindowSpillMode { get; private set; }
+    internal SqlWindowUsage WindowUsage
+    {
+        get;
+        set
+        {
+            field = value;
+            WindowSpillMode = SqlWindowBinding.Mode(value);
+        }
+    }
+    internal bool ContainsLike
+    {
+        get => (_features & 4) != 0;
+        set => _features = (byte)((_features & ~4) | (value ? 4 : 0));
+    }
+    internal bool ContainsRecursion
+    {
+        get => (_features & 1) != 0;
+        set => _features = (byte)((_features & ~1) | (value ? 1 : 0));
+    }
+    internal bool ContainsJsonPath
+    {
+        get => (_features & 2) != 0;
+        set => _features = (byte)((_features & ~2) | (value ? 2 : 0));
+    }
     internal bool ContainsSequences => this is SqlSequenceScopePlan;
     internal SqlSequenceUsage? SequenceUsage => (this as SqlSequenceScopePlan)?.Usage;
 }

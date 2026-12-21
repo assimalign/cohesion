@@ -167,7 +167,7 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(22, "218F4E42EC1A87933AABA31CFDC8C1E8B0E30C234CEE0456973B0DD410364B15")]
     public async Task ExecuteAsync_NumericSqlFunction_ShouldKeepArchivedWindowCapability(int shape, string digest)
     {
-        // Arrange: b135bfb6 allowed stage spill with this unused numeric function.
+        // Arrange: Use an identity function so the archived row digests stay identical.
         // At 256 KiB sixteen partitions completed, while one oversized partition refused.
         foreach (long grant in new[] { partitionGrant, 16777216L })
         {
@@ -284,8 +284,8 @@ public sealed partial class SqlSortSpillConformanceTests
                 OVER(PARTITION BY p ORDER BY k DESC NULLS FIRST GROUPS BETWEEN 1 PRECEDING AND 2 FOLLOWING EXCLUDE TIES)
             FROM t
             """,
-        21 => "SELECT id,LENGTH(pad),ROW_NUMBER() OVER(PARTITION BY p ORDER BY id) AS n FROM t",
-        22 => "SELECT id,LENGTH(pad),ROW_NUMBER() OVER(PARTITION BY id%16 ORDER BY id) AS n FROM t",
+        21 => "SELECT numeric_id(id),LENGTH(pad),ROW_NUMBER() OVER(PARTITION BY p ORDER BY id) AS n FROM t",
+        22 => "SELECT numeric_id(id),LENGTH(pad),ROW_NUMBER() OVER(PARTITION BY id%16 ORDER BY id) AS n FROM t",
         _ => throw new ArgumentOutOfRangeException(nameof(shape)),
     };
 
@@ -326,7 +326,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await session.ExecuteAsync("CREATE SEQUENCE s", cancellationToken: token);
         if (shape is 21 or 22)
         {
-            await session.ExecuteAsync("CREATE FUNCTION unused_numeric(x INT) RETURNS INT IMMUTABLE RETURN x+1", cancellationToken: token);
+            await session.ExecuteAsync("CREATE FUNCTION numeric_id(x INT) RETURNS INT IMMUTABLE RETURN x", cancellationToken: token);
         }
         string code = "ok", message = "";
         string? spillCause = null;

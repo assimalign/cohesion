@@ -65,7 +65,13 @@ public sealed class SqlFunctionCatalog : IReadOnlyCollection<SqlFunction>
 
     /// <summary>Returns the functions in registration order, the standard library first.</summary>
     /// <returns>The enumerator.</returns>
-    public IEnumerator<SqlFunction> GetEnumerator() => ((IEnumerable<SqlFunction>)_functions).GetEnumerator();
+    public IEnumerator<SqlFunction> GetEnumerator()
+    {
+        Enumerating?.Invoke();
+        return ((IEnumerable<SqlFunction>)_functions).GetEnumerator();
+    }
+
+    internal Action? Enumerating { get; set; }
 
     /// <inheritdoc />
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();

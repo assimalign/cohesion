@@ -13,9 +13,9 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 public sealed partial class SqlSortSpillConformanceTests
 {
     [Theory(DisplayName = "Cohesion Test [Sql] - SQL functions and checked SQL domains conservatively keep the window owner (#1789)")]
-    [InlineData("CREATE FUNCTION norm(s TEXT) RETURNS TEXT IMMUTABLE RETURN s")]
-    [InlineData("CREATE DOMAIN positive AS INT CHECK(VALUE>0)")]
-    public async Task ExecuteAsync_WindowSqlDefinitions_ShouldKeepBaseOwner(string definition)
+    [InlineData("CREATE FUNCTION norm(s TEXT) RETURNS TEXT IMMUTABLE RETURN s", "norm(note)")]
+    [InlineData("CREATE DOMAIN positive AS INT CHECK(VALUE>=0)", "CAST(id AS positive)")]
+    public async Task ExecuteAsync_WindowSqlDefinitions_ShouldKeepBaseOwner(string definition, string projection)
     {
         // Arrange
         await using var engine = await CreateWindowAsync("window-sql-definitions", 262144);
@@ -24,7 +24,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await session.ExecuteAsync(definition);
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
-            "SELECT id,ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY id) FROM t"));
+            $"SELECT {projection},ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY id) FROM t"));
         // Assert
         database.Definitions.CanSpillValues.ShouldBeFalse();
         failure.Diagnostics[0].Code.ShouldBe("CS05079");

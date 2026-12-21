@@ -107,6 +107,9 @@ internal sealed partial class SqlPlanner
                 state.Dependencies = new(ReferenceEqualityComparer.Instance);
                 state.BindingOperands = CollectCommonTableOperands(definition.Body);
                 state.BindingUnused = !state.Referenced.Contains(definition);
+                // Validate every definition. Only the materialized dependency
+                // closure below contributes to the statement's spill decision.
+                using var window = new SqlWindowBinding(_functions);
                 ValidateFunctionCalls(definition.Body, allowNextValue: false);
                 SqlDerivedRelation relation;
                 if (recursive?.Contains(definition) == true) { relation = BindRecursiveDefinition(definition); }
@@ -115,6 +118,7 @@ internal sealed partial class SqlPlanner
                     var query = PlanQuery(definition.Body);
                     relation = BindDerivedOutput(query, definition.Name, definition.Columns, definition.Body).Derived! with { IsCommonTable = true };
                 }
+                relation.Query.WindowUsage = window.Usage;
                 dependencies.Add(relation, state.Dependencies);
                 state.Relations[definition.Name] = relation;
                 ordered.Add(relation);
@@ -130,6 +134,7 @@ internal sealed partial class SqlPlanner
                 if (!reachable.Add(relation)) { continue; }
                 if (dependencies.TryGetValue(relation, out var children))
                 {
+                    SqlWindowBinding.Include(relation.Query.WindowUsage);
                     foreach (var dependency in children) { pending.Push(dependency); }
                 }
                 else { previous.Dependencies?.Add(relation); }

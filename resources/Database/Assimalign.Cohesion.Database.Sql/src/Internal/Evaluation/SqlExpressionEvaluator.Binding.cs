@@ -576,7 +576,7 @@ internal sealed partial class SqlExpressionEvaluator
             }
         }
         var bound = new SqlBoundCast(operand, cast.TargetType, target, ResolveExpressionCasts(cast.Operand, SourceDomain(cast.Operand), target, cast.Location),
-            _functions.Database, _defaultCollation, cast.Location, StaticTypeOf(cast.Operand));
+            _functions.Database, _defaultCollation, cast.Location, StaticTypeOf(cast.Operand), syntax: cast.Operand, scope: this);
         // PostgreSQL parse_coerce.c:233-249 converts an unknown string constant while
         // analyzing the CAST. Include text the engine already folded to a constant;
         // typed numeric casts remain deferred and can be discarded.
@@ -710,6 +710,7 @@ internal sealed partial class SqlExpressionEvaluator
         // scalar expression, never a physical key or a pass-through ordinal.
         var bound = SqlPlanExecutor.BindGeneration(generation.Source!, generation.Ordinal, _defaultCollation,
             _functions, _cancellationToken, out _, offset: ordinal - generation.Ordinal, deferBindingFailure: true);
+        SqlWindowBinding.Include(bound.WindowUsage);
         return new SqlBoundVirtualColumn(ordinal, _columns[ordinal], bound.Value);
     }
 
@@ -1023,6 +1024,7 @@ internal sealed partial class SqlExpressionEvaluator
         }
         catch (SqlEvaluationException exception)
         {
+            SqlWindowBinding.Include(SqlWindowUsage.KeepBase);
             collation = FindCollation(call, bound: true);
             return ResolutionFailure(exception);
         }
@@ -1033,6 +1035,7 @@ internal sealed partial class SqlExpressionEvaluator
             // or an unknown name in a tree that was never planned), or an aggregate outside the
             // grouping plan that binds it to a slot.
             collation = FindCollation(call, bound: true);
+            SqlWindowBinding.Include(SqlWindowUsage.KeepBase);
             return UnsupportedFunction(call.FunctionName, call.Location);
         }
 

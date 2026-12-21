@@ -42,7 +42,7 @@ internal sealed partial class SqlPlanner
                 target == SqlType.Text && _functions.Types.HasEnums && evaluator.EnumType(expression) is not null) { continue; }
             arguments[i] = new SqlBoundCast(arguments[i], target.Name, target,
                 _functions.Types.ResolveCasts(null, target), _functions.Database, collation,
-                expression.Location, evaluator.StaticTypeOf(expression), assignment: true);
+                expression.Location, evaluator.StaticTypeOf(expression), assignment: true, syntax: expression, scope: evaluator);
         }
         evaluator.BindParameterCoercions(function, call.Arguments, arguments, input);
 
