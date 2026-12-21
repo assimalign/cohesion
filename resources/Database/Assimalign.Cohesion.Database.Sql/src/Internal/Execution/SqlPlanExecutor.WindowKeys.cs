@@ -2,7 +2,7 @@ using System;
 using System.Buffers;
 using System.Text;
 
-using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Types.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -10,15 +10,6 @@ internal sealed partial class SqlPlanExecutor
 {
     // Same prefix-free components as SqlTempSortKeyCodec, into a capped buffer.
     // A repeated wide key must refuse before an expanding writer duplicates it.
-    internal static bool TryEncodeWindowKeys(ReadOnlySpan<object?> values,
-        ReadOnlySpan<SqlTempSortKeyCodec.Column> columns, Span<byte> families,
-        Span<byte> destination, out byte[] encoded, out bool compatible)
-    {
-        bool success = TryWriteSortKey(values, columns, families, destination, out int length, out compatible);
-        encoded = success ? destination[..length].ToArray() : [];
-        return success;
-    }
-
     internal static bool TryWriteSortKey(ReadOnlySpan<object?> values,
         ReadOnlySpan<SqlTempSortKeyCodec.Column> columns, Span<byte> families,
         Span<byte> destination, out int length, out bool compatible)
@@ -26,7 +17,7 @@ internal sealed partial class SqlPlanExecutor
         length = 0; compatible = true;
         if (values.Length != columns.Length || families.Length != columns.Length) { compatible = false; return false; }
         int position = 0;
-        Span<byte> utf8 = stackalloc byte[4];
+        Span<byte> utf8 = stackalloc byte[CollationUnicodeData.MaxSortKeyBytesPerRune];
         for (int i = 0; i < values.Length; i++)
         {
             var value = values[i]; var column = columns[i];
@@ -63,18 +54,10 @@ internal sealed partial class SqlPlanExecutor
                 {
                     if (Rune.DecodeFromUtf16(remaining, out var rune, out int consumed) != OperationStatus.Done) { compatible = false; return false; }
                     remaining = remaining[consumed..];
-                    if (column.Collation.Id == Collation.Binary.Id)
-                    {
-                        int count = rune.EncodeToUtf8(utf8);
-                        if (!AppendWindowKeyBytes(destination, ref position, utf8[..count], column.IsDescending)) { return false; }
-                    }
-                    else
-                    {
-                        // Index-backed normalization is rune-local (Collation.Normalize).
-                        // Even canonical decomposition can therefore use bounded fragments.
-                        var fragment = column.Collation.GetSortKey(rune.ToString());
-                        if (!AppendWindowKeyBytes(destination, ref position, fragment, column.IsDescending)) { return false; }
-                    }
+                    // Normalization is rune-local. Escape the fragments as one component,
+                    // stopping at the caller's bound even if a later scalar is malformed.
+                    int count = CollationUnicodeData.WriteSortKey(column.Collation, rune, utf8);
+                    if (!AppendWindowKeyBytes(destination, ref position, utf8[..count], column.IsDescending)) { return false; }
                 }
             }
             if (!AppendWindowKeyByte(destination, ref position, 0, column.IsDescending)

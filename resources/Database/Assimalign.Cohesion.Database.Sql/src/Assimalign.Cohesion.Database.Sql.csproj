@@ -33,5 +33,6 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="Arrays" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="Collation" />
 	</ItemGroup>
 </Project>

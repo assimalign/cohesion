@@ -63,7 +63,9 @@ internal sealed partial class SqlPlanExecutor
             var columns = ordering?.Select(key => new SqlTempSortKeyCodec.Column(key.IsDescending, key.NullsFirst,
                 key.Collation.Resolve(_subqueryValues))).ToArray() ?? [];
             var families = new byte[columns.Length];
-            var keyScratch = new byte[bound - 8];
+            // Append copies the key into the sorter. Keep its ordinal in the same
+            // scratch buffer and grow only the component space, as before.
+            var keyScratch = new byte[ordering is null ? sizeof(long) : bound];
             sorter = StorageTempSorter.Create(input.Statement, grant, bound, 64);
             SqlRowCollector.ObserveSpill?.Invoke(ordering is null ? "window-ordinal-sorting" : "window-key-sorting");
             foreach (var record in input.Read(token))
@@ -89,31 +91,31 @@ internal sealed partial class SqlPlanExecutor
                         if ((keyBytes += cellBytes - 5L) > capacity) { throw SqlExecutionException.StatementMemoryBudget(budget); }
                     }
                 }
-                byte[] key;
+                int keyLength = 0;
                 object?[] value;
                 if (ordering is null)
                 {
-                    key = new byte[8]; value = record;
+                    value = record;
                 }
                 else
                 {
-                    byte[] encodedKey;
-                    while (!TryEncodeWindowKeys(keys, columns, families, keyScratch, out encodedKey, out bool compatible))
+                    while (!TryWriteSortKey(keys, columns, families, keyScratch.AsSpan(..^sizeof(long)), out keyLength, out bool compatible))
                     {
                         if (!compatible) { throw SqlTempRowCodec.EncodingRefusal(budget); }
-                        if (keyScratch.Length == capacity - 8) { throw SqlExecutionException.StatementMemoryBudget(budget); }
-                        keyScratch = new byte[Math.Min(capacity - 8, keyScratch.Length * 2)];
+                        if (keyScratch.Length == capacity) { throw SqlExecutionException.StatementMemoryBudget(budget); }
+                        int next = Math.Min(capacity - sizeof(long), (keyScratch.Length - sizeof(long)) * 2);
+                        keyScratch = new byte[next + sizeof(long)];
                     }
-                    key = new byte[encodedKey.Length + 8]; encodedKey.CopyTo(key, 0);
                     value = new object?[1 + keys.Length + width]; value[0] = record[0];
                     keys.CopyTo(value, 1); row.CopyTo(value, 1 + keys.Length);
                 }
-                BinaryPrimitives.WriteInt64BigEndian(key.AsSpan(key.Length - 8), (long)record[0]!);
+                BinaryPrimitives.WriteInt64BigEndian(keyScratch.AsSpan(keyLength), (long)record[0]!);
+                keyLength += sizeof(long);
                 if (!SqlTempRowCodec.TryGetSpillLength(value, statement.Metrics, budget, out int length)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
-                if (16L + key.Length + length > capacity) { throw SqlExecutionException.StatementMemoryBudget(budget); }
+                if (16L + keyLength + length > capacity) { throw SqlExecutionException.StatementMemoryBudget(budget); }
                 if (!SqlTempRowCodec.TryEncode(value, out var encoded)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
                 maximumDecoded = Math.Max(maximumDecoded, SqlTempRowCodec.DecodedBytes(value));
-                SqlTempSort.Append(input.Statement, ref sorter, ref bound, key, encoded, budget, token);
+                SqlTempSort.Append(input.Statement, ref sorter, ref bound, keyScratch.AsSpan(0, keyLength), encoded, budget, token);
             }
             reader = sorter.Complete(token);
             SqlSortSpillMetrics.Record(statement.Metrics, input.Statement, sorter);

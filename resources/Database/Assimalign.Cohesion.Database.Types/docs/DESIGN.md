@@ -299,8 +299,12 @@ and attempts to encode a non-index-backed collation. Decoding is strict.
 
 No reflection; the index-backed collations use immutable span-based Unicode tables
 with no globalization dependency. `DatabaseKeyReader` is a `ref struct`,
-`DatabaseKeyWriter` is reusable via `Reset()`. String transforms allocate their
-canonical text and UTF-8 payload.
+`DatabaseKeyWriter` is reusable via `Reset()`. `Collation.GetSortKey(string)` materializes
+canonical text and its UTF-8 payload. Types and SQL compile the stateless
+`shared/Collation` module so bounded spill writers can use the same mappings with
+`Rune.EncodeToUtf8` and caller-owned storage. A Unicode 17 scalar yields at most
+three surviving scalars after decomposition and mark removal. U+16D6A reaches
+the 12-byte bound.
 
 ## Non-goals
 

@@ -64,7 +64,8 @@ $output = [System.Text.StringBuilder]::new()
 [void]$output.AppendLine('// Reproduce with scripts/resources/Database/Generate-CollationUnicodeData.ps1; persisted IDs must never change meaning.')
 [void]$output.AppendLine('using System;')
 [void]$output.AppendLine()
-[void]$output.AppendLine('namespace Assimalign.Cohesion.Database.Types;')
+[void]$output.AppendLine('// Deviates from the repo RootNamespace rule per shared-source design. Types and SQL use the same pinned Unicode tables.')
+[void]$output.AppendLine('namespace Assimalign.Cohesion.Database.Types.Internal;')
 [void]$output.AppendLine()
 [void]$output.AppendLine('internal static partial class CollationUnicodeData')
 [void]$output.AppendLine('{')
@@ -85,6 +86,6 @@ foreach ($table in @(
     [void]$output.AppendLine()
 }
 [void]$output.AppendLine('}')
-$target = Join-Path $PSScriptRoot '../../../resources/Database/Assimalign.Cohesion.Database.Types/src/Internal/CollationUnicodeData.Generated.cs'
+$target = Join-Path $PSScriptRoot '../../../resources/Database/Assimalign.Cohesion.Database.Types/shared/Collation/CollationUnicodeData.Generated.cs'
 [System.IO.File]::WriteAllText($target, $output.ToString().Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
 Write-Output "Generated $($caseMappings.Count / 2) simple folds, $($decompositions.Count / 3) canonical decompositions, and $($markRanges.Count / 2) mark ranges."
