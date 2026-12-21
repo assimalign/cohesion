@@ -9,9 +9,10 @@ builder declares its schema inline with `database.Schema(...)`.
 
 That inline declaration is the one schema source. At build time the `Sdk.Database` compiler reads
 it as an anchor and writes `obj/<configuration>/<framework>/cohesion/database/sample.schema.json`
-and `sample.schema.sha256`. At run time the engine's build, inside application `Build()`, compiles
-the same declaration, then creates or opens `sample` and provisions it before the server is
-attached to a running host, so the server never accepts a connection ahead of the schema.
+and `sample.schema.sha256`. During application `Build()` the SQL engine opens or creates `sample`.
+The `Database.Sql.Schema.Migrations` supplier compiles that declaration and reads
+the last recorded revision. The engine runs the transition one statement at a time
+before the host accepts connections. A retry resumes after the committed prefix.
 
 The fixture is owned by `Database.Testing`. The retired resource integration was removed on
 2026-10-31 with the application-model restart (assimalign/cohesion#1759), and its successor,

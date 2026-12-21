@@ -14,7 +14,6 @@
   <data name="SchemaPending" xml:space="preserve"><value>Script '{0}' is interrupted at source revision {1} ({2} to {3}). Finish it in Apply mode with the original declaration.</value></data>
   <data name="SchemaReserved" xml:space="preserve"><value>Table 'dbo.__cohesion_schema' is reserved for applied schema documents.</value></data>
   <data name="SchemaCollision" xml:space="preserve"><value>Cannot {0} '{1}'. A database object or registered type already uses that name.</value></data>
-  <data name="SchemaReceiptTooLarge" xml:space="preserve"><value>Script '{0}' with {1} statements requires up to {2} receipt bytes. Catalog format 50 can hold only {3} bytes in its single script receipt record. No statement ran.</value></data>
   <data name="SchemaScriptTooLarge" xml:space="preserve"><value>The generated SQL for '{0}' exceeds the supported script length.</value></data>
   <data name="DomainStorageMismatch" xml:space="preserve"><value>Column '{0}.{1}' declares native domain '{2}' with storage {3}, incompatible with {4}.</value></data>
 </root>

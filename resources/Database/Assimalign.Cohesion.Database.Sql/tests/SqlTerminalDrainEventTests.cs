@@ -54,6 +54,7 @@ public sealed class SqlTerminalDrainEventTests
         // Assert
         log.TotalTerminalDrainTimeouts.ShouldBe(initial + expired);
         var warning = recorder.Events.First(item => item.EventName == "TerminalDrainTimedOut");
+        warning.EventId.ShouldBe(18);
         warning.Level.ShouldBe(EventLevel.Warning);
         warning.PayloadNames.ShouldNotBeNull().ShouldBe(new[] { "sessionId", "drainTimeoutMilliseconds", "suppressedCount" });
         warning.Payload.ShouldNotBeNull()[1].ShouldBe(100d);

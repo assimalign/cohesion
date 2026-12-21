@@ -575,7 +575,7 @@ public sealed class EngineRootDirectoryTests : IDisposable
     private void CheckWarning(EventSourceRecorder events, string model, int oldMode, string? root = null)
     {
         var warning = events.Events.Where(e => e.EventName == "EngineRootPermissionsTightened").ShouldHaveSingleItem();
-        warning.EventId.ShouldBe(model switch { "Sql" => 30, "KeyValuePair" => 16, "Documents" => 18, "Graph" => 19, _ => 16 });
+        warning.EventId.ShouldBe(model switch { "Sql" => 23, "KeyValuePair" => 16, "Documents" => 18, "Graph" => 19, _ => 16 });
         warning.Level.ShouldBe(EventLevel.Warning);
         warning.PayloadNames.ShouldBe(["path", "oldMode", "newMode"]);
         warning.Payload!.ShouldBe([root ?? _root, Convert.ToString(oldMode, 8).PadLeft(4, '0'), "0700"]);

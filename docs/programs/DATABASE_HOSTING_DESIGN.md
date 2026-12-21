@@ -1167,7 +1167,7 @@ fixture against freshly packed framework/SDK content rather than trusting the re
 
 ## 14. Superseded by B1 of the engine extensibility design (2026-10-09)
 
-B1 of [the model-owned provisioning design](../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#compiled-schema-provisioning) (owner
+B1 of [the model-owned provisioning design](../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#provisioning-with-declared-scripts) (owner
 decisions 49 to 58 of 2026-10-09) changes the composition §13 records. The earlier sections stay as
 the record of how the surface was reached; where they conflict, this section wins.
 
@@ -1190,9 +1190,15 @@ the record of how the surface was reached; where they conflict, this section win
 - **The SQL engine builder exposes its settings as `Options`**, copied at Build, instead of fourteen
   mirrored properties; the other four builders keep theirs until B3.
 
-The composition example, as of B1:
+The current SQL builder runs scripts during Build. The optional
+[SQL schema migrations add-on](../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
+supplies the `Schema` extension. On a changed declaration it compiles a script
+from the last recorded document. A failure stops startup. The same declaration
+can resume after the committed prefix on the next build.
 
 ```csharp
+using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
+
 var builder = DatabaseApplication.CreateBuilder(args);
 builder.AddSqlEngine("orders", sql =>
 {

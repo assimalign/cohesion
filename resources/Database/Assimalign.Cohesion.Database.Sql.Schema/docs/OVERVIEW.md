@@ -30,13 +30,14 @@ Compiled tables, indexes, and constraints are schema-owned. The SQL catalog
 persists that ownership and the engine protects those objects from session DDL.
 
 A table declares a CHECK with `table.Check(name, sql)`: the SQL text is kept as written in
-the document and hash, and the SQL engine's build binds it to its registered functions
-before it touches a file. Pass constant strings, so the SDK can extract it.
+the document and hash. The portable renderer checks syntax. The engine binds
+registered functions when the generated DDL executes. Pass constant strings, so the SDK can extract it.
 
 A column of a named SQL type is `table.Column(selector, "email")` (a domain the SQL engine
 registers, or a built-in name such as `"VARCHAR(320)"`), and `schema.Type<T>(t => t.Decimal(p, s))`
-declares a domain named for `T` that every member of `T` uses. The engine resolves the names when
-it builds; the migration planner plans `AddDomain` and `DropDomain`.
+declares a domain named for `T` that every member of `T` uses. The renderer emits
+`CREATE DOMAIN` before its first use and `DROP DOMAIN` after its last dependency.
+SQL resolves types when executing statements.
 
 `table.Default(row => row.Status, "pending")` declares a string value and renders `'pending'`;
 `Default(row => row.Quantity, 7)` renders `7`. The typed API also accepts Boolean, nullable,
@@ -46,8 +47,9 @@ TimeSpan defaults use signed total seconds with a `seconds` unit, retaining exac
 The compiled column keeps the rendered text in `DefaultLiteral`, so equivalent typed and raw
 declarations have identical documents and hashes in the [current schema format](DESIGN.md#fixed-length-schema-columns-1437). The SDK uses the same
 renderer for C# compile-time constants and directs nonconstant declarations to `DefaultSql`.
-The SQL engine validates defaults before provisioning, and they survive canonical documents
-and catalog reconstruction after an interrupted migration.
+The portable renderer checks the literal before supplying SQL. The engine enforces
+conversion and column bounds during execution. The [add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md)
+plans retries from the same recorded document and resumes after committed statements.
 
 See [DESIGN.md](DESIGN.md) for boundaries, canonicalization, and AOT decisions.
 
@@ -69,7 +71,7 @@ The Defaults shared module resolves incompatible-value text through a consuming-
 and SDK extraction therefore retain identical ArgumentException text and the `value` parameter,
 without a resource lookup on successful rendering. SQL explanatory message fragments also use
 resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
-for language syntax and `CS03101` for unsupported principal declarations. Schema format remains
+for language syntax and `CS03105` for unsupported principal declarations. Schema format remains
 `cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
 
 

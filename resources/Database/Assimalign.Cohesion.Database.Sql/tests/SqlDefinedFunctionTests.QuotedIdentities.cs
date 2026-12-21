@@ -2,17 +2,16 @@ using System.Linq;
 using System;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -54,7 +53,7 @@ public sealed partial class SqlDefinedFunctionTests
         // Arrange: insert a receipt for a different tuple under the declared body's checksum.
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(wantedSql)));
         var actual = new SqlDeclaredScript("001", actualSql, new SqlQueryParserOptions());
-        string target = JsonEncodedText.Encode(actual.ObjectKey(0, (_, _) => SqlType.Integer)).ToString();
+        string target = actual.ObjectKey(0, (_, _) => SqlType.Integer);
         var storage = new CrashCaptureSqlStorageStrategy();
         var seed = SqlDatabaseEngine.CreateBuilder("quoted-receipts");
         seed.Options.StorageStrategy = storage;
@@ -67,12 +66,12 @@ public sealed partial class SqlDefinedFunctionTests
             await ExecuteAsync(session, actualSql);
             var database = await engine.OpenDatabaseAsync("functions", CancellationToken.None);
             ulong generation = database.Catalog.DdlGeneration;
-            string json = $$"""
-                {"Name":"001","ContentHash":"{{hash}}","StatementCount":1,"CompletedStatements":1,"BaseGeneration":{{generation}},"Generation":{{generation}},"Objects":["{{target}}"],"StatementObjects":["{{target}}"]}
-                """;
-            var record = new DatabaseKeyWriter().AppendInt32(12).AppendString(json, Collation.Binary).ToArray();
+            var receipt = new SqlCatalogScript("001", hash, 1, 1, generation, generation, [target], [target]);
             using var transaction = database.CatalogStorage.BeginTransaction();
-            database.CatalogStorage.InsertRow(transaction, record);
+            foreach (var record in SqlCatalog.ScriptReceiptCodec.Encode(receipt))
+            {
+                database.CatalogStorage.InsertRow(transaction, record);
+            }
             transaction.Commit();
         }
         var reopen = SqlDatabaseEngine.CreateBuilder("quoted-receipts");

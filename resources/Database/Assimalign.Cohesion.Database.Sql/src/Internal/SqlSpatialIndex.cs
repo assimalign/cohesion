@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal static class SqlSpatialIndex
 {
-    // Stored keys in format 50. Changing the budget or covering requires a rebuild.
+    // Stored keys in format 51. Changing the budget or covering requires a rebuild.
     internal const int CoveringLimit = 10;
     internal static readonly IndexKey Overflow = IndexKey.FromUInt64(0);
 

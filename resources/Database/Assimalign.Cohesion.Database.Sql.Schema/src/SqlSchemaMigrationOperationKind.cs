@@ -23,12 +23,8 @@ public enum SqlSchemaMigrationOperationKind : byte
     AddConstraint,
     /// <summary>Drops a foreign-key or check constraint.</summary>
     DropConstraint,
-    /// <summary>
-    /// Adds a domain the schema declares (<c>schema.Type&lt;T&gt;</c>, phase E3). A SQL engine's domains
-    /// are registered on the engine, not stored in the database, so the step changes no catalog: the
-    /// engine that declares the database registers the domain when it builds.
-    /// </summary>
+    /// <summary>Creates a domain before dependent tables in a migration script.</summary>
     AddDomain,
-    /// <summary>Drops a domain the schema no longer declares; like <see cref="AddDomain"/>, it changes no catalog.</summary>
+    /// <summary>Drops a domain after its last dependent object has been removed.</summary>
     DropDomain,
 }

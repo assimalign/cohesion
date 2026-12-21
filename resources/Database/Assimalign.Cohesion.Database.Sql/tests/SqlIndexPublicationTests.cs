@@ -354,7 +354,7 @@ public sealed class SqlIndexPublicationTests
         {
             var unit = iterator.Current;
             var reader = new DatabaseKeyReader(unit.Data.Span);
-            if (reader.ReadInt32() != 16) { continue; }
+            if (reader.ReadInt32() != 3) { continue; }
             _ = reader.ReadInt64();
             _ = reader.ReadInt64();
             _ = reader.ReadString(out _);

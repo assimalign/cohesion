@@ -7,8 +7,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -38,12 +38,13 @@ public sealed partial class SqlDefinedFunctionTests
             await ExecuteAsync(session, "CREATE TABLE unrelated (id INT)");
             var database = await engine.OpenDatabaseAsync("functions", CancellationToken.None);
             ulong generation = database.Catalog.DdlGeneration;
-            string json = $$"""
-                {"Name":"001","ContentHash":"{{hash}}","StatementCount":1,"CompletedStatements":1,"BaseGeneration":{{generation}},"Generation":{{generation}},"Objects":["T:\"dbo\".\"unrelated\""],"StatementObjects":["T:\"dbo\".\"unrelated\""]}
-                """;
-            var record = new DatabaseKeyWriter().AppendInt32(12).AppendString(json, Collation.Binary).ToArray();
+            const string target = "T:\"dbo\".\"unrelated\"";
+            var receipt = new SqlCatalogScript("001", hash, 1, 1, generation, generation, [target], [target]);
             using var transaction = database.CatalogStorage.BeginTransaction();
-            database.CatalogStorage.InsertRow(transaction, record);
+            foreach (var record in SqlCatalog.ScriptReceiptCodec.Encode(receipt))
+            {
+                database.CatalogStorage.InsertRow(transaction, record);
+            }
             transaction.Commit();
         }
         var reopen = SqlDatabaseEngine.CreateBuilder("receipt-validation");

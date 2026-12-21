@@ -300,7 +300,7 @@ public sealed partial class SqlCatalog
                 _truncatedTables.EnsureCapacity(_truncatedTables.Count + expected.Count);
                 _truncatedIndexes.EnsureCapacity(_truncatedIndexes.Count + retiredIndexes.Count);
                 _identitySequences.EnsureCapacity(_identitySequences.Count + replacements.Count);
-                DefinitionSlot<SqlCatalogScript>? receipt = null;
+                ScriptSlot? receipt = null;
                 if (!definitionChange && publication is not null)
                 {
                     ValidateScriptPublication(publication, actualObject);

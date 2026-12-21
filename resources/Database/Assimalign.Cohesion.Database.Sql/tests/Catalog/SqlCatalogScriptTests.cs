@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -13,6 +14,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
@@ -265,21 +267,24 @@ public sealed class SqlCatalogScriptTests
 
         // Assert
         using var iterator = storage.GetUnitIterator();
-        JsonDocument? receipt = null;
+        var records = new List<byte[]>();
         while (iterator.MoveNext())
         {
             var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
-            if (reader.ReadInt32() == 12) { receipt = JsonDocument.Parse(reader.ReadString(out _)); }
+            if (reader.ReadInt32() == 12) { records.Add(iterator.Current.Data.ToArray()); }
         }
-        using (receipt)
-        {
-            receipt.ShouldNotBeNull();
-            receipt.RootElement.TryGetProperty("SchemaHash", out _).ShouldBeFalse();
-            receipt.RootElement.TryGetProperty("StatementParameterTypes", out var parameterTypes).ShouldBeTrue();
-            parameterTypes.GetArrayLength().ShouldBe(2);
-            parameterTypes[0][0].GetString().ShouldBe("cents");
-            parameterTypes[1][0].GetString().ShouldBe("cents");
-        }
+        var parameters = records.Single(record => SqlCatalog.ScriptReceiptCodec.Key(record) == (3, 0));
+        var part = new DatabaseKeyReader(parameters);
+        part.Skip();
+        part.Skip();
+        part.Skip();
+        part.Skip();
+        part.Skip();
+        using var vectors = JsonDocument.Parse(part.ReadBinary());
+        vectors.RootElement.GetArrayLength().ShouldBe(2);
+        vectors.RootElement[0][0].GetString().ShouldBe("cents");
+        vectors.RootElement[1][0].GetString().ShouldBe("cents");
+        part.IsAtEnd.ShouldBeTrue();
         var reopened = SqlCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
         reopened.StatementParameterTypes.Count.ShouldBe(2);
         reopened.StatementParameterTypes[0].ShouldBe(["cents"]);
@@ -310,27 +315,25 @@ public sealed class SqlCatalogScriptTests
         catalog.DdlGeneration.ShouldBe(previous.Generation);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - A receipt with the retired schema hash is rejected as unknown JSON")]
-    public void Open_RetiredReceiptMember_ShouldRefuseUnknownJson()
+    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Trailing receipt header fields are rejected at open")]
+    public void Open_ExtraReceiptField_ShouldRefuseMalformedHeader()
     {
         // Arrange
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-extra-field");
-        string json = $$"""
-            {"Name":"001","ContentHash":"{{new string('A', 64)}}","StatementCount":1,"CompletedStatements":0,
-             "BaseGeneration":0,"Generation":0,"SchemaHash":null,"Objects":[],"StatementObjects":[],"StatementParameterTypes":[]}
-            """;
-        using (var transaction = storage.BeginTransaction())
-        {
-            storage.InsertRow(transaction, new DatabaseKeyWriter().AppendInt32(12).AppendString(json, Collation.Binary).ToArray());
-            transaction.Commit();
-        }
+        var receipt = new SqlCatalogScript("001", new string('A', 64), 1, 0, 0, 0);
+        byte[] header = SqlCatalog.ScriptReceiptCodec.Encode(receipt).Single();
+        using var transaction = storage.BeginTransaction();
+        var location = storage.InsertRow(transaction, [.. header, 0]);
+        transaction.Commit();
 
         // Act
         var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
-        failure.Message.ShouldContain("SchemaHash");
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");
+        var corruption = failure.InnerException.ShouldBeOfType<StorageCorruptionException>();
+        corruption.PageId.ShouldBe(location.PageId);
+        corruption.SlotIndex.ShouldBe(location.SlotIndex);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Malformed receipt parameter vectors have a coded refusal")]
@@ -340,21 +343,23 @@ public sealed class SqlCatalogScriptTests
     {
         // Arrange
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-invalid-types");
-        string json = "{\"Name\":\"001\",\"ContentHash\":\"" + new string('A', 64) +
-            "\",\"StatementCount\":1,\"CompletedStatements\":1,\"BaseGeneration\":0,\"Generation\":0," +
-            "\"Objects\":[],\"StatementObjects\":[\"F:\\\"IDENTITY\\\"(5)\"],\"StatementParameterTypes\":" + types + "}";
-        using (var transaction = storage.BeginTransaction())
-        {
-            storage.InsertRow(transaction, new DatabaseKeyWriter().AppendInt32(12).AppendString(json, Collation.Binary).ToArray());
-            transaction.Commit();
-        }
+        string hash = new('A', 64);
+        byte[] encoded = Encoding.UTF8.GetBytes(types);
+        DatabaseKeyWriter Prefix(int section) => new DatabaseKeyWriter().AppendInt32(12)
+            .AppendString("001", Collation.Binary).AppendString(hash, Collation.Binary).AppendInt32(section);
+        using var transaction = storage.BeginTransaction();
+        storage.InsertRow(transaction, Prefix(0).AppendInt32(1).AppendInt32(1).AppendInt64(0).AppendInt64(0)
+            .AppendInt32(0).AppendInt32(4).AppendInt32(encoded.Length).ToArray());
+        storage.InsertRow(transaction, Prefix(2).AppendInt32(0).AppendBinary("[\"\"]"u8).ToArray());
+        storage.InsertRow(transaction, Prefix(3).AppendInt32(0).AppendBinary(encoded).ToArray());
+        transaction.Commit();
 
         // Act
         var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
-        failure.Message.ShouldNotContain("CS03201:", Case.Sensitive);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");
+        failure.Message.ShouldNotContain("CS06059:", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - A receipt cannot certify a different mutation")]
@@ -534,46 +539,43 @@ public sealed class SqlCatalogScriptTests
         catalog.Scripts.ShouldHaveSingleItem().StatementObjects.ShouldBe([string.Empty]);
     }
 
-    private static async Task VerifyReceiptLimitAsync()
+    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Table publications can extend a script beyond one page and reopen")]
+    public async Task CreateTableAsync_ManyStatements_ShouldReopenWithEveryTarget()
     {
+        // Arrange
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "receipt-size");
         var catalog = SqlCatalog.Open(storage);
         string hash = new('A', 64);
-        var receipt = await catalog.BeginScriptAsync("s", hash, 200, CancellationToken.None);
+        var receipt = await catalog.BeginScriptAsync("s", hash, 250, CancellationToken.None);
         var column = new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true);
-        SqlCatalogScriptPublication Next(string table) => new("s", hash, 200, receipt, catalog.DdlGeneration, SqlObjectIdentity.Table("dbo", table));
-        for (int i = 1; i <= 104; i++)
+
+        // Act
+        for (int i = 1; i <= 250; i++)
         {
             string name = $"q{i}";
-            await catalog.CreateTableAsync("dbo", name, [column], null, Next(name), CancellationToken.None);
+            var next = new SqlCatalogScriptPublication("s", hash, 250, receipt, catalog.DdlGeneration, SqlObjectIdentity.Table("dbo", name));
+            await catalog.CreateTableAsync("dbo", name, [column], null, next, CancellationToken.None);
             receipt = catalog.Scripts.Single();
+            if (i == 200) { catalog = SqlCatalog.Open(storage); }
         }
 
-        var next = Next("q105");
-        var direct = await Should.ThrowAsync<SqlCatalogException>(async () =>
-            await catalog.CreateTableAsync("dbo", "q105", [column], null, next, CancellationToken.None));
-        var reserved = await Should.ThrowAsync<SqlCatalogException>(async () =>
-            await catalog.ReserveTableAsync("dbo", "q105", [column], null, [], DatabaseObjectOwner.Adhoc,
-                null, next, CancellationToken.None));
-        foreach (var failure in new[] { direct, reserved })
-        {
-            failure.Diagnostics.Single().Code.ShouldBe("CS05042");
-            failure.Message.ShouldContain("8092 bytes");
-            failure.Message.ShouldContain("104 objects in 104 completed statements");
-        }
+        // Assert
+        SqlCatalog.ScriptReceiptCodec.Encode(receipt).Count.ShouldBeGreaterThan(4);
         foreach (var current in new[] { catalog, SqlCatalog.Open(storage) })
         {
-            current.Scripts.Single().CompletedStatements.ShouldBe(104);
-            current.Tables.Count.ShouldBe(104);
+            var saved = current.Scripts.Single();
+            saved.CompletedStatements.ShouldBe(250);
+            saved.StatementObjects.ShouldBe(receipt.StatementObjects);
+            saved.Objects.ShouldBe(receipt.Objects);
+            current.Tables.Count.ShouldBe(250);
             current.DdlGeneration.ShouldBe(receipt.Generation);
-            current.TryGetTable("dbo", "q105", out _).ShouldBeFalse();
+            current.TryGetTable("dbo", "q250", out _).ShouldBeTrue();
         }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Receipt targets follow committed table and definition mutations")]
     public async Task PublicationMethods_MixedMutations_ShouldDeriveOrderedTargets()
     {
-        await VerifyReceiptLimitAsync();
         // Arrange
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-targets");
         var catalog = SqlCatalog.Open(storage);

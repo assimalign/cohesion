@@ -1,13 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
+using System.IO;
 
 using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
@@ -130,31 +132,32 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         failure.Message.ShouldNotContain("CS06059:", Case.Sensitive);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - The largest format-50 statement and parameter lists still round trip")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - The statement or parameter list fills a continuation then grows by one entry")]
     [InlineData(false)]
     [InlineData(true)]
     public void Encode_LargestSingleRecordLists_ShouldPreserveEveryEntry(bool parameters)
     {
-        // Arrange: shortest allowed entries maximize each list independently. Find the last
-        // fitting count with the actual format-50 key and generated JSON representation.
+        // Arrange
+        int section = parameters ? 3 : 2;
         int low = 1;
         int high = SlottedPage.MaxRecordSize;
         while (low + 1 < high)
         {
             int middle = (low + high) / 2;
-            if (CurrentSize(Create(middle)) <= SlottedPage.MaxRecordSize) { low = middle; }
+            if (Parts(middle) == 1) { low = middle; }
             else { high = middle; }
         }
-        var receipt = Create(low);
-        CurrentSize(receipt).ShouldBeLessThanOrEqualTo(SlottedPage.MaxRecordSize);
-        CurrentSize(Create(low + 1)).ShouldBeGreaterThan(SlottedPage.MaxRecordSize);
 
-        // Act
-        var decoded = Codec.Decode(Codec.Encode(receipt));
+        // Act / Assert
+        Parts(low).ShouldBe(1);
+        Parts(high).ShouldBe(2);
+        foreach (int length in new[] { low, high })
+        {
+            var receipt = Create(length);
+            AssertEqual(receipt, Codec.Decode(Codec.Encode(receipt)));
+        }
 
-        // Assert
-        AssertEqual(receipt, decoded);
-        _output.WriteLine($"Format 50 fits {low} {(parameters ? "parameter types" : "statement targets")} in {CurrentSize(receipt)} bytes.");
+        int Parts(int entries) => Codec.Encode(Create(entries)).Count(record => Codec.Key(record).Section == section);
 
         SqlCatalogScript Create(int length)
         {
@@ -163,9 +166,6 @@ public sealed class SqlCatalogScriptReceiptCodecTests
                 statementObjects: Enumerable.Repeat(string.Empty, count).ToArray(),
                 statementParameterTypes: parameters ? [Enumerable.Repeat("x", length).ToArray()] : null);
         }
-
-        static int CurrentSize(SqlCatalogScript value) => new DatabaseKeyWriter().AppendInt32(12)
-            .AppendString(JsonSerializer.Serialize(value, SqlCatalogJsonContext.Default.SqlCatalogScript), Collation.Binary).Length;
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - A single target and parameter vector may span multiple records")]
@@ -218,6 +218,103 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         }
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Interleaved and relocated receipts are grouped by exact script name")]
+    public void Open_ReversePhysicalOrder_ShouldReassembleBothLogicalChains()
+    {
+        // Arrange
+        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-order");
+        var left = MixedReceipt(1_000, "load");
+        var right = MixedReceipt(1_000, "Load");
+        var a = Codec.Encode(left);
+        var b = Codec.Encode(right);
+        using var transaction = storage.BeginTransaction();
+        for (int i = a.Count - 1; i >= 0; i--)
+        {
+            storage.InsertRow(transaction, a[i]);
+            storage.InsertRow(transaction, b[i]);
+        }
+        transaction.Commit();
+
+        // Act
+        var scripts = SqlCatalog.Open(storage).Scripts;
+
+        // Assert
+        scripts.Count.ShouldBe(2);
+        AssertEqual(left, scripts.Single(receipt => receipt.Name == left.Name));
+        AssertEqual(right, scripts.Single(receipt => receipt.Name == right.Name));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Rewriting a list removes stale continuations and keeps stable chunks in place")]
+    public void StageScriptRecords_GrowingThenShrinking_ShouldReplaceOnlyChangedParts()
+    {
+        // Arrange. Exercise the physical writer independently of the forward-only publication gate.
+        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-rewrite");
+        var catalog = SqlCatalog.Open(storage);
+        SqlCatalog.ScriptRecord[] previous = [];
+
+        // Act
+        foreach (int count in new[] { 1_000, 1_500, 20, 0, 2_000 })
+        {
+            var receipt = MixedReceipt(count);
+            using var transaction = storage.BeginTransaction();
+            var next = catalog.StageScriptRecords(transaction, receipt, previous);
+            transaction.Commit();
+
+            // Assert
+            if (count == 1_500)
+            {
+                var unchanged = previous[1];
+                unchanged.Data.Length.ShouldBe(SlottedPage.MaxRecordSize);
+                next[1].Location.ShouldBe(unchanged.Location);
+                next[1].Data.ShouldBeSameAs(unchanged.Data);
+            }
+            AssertEqual(receipt, SqlCatalog.Open(storage).Scripts.ShouldHaveSingleItem());
+            next.Length.ShouldBe(Codec.Encode(receipt).Count);
+            previous = next;
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Open rejects corrupt script record sets with the page and slot")]
+    [InlineData("missing")]
+    [InlineData("duplicate")]
+    [InlineData("orphan")]
+    [InlineData("truncated")]
+    [InlineData("foreign")]
+    [InlineData("ordinal")]
+    [InlineData("duplicate header")]
+    public void Open_BrokenChain_ShouldReportStorageCorruption(string damage)
+    {
+        // Arrange
+        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-chain");
+        var records = Codec.Encode(MixedReceipt(1_000)).ToList();
+        switch (damage)
+        {
+            case "missing": records.RemoveAt(1); break;
+            case "duplicate": records.Add(records[1]); break;
+            case "orphan": records.RemoveAt(0); break;
+            case "truncated": records[2] = records[2][..^1]; break;
+            case "foreign": records[2] = Codec.Encode(MixedReceipt(1_000, "other"))[2]; break;
+            case "ordinal": records[1] = records[2]; break;
+            case "duplicate header": records.Add(records[0]); break;
+        }
+        using var transaction = storage.BeginTransaction();
+        var locations = records.Select(record => storage.InsertRow(transaction, record)).ToArray();
+        transaction.Commit();
+
+        // Act
+        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");
+        var corruption = failure.InnerException.ShouldBeOfType<StorageCorruptionException>();
+        locations.ShouldContain(location => location.PageId == corruption.PageId && location.SlotIndex == corruption.SlotIndex);
+        if (damage == "truncated")
+        {
+            corruption.PageId.ShouldBe(locations[2].PageId);
+            corruption.SlotIndex.ShouldBe(locations[2].SlotIndex);
+        }
+    }
+
     private static SqlCatalogScript MixedReceipt(int completed, string name = "batch")
     {
         var objects = new List<string>();
@@ -244,7 +341,18 @@ public sealed class SqlCatalogScriptReceiptCodecTests
 
     private static void AssertEqual(SqlCatalogScript expected, SqlCatalogScript actual)
     {
-        var type = SqlCatalogJsonContext.Default.SqlCatalogScript;
-        JsonSerializer.SerializeToUtf8Bytes(actual, type).ShouldBe(JsonSerializer.SerializeToUtf8Bytes(expected, type));
+        actual.Name.ShouldBe(expected.Name);
+        actual.ContentHash.ShouldBe(expected.ContentHash);
+        actual.StatementCount.ShouldBe(expected.StatementCount);
+        actual.CompletedStatements.ShouldBe(expected.CompletedStatements);
+        actual.BaseGeneration.ShouldBe(expected.BaseGeneration);
+        actual.Generation.ShouldBe(expected.Generation);
+        actual.Objects.ShouldBe(expected.Objects);
+        actual.StatementObjects.ShouldBe(expected.StatementObjects);
+        actual.StatementParameterTypes.Count.ShouldBe(expected.StatementParameterTypes.Count);
+        for (int i = 0; i < expected.StatementParameterTypes.Count; i++)
+        {
+            actual.StatementParameterTypes[i].ShouldBe(expected.StatementParameterTypes[i]);
+        }
     }
 }

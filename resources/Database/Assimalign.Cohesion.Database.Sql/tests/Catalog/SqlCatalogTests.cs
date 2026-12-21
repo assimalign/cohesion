@@ -22,11 +22,11 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
 /// </summary>
 public partial class SqlCatalogTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Format 50 refuses retired typed records at open")]
-    [InlineData(3)]
-    [InlineData(6)]
-    [InlineData(9)]
-    public void Open_RetiredRecordKind_ShouldRefuseTheCatalog(int kind)
+    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Format 51 refuses unknown record kinds at open")]
+    [InlineData(16)]
+    [InlineData(17)]
+    [InlineData(18)]
+    public void Open_UnknownRecordKind_ShouldRefuseTheCatalog(int kind)
     {
         // Arrange
         var harness = new CatalogHarness();
@@ -325,7 +325,7 @@ public partial class SqlCatalogTests
             {
                 var unit = iterator.Current;
                 var reader = new DatabaseKeyReader(unit.Data.Span);
-                if (reader.ReadInt32() == 16) { records.Add((unit.PageId, unit.SlotIndex, unit.Data.ToArray())); }
+                if (reader.ReadInt32() == 3) { records.Add((unit.PageId, unit.SlotIndex, unit.Data.ToArray())); }
             }
         }
         records.Count.ShouldBe(2);
@@ -384,7 +384,7 @@ public partial class SqlCatalogTests
     public async Task Open_StampedTableWithoutPrimaryIndex_ShouldRefuseInconsistentMetadata()
     {
         var (catalog, harness) = OpenFresh();
-        await catalog.SetRecordSpaceFormatVersionAsync(50);
+        await catalog.SetRecordSpaceFormatVersionAsync(51);
         await catalog.CreateTableAsync("dbo", "t", [Column("id", DatabaseType.Int64, nullable: false)], ["id"]);
 
         var failure = Should.Throw<SqlCatalogException>(() => Reopen(harness));

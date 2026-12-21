@@ -185,7 +185,7 @@ public sealed partial class SqlDatabaseEventSourceTests
             .Concat(builder.Types.Select(type => (Kind: "Type", type.Name)))
             .Concat(builder.Types.Casts.Select(entry => (Kind: "Cast", Name: entry.Source.Name + " -> " + entry.Target.Name)))
             .OrderBy(entry => entry.Kind).ThenBy(entry => entry.Name).ToArray();
-        var written = recorder.Events.Where(entry => entry.EventId == 16).ToArray();
+        var written = recorder.Events.Where(entry => entry.EventId == 13).ToArray();
         written.Select(entry => ((string)entry.Payload![0]!, (string)entry.Payload![1]!))
             .OrderBy(entry => entry.Item1).ThenBy(entry => entry.Item2).ShouldBe(expected);
         foreach (var entry in written)
@@ -405,8 +405,7 @@ public sealed partial class SqlDatabaseEventSourceTests
             .Select(element => (int)element.Attribute("value")!)
             .Where(id => id != 0)
             .Order().ToArray();
-        // Keep every surviving ID stable until the event renumbering pass.
-        ids.ShouldBe([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]);
+        ids.ShouldBe(Enumerable.Range(1, 23));
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - SqlDatabaseEventSource: Should report an accepted session and its close once each and restore the gauge")]

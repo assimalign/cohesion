@@ -114,11 +114,11 @@ owner decisions 49 to 59 and 72 of 2026-10-09). `builder.AddSqlEngine("<engine>"
 engine once; inside it, `sql.Options` holds the engine's values, `sql.AddServer(server =>
 server.Listen(...))` lets the model create the server (no cast to `SqlDatabaseEngine`), and
 `sql.AddDatabase("<database>", database => database.Schema(...))` declares the one database the
-engine owns and its schema. The engine's build, inside application `Build()`, creates the
-database on first start and applies the schema before any server accepts, so the program has no
-separate provisioning call. The programs declare no principals: the SQL engine refuses schema
-principals at build (`COHSQLP001`) until principal and grant DDL exists (decision 58), which is why
-the earlier templates failed on their first start. Every record member a table stores is
+engine owns and its schema. Both programs import
+`Assimalign.Cohesion.Database.Sql.Schema.Migrations` for the `Schema` extension.
+It supplies a script when the declaration changes. Application Build runs each
+statement before any server accepts connections. The templates declare no
+principals or grants because SQL has no DDL for those operations. Every record member a table stores is
 declared: `Key`, `Column`, `Index` and `References` each add the member they select as a column and
 nothing else does, so a member left out of the declaration is no column, and the first write that
 names it fails. Both programs read

@@ -154,12 +154,13 @@ row by its number.
 | EN-A3 | #1790 | Read-only `databases` and `health` actions; no write actions (Hosting D3) | #1785 | none |
 | EN-D1 | #1791 | Fold the event-source, extensibility and concrete-types program documents into the project designs, and delete them | — | docs |
 
-**SQ-A6 note.** A heap-owned index dropped without a same-name replacement keeps its heap; its pages
-remain until the table retires, with separate index reclamation planned for IX-S1 (#1808). This
-overrides SQ-A4's rewrite-for-reclamation rule for this case. Every populated physical replacement runs
-in the worker unless `RunMigrationsInline` is selected. `ApplySchemaAsync` readers and touched-table DDL
-wait through publication and cleanup. A configured engine `LockTimeout` bounds Build and
-`ApplySchemaAsync` reservation.
+**Scope of the historical plan.** SQ-A4 to SQ-A7 and T3-4 to T3-6 above record
+the T3 implementation. The current [schema add-on](../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md)
+compares the declared document with the last recorded revision. A destructive change
+requires explicit opt-in, including a return to an earlier declaration. A refusal
+fails Build. The SQL engine runs each supplied script one statement at a time and
+resumes at the committed prefix. Physical table rewrite and index reclamation remain
+engine maintenance operations.
 
 ## 4. Track B: language surface (39 runs)
 

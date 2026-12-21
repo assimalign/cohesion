@@ -369,7 +369,7 @@ public sealed class SqlIndexReadIntegrityTests
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(corruptRead ? "CK06003" : "CS06041");
             if (corruptRead) { failure.ShouldBeOfType<DatabaseCorruptionException>(); }
             transaction.CreateStatementRefusal().InnerException.ShouldBeSameAs(failure);
-            var cleanup = recorder.Events.Where(item => item.EventId == 24).ShouldHaveSingleItem();
+            var cleanup = recorder.Events.Where(item => item.EventId == 17).ShouldHaveSingleItem();
             cleanup.EventName.ShouldBe("TransactionCleanupFailed");
             cleanup.Level.ShouldBe(EventLevel.Warning);
             cleanup.PayloadNames.ShouldNotBeNull().ShouldBe(["transactionId", "exceptionType", "exceptionMessage"]);

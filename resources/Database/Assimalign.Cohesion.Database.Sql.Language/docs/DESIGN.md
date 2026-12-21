@@ -125,7 +125,7 @@ directions and zero retained sort rows (see DIALECT). NULL placement is ignored 
 keys proven non-NULL by declarations, equality prefixes, mandatory local NULL rejection or a
 proven partial predicate. Strict comparison NULL rejection shares SQ-P2's rule, including
 parameter operands; OR/NOT and outer NULL extension provide no proof. The live corpus also
-covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 50 and compiled schema v13 fence the
+covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 51 and compiled schema v13 fence the
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
@@ -155,7 +155,7 @@ The binder selects string or array concatenation, or disjunction for two
 full-text queries. The renderer needs only the spelling and precedence.
 No search word becomes reserved.
 
-The current record-space format is 50. Sql persists index predicates independently
+The current record-space format is 51. Sql persists index predicates independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -290,7 +290,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 50's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 51's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -1628,7 +1628,7 @@ missing/wrong-container results, JSON null and SQL NULL remain distinct. The dia
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
 source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
 path access preserve the selected canonical spelling. JSON keeps the input text.
-SQL format 50 stores JSONB comparison keys in structural order. Scalar JSONB roots
+SQL format 51 stores JSONB comparison keys in structural order. Scalar JSONB roots
 return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The binder carries

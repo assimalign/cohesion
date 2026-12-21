@@ -80,5 +80,6 @@ internal sealed class EventSourceRecorder : EventListener
         }
 
         _events.Enqueue(eventData);
+        base.OnEventWritten(eventData);
     }
 }

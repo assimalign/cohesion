@@ -44,8 +44,8 @@ public sealed partial class SqlDatabaseEventSourceTests
         foreach (var (owner, pages) in owners)
         {
             pages.ShouldBe(1);
-            var started = recorder.Events.Single(entry => entry.EventId == 22 && Equals(entry.Payload![2], owner));
-            var completed = recorder.Events.Single(entry => entry.EventId == 23 && Equals(entry.Payload![2], owner));
+            var started = recorder.Events.Single(entry => entry.EventId == 15 && Equals(entry.Payload![2], owner));
+            var completed = recorder.Events.Single(entry => entry.EventId == 16 && Equals(entry.Payload![2], owner));
             started.EventName.ShouldBe("TableReclamationStarted");
             completed.EventName.ShouldBe("TableReclamationCompleted");
             started.PayloadNames.ShouldBe(["engineName", "database", "objectId"]);
@@ -54,9 +54,9 @@ public sealed partial class SqlDatabaseEventSourceTests
             completed.Payload!.Take(3).ShouldBe(started.Payload);
             ((long)completed.Payload![3]!).ShouldBe(pages);
         }
-        recorder.Events.Count(entry => entry.EventId == 22).ShouldBe(owners.Length);
-        recorder.Events.Count(entry => entry.EventId == 23).ShouldBe(owners.Length);
-        recorder.Events.Where(entry => entry.EventId == 29).Sum(entry => (int)entry.Payload![3]!).ShouldBe(2);
+        recorder.Events.Count(entry => entry.EventId == 15).ShouldBe(owners.Length);
+        recorder.Events.Count(entry => entry.EventId == 16).ShouldBe(owners.Length);
+        recorder.Events.Where(entry => entry.EventId == 22).Sum(entry => (int)entry.Payload![3]!).ShouldBe(2);
         recorder.Events.ShouldNotContain(entry => entry.EventId == 0);
     }
 
@@ -71,9 +71,9 @@ public sealed partial class SqlDatabaseEventSourceTests
         await using var engine = await builder.BuildAsync();
         await engine.DeclaredDatabases.Single().ProvisionAsync(engine, CancellationToken.None);
         // Assert
-        var applied = NewEvent(recorder, 21, "ScriptApplied", ["engineName", "database", "script", "hash"]);
+        var applied = NewEvent(recorder, 14, "ScriptApplied", ["engineName", "database", "script", "hash"]);
         applied.Payload!.Take(3).ShouldBe([engine.Name, "traced", "001"]);
         ((string)applied.Payload![3]!).Length.ShouldBe(64);
-        recorder.Events.Count(entry => entry.EventId == 21).ShouldBe(1);
+        recorder.Events.Count(entry => entry.EventId == 14).ShouldBe(1);
     }
 }

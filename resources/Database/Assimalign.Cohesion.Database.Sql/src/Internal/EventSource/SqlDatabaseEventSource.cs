@@ -24,7 +24,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </para>
 /// <para>
 /// Statement execution detail and
-/// extension registration use ids 10-12 and 16. A statement's own outcome is the root source's
+/// extension registration use ids 10-13. A statement's own outcome is the root source's
 /// (<c>Assimalign.Cohesion.Database</c>), so the server does not repeat it. Every write sits
 /// behind <see cref="EventSource.IsEnabled(EventLevel, EventKeywords)"/>, and every argument that
 /// allocates is computed inside that check. The counters' backing fields are maintained whether or
@@ -44,9 +44,9 @@ internal sealed class SqlDatabaseEventSource : EventSource
         }
     }
 
-    [Event(30, Level = EventLevel.Warning, Message = "Engine root directory '{0}' permissions tightened from {1} to {2}.")]
+    [Event(23, Level = EventLevel.Warning, Message = "Engine root directory '{0}' permissions tightened from {1} to {2}.")]
     private void EngineRootPermissionsTightened(string path, string oldMode, string newMode)
-        => WriteEvent(30, path, oldMode, newMode);
+        => WriteEvent(23, path, oldMode, newMode);
 
     public static readonly SqlDatabaseEventSource Log = new();
 
@@ -424,9 +424,9 @@ internal sealed class SqlDatabaseEventSource : EventSource
         }
     }
 
-    [Event(21, Level = EventLevel.Informational, Message = "Applied declared script {0}/{1}/{2} ({3}).")]
+    [Event(14, Level = EventLevel.Informational, Message = "Applied declared script {0}/{1}/{2} ({3}).")]
     private void ScriptApplied(string engineName, string database, string script, string hash)
-        => WriteEvent(21, engineName, database, script, hash);
+        => WriteEvent(14, engineName, database, script, hash);
 
     [NonEvent]
     internal void TableReclamationStarted(SqlDatabase database, ulong objectId)
@@ -437,9 +437,9 @@ internal sealed class SqlDatabaseEventSource : EventSource
         }
     }
 
-    [Event(22, Level = EventLevel.Informational, Message = "Reclaiming dropped owner {2} in {0}/{1}.")]
+    [Event(15, Level = EventLevel.Informational, Message = "Reclaiming dropped owner {2} in {0}/{1}.")]
     private void TableReclamationStarted(string engineName, string database, ulong objectId)
-        => WriteEvent(22, engineName, database, objectId);
+        => WriteEvent(15, engineName, database, objectId);
 
     [NonEvent]
     internal void TableReclamationCompleted(SqlDatabase database, ulong objectId, long pages)
@@ -450,9 +450,9 @@ internal sealed class SqlDatabaseEventSource : EventSource
         }
     }
 
-    [Event(23, Level = EventLevel.Informational, Message = "Reclaimed dropped owner {2} in {0}/{1}: {3} pages in this process.")]
+    [Event(16, Level = EventLevel.Informational, Message = "Reclaimed dropped owner {2} in {0}/{1}: {3} pages in this process.")]
     private void TableReclamationCompleted(string engineName, string database, ulong objectId, long pages)
-        => WriteEvent(23, engineName, database, objectId, pages);
+        => WriteEvent(16, engineName, database, objectId, pages);
 
     [NonEvent]
     internal void TableReclamationYielded(SqlDatabase database, ulong objectId)
@@ -461,9 +461,9 @@ internal sealed class SqlDatabaseEventSource : EventSource
         { TableReclamationYielded(database.Engine.Name, database.Name.ToString(), objectId); }
     }
 
-    [Event(26, Level = EventLevel.Verbose, Message = "Reclamation of owner {2} in {0}/{1} yielded to a checkpoint.")]
+    [Event(19, Level = EventLevel.Verbose, Message = "Reclamation of owner {2} in {0}/{1} yielded to a checkpoint.")]
     private void TableReclamationYielded(string engineName, string database, ulong objectId)
-        => WriteEvent(26, engineName, database, objectId);
+        => WriteEvent(19, engineName, database, objectId);
 
     [NonEvent]
     internal void IndexBuildBegan(string engineName, global::Assimalign.Cohesion.Database.Storage.Storage storage, ulong objectId)
@@ -472,8 +472,8 @@ internal sealed class SqlDatabaseEventSource : EventSource
         { IndexBuildBegan(engineName, storage.Name.ToString(), unchecked((long)objectId)); }
     }
 
-    [Event(27, Level = EventLevel.Informational, Message = "Database '{0}/{1}' started building index object {2}.")]
-    private void IndexBuildBegan(string engineName, string database, long objectId) => WriteEvent(27, engineName, database, objectId);
+    [Event(20, Level = EventLevel.Informational, Message = "Database '{0}/{1}' started building index object {2}.")]
+    private void IndexBuildBegan(string engineName, string database, long objectId) => WriteEvent(20, engineName, database, objectId);
 
     [NonEvent]
     internal void IndexBuildEnded(string engineName, global::Assimalign.Cohesion.Database.Storage.Storage storage, ulong objectId, bool succeeded)
@@ -482,8 +482,8 @@ internal sealed class SqlDatabaseEventSource : EventSource
         { IndexBuildEnded(engineName, storage.Name.ToString(), unchecked((long)objectId), succeeded); }
     }
 
-    [Event(28, Level = EventLevel.Informational, Message = "Database '{0}/{1}' stopped building index object {2}; succeeded: {3}.")]
-    private void IndexBuildEnded(string engineName, string database, long objectId, bool succeeded) => WriteEvent(28, engineName, database, objectId, succeeded);
+    [Event(21, Level = EventLevel.Informational, Message = "Database '{0}/{1}' stopped building index object {2}; succeeded: {3}.")]
+    private void IndexBuildEnded(string engineName, string database, long objectId, bool succeeded) => WriteEvent(21, engineName, database, objectId, succeeded);
 
     [NonEvent]
     internal void PagesReclaimed(string engineName, global::Assimalign.Cohesion.Database.Storage.Storage storage, ulong objectId, int pages)
@@ -492,8 +492,8 @@ internal sealed class SqlDatabaseEventSource : EventSource
         { PagesReclaimed(engineName, storage.Name.ToString(), unchecked((long)objectId), pages); }
     }
 
-    [Event(29, Level = EventLevel.Informational, Message = "Database '{0}/{1}' reclaimed {3} pages of object {2}.")]
-    private void PagesReclaimed(string engineName, string database, long objectId, int pages) => WriteEvent(29, engineName, database, objectId, pages);
+    [Event(22, Level = EventLevel.Informational, Message = "Database '{0}/{1}' reclaimed {3} pages of object {2}.")]
+    private void PagesReclaimed(string engineName, string database, long objectId, int pages) => WriteEvent(22, engineName, database, objectId, pages);
 
     [Event(1, Level = EventLevel.Verbose, Keywords = Keywords.Sessions, Message = "The server of engine {0} accepted session {1}; {2} session(s) active.")]
     private void SessionAccepted(string engineName, Guid sessionId, int activeSessions)
@@ -543,9 +543,9 @@ internal sealed class SqlDatabaseEventSource : EventSource
     private void DdlSelfCommitted(string database, string commandType)
         => WriteEvent(12, database, commandType);
 
-    [Event(16, Level = EventLevel.Verbose, Message = "Registered SQL extension {0} '{1}'.")]
+    [Event(13, Level = EventLevel.Verbose, Message = "Registered SQL extension {0} '{1}'.")]
     private void ExtensionRegistered(string kind, string name)
-        => WriteEvent(16, kind, name);
+        => WriteEvent(13, kind, name);
 
     [NonEvent]
     public void TerminalDrainTimedOut(DatabaseServerSession session, TimeSpan drainTimeout)
@@ -566,9 +566,9 @@ internal sealed class SqlDatabaseEventSource : EventSource
             Interlocked.Exchange(ref _suppressedTerminalDrainWarnings, 0));
     }
 
-    [Event(25, Level = EventLevel.Warning, Message = "Session {0} exceeded its {1} ms terminal drain deadline; aborting transport ({2} warnings suppressed).")]
+    [Event(18, Level = EventLevel.Warning, Message = "Session {0} exceeded its {1} ms terminal drain deadline; aborting transport ({2} warnings suppressed).")]
     private void TerminalDrainTimedOut(Guid sessionId, double drainTimeoutMilliseconds, int suppressedCount)
-        => WriteEvent(25, sessionId, drainTimeoutMilliseconds, suppressedCount);
+        => WriteEvent(18, sessionId, drainTimeoutMilliseconds, suppressedCount);
 
     /// <inheritdoc />
     protected override void OnEventCommand(EventCommandEventArgs command)
@@ -630,9 +630,9 @@ internal sealed class SqlDatabaseEventSource : EventSource
         }
     }
 
-    [Event(24, Level = EventLevel.Warning, Message = "Transaction {0} failed to release a resource after a statement failure: {1}: {2}")]
+    [Event(17, Level = EventLevel.Warning, Message = "Transaction {0} failed to release a resource after a statement failure: {1}: {2}")]
     private void TransactionCleanupFailed(string transactionId, string exceptionType, string exceptionMessage)
-        => WriteEvent(24, transactionId, exceptionType, exceptionMessage);
+        => WriteEvent(17, transactionId, exceptionType, exceptionMessage);
 
     private static string Bound(string value, int maxLength)
     {

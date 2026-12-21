@@ -36,7 +36,7 @@ public sealed class SqlDialectDocumentationTests
         dialect.ShouldContain("An earlier target passes through the destructive-change gate (CS03105)", Case.Sensitive);
         dialect.ShouldContain("Verify compares the target to the record (CS03103)", Case.Sensitive);
         dialect.ShouldContain("A different version reports CS06041 before any write", Case.Sensitive);
-        design.ShouldContain("Kinds 3, 6 and 9 are unknown", Case.Sensitive);
+        design.ShouldContain("Kinds 3, 6 and 9 store index registrations,", Case.Sensitive);
         design.ShouldContain("CS06059", Case.Sensitive);
     }
 
@@ -159,12 +159,12 @@ public sealed class SqlDialectDocumentationTests
     [InlineData("Sql", "DESIGN.md", "SQL remains format 29. Failed preparation and crash recovery use kind 14 unchanged.")]
     [InlineData("Sql", "DESIGN.md", "SQL stays format 29: ordinary table records and kind 14")]
     [InlineData("Sql.Language", "DIALECT.md", "Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current")]
-    [InlineData("Sql.Language", "DIALECT.md", "Current format 50 refuses record kinds 3, 6 and 9 with CS06059")]
-    [InlineData("Sql", "DESIGN.md", "current format 50 retains index")]
-    [InlineData("Sql", "DESIGN.md", "The current record-space format is 50")]
-    [InlineData("Sql.Language", "DIALECT.md", "Current format 50")]
-    [InlineData("Sql.Language", "DIALECT.md", "registration per index in kind 16")]
-    [InlineData("Sql", "DESIGN.md", "Current format 50 also requires extension 10's foreign-key timing byte")]
+    [InlineData("Sql.Language", "DIALECT.md", "Current format 51 stores multi-record script receipts in kind 12")]
+    [InlineData("Sql", "DESIGN.md", "current format 51 retains index")]
+    [InlineData("Sql", "DESIGN.md", "The current record-space format is 51")]
+    [InlineData("Sql.Language", "DIALECT.md", "Current format 51")]
+    [InlineData("Sql.Language", "DIALECT.md", "registration per index in kind 3")]
+    [InlineData("Sql", "DESIGN.md", "Current format 51 also requires extension 10's foreign-key timing byte")]
     [InlineData("Indexing", "DESIGN.md", "B-tree page format 2, but this engine supports only format 3")]
     [InlineData("Graph", "DESIGN.md", "catalog v3 and B-tree page format 2 therefore reports only CK06101")]
     [InlineData("Graph", "DESIGN.md", "and roots, and catalog v9 records including")]

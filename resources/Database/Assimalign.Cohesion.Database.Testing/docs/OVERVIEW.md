@@ -50,8 +50,8 @@ structured diagnostic carrier exists. Standard .NET guards retain their argument
 ## Shared TCP binding in the SDK fixture (found during #1470)
 
 The real SampleHost imports `Assimalign.Cohesion.Database` for the generic `Listen(Uri)`
-extension supplied by Database.Tcp. Its SQL namespace import supplies model APIs; it does not
-bring the shared server-options extension into scope. This fixture is compiled against the
+extension supplied by Database.Tcp. It imports `Assimalign.Cohesion.Database.Sql.Schema.Migrations`
+for `Schema`. The engine runs the supplied transition before the fixture announces readiness. This fixture is compiled against the
 installed SDK/framework packs after Install-Local, so it verifies the same exported binding an
 application consumes. Retained outputs compiled against the former Sql.Tcp namespace must not
 be used as evidence that a fresh compile succeeds. No fixture-specific listener or alternate

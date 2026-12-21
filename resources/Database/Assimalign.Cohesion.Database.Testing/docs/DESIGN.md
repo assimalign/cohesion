@@ -63,11 +63,11 @@ or duplicates runtime implementation.
 - Schema compilation or migration policy; the resource's normal builder owns declarations
   and provisioning, and their dedicated work items own compilation.
 
-The fixture declares its relational schema with `Database.Sql.Schema` and, since B1 of the
-engine extensibility design, declares its database on the SQL engine builder
-(`sql.AddDatabase(name, database => database.Schema(...))`), whose build provisions it inside the
-application's Build, before any server accepts. The SDK analyzes that same declaration at build
-time and writes `cohesion/database/sample.schema.json` with its hash.
+The fixture imports `Database.Sql.Schema.Migrations` for the `Schema` extension.
+The SDK analyzes that declaration and writes `cohesion/database/sample.schema.json`
+with its hash. At startup the add-on compares the compiled document with the last
+revision and supplies a script for a change. The SQL engine runs the script before
+any server accepts. A restart resumes at the committed prefix.
 
 ## Phase 29 Database composition migration
 
@@ -91,8 +91,8 @@ The process test runs the packaged SDK executable and exercises the database ove
 It then deploys an additive declaration with the schema add-on. Restarting the older
 executable would drop a column without opting in. Build fails with CS03105. Reopening
 the newer declaration in Verify mode confirms that the newer data survived.
-The main integration gate runs this suite after SDK packing. The fixture disables the RID output suffix so the tests' recursive copy
-the shared NuGet cache. The fixture disables the RID output suffix so the tests' recursive copy
+The main integration gate runs this suite after SDK packing.
+The fixture disables the RID output suffix so the tests' recursive copy
 puts its apphost directly under SampleHost/, as the executable test requires.
 
 ## Diagnostics

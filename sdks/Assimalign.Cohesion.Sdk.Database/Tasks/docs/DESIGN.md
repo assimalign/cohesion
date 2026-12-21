@@ -35,7 +35,7 @@ UNIQUE indexes retain their subset and NULL-distinct semantics when the script e
 The runtime contract adds CompiledSchemaConstraint.OnUpdate and advances v8 -> v9. SDK extraction
 uses the same compiled records, so an ordinary typed References declaration serializes NO ACTION
 update metadata with the runtime's identical document/hash. The builder signature is unchanged.
-The shared compiled record preserves explicit update actions; engine migration rendering emits them.
+The shared compiled record preserves explicit update actions; the portable renderer emits them.
 SDK migration scaffolding retains its existing constraint-operation refusal. Earlier artifacts, including v8,
 are refused by the shared format gate before creating a migration; rebuild artifacts and recreate
 affected databases. This change updates the SDK's format pins and parity tests only.
@@ -156,8 +156,8 @@ method that receives the `SqlDatabaseBuilder` works at run time but fails here; 
 schema as a `SqlSchema.Create(name, ...)` value instead). Artifacts are keyed by database name
 alone, so a database name is unique across every engine of the project, although two engines may
 each own a database of one name at run time. A schema principal fails the build
-(`COHDBSDK108`): every SQL engine build refuses it before touching a file (`CS03101`, owner
-decision 58), so an artifact for it would only move the failure to the first start. Every
+(`COHDBSDK108`). SQL lacks principal and grant DDL. The runtime add-on refuses
+these declarations during script planning (`CS03105`). Every
 declaration is compiled before any artifact is written, so a failure replaces none.
 
 Every table selector strips parentheses, casts, and `checked`/`unchecked` expression contexts in
@@ -173,8 +173,9 @@ a CHECK constraint with the text as written and no columns, the record the runti
 writes, so the artifact's document and hash equal the runtime's (`CompileDatabaseSchemaTaskTests`).
 The schema extraction task does not parse CHECK SQL, and
 **native functions are invisible to it**. A CHECK that calls a function the application registers
-on its engine builder compiles into the artifact like any other; the engine's build binds it to its
-function catalog before it touches a file (`CS03101` when it does not bind). A CHECK's name
+on its engine builder compiles into the artifact like any other. SQL binds the
+function when it executes the constraint statement. Earlier statements can already
+have committed when binding fails. A CHECK's name
 shares the table's constraint, primary-key and index name space (`COHDBSDK105`, as the runtime
 compiler's `DuplicateDeclaration`).
 
@@ -183,8 +184,7 @@ parity. The SQL type is a compile-time string constant kept as written (`COHDBSD
 not one), checked for the runtime's identifier/Int32 argument shape and shared modifier
 ranges (`COHDBSDK106`), and a member declared with two names is `COHDBSDK105`. **Domains are
 invisible to the task** as functions are: a column of a domain the application registers on its
-engine builder compiles into the artifact, and the engine's build resolves the name before it
-touches a file. `schema.Type<T>(t => t.Decimal(p, s))` is a domain named for `T`'s simple name, as
+engine builder compiles into the artifact. SQL resolves domain names when executing DDL. `schema.Type<T>(t => t.Decimal(p, s))` is a domain named for `T`'s simple name, as
 the runtime compiler names it; a generic or array `T`, which has no such name, is `COHDBSDK106`.
 `table.Default<TValue>(selector, value)` accepts C# compile-time constants: strings, characters,
 Boolean values, numeric values, `null`, and enum members (including constant expressions and
@@ -203,8 +203,8 @@ A value Roslyn cannot evaluate fails with `COHDBSDK109`, at its source location,
 or execute helper methods. Date/time, Guid, and binary CLR values are supported by the runtime
 builder; their nonconstant C# constructions use `DefaultSql` in SDK-analyzed declarations.
 `table.DefaultSql(selector, sqlLiteral)` retains the existing requirement for a non-empty
-compile-time string constant (`COHDBSDK104`) and preserves its SQL text for engine validation as
-exactly one supported literal before any file is touched. Typed mismatches are `COHDBSDK106`.
+compile-time string constant (`COHDBSDK104`) and preserves its SQL text. The migration add-on checks
+for exactly one supported literal before supplying the script. Typed mismatches are `COHDBSDK106`.
 
 Either verb selects a column on its own, before or after `Column`, including an explicit SQL
 type or inferred domain. Repeating the same rendered literal is idempotent; a different literal
@@ -227,7 +227,7 @@ The diagnostics:
 | `COHDBSDK104` | An operation the DSL does not support, or a CHECK's SQL text, column's SQL type, or DefaultSql literal that is not a non-empty constant. |
 | `COHDBSDK105` | A duplicate table, type, principal, column, index or primary key, a conflicting column type or DEFAULT literal, or a CHECK named as another of its table's constraints, its primary key or one of its indexes. |
 | `COHDBSDK106` | Invalid type modifiers naming the table/column or domain; or a semantic error: a dangling or mistyped reference, a column whose CLR type is not a SQL column type (the message lists the supported types), the KeyValuePair model, or a compiled-schema validation error (prefixed with the database name). |
-| `COHDBSDK108` | `SqlSchemaBuilder.Principal`: a declaration every SQL engine build refuses (`CS03101`) until principal and grant DDL exists. (`SqlSchemaBuilder.Type<T>` was refused here too until E3 made it a domain.) |
+| `COHDBSDK108` | `SqlSchemaBuilder.Principal` requests principal or grant DDL that SQL cannot express. The migration add-on also refuses it (`CS03105`). |
 | `COHDBSDK109` | A typed Default value is not a C# compile-time constant; use DefaultSql with a constant SQL literal. |
 
 The outputs are:
@@ -331,7 +331,7 @@ an application cast.
 Each generated file explains the per-statement commit boundary in its header. Empty plans
 produce no file (COHDBSDK204). Exported SQL does not update the add-on's record or script receipts.
 
-The golden corpus pins engine forward and compensation SQL and refusals for every storage type,
+The golden corpus pins portable forward and compensation SQL and refusals for every storage type,
 TYPE/DEFAULT/nullability combinations, compatible facets, domains, absent/NULL/equivalent defaults,
 parse failures, invalid payloads and type spellings. It also pins CREATE TABLE, ADD COLUMN,
 CREATE INDEX and constraint text for keyword, reserved, mixed-case, non-ASCII and quote-bearing
@@ -428,7 +428,7 @@ The Defaults shared module resolves incompatible-value text through a consuming-
 and SDK extraction therefore retain identical ArgumentException text and the `value` parameter,
 without a resource lookup on successful rendering. SQL explanatory message fragments also use
 resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
-for language syntax and `CS03101` for unsupported principal declarations. Schema format remains
+for language syntax and `CS03105` for unsupported principal declarations. Schema format remains
 `cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
 
 

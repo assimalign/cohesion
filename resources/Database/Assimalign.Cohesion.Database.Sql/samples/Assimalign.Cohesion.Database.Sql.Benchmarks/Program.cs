@@ -221,12 +221,7 @@ internal static class Program
         string root = Path.Combine(Path.GetTempPath(), "cohesion-sql-benchmark-q8", Guid.NewGuid().ToString("N"));
         try
         {
-            // Format 50 stores one receipt per script. Seed in ten-table increments
-            // outside the timing window so the measured declaration still has all 50 tables.
-            for (int count = 10; count <= Q8Schema.Tables; count += 10)
-            {
-                await using var first = await Q8Schema.CreateBuilder(root, checks, count).BuildAsync();
-            }
+            await using (var first = await Q8Schema.CreateBuilder(root, checks).BuildAsync()) { }
             var builds = await MeasureAsync(iterations, async () =>
             {
                 SqlDatabaseEngine? engine = null;

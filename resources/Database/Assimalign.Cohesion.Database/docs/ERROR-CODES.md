@@ -238,7 +238,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS02055 | Incompatible value types, including distinct enums, COLLATE on an enum, an undeclared enum result, JSONB containment and key operands, array operand or element types, and an array index, dimension or start argument of the wrong SQL type (42804) |
 | CS02062 | Values/types |
 | CS02063 | Values/types |
-| CS02064 | An old column value, USING result, dependent DEFAULT or generation expression lacks an assignment cast (42804). This includes array elements. For ALTER COLUMN TYPE, both migration writers check only built-in casts. They refuse changes that require an application cast. Joint publication can use that cast. |
+| CS02064 | An old column value, USING result, dependent DEFAULT or generation expression lacks an assignment cast (42804). This includes array elements. For ALTER COLUMN TYPE, both migration writers check only built-in casts. They refuse changes that require an application cast. |
 | CS02065 | Values/types — Recursive anchor, recursive output or declared column-list width mismatch (42601) |
 | CS02066 | Values/types — Recursive UNION changes the anchor type, domain or type modifiers; cast hint (42804) |
 | CS02067 | Values/types — Recursive UNION changes or conflicts with the anchor collation; COLLATE hint (42P21) |
@@ -371,7 +371,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05017 | Execution/budgets |
 | CS05032 | Execution/budgets |
 | CS05036 | Repeated target modification by ON CONFLICT or MERGE |
-| CS05042 | An execution limit is exceeded, including an 8,092-byte catalog definition or script receipt limit or a 1,024-byte encoded index payload limit per row version (54000) |
+| CS05042 | An execution limit is exceeded, including an 8,092-byte catalog definition limit or a 1,024-byte encoded index payload limit per row version (54000) |
 | CS05043 | Execution/budgets |
 | CS05045 | Execution/budgets |
 | CS05057 | Execution/budgets, including an aggregate in a CHECK |
@@ -423,7 +423,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
 | CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
-| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 50. The marker check precedes any file write |
+| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 51. The marker check precedes any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.
@@ -744,7 +744,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK07003 | Session operations overlap | — |
 | CK07004 | Session is closed | — |
 | CK07005 | SQL export has invalid request parameters, response ordering, payload size or terminal counters | — |
-| CS06059 | Persisted SQL catalog metadata is malformed | XX001 |
+| CS06059 | Persisted SQL catalog metadata is malformed, including a missing, duplicate or invalid script receipt continuation | XX001 |
 | CS06060 | SQL catalog metadata format/version is unsupported | 0A000 |
 | CS06062 | Recorded text analyzer or version is unavailable | 0A000 |
 | CS06061 | Sequence catalog definition, reservation or ownership is malformed | XX001 |

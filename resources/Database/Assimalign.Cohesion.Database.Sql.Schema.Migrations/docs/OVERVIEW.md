@@ -54,13 +54,17 @@ same build keep their commits.
 Call `schema.AllowDestructiveChanges()` on the desired declaration to opt into potentially
 destructive changes, including returning to an older document that drops newer columns.
 A required addition needs a non-null literal default. Domains belong to the database in which
-they are declared.
+they are declared. You can add a named primary key to a table without one.
+SQL cannot drop or replace a primary key, redefine an existing domain in place,
+or create principals or grants. Planning rejects these changes with `CS03105`,
+even with destructive changes enabled, before any script runs in that database.
 
 Changing column declaration order alone records a new document without reordering rows.
 New columns append. Fresh and upgraded databases can therefore have different physical
-orders. Use explicit column lists in SELECT and INSERT, for example
+orders. `SELECT *` follows that order, as does positional `INSERT`. Specify
+columns explicitly, as in
 `INSERT INTO orders (Id, Note) VALUES (1, 'packed')`.
 
-The canonical UTF-8 document limit is 1 MiB. The format-50 receipt must also fit a single
-8,092-byte catalog record. The [design](DESIGN.md) describes preflight, the ordering rules,
+The canonical UTF-8 document limit is 1 MiB. One script can span many catalog
+receipt records. The [design](DESIGN.md) describes preflight, the ordering rules,
 diagnostics and the recovery cases.

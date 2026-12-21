@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -17,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
 {
-    private readonly Dictionary<string, DefinitionSlot<SqlCatalogScript>> _scripts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ScriptSlot> _scripts = new(StringComparer.Ordinal);
     private SqlCatalogScriptState? _scriptState;
     private (PageId PageId, int SlotIndex)? _scriptStateLocation;
 
@@ -41,7 +39,7 @@ public sealed partial class SqlCatalog
     /// <param name="cancellationToken">Cancels before the commit.</param>
     /// <returns>The matching durable receipt, initially with no completed statements or object claims.</returns>
     /// <exception cref="ArgumentException">A name, digest or statement count is invalid.</exception>
-    /// <exception cref="SqlCatalogException">The script identity changed or the record is too large.</exception>
+    /// <exception cref="SqlCatalogException">The script identity changed or the name exceeds the header limit.</exception>
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public ValueTask<SqlCatalogScript> BeginScriptAsync(
@@ -77,7 +75,7 @@ public sealed partial class SqlCatalog
     /// <param name="cancellationToken">Cancels before the commit.</param>
     /// <returns>A completed durable operation.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The preceding state changed, the publication targets a DDL object, or the receipt exceeds the record limit.</exception>
+    /// <exception cref="SqlCatalogException">The preceding state changed or the publication targets a DDL object.</exception>
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public ValueTask CompleteScriptStatementAsync(
@@ -130,7 +128,30 @@ public sealed partial class SqlCatalog
         return default;
     }
 
-    private DefinitionSlot<SqlCatalogScript> StageScript(StorageTransaction transaction, SqlCatalogScript receipt)
+    internal readonly record struct ScriptRecord(byte[] Data, (PageId PageId, int SlotIndex) Location);
+
+    private sealed record ScriptSlot(SqlCatalogScript Value, ScriptRecord[] Records);
+
+    private void LoadScript(List<ScriptRecord> parts)
+    {
+        // A heap scan is unordered. For one name the binary tuple sorts by digest,
+        // section and ordinal. Decode still checks the entire key of every part.
+        parts.Sort(static (left, right) => left.Data.AsSpan().SequenceCompareTo(right.Data));
+        int index = 0;
+        try
+        {
+            var receipt = ScriptReceiptCodec.Decode(parts.ConvertAll(static part => part.Data), out index);
+            _scripts.Add(receipt.Name, new ScriptSlot(receipt,
+                receipt.CompletedStatements == receipt.StatementCount ? [] : parts.ToArray()));
+        }
+        catch (SqlCatalogException error)
+        {
+            var location = parts[index].Location;
+            throw CorruptRecord(location.PageId, location.SlotIndex, error);
+        }
+    }
+
+    private ScriptSlot StageScript(StorageTransaction transaction, SqlCatalogScript receipt)
     {
         _scripts.TryGetValue(receipt.Name, out var existing);
         if (existing is not null && (existing.Value.ContentHash != receipt.ContentHash ||
@@ -139,33 +160,53 @@ public sealed partial class SqlCatalog
         {
             throw new SqlCatalogException("CS03201", ErrorMessages.ScriptPrefixRegressed);
         }
-        var record = EncodeScript(receipt, existing?.Value);
-        return new DefinitionSlot<SqlCatalogScript>(receipt, UpsertRecord(transaction, existing?.Location, record));
+        var records = StageScriptRecords(transaction, receipt, existing?.Records ?? []);
+        // Completed receipts are immutable. Keep encoded bytes only while a prefix can grow.
+        return new ScriptSlot(receipt, receipt.CompletedStatements == receipt.StatementCount ? [] : records);
     }
 
-    private static byte[] EncodeScript(SqlCatalogScript receipt, SqlCatalogScript? previous)
+    // The transaction belongs to the caller. No location in the published slot changes
+    // until that transaction commits, including when a growing tail has to relocate.
+    internal ScriptRecord[] StageScriptRecords(StorageTransaction transaction, SqlCatalogScript receipt,
+        ScriptRecord[] previous)
     {
-        var record = new DatabaseKeyWriter().AppendInt32(scriptRecordKind)
-            .AppendString(JsonSerializer.Serialize(receipt, SqlCatalogJsonContext.Default.SqlCatalogScript), Collation.Binary).ToArray();
-        if (record.Length > SlottedPage.MaxRecordSize)
+        var encoded = ScriptReceiptCodec.Encode(receipt);
+        var next = new ScriptRecord[encoded.Count];
+        int old = 0;
+        for (int i = 0; i < encoded.Count; i++)
         {
-            throw new SqlCatalogException("CS05042", string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.ScriptReceiptTooLarge, receipt.Name, record.Length, SlottedPage.MaxRecordSize,
-                previous?.Objects.Count ?? 0, previous?.CompletedStatements ?? 0));
+            byte[] data = encoded[i];
+            var key = ScriptReceiptCodec.Key(data);
+            while (old < previous.Length && ScriptReceiptCodec.Key(previous[old].Data).CompareTo(key) < 0)
+            {
+                Delete(previous[old++]);
+            }
+            if (old < previous.Length && ScriptReceiptCodec.Key(previous[old].Data) == key)
+            {
+                var prior = previous[old++];
+                next[i] = prior.Data.AsSpan().SequenceEqual(data) ? prior :
+                    new ScriptRecord(data, UpsertRecord(transaction, prior.Location, data));
+            }
+            else
+            {
+                next[i] = new ScriptRecord(data, _storage.InsertRow(transaction, data));
+            }
         }
-        return record;
+        while (old < previous.Length) { Delete(previous[old++]); }
+        return next;
+
+        void Delete(ScriptRecord record)
+            => _storage.DeleteRow(transaction, record.Location.PageId, record.Location.SlotIndex);
     }
 
-    // Data writes and owner reservations can commit before the receipt. Check
-    // the final prefix before the first durable effect, including the digits
-    // of the generation that publication will write.
+    // Check the generation and encoding before any independently committed effect.
     internal static void CheckScriptReceipt(SqlCatalogScriptPublication publication, string actualObject,
         ulong generationAdvance, bool createsObject = false)
     {
         if (publication.ExpectedGeneration > ulong.MaxValue - generationAdvance)
         { throw new SqlCatalogException("CS05042", ErrorMessages.CatalogCommitCatalogChangeSqlCatalog); }
-        _ = EncodeScript(CreateScriptReceipt(publication, publication.ExpectedGeneration + generationAdvance,
-            actualObject, createsObject, false), publication.Previous);
+        _ = ScriptReceiptCodec.Encode(CreateScriptReceipt(publication, publication.ExpectedGeneration + generationAdvance,
+            actualObject, createsObject, false));
     }
 
     private void ValidateScriptPublication(SqlCatalogScriptPublication publication, string actualObject)

@@ -4,7 +4,7 @@ namespace Assimalign.Cohesion.Database.Sql.Schema;
 
 /// <summary>
 /// Describes a compiled custom scalar type: a domain the schema declares (<c>schema.Type&lt;T&gt;</c>),
-/// which the SQL engine that provisions the schema registers over the storage type (phase E3).
+/// which the migration add-on creates over the storage type with <c>CREATE DOMAIN</c>.
 /// </summary>
 /// <param name="Name">The domain's SQL name: the CLR type's simple name, a SQL identifier.</param>
 /// <param name="StorageType">The underlying storage type.</param>

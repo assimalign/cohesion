@@ -69,7 +69,7 @@ public partial class SqlCatalogTests
         else
         {
             long id = scenario == 4 ? 0 : scenario == 5 ? (long)sequence.ObjectId : (long)sequence.ObjectId + 1;
-            var writer = new DatabaseKeyWriter().AppendInt32(18).AppendInt64(id)
+            var writer = new DatabaseKeyWriter().AppendInt32(9).AppendInt64(id)
                 .AppendString(scenario == 6 ? "absent" : "dbo", Collation.Binary)
                 .AppendString(scenario == 7 ? "S" : "other", Collation.Binary)
                 .AppendInt32((int)DatabaseType.Int64 + (scenario == 11 ? 256 : 0)).AppendInt64(1).AppendInt64(scenario == 8 ? 0 : 1)
@@ -110,7 +110,7 @@ public partial class SqlCatalogTests
         using (var transaction = storage.BeginTransaction())
         {
             storage.InsertRow(transaction, pendingOwner, SqlReclamationRecord.Encode(pendingOwner, "dbo", "prepared"));
-            byte[] orphan = new DatabaseKeyWriter().AppendInt32(18).AppendInt64((long)(collision ? sequence.ObjectId : sequence.ObjectId + 1))
+            byte[] orphan = new DatabaseKeyWriter().AppendInt32(9).AppendInt64((long)(collision ? sequence.ObjectId : sequence.ObjectId + 1))
                 .AppendString("dbo", Collation.Binary).AppendString("orphan", Collation.Binary)
                 .AppendInt32((int)DatabaseType.Int64).AppendInt64(1).AppendInt64(1)
                 .AppendInt64(1).AppendInt64(long.MaxValue).AppendInt64(1).AppendBoolean(false)
