@@ -318,7 +318,8 @@ internal sealed partial class SqlPlanExecutor
                     var leaves = node.Right!.Leaves().ToArray();
                     int firstInner = leaves.Min(), lastInner = leaves.Max();
                     var keys = step.Hash ?? (step.Access is null
-                        ? HashKeys(step.Condition, join, firstInner, lastInner, fullFrame: true) : null);
+                        ? SqlPlanner.HashKeys(step.Condition, join.Bindings, join.Columns, firstInner, lastInner,
+                            fullFrame: true, allowFallibleKeys: !pinFirst) : null);
                     normalized.Add(step, step with { Hash = keys });
                 }
                 var normalizedSteps = join.Steps.Select(step => normalized[step]).ToArray();
@@ -356,7 +357,20 @@ internal sealed partial class SqlPlanExecutor
                 if (UniqueProbe(step.Access) || step.Access is not null && i > 0 || i == 0 && UniqueInput(first)) { continue; }
                 int inner = i == 0 && first == 1 ? 0 : step.Binding;
                 var keys = HashKeys(step.Condition, join, inner);
-                if (keys is null) { continue; }
+                if (keys is null)
+                {
+                    // Keep the flat probe stream and its WHERE timing. A
+                    // computed build uses a frame with the original bound ordinals.
+                    if (!pinFirst && step.Access is null &&
+                        step.Condition is SqlBoundBinary { Operator: SqlBinaryOperator.Equal } equality &&
+                        (equality.Left is not SqlBoundColumn || equality.Right is not SqlBoundColumn) &&
+                        SqlPlanner.HashKeys(equality, join.Bindings, join.Columns, inner, fullFrame: true,
+                            allowFallibleKeys: true) is { Computed: true } computed)
+                    {
+                        steps[i] = step with { Hash = computed };
+                    }
+                    continue;
+                }
                 var outerCount = i == 0 ? GetEstimate(first) : null;
                 if (step.Access is not null && outerCount is null) { continue; }
                 var innerCount = GetEstimate(inner);

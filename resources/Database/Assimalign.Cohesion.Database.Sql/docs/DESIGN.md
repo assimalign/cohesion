@@ -674,7 +674,7 @@ their original code. Relation-cache read failures retain their origin through lo
 carriers only while no new handoff has recorded a refusal. Newly permitted final set output
 and operand-internal output, sort, group and join spools record their original admission
 failure too, so caches produced by these paths cannot masquerade as pre-existing temp.
-Plain-key hash builds in mixed nested-loop trees also record their original refusal before
+Hash builds in mixed nested-loop trees also record their original refusal before
 handoff. Final set sorting/output has its own narrow refusal translation;
 it never reclassifies an earlier operand failure. Stage cleanup never replaces success, cancellation or an evaluator
 error. Stage runs belong to the statement and share its quota; final client results retain
@@ -1011,7 +1011,7 @@ Windows process exit deletes delete-on-close runs; OS backups of RootPath can ca
 No durable data, catalog, journal, record-space or wire format changes.
 
 
-## Indexed hash join spilling (#1789, SQ-L3b)
+## Indexed hash join spilling (#1789, SQ-L3b, #1850)
 
 An eligible root hash build hands off on its original CS05067 reservation boundary,
 including exhaustion of the grant remaining after other operators. Fitting tables retain
@@ -1028,12 +1028,38 @@ it. Draining a producer preserves the first error.
 Every failure releases
 its reservations and temporary owner.
 
+Each input evaluates its computed equality operands once at build or probe time.
+The build stores the typed results before attempting the reservation. The resident
+prefix, the row crossing the grant and later rows therefore follow the same path
+through merge, index decode, repeated probes and the FULL unmatched scan. A probe
+keeps its values until its candidate stream closes. Neither merge nor replay invokes
+the evaluator. A failing build operand precedes all probes. A failing probe operand
+follows exactly the same preceding matches as in memory. If a later probe's key
+outgrows the remaining grant, the join can still hand off the resident build.
+It converts existing FULL match flags to the ordinal bitmap, reserves the
+active probe key during sorting and resumes with that same key.
+
+A computed operand uses an otherwise empty opposite-input slot in the private
+join frame. Additional operands use a suffix addressed from the end. Combining a
+pair overwrites those slots with the other input's columns. Unmatched rows clear
+the slots and omit the suffix. Plain columns keep their original ordinals.
+SqlHashJoinPath.TryHash reads both kinds of slot through SqlValueComparer.GetHashCode
+with the equality's resolved collation. Numeric equality across representations,
+signed zeros, NaNs and nondeterministic text collations use the same comparison
+classes as fitting joins. A NULL makes the key unmatchable. Computed candidates
+compare the stored values with SqlValueComparer.Compare before testing residual ON
+terms, so a hash collision cannot create a match or repeat a call.
+
 Every build record, including the resident prefix and FULL NULL keys, enters SQ-L2's
 external sorter in ordinal order. The prefix first drains to an input run, releasing
 the retiring table before the arena is allocated. The sort key is the unsigned 32-bit
 composed hash followed by its 32-bit build ordinal, both big-endian. The sorter stores
-these only in its key. Indexed records use a 13-byte hash/ordinal/NULL/padding header and
-the exact SQ-L2 row codec; leading/trailing NULL slots are restored to the original width.
+these only in its key. Indexed records use a 13-byte header containing the hash
+and ordinal, a one-byte key-valid flag and the four-byte leading NULL count.
+The exact SQ-L2 row codec carries the frame including computed values. Decode
+restores omitted leading and trailing NULLs. Key bytes count toward retained row
+and active probe memory, encoded width, decode scratch, cache occupancy and physical
+temp pages. Records wider than 16,384 bytes use the same chained storage as column keys.
 A managed byte frame packs repeated four-byte patterns, escaping its marker and using raw
 bytes when packing would grow the record. Decode is bounded by B and validates commands
 before decoding the exact row codec. Packing helps compressible frames. During Seal the
@@ -1053,22 +1079,26 @@ final reader retire, paying for both old and new arrays.
 A probe never writes to temp. Binary search locates only chunks covering its hash. A
 charged LRU cache decodes those chunks. Groups spanning several chunks stream backwards,
 with descending ordinal order inside each chunk. Evicted arrays are dropped before the
-next allocation. The original caller evaluates ON, WHERE and projections and counts each
-candidate once, preserving streaming call interleaving and the first error. Hash planning
-already excludes volatile/throwing ON expressions. Joins have no repartitioning, depth
-limit or skew refusal; aggregation retains its eight-level limit.
+next allocation. The caller evaluates residual ON terms, WHERE and projections and
+counts each candidate once, preserving streaming call interleaving and the first
+error. Joins have no repartitioning, depth limit or skew refusal. Aggregation
+retains its eight-level limit.
 
 Decoded chunks validate that the width fits; omitted trailing cells restore as NULL.
 Page CRCs detect truncation. An operator-held hash of all 48-byte directory entries is compared before probing,
 including ranges for chunks no probe loads. The readers also validate ordinal range, non-decreasing unsigned hashes, increasing
 ordinals within each hash, directory endpoints, key families, recomputed hash and NULL
 flag. Damage retains located CK05004. Quotas, the free-space floor and I/O retain CK0500x.
-Computed hash keys, correlated/lateral inputs, deferred collations, SQL/JSON,
+An eligible computed join without a configured temp directory reports CK05002
+at handoff. A build record too large for the cache still reports CS05067.
+Correlated/lateral inputs, deferred collations, SQL/JSON,
 joined DML and application binary build cells retain their existing join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool.
 The probe operation itself never encodes payloads. Retained buffers of a normalized join tree,
 including left inputs and intermediate outputs, can stage when their original reservation refuses.
 The source uses the shared row codec and charges a page plus the largest logical record
 for each active reader. A shared statement also reserves the decoded overlap.
+Computed join output staged before a volatile WHERE uses the two-way row bound.
+Its sequential reader needs no room for a sixteen-way merge.
 Application-produced binary probe cells refuse CS05067 when staging is required.
 
 FULL uses an aligned byte-array bitmap indexed by build ordinal. After probes, an ordinal
@@ -2833,7 +2863,7 @@ No new interface, visibility grant, reference, persistent format or wire message
 | --- | --- |
 | CS05068 | An UPDATE target has more than one matching source association; no row is written. |
 | CS05069 | Direct RIGHT, FULL or parenthesized joined DML source requires an unsupported target-outer execution tree; no row is read or written. |
-| CS05070 | FULL JOIN requires a safe mandatory hash equality; refused during binding before either input is read. |
+| CS05070 | FULL JOIN requires a mandatory hash equality with safe residual terms. Binding rejects unsupported conditions before either input is read. |
 
 Namespace rules follow PostgreSQL analyze.c:602-621,2560-2578; the owner's cardinality rule
 deliberately differs from nodeModifyTable.c:2599-2608 (first-update behavior).
@@ -3310,13 +3340,15 @@ FULL follows the physical and eligibility contract below.
 ## FULL physical joins (#1525, SQ-J2)
 
 FULL [OUTER] JOIN uses the normalized tree without swapping its written children. Binding
-requires at least one mandatory hash equality between the children and proves the complete
-ON condition non-throwing with the existing hash-safety rules. CS05070 refuses other forms
-before reading either input, even when an input is empty. This includes inequality-only/OR
-conditions, unproven calls, arithmetic, subqueries, CHAR-only keys and derived text without
-a stored-codec Unicode guarantee. No merge executor or nested-loop FULL fallback is introduced. Eligible root hash joins
-can spill as described under SQ-L3b above. Computed USING COALESCE and proven identity/widening casts can supply hash keys
-in later joins or grouped inner subtrees. PostgreSQL optimizer/path/joinrels.c:1157-1180
+requires at least one mandatory hash equality between the children. A SELECT whose
+entire ON is one equality can compute a typed operand on either or both inputs,
+including arithmetic, CAST, CASE, COALESCE and function calls. Each operand must
+depend only on its own input and have a compatible comparison type and fixed
+collation. Compound conditions still require the non-throwing proof. CS05070
+refuses unsupported forms before reading either input, including inequality-only
+or OR-only conditions, subqueries, CHAR-only keys and derived text without a
+stored-codec Unicode guarantee. Eligible root hash joins can spill as described
+under SQ-L3b above. Merged USING keys can supply later joins or grouped inner subtrees. PostgreSQL optimizer/path/joinrels.c:1157-1180
 likewise refuses FULL when it cannot produce a merge/hash path.
 
 Column-only equalities retain direct ordinal extraction; operand-analysis sets and expression
@@ -12604,10 +12636,11 @@ Unknown outer cardinality conservatively retains an available index probe. When 
 inputs have count estimates, compatible indexed directions use the same lookup cost, rather
 than index name, to choose the driver. Later indexed steps retain their bound direction. Only the first INNER pair may
 reverse to build the smaller estimated input. LEFT always preserves its written outer input.
-Each later join step can build its own table once. NULL keys have no matches; duplicate keys and
-hash collisions retain every candidate and evaluate the full ON. Numeric, temporal, binary and
-collated string hashes use SqlValueComparer equality classes. CHAR keys and unproven throwing,
-lazy, application-call or derived-text conditions retain the existing loop/probe path. Rewritten
+Each later join step can build its own table once. NULL keys have no matches.
+Column keys retain the full ON check for all hash candidates. Computed keys use the
+stored comparison and residual checks described under SQ-L3b. Numeric, temporal,
+binary and collated string hashes use SqlValueComparer equality classes. CHAR keys,
+unproven compound conditions and unvalidated derived text retain the existing loop/probe path. Rewritten
 CTE definitions and references share one identity map; cached view plans are never mutated.
 
 SqlDatabaseEngineOptions.StatementMemoryBudget is a positive byte count, default 67108864

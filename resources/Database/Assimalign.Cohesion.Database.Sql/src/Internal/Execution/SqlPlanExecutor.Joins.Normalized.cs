@@ -143,8 +143,8 @@ internal sealed partial class SqlPlanExecutor
                                 joined[^1] ??= right[^1];
                             }
                             if (dmlTarget is not null && seek && ReferenceEquals(node, plan.Tree)) { joined[^1] = true; }
-                            await PrepareSubqueriesAsync(step.Condition, joined, statement, cancellationToken).ConfigureAwait(false);
-                            if (!evaluator.Matches(step.Condition, joined)) { continue; }
+                            await PrepareSubqueriesAsync(step.Residual, joined, statement, cancellationToken).ConfigureAwait(false);
+                            if (!evaluator.Matches(step.Residual, joined)) { continue; }
                             matched = true;
                             if (step.Kind == SqlJoinType.FullOuter)
                             {
@@ -157,7 +157,9 @@ internal sealed partial class SqlPlanExecutor
                         if (!matched && step.Kind is SqlJoinType.LeftOuter or SqlJoinType.RightOuter or SqlJoinType.FullOuter)
                         {
                             if ((mode & SqlJoinRowMode.StreamRoot) != 0 && ReferenceEquals(node, plan.Tree)) { yield return left; }
-                            else { Retain(node, left, output, dmlTarget); }
+                            // An in-memory child still owns this unmatched row.
+                            // A parent build must not overwrite its charged cells.
+                            else { Retain(node, left, output, dmlTarget, borrowed: outer.Rows.Count != 0); }
                         }
                     }
                     if (step.Kind == SqlJoinType.FullOuter)
@@ -182,7 +184,9 @@ internal sealed partial class SqlPlanExecutor
                     {
                         if (hash is not null)
                         {
-                            foreach (int entry in hash.ProbeEntries(left, cancellationToken)) { yield return (hash.RowAt(entry), entry); }
+                            var owner = step.Hash!.OuterExpressions is null ? null :
+                                ProbeSpillOwner(plan, statement, (mode & SqlJoinRowMode.AllowSpill) != 0 ? statement.Session : null);
+                            foreach (int entry in hash.ProbeEntries(left, cancellationToken, owner, step)) { yield return (hash.RowAt(entry), entry); }
                             yield break;
                         }
                         IEnumerable<object?[]> candidates = ReadNestedLoopInner(inner.Rows, cancellationToken);
@@ -239,7 +243,7 @@ internal sealed partial class SqlPlanExecutor
             source.Seal(cancellationToken); return new(source.Read(cancellationToken).GetEnumerator());
         }
 
-        void Retain(SqlJoinTree node, object?[] row, SelectJoinBuffer buffer, int? target)
+        void Retain(SqlJoinTree node, object?[] row, SelectJoinBuffer buffer, int? target, bool borrowed = false)
         {
             // Presence is independent of user NULLs, including an all-NULL derived source.
             // The target's original array survives both FULL build output and join clones.
@@ -247,13 +251,18 @@ internal sealed partial class SqlPlanExecutor
                 plan.Tree!.Left!.Binding == target ? plan.Tree.Right : plan.Tree.Left)) { row[^1] = true; }
             if (sinks.TryGetValue(node, out var sink))
             {
-                try { sink.Add(row, cancellationToken); }
+                // A reservation may fail after evaluation. Hand the very same frame
+                // to the spill writer, including the row that crossed the grant.
+                row = sink.PrepareBuild(row, borrowed);
+                try { sink.AddPrepared(row, cancellationToken); }
                 catch (SqlExecutionException error) when ((mode & SqlJoinRowMode.AllowSpill) != 0
                     && error.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode && CanSpillMixedJoinBuild(plan, statement.Session))
                 {
                     if (statement.Metrics.IsStageResult || !CanSpillJoinRows(plan, statement.Session)) { SqlOperatorSpillRefusal.Record(statement.Metrics, error); }
                     sink.Spill(statement.Session!, row, cancellationToken, error);
                 }
+                catch (SqlExecutionException error) when (MissingJoinTemp(plan, statement, row, error))
+                { throw JoinTempUnavailable(error); }
                 FullJoinProgress?.Invoke("build", statement.Metrics, cancellationToken);
             }
             else
@@ -276,10 +285,13 @@ internal sealed partial class SqlPlanExecutor
                     {
                         SqlOperatorSpillRefusal.RecordOutputHandoff(statement.Metrics, error);
                         _ = SqlHashSpillMetrics.JoinTemp(statement.Metrics, statement.Session!);
-                        SqlStagedSortSource.Add(buffer, row, ref buffer.Memory, statement.Metrics, _definitions.StatementMemoryBudget, statement.Session!, cancellationToken);
+                        SqlStagedSortSource.Add(buffer, row, ref buffer.Memory, statement.Metrics, _definitions.StatementMemoryBudget, statement.Session!, cancellationToken,
+                            sequential: node.Step?.Hash is { Computed: true });
                     }
                     else { SqlJoinInnerSpool.Add(buffer, row, ref buffer.Memory, statement.Metrics, _definitions.StatementMemoryBudget, statement.Session!, error, cancellationToken); }
                 }
+                catch (SqlExecutionException error) when (MissingJoinTemp(plan, statement, row, error))
+                { throw JoinTempUnavailable(error); }
             }
         }
     }

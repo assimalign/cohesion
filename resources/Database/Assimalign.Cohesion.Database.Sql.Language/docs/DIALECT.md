@@ -234,15 +234,24 @@ durable catalog or journal representation; startup sweeping removes crash leftov
 Staged unordered join sources report their run even when final output fits or LIMIT 0
 returns no rows.
 
-## Indexed hash join spilling (#1789, SQ-L3b)
+## Indexed hash join spilling (#1789, SQ-L3b, #1850)
 
 Eligible root INNER, LEFT, RIGHT and FULL hash joins spill on the existing memory refusal,
 including when another operator owns part of the grant. File engines use their temp space;
 in-memory engines need an explicit TempDirectory. The minimum grant is 256 KiB. Quotas,
 the free-space floor, damage and I/O retain located CK0500x. Unsupported shapes keep CS05067.
 
+A mandatory equality can use computed operands on either or both sides, including
+CASE, COALESCE, arithmetic, CAST and typed functions. Hash joins evaluate each
+operand once per input row. The build stores the result with the row and each
+probe keeps its result while scanning candidates. Equal numeric values and text
+equal under the resolved collation share a hash. NULL keys never match.
+
 The build is sorted once by unsigned composed hash and insertion ordinal into an indexed
 run. The merge allowance grows to fit the largest original encoded row plus 48 bytes.
+Stored operands count toward memory and temp limits and can span chained pages.
+An exhausted statement temp quota raises CK05002. An eligible computed join
+also reports CK05002 if it needs to spill without a configured temp directory.
 Each decoded build record and its 152 bytes of chunk overhead must fit one quarter
 of the grant. Probes read only the chunks for their hash through the cache. The
 lookup itself writes no temp records. Equal-hash groups stream across any number of
@@ -255,7 +264,7 @@ Probe chunk reads (hash_join_probe_chunk_reads), and spill_runs and spill_merge_
 and non-FULL builds in multi-join plans,
 can vary by process. Rows, order, JoinCandidatePairs, RecordsExamined, calls and the first
 evaluation error retain fitting semantics.
-ON, WHERE and projections remain in the caller. Computed keys, correlated/lateral inputs,
+Residual ON terms, WHERE and projections remain in the caller. Correlated/lateral inputs,
 deferred collations, SQL/JSON, application binary build cells and joined DML retain their existing
 join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool. Probing does not encode payloads.
 Retained left inputs and intermediate outputs of a normalized join tree use the same
@@ -3402,10 +3411,12 @@ their written level; safe mandatory hash keys still qualify, and a two-leaf RIGH
 into its written left input. No first-pair reorder crosses an outer boundary.
 
 FULL uses a hash join with both written inputs preserved. It requires a mandatory equality
-between the two inputs and a complete ON condition proven safe by the hash rules above;
-CS05070 refuses unsupported physical conditions before either input is read. Inequality-only,
-OR-only, CHAR-only keys, unproven throwing/lazy/application expressions, subqueries and
-unvalidated derived text are excluded. Safe merged USING COALESCE keys and widening casts
+between the two inputs. In SELECT a single equality may use typed expressions
+that can fail or call an application function. Each operand must reference only
+its own input. Compound conditions still require the non-throwing proof.
+CS05070 refuses unsupported physical conditions before either input is read.
+Inequality-only or OR-only conditions, CHAR-only keys, subqueries and unvalidated
+derived text are excluded. Safe merged USING COALESCE keys and widening casts
 can join later inputs. The written right subtree builds even when the left is empty. Every
 build row, including NULL keys and duplicates, has its own match flag; only TRUE ON marks it.
 Unmatched rows from both sides receive NULL for all columns of the opposite subtree.
@@ -3448,8 +3459,9 @@ retained buffer, and preserves its hash/index paths and build-activation
 prefix; unproven full-width/bushy candidates keep that old plan. Expression hash keys remain
 eligible and use normalized full-frame evaluation. A LEFT
 step always drives from its preserved left input. Mandatory equalities must bind an
-index-key prefix under the existing type and effective-collation rules. The full ON
-remains a residual predicate. Otherwise the added input buffers once. System inputs
+index-key prefix under the existing type and effective-collation rules. An index
+probe rechecks the full ON. A computed hash join compares the saved operands and
+checks the remaining ON terms. Otherwise the added input buffers once. System inputs
 take no object lock and have no index path; all inputs share one statement catalog
 image and MVCC snapshot. EXPLAIN shows each step's kind and access, including scans.
 
@@ -3466,8 +3478,8 @@ over derived outputs remain residual because those values lack stored rows' vali
 guarantee; unknown column types likewise provide no safety proof. Standard identity
 and widening numeric casts qualify only without target modifiers; narrowing,
 text-to-number, domain and application casts remain at their original level.
-Text LENGTH/CHAR_LENGTH/CHARACTER_LENGTH and the six captured transaction-clock forms
-are the only admitted calls. Immutable/Stable metadata alone does not prove safety.
+Predicate pushdown admits only text LENGTH/CHAR_LENGTH/CHARACTER_LENGTH and the six
+captured transaction-clock forms. Immutable/Stable metadata alone does not prove safety.
 Arithmetic that may overflow or divide by zero, all other unproven calls or scalar
 forms, row-dependent LIKE patterns/escapes, subqueries, outer references and deferred
 failures remain at their original join level. For example, an invalid CAST or zero

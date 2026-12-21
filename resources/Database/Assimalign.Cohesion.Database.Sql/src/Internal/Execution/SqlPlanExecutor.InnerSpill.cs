@@ -16,20 +16,9 @@ internal sealed partial class SqlPlanExecutor
         return false;
     }
 
-    // A normalized FULL/hash parent may consume a nested-loop subtree. The hash
-    // build still needs plain keys; a non-hash sibling does not invalidate them.
+    // A normalized hash parent may also consume a nested-loop subtree.
     private bool CanSpillMixedJoinBuild(SqlJoinPlan plan, SqlDatabaseSession? owner)
-    {
-        if (CanSpillJoinRows(plan, owner)) { return true; }
-        if (plan.IsDistinct || !CanSpillNestedLoopRows(plan, owner)) { return false; }
-        bool nested = false;
-        foreach (var step in plan.Steps)
-        {
-            if (step.Hash is null) { nested = true; }
-            else if (step.Hash is { InnerExpressions: not null } or { OuterExpressions: not null }) { return false; }
-        }
-        return nested;
-    }
+        => CanSpillJoinRows(plan, owner) || !plan.IsDistinct && CanSpillNestedLoopRows(plan, owner);
 
     private void RetainNestedLoopInner(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,
         SqlJoinPlan plan, SqlDatabaseSession? owner, CancellationToken token)

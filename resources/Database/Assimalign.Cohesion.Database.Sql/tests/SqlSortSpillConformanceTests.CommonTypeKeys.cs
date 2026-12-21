@@ -86,6 +86,87 @@ public sealed partial class SqlSortSpillConformanceTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - Computed common-type keys preserve rows, types and metadata through the hash index (#1850)")]
+    [MemberData(nameof(CommonTypeColumnKeys))]
+    public async Task ExecuteAsync_ComputedCommonTypeKeys_ShouldMatchFittingAndSpilled(
+        string leftType, string rightType, string leftKey, string rightKey, string kind, bool normalized)
+    {
+        // Arrange once per column case. RIGHT swaps physical inputs.
+        await using var reference = await Create("computed-fit", 67108864);
+        await using var spilled = await Create("computed-spill", 262144);
+        await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await using var b = await (await spilled.CreateDatabaseAsync("db")).CreateSessionAsync();
+        const int count = 160;
+        foreach (var session in new[] { a, b })
+        {
+            await SeedSide(session, "a", leftType, leftKey);
+            await SeedSide(session, "b", rightType, rightKey);
+        }
+        foreach (string shape in new[] { "arithmetic", "cast", "coalesce", "case", "text" })
+        {
+            foreach (string side in new[] { "build", "probe", "both" })
+            {
+                string Key(string table, string type, bool build)
+                {
+                    string column = table + (shape == "text" ? ".txt" : ".k");
+                    if (side != "both" && build != (side == "build")) { return column; }
+                    return shape switch
+                    {
+                        "arithmetic" => $"({column}+0)",
+                        "cast" => $"CAST({column} AS {(type == "INT" ? "BIGINT" : type)})",
+                        "coalesce" => $"COALESCE({column},CAST(NULL AS {type}))",
+                        "case" => $"CASE WHEN {table}.id>=0 THEN {column} ELSE CAST(NULL AS {type}) END",
+                        _ => table == "a" ? "LOWER(a.txt)" : "UPPER(b.txt)",
+                    };
+                }
+                string source = $"a {kind} JOIN b ON {Key("a", leftType, kind == "RIGHT")}={Key("b", rightType, kind != "RIGHT")}";
+                string sql = $"SELECT a.id,b.id,a.k,b.k,a.txt,b.txt FROM {(normalized ? "(" + source + ")" : source)} ORDER BY a.id NULLS FIRST,b.id NULLS FIRST";
+                // Act
+                await using var expected = (DatabaseResultSet)await a.ExecuteAsync(sql);
+                await using var actual = (DatabaseResultSet)await b.ExecuteAsync(sql);
+
+                // Assert independently of the fitting hash. Only row zero can lack a match.
+                var rows = await Rows(actual);
+                int unmatched = leftKey == "NULL" || rightKey == "NULL" ? 1 : 0;
+                rows.Length.ShouldBe(count + (kind == "FULL" ? unmatched : kind == "INNER" ? -unmatched : 0), sql);
+                rows.Count(row => row.Cells[0] is int id && Equals(row.Cells[1], id)).ShouldBe(count - unmatched, sql);
+                rows.ShouldBe(await Rows(expected), sql);
+                AssertColumnMetadata(actual, expected);
+                var fitting = a.LastStatementMetrics!;
+                var metrics = b.LastStatementMetrics!;
+                fitting.JoinAccessPaths.ShouldBe(["join-hash"], sql);
+                metrics.JoinAccessPaths.ShouldBe(["join-hash"], sql);
+                SqlHashSpillMetrics.For(fitting).ShouldBeNull(sql);
+                var stages = SqlHashSpillMetrics.For(metrics).ShouldNotBeNull(sql);
+                stages.JoinSpilled.ShouldBeTrue(sql);
+                stages.Runs.ShouldBeGreaterThan(0, sql);
+                stages.ProbeChunkReads.ShouldBeGreaterThan(0, sql);
+                metrics.JoinCandidatePairs.ShouldBe(fitting.JoinCandidatePairs, sql);
+                metrics.PeakHashMemoryBytes.ShouldBeLessThanOrEqualTo(262144, sql);
+                metrics.HashMemoryBytes.ShouldBe(0, sql);
+                metrics.PlainSelectMemoryBytes.ShouldBe(0, sql);
+            }
+        }
+        TempBytes(spilled.TempSpace!).ShouldBe(0);
+        Files(spilled).ShouldBe(0);
+
+        async Task SeedSide(SqlDatabaseSession session, string table, string type, string firstKey)
+        {
+            await session.ExecuteAsync($"CREATE TABLE {table}(id INT,k {type},txt TEXT COLLATE case_insensitive,pad TEXT)");
+            string padding = new('x', 1024);
+            for (int start = 0; start < count; start += 40)
+            {
+                string values = string.Join(',', Enumerable.Range(start, 40).Select(i =>
+                {
+                    string key = i == 0 ? firstKey : (i + 10).ToString(CultureInfo.InvariantCulture);
+                    string text = key == "NULL" ? "NULL" : $"'{(table == "a" ? "MIXED" : "mixed")}{i}'";
+                    return $"({i},{key},{text},'{padding}')";
+                }));
+                await session.ExecuteAsync($"INSERT INTO {table} VALUES" + values);
+            }
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Fitting computed common-type join keys match hand-derived rows (#1788)")]
     [InlineData("coalesce")]
     [InlineData("char-text")]
@@ -93,7 +174,7 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("real-numeric")]
     public async Task ExecuteAsync_ComputedCommonTypeKeys_ShouldMatchDerivedRows(string shape)
     {
-        // Arrange: G=67,108,864 B, Q=67,108,864 B. Computed-key spilling is a follow-up.
+        // Arrange: G=67,108,864 B, Q=67,108,864 B.
         await using var engine = await Create("computed-key-fit", 67108864);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         string left = shape.StartsWith("char", StringComparison.Ordinal) ? "CHAR(3)" : shape == "real-numeric" ? "REAL" : "INT";

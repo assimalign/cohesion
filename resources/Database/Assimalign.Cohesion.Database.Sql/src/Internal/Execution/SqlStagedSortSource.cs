@@ -31,14 +31,15 @@ internal sealed class SqlStagedSortSource : IDisposable
     internal long ReadBufferBytes => StorageTempSpace.PageSize + (long)_run.MaximumRecordLength;
     internal long ReadReservation => ReadBufferBytes + (_sharedStatement ? 256 + 2 * MaximumDecodedRowBytes : 0);
 
-    internal SqlStagedSortSource(SqlDatabaseSession owner, SqlStatementMetrics metrics, long budget, long grant)
+    internal SqlStagedSortSource(SqlDatabaseSession owner, SqlStatementMetrics metrics, long budget, long grant, bool sequential = false)
     {
         System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(metrics)?.HasOptionalArenas != true);
         if (!metrics.IsInternalResult) { SqlSpillLifetime.CheckCapacity(owner); }
         Owner = owner; _metrics = metrics; _budget = budget;
-        int bound = SqlTempSort.Bound(grant);
-        if (grant < 65536 || bound < 16) { Refuse(); }
+        // A join buffer is read in insertion order. It needs no sixteen-way
+        // merge arena alongside the active hash cache and its decode scratch.
         _bound = SqlTempSort.Bound(grant, 2);
+        if (grant < 65536 || !sequential && SqlTempSort.Bound(grant) < 16) { Refuse(); }
         var shared = metrics.IsStageResult ? SqlHashSpillMetrics.JoinTemp(metrics, owner) : SqlHashSpillMetrics.For(metrics)?.JoinStatement;
         _sharedStatement = shared is not null;
         Statement = shared ?? owner.Database.Engine.TempSpace!.CreateStatement(owner.Database.Engine.StatementTempSpaceQuota);
@@ -49,10 +50,10 @@ internal sealed class SqlStagedSortSource : IDisposable
     }
     internal static SqlStagedSortSource? For(List<object?[]> rows) => _sources.TryGetValue(rows, out var value) ? value : null;
     internal static void Add(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,
-        SqlStatementMetrics metrics, long budget, SqlDatabaseSession owner, CancellationToken token)
+        SqlStatementMetrics metrics, long budget, SqlDatabaseSession owner, CancellationToken token, bool sequential = false)
     {
         if (_sources.TryGetValue(rows, out var existing)) { existing.Append(row, token); return; }
-        var source = new SqlStagedSortSource(owner, metrics, budget, budget - metrics.HashMemoryBytes + memory.Bytes);
+        var source = new SqlStagedSortSource(owner, metrics, budget, budget - metrics.HashMemoryBytes + memory.Bytes, sequential);
         try
         {
             for (int i = 0; i < rows.Count; i++)

@@ -13,18 +13,41 @@ internal sealed partial class SqlPlanExecutor
             && CanSpillJoinRows(plan, owner);
 
     private bool CanSpillJoinRows(SqlJoinPlan plan, SqlDatabaseSession? owner)
+        => owner?.Database.Engine.TempSpace is not null && EligibleHashJoin(plan);
+
+    private bool EligibleHashJoin(SqlJoinPlan plan)
     {
-        if (owner?.Database.Engine.TempSpace is null || !CanPipelineSelectRetention() || plan.IsDistinct) { return false; }
+        if (!CanPipelineSelectRetention() || plan.IsDistinct) { return false; }
         for (int i = 0; i < plan.Bindings.Count; i++)
         { if (plan.Bindings[i].Source.Derived is { IsCorrelated: true }) { return false; } }
         for (int i = 0; i < plan.Steps.Count; i++)
-        { if (plan.Steps[i].Hash is not { InnerExpressions: null, OuterExpressions: null }) { return false; } }
+        { if (plan.Steps[i].Hash is null) { return false; } }
         return true;
     }
 
+    private static bool HasComputedHash(SqlJoinPlan plan)
+    {
+        for (int i = 0; i < plan.Steps.Count; i++)
+        { if (plan.Steps[i].Hash is { Computed: true }) { return true; } }
+        return false;
+    }
+
+    private bool MissingJoinTemp(SqlJoinPlan plan, SqlStatementContext statement, object?[] row, SqlExecutionException failure)
+        => failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode &&
+            statement.ExecutionSession is { Database.Engine.TempSpace: null } &&
+            _definitions.StatementMemoryBudget >= 262144 && HasComputedHash(plan) && EligibleHashJoin(plan) &&
+            SqlHashJoinSpill.FitsCache(row, _definitions.StatementMemoryBudget);
+
+    private static SqlExecutionException JoinTempUnavailable(SqlExecutionException failure)
+        => new(StorageTempException.StatementQuotaCode, ErrorMessages.ComputedJoinTempUnavailable, failure);
+
+    private SqlDatabaseSession? ProbeSpillOwner(SqlJoinPlan plan, SqlStatementContext statement, SqlDatabaseSession? owner)
+        => CanSpillMixedJoinBuild(plan, owner) ? owner :
+            statement.ExecutionSession is { Database.Engine.TempSpace: null } absent && EligibleHashJoin(plan) ? absent : null;
+
     private bool CanSpillJoinBuild(SqlJoinPlan plan, SqlHashJoinPath? keys,
         SqlDatabaseSession? owner, SqlExecutionException error)
-        => keys is { InnerExpressions: null, OuterExpressions: null }
+        => keys is not null
             && error.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode && CanSpillMixedJoinBuild(plan, owner);
 
     private static bool IsJoinTempCleanupFailure(Exception failure)

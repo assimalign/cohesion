@@ -384,12 +384,21 @@ internal sealed partial class SqlPlanner
 
     /// <summary>Proves and extracts mandatory hash keys for binding and optional physical costing.</summary>
     internal static SqlHashJoinPath? HashKeys(SqlBoundExpression? condition, IReadOnlyList<SqlRelationBinding> bindings,
-        IReadOnlyList<SqlCatalogColumn> columns, int inner, int? lastInner = null, bool fullFrame = false, int innerMask = 0)
+        IReadOnlyList<SqlCatalogColumn> columns, int inner, int? lastInner = null, bool fullFrame = false,
+        int innerMask = 0, bool allowFallibleKeys = false)
     {
         // Skipping nonmatching pairs must not suppress errors, application calls or lazy scalars.
         if (condition is null) { return null; }
         var referenced = new HashSet<int>();
-        if (!JoinRestrictionColumns(condition, referenced, columns)) { return null; }
+        if (!JoinRestrictionColumns(condition, referenced, columns))
+        {
+            // Only an unconditional equality can evaluate a potentially failing or
+            // volatile operand at input time. Keep arbitrary ON residuals, predicate
+            // pushdown, join reordering and MERGE on the original safety proof.
+            if (!allowFallibleKeys || !fullFrame || condition is not SqlBoundBinary { Operator: SqlBinaryOperator.Equal } key ||
+                !Comparable(HashOperandType(key.Left, referenced, columns),
+                    HashOperandType(key.Right, referenced, columns), key.Collation)) { return null; }
+        }
         // Every ON term is skipped for nonmatching hash keys. Derived text has no stored
         // codec guarantee of valid Unicode, even when it appears only in a residual term.
         if (bindings.Any(binding => binding.Source.Derived is not null && referenced.Any(ordinal =>
@@ -403,9 +412,17 @@ internal sealed partial class SqlPlanner
         var collations = new List<Collation>();
         List<SqlBoundExpression>? outerExpressions = null;
         List<SqlBoundExpression>? innerExpressions = null;
+        // Plain column joins already recheck their entire condition. Avoid
+        // allocating residual lists for them, including those with inequalities.
+        bool keepResidual = fullFrame && condition is SqlBoundLogical && HasComputedEquality(condition);
+        List<SqlBoundExpression>? residual = null;
         foreach (var term in Terms(condition))
         {
-            if (term is not SqlBoundBinary { Operator: SqlBinaryOperator.Equal } equality) { continue; }
+            if (term is not SqlBoundBinary { Operator: SqlBinaryOperator.Equal } equality)
+            {
+                if (keepResidual) { (residual ??= []).Add(term); }
+                continue;
+            }
             SqlBoundExpression source, probe;
             if (equality.Left is SqlBoundColumn a && equality.Right is SqlBoundColumn b)
             {
@@ -413,23 +430,31 @@ internal sealed partial class SqlPlanner
                 bool leftInner = innerMask == 0 ? a.Ordinal >= binding.Offset && a.Ordinal < endOrdinal : InsideJoinMask(a.Ordinal, bindings, innerMask);
                 bool rightInner = innerMask == 0 ? b.Ordinal >= binding.Offset && b.Ordinal < endOrdinal : InsideJoinMask(b.Ordinal, bindings, innerMask);
                 if (leftInner == rightInner || columns[a.Ordinal].Type.Type == DatabaseType.Character ||
-                    columns[b.Ordinal].Type.Type == DatabaseType.Character) { continue; }
+                    columns[b.Ordinal].Type.Type == DatabaseType.Character)
+                {
+                    if (keepResidual) { (residual ??= []).Add(term); }
+                    continue;
+                }
                 source = leftInner ? a : b;
                 probe = leftInner ? b : a;
             }
             else
             {
-                if (!fullFrame || !TryHashExpressionKey(equality, columns, bindings, binding.Offset, endOrdinal, innerMask, out bool leftInner)) { continue; }
+                if (!fullFrame || !TryHashExpressionKey(equality, columns, bindings, binding.Offset, endOrdinal, innerMask, out bool leftInner))
+                {
+                    if (keepResidual) { (residual ??= []).Add(term); }
+                    continue;
+                }
                 source = leftInner ? equality.Left : equality.Right;
                 probe = leftInner ? equality.Right : equality.Left;
                 // Backfill earlier column keys only when this side first needs an expression vector.
                 if (probe is not SqlBoundColumn)
                 {
-                    outerExpressions ??= outer.Select(static ordinal => (SqlBoundExpression)new SqlBoundColumn(ordinal)).ToList();
+                    outerExpressions ??= ColumnKeys(outer);
                 }
                 if (source is not SqlBoundColumn)
                 {
-                    innerExpressions ??= local.Select(static ordinal => (SqlBoundExpression)new SqlBoundColumn(ordinal)).ToList();
+                    innerExpressions ??= ColumnKeys(local);
                 }
             }
             outer.Add(probe is SqlBoundColumn outerColumn ? outerColumn.Ordinal : -1);
@@ -438,8 +463,51 @@ internal sealed partial class SqlPlanner
             innerExpressions?.Add(source);
             collations.Add(equality.Collation.Resolve(null));
         }
-        return outer.Count == 0 ? null : new(outer.ToArray(), local.ToArray(), collations.ToArray(),
-            outerExpressions?.ToArray(), innerExpressions?.ToArray());
+        if (outerExpressions is not null || innerExpressions is not null)
+        {
+            // Use only slots belonging to the opposite input, including when
+            // the search chose non-contiguous leaves. No extra slots on column paths.
+            int nextProbe = 0, nextBuild = 0;
+            foreach (int ordinal in referenced)
+            {
+                bool inside = innerMask == 0 ? ordinal >= binding.Offset && ordinal < endOrdinal
+                    : InsideJoinMask(ordinal, bindings, innerMask);
+                var ordinals = inside ? outer : local;
+                ref int slot = ref (inside ? ref nextProbe : ref nextBuild);
+                while (slot < ordinals.Count && ordinals[slot] >= 0) { slot++; }
+                if (slot < ordinals.Count) { ordinals[slot++] = ordinal; }
+            }
+            int probeExtra = 0, buildExtra = 0;
+            for (int i = 0; i < outer.Count; i++)
+            {
+                if (outer[i] < 0) { outer[i] = --probeExtra; }
+                if (local[i] < 0) { local[i] = --buildExtra; }
+            }
+            // All accepted equalities are tested on the saved values. Keep
+            // only the remaining conjuncts, in written order, for the caller.
+            return new SqlComputedHashJoinPath(outer.ToArray(), local.ToArray(), collations.ToArray(),
+                outerExpressions?.ToArray(), innerExpressions?.ToArray(),
+                residual is null ? null : residual.Count == 1 ? residual[0] : new SqlBoundLogical(false, residual.ToArray()));
+        }
+        return outer.Count == 0 ? null : new(outer.ToArray(), local.ToArray(), collations.ToArray());
+
+        static List<SqlBoundExpression> ColumnKeys(List<int> ordinals)
+        {
+            var vector = new List<SqlBoundExpression>(ordinals.Count + 1);
+            foreach (int ordinal in ordinals) { vector.Add(new SqlBoundColumn(ordinal)); }
+            return vector;
+        }
+
+        static bool HasComputedEquality(SqlBoundExpression expression)
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            if (expression is SqlBoundLogical { IsOr: false } and)
+            {
+                foreach (var operand in and.Operands) { if (HasComputedEquality(operand)) { return true; } }
+            }
+            return expression is SqlBoundBinary { Operator: SqlBinaryOperator.Equal } equality &&
+                (equality.Left is not SqlBoundColumn || equality.Right is not SqlBoundColumn);
+        }
 
         static IEnumerable<SqlBoundExpression> Terms(SqlBoundExpression expression)
         {
@@ -465,8 +533,11 @@ internal sealed partial class SqlPlanner
         var other = columns[b].Type.Type;
         if (!Comparable(left, other, equality.Collation) || left == DatabaseType.Character || other == DatabaseType.Character ||
             TextOrNull(left) && bindings.Any(binding => binding.Source.Derived is not null)) { return null; }
-        return new SqlHashJoinPath([-1], [-1], [equality.Collation.Resolve(null)],
-            [a < boundary ? equality.Left : equality.Right], [a < boundary ? equality.Right : equality.Left]);
+        var probe = a < boundary ? equality.Left : equality.Right;
+        var build = a < boundary ? equality.Right : equality.Left;
+        return new SqlComputedHashJoinPath([probe is SqlBoundColumn ? Ordinal(probe) : Ordinal(build)],
+            [build is SqlBoundColumn ? Ordinal(build) : Ordinal(probe)], [equality.Collation.Resolve(null)],
+            [probe], [build], null);
 
         static int Ordinal(SqlBoundExpression key) => key switch
         {
@@ -483,14 +554,58 @@ internal sealed partial class SqlPlanner
         return false;
     }
 
+    // Unlike a pushed restriction, a join key may fail. Prove its comparison
+    // family and collect every dependency without folding or running the operand.
+    private static DatabaseType? HashOperandType(SqlBoundExpression expression, HashSet<int> columns,
+        IReadOnlyList<SqlCatalogColumn> schema)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        switch (expression)
+        {
+            case SqlBoundCast cast:
+                return TypeOf(cast.Operand) is null ? null : cast.Target.Storage.Type;
+            case SqlBoundCoalesce coalesce:
+                foreach (var argument in coalesce.Arguments) { if (TypeOf(argument) is null) { return null; } }
+                return coalesce.ResultType;
+            case SqlBoundCase choice:
+                if (choice.Input is not null && TypeOf(choice.Input) is null) { return null; }
+                foreach (var branch in choice.Whens)
+                {
+                    if (!branch.Collation.IsFixed || TypeOf(branch.Condition) is null || TypeOf(branch.Result) is null) { return null; }
+                }
+                return choice.ElseResult is not null && TypeOf(choice.ElseResult) is null ? null : choice.ResultType;
+            case SqlBoundCall call when call.Collation.IsFixed:
+                foreach (var argument in call.Arguments) { if (TypeOf(argument) is null) { return null; } }
+                return call.Function.ReturnType.Storage.Type is DatabaseType.Null ? null : call.Function.ReturnType.Storage.Type;
+            case SqlBoundBinary { Operator: SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
+                or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo } binary:
+                // The comparison proof needs the numeric family. The evaluator
+                // determines the actual width and representation of each result.
+                return TypeOf(binary.Left) is { } left && SqlFunctionResolver.IsNumeric(left) &&
+                    TypeOf(binary.Right) is { } right && SqlFunctionResolver.IsNumeric(right) ? left : null;
+            case SqlBoundBinary { Operator: SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual
+                or SqlBinaryOperator.LessThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual } comparison:
+                return Comparable(TypeOf(comparison.Left), TypeOf(comparison.Right), comparison.Collation) ? DatabaseType.Boolean : null;
+            case SqlBoundIsNull test:
+                return TypeOf(test.Operand) is not null ? DatabaseType.Boolean : null;
+            case SqlBoundUnary { Operator: SqlUnaryOperator.Negate or SqlUnaryOperator.Plus } sign:
+                return TypeOf(sign.Operand) is { } type && SqlFunctionResolver.IsNumeric(type) ? type : null;
+            default:
+                return JoinRestrictionType(expression, columns, schema);
+        }
+
+        DatabaseType? TypeOf(SqlBoundExpression child) => HashOperandType(child, columns, schema);
+    }
+
     private static bool TryHashExpressionKey(SqlBoundBinary equality, IReadOnlyList<SqlCatalogColumn> columns,
         IReadOnlyList<SqlRelationBinding> bindings, int startOrdinal, int endOrdinal, int innerMask, out bool leftInner)
     {
         var left = new HashSet<int>();
         var right = new HashSet<int>();
         leftInner = false;
-        if (!JoinRestrictionColumns(equality.Left, left, columns) ||
-            !JoinRestrictionColumns(equality.Right, right, columns) || left.Count == 0 || right.Count == 0) { return false; }
+        if (HashOperandType(equality.Left, left, columns) is null or DatabaseType.Character ||
+            HashOperandType(equality.Right, right, columns) is null or DatabaseType.Character ||
+            left.Count == 0 || right.Count == 0) { return false; }
         bool Inside(int ordinal) => innerMask == 0 ? ordinal >= startOrdinal && ordinal < endOrdinal
             : InsideJoinMask(ordinal, bindings, innerMask);
         leftInner = left.All(Inside);
