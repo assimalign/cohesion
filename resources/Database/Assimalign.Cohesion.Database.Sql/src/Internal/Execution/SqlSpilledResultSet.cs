@@ -35,6 +35,7 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
     private bool _disposed;
     private bool _ownsStatement;
     private bool _relationLease;
+    internal SqlExecutionException? MembershipRefusal { get; set; }
     internal Location? Location { get; set; }
     internal bool IsRelationCache { get; private set; }
     private readonly byte _resultFlags;
@@ -58,14 +59,15 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
         metrics.ReservePlainSelectMemory(bytes, budget);
         return bytes;
     }
-    internal static void ReleaseRelation(List<object?[]> rows)
+    internal static void ReleaseRelation(List<object?[]> rows, SqlStatementMetrics metrics)
     {
+        if (metrics.Spill is null) { return; }
         var relations = _relations;
         if (relations is null || !relations.TryGetValue(rows, out var retained)) { return; }
         relations.Remove(rows); retained.Dispose();
     }
     internal static IEnumerable<object?[]> ReadRelation(List<object?[]> rows, SqlStatementMetrics metrics, long budget, CancellationToken token)
-        => _relations?.TryGetValue(rows, out var retained) == true ? retained.ReadValues(metrics, budget, token) : rows;
+        => metrics.Spill is not null && _relations?.TryGetValue(rows, out var retained) == true ? retained.ReadValues(metrics, budget, token) : rows;
 
     internal IEnumerable<object?[]> ReadValues(SqlStatementMetrics metrics, long budget, CancellationToken token, bool rawValues = false)
     {

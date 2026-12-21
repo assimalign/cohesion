@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
-using System.Threading;
 
 using Assimalign.Cohesion.Database.Storage;
 
@@ -13,7 +11,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlWindowSpillMetrics
 {
-    private static ConditionalWeakTable<SqlStatementMetrics, Dictionary<SqlWindowGroup, SqlWindowSpillMetrics>>? _values;
     private long _bytes;
     private long _peak;
     private long _runs;
@@ -27,7 +24,7 @@ internal sealed class SqlWindowSpillMetrics
     internal static void Record(SqlStatementMetrics metrics, SqlWindowGroup group, StorageTempStatement statement, long runs, int passes, bool indexedPartition = true)
     {
         if (!metrics.IsAnalyzing) { return; }
-        var groups = LazyInitializer.EnsureInitialized(ref _values).GetValue(metrics, _ => new(ReferenceEqualityComparer.Instance));
+        var groups = metrics.BeginSpill().Windows ??= new(ReferenceEqualityComparer.Instance);
         if (!groups.TryGetValue(group, out var value)) { groups.Add(group, value = new()); }
         value._bytes = Math.Max(value._bytes, statement.PhysicalBytes); value._peak = statement.PeakBytes;
         value._runs += runs; value._passes += passes;
@@ -36,7 +33,7 @@ internal sealed class SqlWindowSpillMetrics
 
     internal static void MarkMaterializedOutput(SqlStatementMetrics metrics, SqlWindowAggregatePlan plan)
     {
-        if (_values is not { } values || !values.TryGetValue(metrics, out var groups)) { return; }
+        if (metrics.Spill?.Windows is not { } groups) { return; }
         foreach (var group in plan.Groups)
         {
             if (groups.TryGetValue(group, out var value) && value._indexedPartition) { value._materializedOutput = true; }
@@ -47,7 +44,7 @@ internal sealed class SqlWindowSpillMetrics
     // projection that materialized its result has no output run of its own to report.
     internal static bool HasMaterializedOutput(SqlStatementMetrics metrics, SqlWindowAggregatePlan plan)
     {
-        if (_values is not { } values || !values.TryGetValue(metrics, out var groups)) { return false; }
+        if (metrics.Spill?.Windows is not { } groups) { return false; }
         foreach (var group in plan.Groups)
         {
             if (groups.TryGetValue(group, out var value) && value._materializedOutput) { return true; }
@@ -56,7 +53,7 @@ internal sealed class SqlWindowSpillMetrics
     }
 
     internal static string Detail(SqlStatementMetrics? metrics, SqlWindowGroup group)
-        => metrics is not null && _values?.TryGetValue(metrics, out var groups) == true && groups.TryGetValue(group, out var value)
+        => metrics?.Spill?.Windows is { } groups && groups.TryGetValue(group, out var value)
             ? $"; spilled_bytes={value._bytes}; spill_peak_bytes={value._peak}; spill_runs={value._runs}; spill_merge_passes={value._passes}" : "";
 
     private sealed class DebugView { public DebugView(SqlWindowSpillMetrics value) { } }

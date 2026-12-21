@@ -128,7 +128,27 @@ internal sealed class SqlStatementMetrics
         set => (References ??= new()).LiveIndexBuilds = value;
     }
 
-    internal SqlStatementReferences? References { get; set; }
+    // Promote the optional reference cache slot only on a handoff. Both caches can
+    // coexist, and copies of the context still share a single statement owner.
+    private object? _referencesOrSpill;
+    internal SqlStatementReferences? References
+    {
+        get => _referencesOrSpill is SqlStatementSpill spill ? spill.References : (SqlStatementReferences?)_referencesOrSpill;
+        set
+        {
+            if (_referencesOrSpill is SqlStatementSpill spill) { spill.References = value; }
+            else { _referencesOrSpill = value; }
+        }
+    }
+
+    internal SqlStatementSpill? Spill => _referencesOrSpill as SqlStatementSpill;
+    internal SqlStatementSpill BeginSpill()
+    {
+        if (Spill is { } spill) { return spill; }
+        var state = new SqlStatementSpill { References = References };
+        _referencesOrSpill = state;
+        return state;
+    }
 
     // Keep wire-only state in the shared statement object, rather than every context copy.
     internal SqlResultPreparation? ResultPreparation { get; set; }

@@ -77,19 +77,19 @@ internal sealed partial class SqlPlanExecutor
             }
 
             _definitions.ObserveSelectRetention?.Invoke("join-matches", false, matches.Count);
-            if (SqlOutputSpool.For(matches) is { } outputSource)
+            if (matchBytes.Spool is SqlOutputSpool outputSource)
             {
                 return MaterializeSelect(outputSource.Read(cancellationToken), plan.Projections, [], plan.Limit, plan.Offset,
                     plan.IsDistinct, evaluator, plan.OrderByProjections, cancellationToken, spillOwner: spillOwner);
             }
-            if (SqlStagedSortSource.For(matches) is { } spooled)
+            if (matchBytes.Spool is SqlStagedSortSource spooled)
             {
                 if (hashInput is not null)
                 {
                     spooled.Seal(cancellationToken);
                     var input = new HashGroupInput(((DatabaseResultSet)MaterializeProjected(plan.Projections, [])).Columns,
                         spooled, plan.Projections, evaluator);
-                    SqlStagedSortSource.Detach(matches); return input;
+                    matchBytes.Spool = null; return input;
                 }
                 return MaterializeStagedSort(spooled, plan.Projections, plan.OrderBy, plan.Limit, plan.Offset, plan.IsDistinct,
                     evaluator, plan.OrderByProjections, cancellationToken,
@@ -103,16 +103,16 @@ internal sealed partial class SqlPlanExecutor
             return MaterializeSelect(matches, plan.Projections, plan.OrderBy, plan.Limit, plan.Offset,
                 plan.IsDistinct, evaluator, plan.OrderByProjections, cancellationToken, spillOwner: spillOwner, hashInput: hashInput);
         }
-        catch (Exception exception) { if (matches is not null) { SqlOutputSpool.Release(matches, exception); SqlStagedSortSource.ReleaseAfterFailure(matches, exception); } throw; }
+        catch (Exception exception) { if (matches is not null) { SqlOutputSpool.Release(ref matchBytes, exception); SqlStagedSortSource.Release(ref matchBytes, exception); } throw; }
         finally
         {
             try
             {
                 if (matches is not null)
                 {
-                    try { SqlOutputSpool.Release(matches); }
+                    try { SqlOutputSpool.Release(ref matchBytes); }
                     catch (SqlExecutionException) { /* Storage counted cleanup; preserve the computed result. */ }
-                    SqlStagedSortSource.Release(matches);
+                    SqlStagedSortSource.Release(ref matchBytes);
                 }
             }
             finally { ReleaseSelectMemory(ref matchBytes); ReleaseSelectMemory(ref derivedBytes); }
@@ -329,10 +329,10 @@ internal sealed partial class SqlPlanExecutor
                                     }
                                     else { RetainNestedLoopInner(buffer, item, ref buffered[level].Memory, plan, spillOwner, cancellationToken); }
                                 }
-                                SqlJoinInnerSpool.For(buffer)?.Seal(cancellationToken);
+                                (buffered[level].Memory.Spool as SqlJoinInnerSpool)?.Seal(cancellationToken);
                                 SqlRowCollector.ObserveBuffer?.Invoke("join-inner", buffer);
                             }
-                            candidates = ReadNestedLoopInner(buffered[level].Rows!, cancellationToken);
+                            candidates = ReadNestedLoopInner(buffered[level].Rows!, buffered[level].Memory, cancellationToken);
                         }
                         else
                         {
@@ -381,7 +381,7 @@ internal sealed partial class SqlPlanExecutor
             foreach (var cursor in cursors) { cursor?.Dispose(); }
             foreach (var hash in hashes) { hash?.Dispose(); }
             for (int index = 0; index < buffered.Length; index++)
-            { SqlJoinInnerSpool.Release(buffered[index].Rows); ReleaseSelectMemory(ref buffered[index].Memory); }
+            { buffered[index].Memory.Spool?.Dispose(); ReleaseSelectMemory(ref buffered[index].Memory); }
         }
 
         IEnumerable<object?[]> ReadInput(int binding)

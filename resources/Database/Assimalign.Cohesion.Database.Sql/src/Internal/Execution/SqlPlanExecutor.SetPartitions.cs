@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
@@ -13,9 +12,8 @@ internal sealed partial class SqlPlanExecutor
 {
     [System.Diagnostics.DebuggerDisplay("SQL set-operation stage")]
     [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
-    private sealed class SetOperationSpill : IDisposable
+    internal sealed class SetOperationSpill : IDisposable
     {
-        private static ConditionalWeakTable<List<object?[]>, SetOperationSpill>? _rows;
         private readonly SqlPlanExecutor _executor;
         private readonly SqlSetOperationPlan _plan;
         private readonly SqlStatementMetrics _metrics;
@@ -64,11 +62,6 @@ internal sealed partial class SqlPlanExecutor
             { ReleaseWorkspace(); Refuse(failure); throw; }
             catch { ReleaseWorkspace(); throw; }
         }
-
-        internal static SetOperationSpill? For(List<object?[]> rows)
-            => _rows?.TryGetValue(rows, out var stage) == true ? stage : null;
-        internal static void Attach(List<object?[]> rows, SetOperationSpill stage)
-        { LazyInitializer.EnsureInitialized(ref _rows).Add(rows, stage); }
 
         internal void BeginOperand() => ClearUnionSeen();
 

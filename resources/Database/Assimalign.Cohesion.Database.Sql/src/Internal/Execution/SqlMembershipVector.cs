@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
@@ -18,21 +17,17 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlMembershipVector : IDisposable
 {
-    private static ConditionalWeakTable<SqlStatementMetrics, HashSet<SqlMembershipVector>>? _active;
-    private static ConditionalWeakTable<SqlSpilledResultSet, SqlExecutionException>? _inputs;
-
     internal static void ObserveInput(DatabaseResult result, SqlStatementMetrics metrics, SqlExecutionException? previous)
     {
         if (result is SqlSpilledResultSet spilled && SqlOperatorSpillRefusal.Latest(metrics) is { } refusal &&
             !ReferenceEquals(previous, refusal))
         {
-            var inputs = LazyInitializer.EnsureInitialized(ref _inputs);
-            if (!inputs.TryGetValue(spilled, out _)) { inputs.Add(spilled, refusal); }
+            spilled.MembershipRefusal ??= refusal;
         }
     }
 
     internal static SqlExecutionException? InputRefusal(DatabaseResultSet result)
-        => result is SqlSpilledResultSet spilled && _inputs?.TryGetValue(spilled, out var refusal) == true ? refusal : null;
+        => (result as SqlSpilledResultSet)?.MembershipRefusal;
 
     private readonly SqlSubqueryBinding _query;
     private readonly SqlStatementMetrics _metrics;
@@ -191,7 +186,7 @@ internal sealed class SqlMembershipVector : IDisposable
             SqlRowCollector.ObserveSpill?.Invoke("membership-sealed");
             if (_count > 0)
             {
-                LazyInitializer.EnsureInitialized(ref _active).GetValue(_metrics, static _ => []).Add(this);
+                (_metrics.BeginSpill().Membership ??= []).Add(this);
                 return [this];
             }
             Dispose();
@@ -318,9 +313,9 @@ internal sealed class SqlMembershipVector : IDisposable
 
     internal static void CloseStatement(SqlStatementMetrics metrics)
     {
-        if (_active?.TryGetValue(metrics, out var vectors) != true) { return; }
-        _active!.Remove(metrics);
-        foreach (var vector in vectors!) { vector.Dispose(); }
+        if (metrics.Spill is not { Membership: { } vectors } spill) { return; }
+        spill.Membership = null;
+        foreach (var vector in vectors) { vector.Dispose(); }
     }
 
     public void Dispose()
@@ -336,7 +331,7 @@ internal sealed class SqlMembershipVector : IDisposable
         catch (Exception failure) when (IsSpillFailure(failure)) { _refusal.Data["MembershipCleanup"] = failure; }
         finally
         {
-            if (_active?.TryGetValue(_metrics, out var vectors) == true) { vectors.Remove(this); }
+            _metrics.Spill?.Membership?.Remove(this);
             _metrics.ReleasePlainSelectMemory(_reserved);
             _lifetime.DetachStatement(_statement);
             SqlIndexedSpillMetrics.Record(_metrics, _query, _bytes, _partitions, _passes);

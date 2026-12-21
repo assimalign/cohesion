@@ -644,18 +644,18 @@ internal sealed partial class SqlPlanExecutor
             if (retainRows is not null) { _definitions.ObserveSelectRetention?.Invoke("subquery-body", true, rows.Count); }
             if (collection is SqlOutputSpool finished)
             { return finished.Take(((DatabaseResultSet)MaterializeProjected(plan.Projections, [])).Columns, cancellationToken); }
-            if (hashInput is not null && SqlStagedSortSource.For(rows) is { } spooled)
+            if (hashInput is not null && retainedBytes.Spool is SqlStagedSortSource spooled)
             {
                 spooled.Seal(cancellationToken);
                 var input = new HashGroupInput(((DatabaseResultSet)MaterializeProjected(plan.Projections, [])).Columns, spooled);
-                SqlStagedSortSource.Detach(rows); return input;
+                retainedBytes.Spool = null; return input;
             }
             return MaterializeProjected(plan.Projections, rows);
         }
-        catch (Exception failure) { SqlOutputSpool.Release(rows, failure); if (hashInput is not null) { SqlStagedSortSource.ReleaseAfterFailure(rows, failure); } throw; }
+        catch (Exception failure) { SqlOutputSpool.Release(ref retainedBytes, failure); if (hashInput is not null) { SqlStagedSortSource.Release(ref retainedBytes, failure); } throw; }
         finally
         {
-            try { if (collection is SqlRowCollector ordered) { ordered.Dispose(); } SqlOutputSpool.Release(rows); if (hashInput is not null) { SqlStagedSortSource.Release(rows); } }
+            try { if (collection is SqlRowCollector ordered) { ordered.Dispose(); } SqlOutputSpool.Release(ref retainedBytes); if (hashInput is not null) { SqlStagedSortSource.Release(ref retainedBytes); } }
             finally { ReleaseSelectMemory(ref retainedBytes); ReleaseSelectMemory(ref seenBytes); }
         }
     }

@@ -645,8 +645,11 @@ record L and decoded row D, stays charged for that buffer's entire join lifetime
 readers release their page before the next pass. FULL still requires the planner's safe
 hash key (CS05070 for a non-equi FULL); supported FULL/hash parents can consume spooled
 nested-loop subtrees, retaining the existing charged match flags and unmatched order.
-SqlJoinInnerSpool and set stages hang off existing lists through weak tables, leaving the
-shared fitting join iterators' allocation layout intact.
+Each flat or normalized join buffer owns its writer through the existing SqlSelectMemory
+slot. Set operands run serially. The statement keeps one stage per active set plan and
+identifies the suspended operand by its row list. The converter captures the stage once
+on entry. A refusal returns the cursor to the caller, which drains the prefix and resumes
+on that stage. Cleanup releases those owners in reverse registration order.
 
 Normalized buffers seal when their node completes, before a sibling is built; only one
 current inner writer can use handoff scratch. Persistent set writers are charged before
@@ -815,6 +818,21 @@ the larger-grant output-refusal band. This follows PostgreSQL
 src/backend/utils/sort/tuplestore.c:798-882 (switch to a temporary file and dump retained
 tuples); Cohesion's grant remains per statement rather than per operator.
 
+Spill bookkeeping is local to the statement and the individual buffer (#1872).
+A collector, inner loop or staged source can reuse the wide-cell map slot in
+SqlSelectMemory once the prefix has drained. That slot holds the writer through the
+rest of the handoff, including a deferred sort. Window inputs transfer their writer
+directly to the consumer. A recursive spool replaces its retired ring. Fitting buffers
+never consult a weak table to find a writer.
+
+SqlStatementMetrics creates SqlStatementSpill on first use, preserving any existing
+reference cache in the same slot. It holds spill counters, refusals and active stages
+shared by copies of the statement context. Nested operators have separate buffers even
+when they share a grant. A later execution starts with fresh metrics. Retained relations
+still use a weak association keyed by their shared row list. Reads and cleanup check the
+statement's spill state first. The session and engine weak registries track delivered
+results across statement boundaries and reclaim abandoned runs when either owner closes.
+
 An independent nested SELECT inherits the explicitly permitted statement session.
 Derived/view/CTE caches retain an already spilled result directly; a fitting result whose
 cache copy refuses is drained once to a run. ReadRelation decodes that cache in order,
@@ -852,8 +870,11 @@ delivery exits dispose the result too, including early client disconnects. Cance
 preserves the initiating error and releases statement-owned files. No page latch spans
 a temporary call. Startup sweeping removes leftovers after an abrupt stop.
 
-CTAS first attempts its original source/batch reservations. Only on copy refusal does it
-clear consumed source cells and release their payload charges, retaining and charging
+CTAS first attempts its original source and batch reservations. The first refused
+buffer or record reservation checks copy-credit eligibility by walking the plan and
+checking inferred domains. The copy reuses that decision across rows and batches.
+A fitting copy skips this check. On an eligible refusal the copy tracks consumed cells
+locally, clearing them and releasing their payload charges while retaining and charging
 the source arrays through enumeration. Subsequent rows transfer ownership as they are
 encoded. For null/fixed-width sources that cannot release enough cell payload, the existing
 64-record batch uses its fixed 520,472 B allowance beyond the grant; successful reservations

@@ -77,7 +77,7 @@ internal sealed partial class SqlPlanExecutor
     private void TryAdmitSetLeft(List<object?[]> left, ref long bytes, SqlSetOperationPlan plan,
         SqlStatementContext statement, CancellationToken token)
     {
-        if (SetOperandPending.For(left) is not null) { return; }
+        if (SetStages.For(statement.Metrics, plan)?.Pending is not null) { return; }
         try { bytes += AdmitSelectRows(left, token, includeWindow: true); }
         catch (SqlExecutionException failure) when (CanSpillSetOperation(statement, failure))
         { SetOperandPending.Attach(left, new SetOperandPending(failure), statement.Metrics, plan); }
@@ -100,7 +100,10 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
-            SetOperationSpill.For(rows)?.BeginOperand();
+            // A refusal returns immediately to the caller, which drains the prefix
+            // and resumes separately. The stage cannot change inside this loop.
+            var stage = SetStages.For(statement.Metrics, plan)?.Stage;
+            stage?.BeginOperand();
             _subqueryValues = parent is null ? null : new SqlSubqueryValues(parent);
             statement.Metrics.BeginStageResult();
             try { result = (DatabaseResultSet)await ExecuteAsync(operand, statement, token).ConfigureAwait(false); }
@@ -122,7 +125,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 token.ThrowIfCancellationRequested();
                 var converted = ConvertSetRow(reader.Current, result.Columns, conversions, plan, evaluator);
-                if (SetOperationSpill.For(rows) is { } stage) { stage.Append(converted, token); continue; }
+                if (stage is not null) { stage.Append(converted, token); continue; }
                 if (seen is not null && seen.Contains(converted)) { continue; }
                 try
                 {
@@ -177,12 +180,13 @@ internal sealed partial class SqlPlanExecutor
     private void StartSetUnionSpill(List<object?[]> rows, HashSet<object?[]>? seen, SqlSetOperationPlan plan,
         SqlStatementContext statement, CancellationToken token, SqlExecutionException? failure = null)
     {
-        if (SetOperationSpill.For(rows) is not null) { return; }
-        failure ??= SetOperandPending.For(rows)!.Refusal;
+        var stages = SetStages.GetOrCreate(statement.Metrics, plan);
+        if (stages.Stage is not null) { return; }
+        failure ??= stages.Pending!.Refusal;
         seen?.Clear(); seen?.TrimExcess();
         var stage = new SetOperationSpill(this, plan, statement, failure, union: true, unionSeen: seen);
-        RegisterSetStage(statement.Metrics, plan, stage);
-        SetOperationSpill.Attach(rows, stage);
+        stages.Stage = stage;
+        stages.Owners.Add(stage);
         for (int i = 0; i < rows.Count; i++) { stage.Append(rows[i], token); rows[i] = []; }
         rows.Clear(); rows.Capacity = 0;
     }
@@ -190,10 +194,13 @@ internal sealed partial class SqlPlanExecutor
     private async Task<List<object?[]>> ResumeSetOperandAsync(List<object?[]> rows, SqlSetOperationPlan plan,
         SqlStatementContext statement, CancellationToken token)
     {
-        if (SetOperandPending.Take(rows) is not { } pending) { return rows; }
+        var stages = SetStages.For(statement.Metrics, plan)!;
+        if (stages.Pending is not { } pending || !ReferenceEquals(stages.PendingRows, rows)) { return rows; }
+        stages.Pending = null;
+        stages.PendingRows = null;
         try
         {
-            var stage = SetOperationSpill.For(rows)!;
+            var stage = stages.Stage!;
             if (pending.Current is { } current) { stage.Append(current, token); }
             if (pending.Result is not { } result) { return rows; }
             // The base source already completed. Its retained result is released only
@@ -215,10 +222,11 @@ internal sealed partial class SqlPlanExecutor
     private async Task<List<object?[]>> SpillSetSidesAsync(List<object?[]> left, List<object?[]>? right,
         SqlSetOperationPlan plan, SqlStatementContext statement, CancellationToken token, SqlExecutionException? failure = null)
     {
-        failure ??= (SetOperandPending.For(left) ?? SetOperandPending.For(right!))!.Refusal;
+        var stages = SetStages.GetOrCreate(statement.Metrics, plan);
+        failure ??= stages.Pending!.Refusal;
         var stage = new SetOperationSpill(this, plan, statement, failure, union: false);
-        RegisterSetStage(statement.Metrics, plan, stage);
-        SetOperationSpill.Attach(left, stage);
+        stages.Stage = stage;
+        stages.Owners.Add(stage);
         for (int i = 0; i < left.Count; i++) { stage.Append(left[i], token); left[i] = []; }
         left.Clear(); left.Capacity = 0;
         await ResumeSetOperandAsync(left, plan, statement, token).ConfigureAwait(false);
@@ -231,7 +239,6 @@ internal sealed partial class SqlPlanExecutor
         }
         else
         {
-            SetOperationSpill.Attach(right, stage);
             for (int i = 0; i < right.Count; i++) { stage.Append(right[i], token); right[i] = []; }
             right.Clear(); right.Capacity = 0;
             await ResumeSetOperandAsync(right, plan, statement, token).ConfigureAwait(false);
@@ -239,31 +246,47 @@ internal sealed partial class SqlPlanExecutor
         return left;
     }
 
-    private static IEnumerable<object?[]> ReadSetRows(List<object?[]> rows, CancellationToken token)
+    private static IEnumerable<object?[]> ReadSetRows(List<object?[]> rows, SetOperationSpill? stage, CancellationToken token)
     {
-        if (SetOperationSpill.For(rows) is not { } stage) { return rows; }
+        if (stage is null) { return rows; }
         if (rows.Count != 0) { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.SetStageRowsRetained); }
         stage.Complete(token); return stage.Read(token);
     }
 
-    private static ConditionalWeakTable<SqlStatementMetrics, Dictionary<SqlSetOperationPlan, List<IDisposable>>>? _setStages;
-    private static void RegisterSetStage(SqlStatementMetrics metrics, SqlSetOperationPlan plan, IDisposable stage)
+    // Operands execute serially. Only one cursor can be suspended, and either
+    // side can own it. Preserve reverse registration order during unwinding.
+    [System.Diagnostics.DebuggerDisplay("SQL set stages")]
+    [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
+    internal sealed class SetStages
     {
-        var owners = LazyInitializer.EnsureInitialized(ref _setStages).GetValue(metrics, _ => new(ReferenceEqualityComparer.Instance));
-        if (!owners.TryGetValue(plan, out var stages)) { owners.Add(plan, stages = []); }
-        stages.Add(stage);
+        internal readonly List<IDisposable> Owners = [];
+        internal SetOperationSpill? Stage;
+        internal SetOperandPending? Pending;
+        internal List<object?[]>? PendingRows;
+
+        internal static SetStages? For(SqlStatementMetrics metrics, SqlSetOperationPlan plan)
+            => metrics.Spill?.Sets?.GetValueOrDefault(plan);
+
+        internal static SetStages GetOrCreate(SqlStatementMetrics metrics, SqlSetOperationPlan plan)
+        {
+            var sets = metrics.BeginSpill().Sets ??= new(ReferenceEqualityComparer.Instance);
+            if (!sets.TryGetValue(plan, out var stages)) { sets.Add(plan, stages = new()); }
+            return stages;
+        }
+
+        private sealed class DebugView { public DebugView(SetStages value) { } }
     }
+
     private static void ReleaseSetStages(SqlStatementMetrics metrics, SqlSetOperationPlan plan)
     {
-        if (_setStages?.TryGetValue(metrics, out var owners) != true || !owners!.Remove(plan, out var stages)) { return; }
-        for (int i = stages.Count - 1; i >= 0; i--) { stages[i].Dispose(); }
-        if (owners.Count == 0) { _setStages!.Remove(metrics); }
+        if (metrics.Spill?.Sets is not { } sets || !sets.Remove(plan, out var stages)) { return; }
+        for (int i = stages.Owners.Count - 1; i >= 0; i--) { stages.Owners[i].Dispose(); }
     }
 
     private static void RecordSetStageFailure(SqlStatementMetrics metrics, SqlSetOperationPlan plan, Exception failure)
     {
-        if (_setStages?.TryGetValue(metrics, out var owners) != true || !owners!.TryGetValue(plan, out var stages)) { return; }
-        foreach (var stage in stages)
+        if (SetStages.For(metrics, plan) is not { } stages) { return; }
+        foreach (var stage in stages.Owners)
         {
             if (stage is SetOperandPending pending) { pending.Failure = failure; }
             else if (stage is SetOperationSpill spilled) { spilled.Failure = failure; }
@@ -272,9 +295,8 @@ internal sealed partial class SqlPlanExecutor
 
     [System.Diagnostics.DebuggerDisplay("SQL set operand continuation")]
     [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
-    private sealed class SetOperandPending : IDisposable
+    internal sealed class SetOperandPending : IDisposable
     {
-        private static ConditionalWeakTable<List<object?[]>, SetOperandPending>? _pending;
         private SqlStatementMetrics? _metrics;
         internal readonly SqlExecutionException Refusal;
         internal DatabaseResultSet? Result;
@@ -288,15 +310,15 @@ internal sealed partial class SqlPlanExecutor
             IAsyncEnumerator<DatabaseRow>? reader = null, object?[]? current = null,
             SqlExpressionEvaluator? evaluator = null, IReadOnlyList<SqlBoundExpression>? conversions = null, long resultBytes = 0)
         { Refusal = refusal; Result = result; Reader = reader; Current = current; Evaluator = evaluator; Conversions = conversions; ResultBytes = resultBytes; }
-        internal static SetOperandPending? For(List<object?[]>? rows)
-            => rows is not null && _pending?.TryGetValue(rows, out var pending) == true ? pending : null;
         internal static void Attach(List<object?[]> rows, SetOperandPending pending, SqlStatementMetrics metrics, SqlSetOperationPlan plan)
         {
-            pending._metrics = metrics; LazyInitializer.EnsureInitialized(ref _pending).Add(rows, pending);
-            RegisterSetStage(metrics, plan, pending);
+            var stages = SetStages.GetOrCreate(metrics, plan);
+            System.Diagnostics.Debug.Assert(stages.Pending is null);
+            pending._metrics = metrics;
+            stages.Pending = pending;
+            stages.PendingRows = rows;
+            stages.Owners.Add(pending);
         }
-        internal static SetOperandPending? Take(List<object?[]> rows)
-        { var pending = For(rows); _pending?.Remove(rows); return pending; }
         internal async ValueTask CloseAsync(SqlStatementMetrics metrics)
         {
             Current = null;

@@ -31,7 +31,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     int start = rows.Count;
                     await MaterializeSetOperandAsync(operand.Query, operand.Values, plan, statement, cancellationToken, rows, seen).ConfigureAwait(false);
-                    if (SetOperandPending.For(rows) is not null)
+                    if (SetStages.For(statement.Metrics, plan)?.Pending is not null)
                     {
                         ReleaseSelectMemory(ref retainedBytes); ReleaseSelectMemory(ref seenBytes);
                         StartSetUnionSpill(rows, seen, plan, statement, cancellationToken);
@@ -57,8 +57,8 @@ internal sealed partial class SqlPlanExecutor
             {
                 var left = await MaterializeSetOperandAsync(plan.Operands[0].Query, plan.Operands[0].Values, plan, statement, cancellationToken).ConfigureAwait(false);
                 TryAdmitSetLeft(left, ref operandBytes, plan, statement, cancellationToken);
-                var right = SetOperandPending.For(left) is not null ? null : await MaterializeSetOperandAsync(plan.Operands[1].Query, plan.Operands[1].Values, plan, statement, cancellationToken).ConfigureAwait(false);
-                if (SetOperandPending.For(left) is not null || right is not null && SetOperandPending.For(right) is not null)
+                var right = SetStages.For(statement.Metrics, plan)?.Pending is not null ? null : await MaterializeSetOperandAsync(plan.Operands[1].Query, plan.Operands[1].Values, plan, statement, cancellationToken).ConfigureAwait(false);
+                if (SetStages.For(statement.Metrics, plan)?.Pending is not null)
                 { ReleaseSelectMemory(ref operandBytes); rows = await SpillSetSidesAsync(left, right, plan, statement, cancellationToken).ConfigureAwait(false); }
                 else
                 {
@@ -98,7 +98,7 @@ internal sealed partial class SqlPlanExecutor
                     }
                 }
             }
-            return MaterializeSetResult(ReadSetRows(rows, cancellationToken), plan, statement, evaluator, cancellationToken);
+            return MaterializeSetResult(ReadSetRows(rows, SetStages.For(statement.Metrics, plan)?.Stage, cancellationToken), plan, statement, evaluator, cancellationToken);
         }
         catch (Exception failure) when (statement.Session is not null
             && SqlHashSpillMetrics.For(statement.Metrics)?.JoinStatement is not null && SqlOperatorSpillRefusal.IsTemporary(statement.Metrics, failure))
@@ -114,8 +114,7 @@ internal sealed partial class SqlPlanExecutor
     {
         // Root dispatch has evaluated CanSpillSetOperation once and carried its
         // answer in the existing session slot. Every operand keeps that decision.
-        System.Diagnostics.Debug.Assert(destination is null || SetOperationSpill.For(destination) is null || statement.Session is not null);
-        return statement.Session is not null || destination is not null && SetOperationSpill.For(destination) is not null
+        return statement.Session is not null
             ? MaterializePermittedSetOperandAsync(operand, conversions, plan, statement, cancellationToken, destination, seen)
             : MaterializeSetOperandBaseAsync(operand, conversions, plan, statement, cancellationToken, destination, seen);
     }

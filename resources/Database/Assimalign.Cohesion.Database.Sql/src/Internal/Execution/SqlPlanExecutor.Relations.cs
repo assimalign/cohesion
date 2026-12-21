@@ -84,7 +84,7 @@ internal sealed partial class SqlPlanExecutor
         }
         catch (Exception failure)
         {
-            try { SqlSpilledResultSet.ReleaseRelation(rows); }
+            try { SqlSpilledResultSet.ReleaseRelation(rows, _metrics!); }
             catch (SqlExecutionException cleanup) { failure.Data[nameof(SqlSpilledResultSet)] = cleanup; }
             throw;
         }
@@ -108,7 +108,7 @@ internal sealed partial class SqlPlanExecutor
             foreach (var entry in relations)
             {
                 var rows = entry.Value;
-                try { SqlSpilledResultSet.ReleaseRelation(rows); }
+                try { SqlSpilledResultSet.ReleaseRelation(rows, _metrics!); }
                 catch (SqlExecutionException) { /* Storage counted cleanup; preserve the enclosing statement outcome. */ }
                 rows.Clear(); rows.Capacity = 0;
             }

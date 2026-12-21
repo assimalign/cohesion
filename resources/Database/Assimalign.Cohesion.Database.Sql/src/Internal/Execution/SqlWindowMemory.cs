@@ -37,6 +37,11 @@ internal sealed class SqlWindowMemory : IDisposable
     }
 
     internal static SqlWindowMemory? Current => _current.Value;
+    internal SqlExecutionException? SpillRefusal => _metrics.Spill?.WindowRefusals?.GetValueOrDefault(this);
+
+    internal void RecordSpillRefusal(SqlExecutionException failure)
+        => (_metrics.BeginSpill().WindowRefusals ??= []).TryAdd(this, failure);
+
     internal static SqlWindowMemory? For(SqlStatementMetrics? metrics)
         => Current is { } memory && ReferenceEquals(memory._metrics, metrics) ? memory : null;
 
@@ -227,7 +232,7 @@ internal sealed class SqlWindowMemory : IDisposable
 
     public void Dispose()
     {
-        SqlWindowInputSpool.ForgetRefusal(this);
+        _metrics.Spill?.WindowRefusals?.Remove(this);
         _current.Value = _previous;
         _entries = []; _buckets = []; _partitionRows = null;
         _metrics.ReleaseHashMemory(_reserved);
