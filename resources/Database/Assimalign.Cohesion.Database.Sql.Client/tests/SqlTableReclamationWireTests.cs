@@ -44,10 +44,10 @@ public sealed class SqlTableReclamationWireTests
                 await connection.ExecuteAsync("DROP TABLE retired", cancellationToken: timeout.Token);
                 await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync("SELECT * FROM retired", cancellationToken: timeout.Token));
                 await connection.ExecuteAsync("INSERT INTO users VALUES (3, 'after-drop', 300)", cancellationToken: timeout.Token);
-                events.Events.ShouldNotContain(entry => entry.EventId == 23);
+                events.Events.ShouldNotContain(entry => entry.EventId == 16);
                 await old.ExecuteAsync("COMMIT", cancellationToken: timeout.Token);
-                while (events.Events.Count(entry => entry.EventId == 23) < 2) { await Task.Delay(5, timeout.Token); }
-                var completed = events.Events.Where(entry => entry.EventId == 23).ToArray();
+                while (events.Events.Count(entry => entry.EventId == 16) < 2) { await Task.Delay(5, timeout.Token); }
+                var completed = events.Events.Where(entry => entry.EventId == 16).ToArray();
                 completed.Length.ShouldBe(2);
                 completed.Select(entry => entry.Payload![2]).Distinct().Count().ShouldBe(2);
                 reclaimed = completed.Sum(entry => (long)entry.Payload![3]!);
@@ -64,8 +64,8 @@ public sealed class SqlTableReclamationWireTests
                 using var events = new EventSourceRecorder(EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Sql"), EventLevel.Informational);
                 await using var connection = await harness.Client.ConnectAsync(timeout.Token);
                 await connection.ExecuteAsync("DROP TABLE retired", cancellationToken: timeout.Token);
-                while (events.Events.Count(entry => entry.EventId == 23) < 2) { await Task.Delay(5, timeout.Token); }
-                var completed = events.Events.Where(entry => entry.EventId == 23).ToArray();
+                while (events.Events.Count(entry => entry.EventId == 16) < 2) { await Task.Delay(5, timeout.Token); }
+                var completed = events.Events.Where(entry => entry.EventId == 16).ToArray();
                 completed.Select(entry => entry.Payload![2]).Distinct().Count().ShouldBe(2);
                 completed.Sum(entry => (long)entry.Payload![3]!).ShouldBe(reclaimed);
             }

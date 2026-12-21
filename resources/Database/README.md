@@ -49,6 +49,13 @@ its provisioning vocabulary. [Database.Sql.Schema](Assimalign.Cohesion.Database.
 supplies SQL declarations, compilation, canonical serialization and migration
 planning. The SDK build task uses it without referencing the SQL engine or transports.
 
+[Database.Sql.Schema.Migrations](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
+adds the typed builder extensions. Its supplier reads `dbo.__cohesion_schema` and
+returns one script for a changed declaration. The last statement records the new
+document. The SQL engine runs declared scripts in order during Build. Each statement
+commits independently. After interruption, supply the same declaration to resume
+after the committed prefix. Verify checks the recorded state without executing scripts.
+
 `DatabaseObjectOwner` distinguishes `Schema` objects from `Adhoc` objects. SQL
 uses `Schema` for objects created by static and supplied scripts, including scripts
 from the add-on. SQL refuses direct ad-hoc changes to those definitions. The [system-view matrix](Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1)

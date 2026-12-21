@@ -106,9 +106,11 @@ and `IEquatable<T>` on value objects stay.
      defaults to `false`, the public member throws `NotSupportedException` while it is `false`,
      and the `Core`'s default body throws `NotSupportedException` too.
      `DatabaseInstance` has no capability member (owner decision 50 of 2026-10-09, O34a):
-     schema provisioning, its one capability until then, belongs to the SQL model, which
-     provisions the databases its engine builder declares and applies a schema through
-     `SqlDatabase.ApplySchemaAsync`.
+     schema provisioning, its one capability until then, belongs to the SQL model. The SQL
+     engine provisions the databases its engine builder declares by running their scripts, and
+     `Sql.Schema.Migrations` adds `Schema(...)` and `AddDatabase(SqlSchema)` to the builders and
+     supplies each typed schema change as a script through `Scripts(...)` (owner decision of
+     2026-12-20).
    - a lifecycle hook behind a non-virtual public member, such as `DisposeAsyncCore` behind
      `DisposeAsync`, or a worker's trigger wait behind `Run`.
    - an observer hook. Observer hooks are `protected internal virtual` with empty bodies, so the

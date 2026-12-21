@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database;
 /// Compiled into each model assembly from the root's <c>shared</c> folder, as the builder state is:
 /// each model's engine records its declarations in a field of its own and refuses the drop in its
 /// own drop core, inside the root base's traced drop, so the refusal is traced like any failed drop.
-/// The SQL engine records richer declarations (a schema and a collation each) and refuses through
+/// The SQL engine records richer declarations (scripts and a collation for each database) and refuses through
 /// the same message.
 /// </remarks>
 internal static class DatabaseDeclarations

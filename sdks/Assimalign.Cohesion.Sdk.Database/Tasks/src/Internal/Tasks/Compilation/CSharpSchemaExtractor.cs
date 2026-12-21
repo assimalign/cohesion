@@ -395,15 +395,14 @@ internal sealed class CSharpSchemaExtractor
             principals.OrderBy(static item => item.Name, StringComparer.Ordinal).ToArray());
     }
 
-    // A declaration every SQL engine build refuses before it touches a file (CS03101, owner
-    // decision 58 of 2026-10-09) fails the project's build instead of its first start. It is still
-    // extracted, so the other checks do not report what its absence would cause.
+    // Diagnose principal and grant declarations at the call site. Keep extracting them so that
+    // the other checks do not report errors for a missing declaration.
     private void ReportUnprovisionable(IMethodSymbol method, InvocationExpressionSyntax invocation)
     {
         Error(
             "COHDBSDK108",
-            $"SqlSchemaBuilder.{method.Name} declares what no SQL engine can provision yet: every engine build refuses it " +
-            "before touching any file (CS03101, owner decision 58). Remove it; principals and grants wait for their DDL.",
+            $"SqlSchemaBuilder.{method.Name} requires principal and grant DDL, which SQL does not support. " +
+            "Remove the declaration. The migration add-on refuses it during planning (CS03105).",
             invocation.GetLocation());
     }
 
@@ -714,10 +713,8 @@ internal sealed class CSharpSchemaExtractor
         };
     }
 
-    // table.Check(name, sql): both arguments compile-time string constants, read as written. The SQL
-    // is not parsed here: the task references no SQL parser, and a function the predicate calls is
-    // registered on the engine builder, which the SDK never sees. The engine's build binds the
-    // predicate before it touches a file (owner decision 64; CS03101).
+    // Read the two constant strings as written. The engine binds functions in the predicate
+    // against the application's registrations when it executes the generated DDL.
     private SchemaCheckSource? ExtractCheck(SemanticModel model, InvocationExpressionSyntax operation, IMethodSymbol method, string tableName)
     {
         ExpressionSyntax? nameExpression = GetArgument(operation, method, "name", 0);

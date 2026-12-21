@@ -381,6 +381,12 @@ SQL completes an interrupted empty creation during its engine build (#1158). The
 the empty data/catalog state and finishes dbo and the format marker before publication. A catalog
 with user data and no marker is refused.
 
+The SQL engine runs static and supplied scripts before Hosting starts servers.
+`Database.Sql.Schema.Migrations` supplies one script for each changed declaration.
+A failed statement stops Build. Earlier statements remain committed and the same
+script resumes on restart. Verify checks the recorded declaration and receipts
+without executing a returned script. Hosting has no schema migration worker.
+
 SQL uses a worker for requested physical table rewrites. Hosting reads the root
 `DatabaseInstance.Provisioning` observation without referencing SQL: operation/object,
 one-based position and total, pending/running, rows processed/total when known, and failure code.

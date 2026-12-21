@@ -58,7 +58,7 @@ internal static class SqlRowCodec
     /// The SQL record-space version stored in the catalog. It covers the catalog tuples,
     /// row layouts and physical index registrations, including posting methods and spatial bounds.
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 50;
+    internal const int RecordSpaceFormatVersion = 51;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.

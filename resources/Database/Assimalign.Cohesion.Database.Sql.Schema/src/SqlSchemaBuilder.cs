@@ -47,13 +47,10 @@ public sealed class SqlSchemaBuilder
     /// <param name="configure">Configures the type.</param>
     /// <exception cref="ArgumentNullException"><paramref name="configure"/> is null.</exception>
     /// <remarks>
-    /// The declaration lowers to a domain of the SQL engine (phase E3), named for
-    /// <typeparamref name="T"/>'s simple name, which must be a SQL identifier, over the representation
-    /// <see cref="SqlTypeBuilder.Decimal"/> configures. Every column whose member is of
-    /// <typeparamref name="T"/> is declared with the domain. The SQL engine whose builder declares the
-    /// database registers the domain when it builds, engine-wide (a domain it registers already, of the
-    /// same name and base type, is the same domain), and refuses one that conflicts before it touches
-    /// any file.
+    /// The domain takes the simple name of <typeparamref name="T"/>, which must be a SQL identifier,
+    /// and the representation configured by <see cref="SqlTypeBuilder.Decimal"/>. Each member of
+    /// <typeparamref name="T"/> uses that domain. The migration add-on emits <c>CREATE DOMAIN</c>
+    /// before dependent tables and refuses to redefine an existing domain under the same name.
     /// </remarks>
     public void Type<T>(Action<SqlTypeBuilder> configure)
     {
@@ -91,9 +88,8 @@ public sealed class SqlSchemaBuilder
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty or whitespace.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="configure"/> is null.</exception>
     /// <remarks>
-    /// The declaration compiles, but a SQL engine has no principal or grant DDL yet: its Build
-    /// refuses a declared database whose schema declares a principal, before any file is touched
-    /// (owner decision 58 of 2026-10-09).
+    /// A portable document can describe principals and grants. SQL lacks the corresponding DDL,
+    /// so the migration add-on refuses the declaration during planning (<c>CS03105</c>).
     /// </remarks>
     public void Principal(string name, Action<SqlPrincipalBuilder> configure)
     {

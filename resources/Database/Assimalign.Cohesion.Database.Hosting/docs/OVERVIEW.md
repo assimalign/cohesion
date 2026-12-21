@@ -35,7 +35,9 @@ integrations, on its services (`builder.Services.AddSqlEngine(...)`). Either reg
 `DatabaseEngineRegistration` in `Services`, the one registry the builder keeps, as Web's does. Names
 are checked before factories run. Model builders
 declare servers, workers and databases; Build opens or creates the databases before servers accept.
-SQL executes declared scripts in Build. A failure disposes already-built owned products.
+SQL executes declared scripts in Build. The `Schema` extension used above supplies one
+script for a changed declaration. A failure disposes already-built owned products.
+Committed statements survive. Restart with the same declaration to resume the script.
 Health observes model-neutral progress including physical SQL table rewrites. Independent
 storage-safety latches take the database offline.
 

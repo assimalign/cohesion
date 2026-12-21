@@ -13,8 +13,7 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
 {
-    // Logical kind-12 records for the next catalog format. Format 50 still uses EncodeScript
-    // and the single-record reader. Only this codec's tests consume the new representation.
+    // Kind 12 has one header and independently chunked lists in logical key order.
     internal static class ScriptReceiptCodec
     {
         private const int header = 0;
@@ -37,7 +36,7 @@ public sealed partial class SqlCatalog
             if (metadata.Length > SlottedPage.MaxRecordSize)
             {
                 throw new SqlCatalogException("CS05042", string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ScriptReceiptTooLarge, receipt.Name, metadata.Length, SlottedPage.MaxRecordSize, 0, 0));
+                    ErrorMessages.ScriptHeaderTooLarge, receipt.Name, metadata.Length, SlottedPage.MaxRecordSize));
             }
 
             var records = new List<byte[]> { metadata.ToArray() };
@@ -72,12 +71,27 @@ public sealed partial class SqlCatalog
         private static int PayloadCapacity(string name, string hash)
             => SlottedPage.MaxRecordSize - Prefix(name, hash, objects).AppendInt32(0).AppendBinary([]).Length;
 
+        // Physical slots can move independently. The logical key after the name and
+        // digest stays stable when a preceding list gains or loses a continuation.
+        internal static (int Section, int Ordinal) Key(ReadOnlySpan<byte> record)
+        {
+            var reader = new DatabaseKeyReader(record);
+            reader.Skip();
+            reader.Skip();
+            reader.Skip();
+            int section = reader.ReadInt32();
+            return (section, section == header ? 0 : reader.ReadInt32());
+        }
+
         // Input is one receipt in logical order. Do not sort, skip or coalesce records here.
         internal static SqlCatalogScript Decode(IReadOnlyList<byte[]> records)
+            => Decode(records, out _);
+
+        internal static SqlCatalogScript Decode(IReadOnlyList<byte[]> records, out int recordIndex)
         {
+            int position = 0;
             try
             {
-                int position = 0;
                 var reader = Next(records, ref position);
                 string name = ReadText(ref reader);
                 string hash = ReadText(ref reader);
@@ -96,7 +110,7 @@ public sealed partial class SqlCatalog
                 var claims = ReadList(objects, claimBytes, context.IReadOnlyListString);
                 var statements = ReadList(targets, targetBytes, context.IReadOnlyListString);
                 var types = ReadList(parameters, typeBytes, context.IReadOnlyListIReadOnlyListString);
-                if (position != records.Count) { throw Malformed(); }
+                if (position != records.Count) { position++; throw Malformed(); }
                 return new SqlCatalogScript(name, hash, count, completed, start, generation, claims, statements, types);
 
                 IReadOnlyList<T> ReadList<T>(int section, int remaining, JsonTypeInfo<IReadOnlyList<T>> type)
@@ -125,6 +139,11 @@ public sealed partial class SqlCatalog
             catch (Exception failure) when (failure is DatabaseTypeException or ArgumentException or JsonException or OverflowException)
             {
                 throw Malformed(failure);
+            }
+            finally
+            {
+                // A missing tail has no physical address. Report its last available predecessor.
+                recordIndex = Math.Max(0, position - 1);
             }
         }
 

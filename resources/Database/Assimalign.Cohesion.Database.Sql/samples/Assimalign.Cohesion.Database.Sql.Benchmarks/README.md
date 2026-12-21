@@ -23,14 +23,16 @@ QBS projects one stored 256-byte BINARY value from a separate one-column table. 
 outside measurement. Compare each case against itself: their source rows and output widths differ.
 The [Sql DESIGN](../../docs/DESIGN.md#typed-literals-1110) records the storage proof and the measured allocations.
 
-Q8 creates a file-backed database with 50 tables before measurement. Each measured Q8 sample is
-the complete engine `BuildAsync`: declare and compile the schema, create the engine, open and
-recover the database, bind its persisted definitions, and provision the already-applied schema.
-Engine disposal is outside the timed region.
+Q8 seeds a file-backed database with one script for all 50 tables, 50 secondary
+indexes and 49 foreign keys. The script also creates the history table and records
+the document. Q8C adds a CHECK using an immutable registered function to each table.
+The initial build commits 151 statements for Q8 and 201 for Q8C.
 
-Q8 seeds ten tables per declaration to stay within the format-50 receipt limit.
-`--cases Q8C` adds an immutable registered-function CHECK to every table.
-Q8D reports complete Build time with a DROP and the data file size.
+The timed region covers a subsequent `BuildAsync`. The engine opens the database
+and recovers it. The add-on compiles the declaration and reads the document and
+receipts. A matching declaration supplies no script. The engine checks persisted
+definitions before returning. Disposal stays outside the timed region.
+Q8D reports complete build time with a DROP and the data file size.
 
 The measurements below describe historical builds. The isolated apply and worker
 measurements and their instrumentation apply only to the archived revisions.
@@ -65,7 +67,7 @@ All five alternating medians, in invocation order, in milliseconds:
 | Q8 | 10.2314, 10.3892, 10.6509, 11.7185, 10.8545 | 10.0135, 9.7064, 10.2450, 10.6881, 11.8219 |
 
 Q8P's per-call median allocation was 44,376 bytes at the base and 608 bytes in B2, including
-harness overhead. Q8P is the isolated public apply measurement described above; Q8 reports
+harness overhead. Q8P measured isolated public apply. Q8 reported
 complete Build separately. Q8P alone does not establish the gate for provisioning inside Build.
 Both `Sql.AotSample` and `Sql.Benchmarks` published in Release with **zero IL2xxx/IL3xxx warnings**.
 
@@ -130,90 +132,8 @@ emit six `already_applied=1` lines. Filter to those six lines, discard the first
 ticks to milliseconds using the emitted frequency, and take the middle sorted value of the five.
 The best-of-five-medians value is the minimum of the five invocation medians for each span.
 
-### Reproduce the direct campaign
-
-Run from `C:\cw\b2` with fresh archive directories beneath this worktree's ignored `_out/b2`.
-These commands archive the two revisions without switching branches or creating other worktrees,
-copy the shared current harness, generate the instrumentation, bootstrap the Release build tasks,
-and publish both NativeAOT executables with the benchmark-only compile-item replacement.
-
-The recorded publication runner used `_out/b2/Q8PhaseInstrumentation.targets`, byte-identical to
-the tracked target beside this README. The tracked preparation helper adds path guards for its
-permanent location; its generated base and B2 C# copies were verified byte-identical to the ones
-used in this campaign. The commands below copy that target to the recorded path and use the
-tracked helper. The environment and publish arguments match `_out/b2/run-phase-publish.ps1`.
-
-```powershell
-Set-Location C:/cw/b2
-$ErrorActionPreference = 'Stop'
-$env:MSBUILDDISABLENODEREUSE='1'
-$env:NUGET_PACKAGES='C:\cw\b2\_out\b2\nuget-packages'
-$env:NUGET_HTTP_CACHE_PATH='C:\cw\b2\_out\b2\nuget-http-cache'
-$env:NUGET_SCRATCH='C:\cw\b2\_out\b2\nuget-scratch'
-$env:DOTNET_CLI_HOME='C:\cw\b2\_out\b2\dotnet-home'
-$env:TEMP='C:\cw\b2\_out\b2\temp'
-$env:TMP=$env:TEMP
-$env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
-$env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1'
-$env:PATH += ';C:\Program Files (x86)\Microsoft Visual Studio\Installer'
-$benchmark='resources/Database/Assimalign.Cohesion.Database.Sql/samples/Assimalign.Cohesion.Database.Sql.Benchmarks'
-$project="$benchmark/Assimalign.Cohesion.Database.Sql.Benchmarks.csproj"
-foreach ($directory in @('_out/b2', $env:NUGET_PACKAGES, $env:NUGET_HTTP_CACHE_PATH, $env:NUGET_SCRATCH, $env:DOTNET_CLI_HOME, $env:TEMP)) {
-    New-Item -ItemType Directory -Path $directory -Force | Out-Null
-}
-git archive --format=tar --output=C:/cw/b2/_out/b2/base-source.tar 2bf42d94b3a200662fb7e22c54f55607d9af4b94
-if ($LASTEXITCODE -ne 0) { throw 'Base archive failed' }
-git archive --format=tar --output=C:/cw/b2/_out/b2/b2-source.tar 48aa69372d8d19960c36ec073e036507abcf8304
-if ($LASTEXITCODE -ne 0) { throw 'B2 archive failed' }
-New-Item -ItemType Directory -Path _out/b2/base-source | Out-Null
-tar -xf C:/cw/b2/_out/b2/base-source.tar -C C:/cw/b2/_out/b2/base-source
-if ($LASTEXITCODE -ne 0) { throw 'Base extraction failed' }
-New-Item -ItemType Directory -Path _out/b2/b2-source | Out-Null
-tar -xf C:/cw/b2/_out/b2/b2-source.tar -C C:/cw/b2/_out/b2/b2-source
-if ($LASTEXITCODE -ne 0) { throw 'B2 extraction failed' }
-Copy-Item -LiteralPath "$benchmark/Q8PhaseInstrumentation.targets" -Destination _out/b2/Q8PhaseInstrumentation.targets
-foreach ($label in @('base','b2')) {
-    & ./scripts/resources/Database/Prepare-Q8PhaseInstrumentation.ps1 -TreeRoot "C:/cw/b2/_out/b2/$label-source" -Label $label -OutputRoot C:/cw/b2/_out/b2 -CopyCurrentHarness
-    Push-Location "C:/cw/b2/_out/b2/$label-source"
-    try {
-        dotnet build build/Tasks/Assimalign.Cohesion.Build.Tasks.csproj -c Release *> "C:/cw/b2/_out/b2/bootstrap-phase-$label.log"
-        if ($LASTEXITCODE -ne 0) { throw "Release bootstrap failed: $label" }
-        dotnet publish $project -c Release -r win-arm64 -o "C:/cw/b2/_out/b2/phase-$label" '-p:CustomAfterMicrosoftCommonTargets=C:/cw/b2/_out/b2/Q8PhaseInstrumentation.targets' "-p:B2PhaseTimerSource=C:/cw/b2/_out/b2/phase-timer/$label/SqlDeclaredDatabase.cs" *> "C:/cw/b2/_out/b2/publish-phase-$label.log"
-        if ($LASTEXITCODE -ne 0) { throw "NativeAOT publish failed: $label" }
-        if (Select-String -Path "C:/cw/b2/_out/b2/publish-phase-$label.log" -Pattern 'warning IL[23][0-9]{3}') { throw 'IL warning in instrumented harness' }
-    }
-    finally { Pop-Location }
-}
-```
-
-The exact paired measurement and median extraction from `_out/b2/run-phase-measure.ps1`:
-
-```powershell
-$ErrorActionPreference = 'Stop'
-$env:TEMP='C:\cw\b2\_out\b2\temp'
-$env:TMP=$env:TEMP
-$results = @()
-foreach ($round in 1..5) {
-    foreach ($label in @('base','b2')) {
-        $log="C:/cw/b2/_out/b2/q8-phase-$label-$round.log"
-        & "C:/cw/b2/_out/b2/phase-$label/Assimalign.Cohesion.Database.Sql.Benchmarks.exe" --cases Q8 --rows 0 --iterations 5 --label "$label-phase-$round" *> $log
-        if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 10; throw 'Phase benchmark failed' }
-        $measurements = @(Get-Content $log | Where-Object { $_ -match '^B2_PHASE6 already_applied=1 total_ticks=(\d+) post_open_ticks=(\d+) apply_ticks=(\d+) frequency=(\d+)$' } | ForEach-Object {
-            [pscustomobject]@{Total=[double]$Matches[1]*1000/[double]$Matches[4]; PostOpen=[double]$Matches[2]*1000/[double]$Matches[4]; Apply=[double]$Matches[3]*1000/[double]$Matches[4]}
-        })
-        if ($measurements.Count -ne 6) { throw "Expected 6 already-applied records, got $($measurements.Count) in $log" }
-        $samples=@($measurements | Select-Object -Skip 1)
-        $result=[pscustomobject]@{Label=$label;Round=$round;TotalMedianMs=($samples.Total | Sort-Object)[2];PostOpenMedianMs=($samples.PostOpen | Sort-Object)[2];ApplyMedianMs=($samples.Apply | Sort-Object)[2]}
-        $results += $result
-        $result | ConvertTo-Json -Compress
-    }
-}
-$results | ConvertTo-Json | Set-Content -LiteralPath C:/cw/b2/_out/b2/q8-phase-results.json
-```
-
-The direct publication logs are `_out/b2/publish-phase-base.log` and `publish-phase-b2.log`;
-the ten per-process logs are `q8-phase-{base,b2}-{1..5}.log` in the same directory. Both direct
-NativeAOT publications also reported zero IL2xxx/IL3xxx warnings.
+These historical measurements used a benchmark-only copy of the provisioner in
+each archived revision. The timing spans above belong to those implementations.
 
 ## Review-fix verification (2026-10-11)
 
@@ -258,60 +178,10 @@ The separate uninstrumented campaign's five invocation medians, in milliseconds:
 
 The Release `Sql.AotSample`, normal `Sql.Benchmarks` and instrumented `Sql.Benchmarks`
 publications all reported **zero IL2xxx/IL3xxx diagnostics**. The published NativeAOT sample
-passed **18 of 18 smoke checks** in process and over the wire. Exact publication commands follow;
-the benchmark-only replacement and archived original source timestamps are refreshed after the
-normal publications so incremental compilation cannot reuse the uninstrumented assembly.
+passed **18 of 18 smoke checks** in process and over the wire.
 
-```powershell
-Set-Location C:/cw/b2
-$env:MSBUILDDISABLENODEREUSE='1'
-$output='C:/cw/b2/_out/b2-review'
-$source="$output/src"
-$env:NUGET_PACKAGES='C:/cw/b2/_out/b2/nuget-packages'
-$env:NUGET_HTTP_CACHE_PATH="$output/nuget-http-cache"
-$env:NUGET_SCRATCH="$output/nuget-scratch"
-$env:DOTNET_CLI_HOME="$output/dotnet-home"
-$env:TEMP="$output/temp"
-$env:TMP=$env:TEMP
-$env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
-$env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1'
-$env:PATH += ';C:\Program Files (x86)\Microsoft Visual Studio\Installer'
-$benchmark='resources/Database/Assimalign.Cohesion.Database.Sql/samples/Assimalign.Cohesion.Database.Sql.Benchmarks'
-$project="$benchmark/Assimalign.Cohesion.Database.Sql.Benchmarks.csproj"
-$sample='resources/Database/Assimalign.Cohesion.Database.Sql/samples/Assimalign.Cohesion.Database.Sql.AotSample/Assimalign.Cohesion.Database.Sql.AotSample.csproj'
-foreach ($directory in @($output, $env:NUGET_HTTP_CACHE_PATH, $env:NUGET_SCRATCH, $env:DOTNET_CLI_HOME, $env:TEMP)) {
-    New-Item -ItemType Directory -Path $directory -Force | Out-Null
-}
-git archive --format=tar "--output=$output/native-source.tar" da23b378fbaf346ad02234299cf1e2d2fff5d906
-New-Item -ItemType Directory -Path $source | Out-Null
-tar -xf "$output/native-source.tar" -C $source
-Copy-Item -LiteralPath "$benchmark/Q8PhaseInstrumentation.targets" -Destination "$output/Q8PhaseInstrumentation.targets"
-& ./scripts/resources/Database/Prepare-Q8PhaseInstrumentation.ps1 -TreeRoot $source -Label review -OutputRoot $output
-Push-Location $source
-try {
-    dotnet build build/Tasks/Assimalign.Cohesion.Build.Tasks.csproj -c Release *> "$output/native-bootstrap-release.log"
-    dotnet publish $sample -c Release -r win-arm64 -o "$output/aot-sample" *> "$output/native-publish-aot-sample.log"
-    dotnet publish $project -c Release -r win-arm64 -o "$output/benchmarks" *> "$output/native-publish-benchmarks.log"
-    (Get-Item -LiteralPath "$output/phase-timer/review/SqlDeclaredDatabase.cs").LastWriteTimeUtc=[DateTime]::UtcNow
-    (Get-Item -LiteralPath 'resources/Database/Assimalign.Cohesion.Database.Sql/src/Internal/Provisioning/SqlDeclaredDatabase.cs').LastWriteTimeUtc=[DateTime]::UtcNow
-    dotnet publish $project -c Release -r win-arm64 -o "$output/phase-review" "-p:CustomAfterMicrosoftCommonTargets=$output/Q8PhaseInstrumentation.targets" "-p:B2PhaseTimerSource=$output/phase-timer/review/SqlDeclaredDatabase.cs" *> "$output/native-publish-phase-review.log"
-}
-finally { Pop-Location }
-& "$output/aot-sample/Assimalign.Cohesion.Database.Sql.AotSample.exe" *> "$output/native-aot-sample-smoke.log"
-foreach ($round in 1..5) {
-    & C:/cw/b2/_out/b2/phase-base/Assimalign.Cohesion.Database.Sql.Benchmarks.exe --cases Q8 --rows 0 --iterations 5 --label "base-review-phase-$round" *> "$output/q8-phase-base-$round.log"
-    & "$output/phase-review/Assimalign.Cohesion.Database.Sql.Benchmarks.exe" --cases Q8 --rows 0 --iterations 5 --label "review-review-phase-$round" *> "$output/q8-phase-review-$round.log"
-}
-foreach ($round in 1..5) {
-    & C:/cw/b2/_out/b2/baseline/Assimalign.Cohesion.Database.Sql.Benchmarks.exe --cases Q8 --rows 0 --iterations 5 --label "base-review-whole-$round" *> "$output/q8-whole-base-$round.log"
-    & "$output/benchmarks/Assimalign.Cohesion.Database.Sql.Benchmarks.exe" --cases Q8 --rows 0 --iterations 5 --label "review-review-whole-$round" *> "$output/q8-whole-review-$round.log"
-}
-```
-
-The ignored runner additionally checked every exit code, rejected IL2xxx/IL3xxx diagnostics, and
-required six `already_applied=1` records per direct invocation before using the median extraction
-above. Its initial incremental instrumented publication emitted no phase records and was rejected;
-the timestamp refresh above forced the successful recompilation used for every reported result.
+The archived campaign checked every exit code, rejected IL2xxx/IL3xxx diagnostics
+and required six completed reconciliation records per direct invocation.
 Publication logs, sample smoke output, the twenty final per-process logs,
 `q8-phase-results.json`, `q8-whole-results.json`, executable hashes in `q8-binary-identity.json`,
 and harness hashes in `q8-harness-identity.json` are retained under `_out/b2-review`.
@@ -335,22 +205,10 @@ through provisioning/definition validation, both below the 1 ms gate. File open/
 outside that gate, as in the B2 campaigns above. Tests were running concurrently on the host;
 no new before/after speedup claim is made. The executable reported NativeAOT, workstation GC,
 Windows 10.0.28000 and 12 processors, using .NET SDK 10.0.401. Publication emitted zero IL2xxx/IL3xxx
-diagnostics. This campaign uses the same benchmark-only source replacement and timing boundaries
-described above, updated to match 49a's internal provisioner call. The archive and generated timer
-are under `_out/q49`, with `publish.log`, `run-{1..5}.log`, `results.json` and
-`phase-timer/current/preparation.json`; the tracked helper refuses instrumenting a live worktree.
-
-Reproduce by archiving the revision beneath `_out/q49/src`, building its Release build tasks,
-running `scripts/resources/Database/Prepare-Q8PhaseInstrumentation.ps1 -TreeRoot C:/cw/b2/_out/q49/src -Label current
--OutputRoot C:/cw/b2/_out/q49`, then publishing the archived benchmark with
-`-p:CustomAfterMicrosoftCommonTargets=<Q8PhaseInstrumentation.targets>` and
-`-p:B2PhaseTimerSource=C:/cw/b2/_out/q49/phase-timer/current/SqlDeclaredDatabase.cs`.
-Run its native executable five times with `--cases Q8 --iterations 5 --rows 1`; retain the final
-five `already_applied=1` timing lines per invocation, as the helper's comments specify.
+diagnostics. This campaign used an instrumented archive of the 49a provisioner.
 
 The handoff campaign at `24691e207` repeats the same archive/publish/run procedure after the
-handoff-compensation correction. Its logs and metadata are under `_out/q49-final` (substitute
-that directory in the commands above); publication again emitted zero IL2xxx/IL3xxx diagnostics.
+handoff-compensation correction. Its logs and metadata are under `_out/q49-final` and publication again emitted zero IL2xxx/IL3xxx diagnostics.
 
 | Round | Reconciliation inside Build | Post-open provisioning | Complete provisioning including open/recovery |
 |---|---:|---:|---:|

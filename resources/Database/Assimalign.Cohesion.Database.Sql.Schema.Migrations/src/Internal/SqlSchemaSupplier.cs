@@ -95,20 +95,16 @@ internal static class SqlSchemaSupplier
         CancellationToken token, out SqlSchemaMigrationPlan plan)
     {
         var body = new StringBuilder();
-        var size = new SqlReceiptSize();
         if (source is null)
         {
             body.Append(bootstrap);
-            size.Bootstrap();
         }
-        plan = SqlSchemaMigrationPlanner.PlanForScript(source, desired, (op, statement) =>
+        plan = SqlSchemaMigrationPlanner.PlanForScript(source, desired, (_, statement) =>
         {
             token.ThrowIfCancellationRequested();
-            size.Add(op);
             body.Append(statement).Append('\n');
         });
         string name = step.Name;
-        size.Check(name);
         token.ThrowIfCancellationRequested();
         body.Append(SqlSchemaHistory.Insert(desired));
         string sql = body.ToString();

@@ -164,7 +164,7 @@ public sealed class EngineRootDirectoryPolicyTests
             SqlDatabaseEventSource.Log.RootPermissionsTightened);
 
         // Assert
-        var warning = events.Events.Where(e => e.EventId == 30).ShouldHaveSingleItem();
+        var warning = events.Events.Where(e => e.EventId == 23).ShouldHaveSingleItem();
         warning.EventName.ShouldBe("EngineRootPermissionsTightened");
         warning.Level.ShouldBe(EventLevel.Warning);
         warning.PayloadNames.ShouldBe(["path", "oldMode", "newMode"]);

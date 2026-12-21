@@ -46,6 +46,11 @@ Intentional drops run late. A failed rebuild can leave an absent constraint, con
 or lost data. A data-dependent check can require repair before retry. All work runs inside
 Build. Each database is provisioned in order, so earlier commits survive a later failure.
 The desired document's destructive opt-in applies in either direction.
+It cannot enable operations the dialect cannot express. Primary-key drop or
+replacement, domain redefinition, principals and grants are refused during
+planning. The add-on never requests a physical reorder. Newly declared columns
+append. A position-only change still produces the final history INSERT, leaving
+the order seen by `SELECT *` and positional `INSERT` unchanged.
 
 ## Record layout
 
@@ -101,13 +106,11 @@ the catalog prefix. The crash suite exercises both windows for bootstrap and upg
 
 ## Capacity and errors
 
-Format 50 encodes script progress in one kind-12 record. Before supplying SQL, the add-on
-builds the final public receipt shape, including all statement targets, created table and
-index identities, empty parameter vectors and the final DML target. It uses source-generated
-JSON metadata and the same binary key encoding. Both generation fields reserve 20 digits
-because other scripts can still advance the catalog. This conservative bound can reject a
-near-limit receipt that would fit with smaller generations. The largest allowed bound is
-8,092 bytes. This check belongs only to the single-record format.
+Each transition uses one named script, including the history INSERT. The engine
+splits large receipts into [kind-12 catalog records](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#catalog-e4-definitions-and-script-receipts).
+The add-on limits the canonical document to 1 MiB and checks that the generated script
+can be encoded as UTF-8. SQL still enforces its ordinary statement and object limits.
+Receipt chunks and document parts are independent.
 
 Compile refusals use `SqlSchemaMigrationException` with engine, database, available hashes
 and structured diagnostics. The original cause and more specific codes survive wrapping.
@@ -119,7 +122,6 @@ and structured diagnostics. The original cause and more specific codes survive w
 | `CS03201`, `CS03202`, `CS03204` | Inconsistent history or checksum, interrupted transition, and object collision respectively |
 | `CS02055`, `CS02064` | Incompatible storage type or unavailable built-in assignment |
 | `CS03059`, `CS03074`, `CS05057`, `CS05060` | Invalid expression, sequence use, unsupported type or failed canonical round trip |
-| `CS05042` | Format-50 receipt capacity exceeded |
 
 Parser diagnostics retain their own codes, including `CS00003` for a malformed CHECK
 and `CS00007` when the parser exhausts its stack budget. The engine parses the expanded declaration before

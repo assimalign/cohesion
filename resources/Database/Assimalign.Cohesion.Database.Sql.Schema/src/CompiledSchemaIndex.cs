@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Database.Sql.Schema;
 /// <summary>Describes a compiled secondary index.</summary>
 /// <param name="Name">The stable index name.</param>
 /// <param name="Columns">The ordered index columns.</param>
-/// <param name="Predicate">The optional SQL row predicate; validated by the engine before schema application.</param>
+/// <param name="Predicate">The optional SQL row predicate; bound by SQL when it executes the index DDL.</param>
 /// <param name="KeyOrders">Effective per-column orders, or null for ASC NULLS FIRST on every column.</param>
 /// <param name="IsUnique">Whether the index enforces uniqueness.</param>
 public sealed record CompiledSchemaIndex(string Name, IReadOnlyList<string> Columns, bool IsUnique = false, string? Predicate = null, IReadOnlyList<CompiledSchemaIndexKeyOrder>? KeyOrders = null)

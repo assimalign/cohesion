@@ -677,7 +677,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 50 stores each key’s effective order in B-tree index extension 4.
+catalog/record-space format 51 stores each key’s effective order in B-tree index extension 4.
 Compiled schema v13 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
@@ -863,7 +863,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 `COHESION_SCHEMA.INDEXES` exposes the canonical predicate in the nullable PREDICATE column.
 Views over this relation retain that text. Partial unique indexes are excluded from
 TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 50 and compiled-schema format is v13; earlier files and
+Current SQL record-space format is 51 and compiled-schema format is v13; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -934,7 +934,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 50 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 51 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -2273,8 +2273,7 @@ Views appear in TABLES (`TABLE_TYPE = 'VIEW'`), COLUMNS, VIEWS and OBJECT_OWNERS
 VIEWS returns canonical VIEW_DEFINITION, CHECK_OPTION `NONE` and IS_UPDATABLE `NO`.
 Session-created views are Adhoc; declared scripts use Schema ownership and atomic
 `V:` publication/absence receipts. View DDL requires auto-commit (CS04003 inside
-an explicit transaction). SQL record-space format **23** adds catalog kind **17**;
-older formats are refused without an upgrade reader. The complete encoded record,
+an explicit transaction). The SQL catalog stores views in kind 6. The complete encoded record,
 including text, columns and dependencies, is limited to **8,092 bytes**; CREATE
 refuses a larger record before publishing anything.
 
@@ -2881,8 +2880,8 @@ A single ALTER COLUMN TYPE publishes its replacement atomically. A script with s
 such statements can stop between them. The schema add-on uses the same statement
 boundaries. It can drop and re-add a foreign key around a change to both sides.
 
-Current format 50 refuses record kinds 3, 6 and 9 with CS06059 and stores one
-registration per index in kind 16. Table extension 10
+Current format 51 stores multi-record script receipts in kind 12 and one
+registration per index in kind 3. Table extension 10
 carries constraint timing and stored generation metadata. Posting indexes record the analyzer
 descriptor. A different version reports CS06041 before any write. Compiled schemas use v13.
 SQL format 27 introduced the per-column TYPE default-assignment flag in table extension 7; older files
@@ -3338,9 +3337,7 @@ NATURAL as USING (ruleutils.c:12782-12804) or an outer ON TRUE (:12814-12818); f
 is not a departure. NATURAL is risky in an ad-hoc
 query under schema change (PostgreSQL doc/src/sgml/queries.sgml:391-405); views avoid that risk.
 The canonical audit of columns named natural and lateral retains the same quoting.
-That change retained SQL format 37 and the wire contract; format 38 introduced applied-schema
-history and never shipped on its own; format 39 added per-index
-owners. SqlNaturalJoinTests records independent,
+That change retained SQL format 37 and the wire contract. SqlNaturalJoinTests records independent,
 hand-derived PostgreSQL-oracle rows, with the documented dialect departures.
 
 JOIN binds more tightly than comma: in FROM a, b JOIN c ON ..., ON can see b and c,
@@ -3600,7 +3597,7 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 ## Catalog size limits
 
 A single catalog record can hold **8,092 encoded bytes**. The following limits
-apply in SQL storage format 50. Name lengths, quoting, expressions and other
+apply in SQL storage format 51. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
@@ -3611,13 +3608,12 @@ metadata affect encoded sizes.
 | Views | One record per view including dependencies | 8,092 bytes each (CS03033). |
 | Sequences and identity columns | One definition and one reservation per sequence | 8,092 bytes per definition (CS03072). |
 | Ownership and reclamation | Ownership is part of each owned definition. Each retired owner has a separate intent. | No separate list of owners or retired objects. |
-| Declared scripts | One receipt per script, containing its object claims, statement targets and parameter types | 8,092 bytes per receipt (CS05042). The script-set marker stores only a digest and generation. |
+| Declared scripts | One receipt per script, containing its object claims, statement targets and parameter types | One header plus ordered continuations, each at most 8,092 bytes. The script-set marker stores only a digest and generation. |
 
-For example, a script named `s` with 200 statements, no typed-schema hash and
-targets `dbo.q1` through `dbo.q200` can record the first 104 table creations
-in a fresh catalog. The next one fails. The diagnostic gives the byte limit
-and the counts of objects and statements in the prefix that fits. That prefix
-remains committed. Split a longer declaration across separately named scripts.
+A script can create 200 tables under one name. As each statement commits,
+its receipt records the new table and target. SQL adds continuation records
+as needed. On reopen, Verify checks the completed receipt without replaying
+the statements.
 
 The database identity counter, DDL generation, format marker and default
 collation store scalar values. None contains an object directory.
@@ -3746,7 +3742,7 @@ its data with the engine that wrote it (which can still open it), drop the
 database (`DropDatabaseAsync`), create it again and reload the data. An existing
 database requires its format marker. Only a proven interrupted creation may finish
 initializing its catalog.
-Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 50, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 51, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 The catalog stores one kind-8 record for the SQL format marker.
@@ -5437,7 +5433,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 50 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 51 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5664,7 +5660,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 50
+in the search value. The structural key cannot reconstruct display scale. SQL format 51
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -6895,11 +6891,11 @@ Invalid modifiers produce CS00005 before execution, naming the column, domain, f
 parameter or return type, or CAST target. In process the text execution API throws
 DatabaseParseException; Database.Sql.Client receives ParseFailure with CS00005 and the
 same object name in its message, and ConnectionUsable stays true. Malformed surrounding
-statement syntax remains CS00003. Declared scripts are parsed during engine Build before
-any database is opened, and preserve CS00005. Typed schema builders and compiled schema
+statement syntax remains CS00003. Build parses static scripts before opening databases and
+supplied scripts after opening their database. Both preserve CS00005. Typed schema builders and compiled schema
 validation use SqlSchemaValidationException with UnsupportedType and the table/column
-or domain name; Sdk.Database uses COHDBSDK106 at the source location. CS03201-005 are
-script receipt/ownership codes, not the typed-schema validation enum.
+or domain name; Sdk.Database uses COHDBSDK106 at the source location. CS03201 through CS03204
+and CS03206 describe script receipts, execution and supplier errors.
 
 Raw compiled decimal columns and domains with precision but no scale normalize to scale zero
 before validation and hashing, just like SQL and CAST resolution. They apply, re-apply, verify
@@ -7765,7 +7761,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 50, with no compatibility reader.
+The current record-space format is 51, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -7830,10 +7826,23 @@ Build calls suppliers after opening the database and before running any script o
 Verify checks completed receipts without executing scripts. Each script can change
 objects provisioned by previous scripts. Ordinary session DDL respects their ownership.
 
-The optional Sql.Schema.Migrations library supplies a script computed from a recorded
-document. An earlier target passes through the destructive-change gate (CS03105).
+The optional `Sql.Schema.Migrations` library compares the declaration with the latest
+document in `dbo.__cohesion_schema`. It supplies one script per transition. The final
+INSERT records the target, so a retry uses the same source and target documents.
+The engine can finish a receipt even when this INSERT already committed.
+A changed target during an unfinished transition is refused (CS03202).
+An earlier target passes through the destructive-change gate (CS03105).
 Verify compares the target to the record (CS03103). The engine tracks only scripts.
 SDK schema extraction refuses Script and Scripts calls with COHDBSDK110.
+
+The add-on can add a named primary key to a table without one. SQL cannot drop or
+replace a primary key, redefine a domain in place, or declare principals and grants.
+The add-on refuses those plans before any script runs in that database. SQL has no
+column-reorder operation. The add-on ignores declaration order for surviving columns
+and appends new columns. A pure reorder records a revision with no table change.
+`SELECT *` and `INSERT` without a column list follow physical order. Name columns
+explicitly to keep fresh and upgraded databases interchangeable. SDK file export
+retains its separate refusal of column reordering.
 
 ## Quoted calls (#1103 review)
 
@@ -7946,7 +7955,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 50 and compiled-schema v13 refuse earlier definitions rather than reinterpret
+Catalog format 51 and compiled-schema v13 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

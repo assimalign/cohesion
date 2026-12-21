@@ -2685,7 +2685,7 @@ collects that mark; autonomous progress is required before that collection.
 
 The coordinator and all remaining normal-operation raw brackets now share
 TransactionCheckpointInterlock per storage: SQL catalog writes (including allocation, definitions,
-scripts, renames, TRUNCATE and joint publication), KeyValuePair catalog writes, and SQL table
+script receipts, renames and TRUNCATE), KeyValuePair catalog writes, and SQL table
 reclamation. Catalog file sets have independent gates; they never acquire the data gate during
 a checkpoint. Blob chunk and catalog writes already used ApplyStatementAsync and retain that
 route. Transactions event 21 attributes every event-15 deferral to its holder class and optional

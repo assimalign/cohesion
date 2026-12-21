@@ -15,8 +15,12 @@ The optional statement receiver keeps the source and desired hashes and ordered 
 available as a normal migration plan. The renderer validates the entire plan before invoking
 the receiver. One ALTER operation can lower to several statements. The renderer preserves
 named primary keys, emits CREATE and DROP DOMAIN, and can add a key to a table without one.
-Dropping or replacing a key, redefining a domain under its own name, principals and grants
-fail before emission. Required additions need a non-null literal default.
+The SQL dialect lacks primary-key removal, in-place domain redefinition and
+principal or grant DDL. Dropping or replacing a primary key, changing an existing
+domain under its own name, or declaring principals or grants fails before emission
+(`CS03105`). Required additions need a non-null literal default. SQL has no physical
+column-reorder operation. The runtime ignores order-only changes when generating
+DDL, while SDK export refuses the reorder.
 
 The scheduler discovers foreign keys whose columns change type or whose parent unique index
 will be replaced. It suspends and rebuilds them even if the declaration is unchanged. A stable
@@ -204,10 +208,8 @@ column keeps its member's storage type and the name as written, without length, 
 scale, and a member declared with two names is refused at the second. This package does not know
 the engine's domain registrations; it checks the built-in modifier ranges as well as the name's shape (an identifier or closed built-in multi-word name, optionally integer arguments or supported MAX; `CompiledSchemaTypeNames`), which also keeps the name safe to write
 into DDL. The engine resolves SQL type names when executing DDL. Because a declared
-type's name and a column's type changed meaning,
-a column's type changed meaning, E3 moved the document format to `cohesion/database-schema/v3`; a `v2`
-document no longer deserializes; recorded documents of earlier formats are refused at open. The
-validator accepts a column `CustomType` the schema does not declare when it has the shape (the
+type's name and a column's type changed meaning, E3 moved the document format to
+`cohesion/database-schema/v3`. The validator accepts a column `CustomType` the schema does not declare when it has the shape (the
 engine's domain or a built-in name), and checks the storage type of one it declares. The planner
 plans `AddDomain` before the tables (so columns can be declared with the domain) and `DropDomain`
 after them, both safe and carrying the `CompiledSchemaType` (`SqlSchemaMigrationOperation.Domain`);
@@ -251,8 +253,9 @@ applies the engine's storage rule to a single DATE, TIME, TIMESTAMP, TIMESTAMP W
 INTERVAL or binary (`X'…'`) literal. Its type must match the column's storage type, including
 the underlying storage of a declared custom type. A mismatch reports `UnsupportedExpression`
 at the column's `defaultLiteral` path. The validator and SQL planner share the mapping in
-`Sql.Language/shared/Types/SqlTypedLiteral.cs`. The engine retains all other checks, including
-syntax, the single-literal requirement, conversion and column bounds, before touching any file.
+`Sql.Language/shared/Types/SqlTypedLiteral.cs`. The portable renderer checks SQL
+syntax and the single-literal requirement before returning the script. The SQL engine
+checks conversion and column bounds when executing the DDL.
 Compiled `DefaultSql` accepts literal defaults only. SQL expression defaults, identity and
 generated expressions belong to SQL DDL.
 Custom CLR domain structs have no implicit
@@ -270,8 +273,8 @@ Only the authoring API and rendering changed in B2 round 2; #1438 later advances
 
 The optional `defaultLiteral` member is omitted when null. Adding it changes the strict document
 contract, so B2 introduced `cohesion/database-schema/v4` for every schema, with or without defaults.
-Earlier documents are refused; no v3 compatibility reader or upgrade is provided. Provisioning
-refuses their recorded documents before any hash comparison or catalog reconstruction. The SDK compiler
+The add-on validates the format of the document it reads from the history table
+before planning a transition. The SDK compiler
 and migration baseline writer share the current v13 format with runtime schema compilation.
 `NULL` text remains part of a declaration's identity even
 though SQL gives it the same database behavior as an absent default. Adding or removing a
@@ -347,7 +350,7 @@ changed with the rename (nothing has shipped), and `Table<T>(name, …)` and
 `Extension(name, …)` report a blank name with the parameter name `name`, which the former
 implementation reported as `tableName` and `extensionName`. (B1 later deleted the trigger
 context, the trigger and function declarations and `Extension`, and with them the SDK's
-canonicalizer; the SDK's parity test now declares types, tables and a principal; see above.)
+canonicalizer. The SDK now reports COHDBSDK108 for a principal.)
 
 The package targets `net11.0`, `LangVersion=Preview`, and is AOT-compatible.
 The compiler reads statically supplied expression nodes and their type metadata;
@@ -369,10 +372,8 @@ and `Write`/`WriteAsync` do file I/O, including creating the destination directo
 I/O and cancellation failures propagate to the caller unchanged; malformed JSON becomes a
 `SqlSchemaValidationException` retaining the original exception. These caller-invoked helpers own
 no service or background work and swallow no operational failure. Their caller owns failure
-reporting, so they do not warrant a separate source. Database.Sql owns schema application and its
-lifecycle events; SDK compilation reports through MSBuild's task log. This decision accounts for
-runtime compilation and file helpers, rather than treating this package as build-time only or
-I/O-free.
+reporting. Database.Sql emits script events when running the scripts supplied by
+Sql.Schema.Migrations. The SDK reports compilation through the MSBuild task log.
 
 ## E4 scripts
 
@@ -513,7 +514,7 @@ The Defaults shared module resolves incompatible-value text through a consuming-
 and SDK extraction therefore retain identical ArgumentException text and the `value` parameter,
 without a resource lookup on successful rendering. SQL explanatory message fragments also use
 resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
-for language syntax and `CS03101` for unsupported principal declarations. Schema format remains
+for language syntax and `CS03105` for unsupported principal declarations. Schema format remains
 `cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
 
 

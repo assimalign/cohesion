@@ -187,8 +187,8 @@ internal static class SqlSchemaCompiler
                     Array.AsReadOnly([target.PrimaryKey])));
             }
 
-            // A CHECK keeps its author's SQL text; the engine that applies the schema parses and
-            // binds it. Its columns are the predicate's, which this package does not parse, so the
+            // A CHECK keeps its author's SQL text. SQL binds it when executing the generated
+            // DDL. Its columns are the predicate's, which this package does not parse, so the
             // advisory column list stays empty, as a table-level SQL CHECK's does. A table's
             // constraints and indexes share one namespace in the SQL catalog.
             foreach (SqlSchemaCheck check in table.Checks)

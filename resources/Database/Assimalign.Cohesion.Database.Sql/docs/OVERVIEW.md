@@ -11,7 +11,9 @@ SqlDatabaseSession.CopyToAsync exports a physical table or query result as snaps
 UTF-8 text or CSV. Remote clients use CopyTo for bounded delivery.
 
 [Sql.Schema.Migrations](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
-adds typed declarations through a script supplier. Each statement commits independently.
+adds typed declarations through a script supplier. The supplier compares the desired
+document with the latest revision in `dbo.__cohesion_schema` and emits at most one script.
+The final INSERT records the new revision. Each statement commits independently.
 After interruption, supply the same declaration to resume after the committed prefix.
 Returning to an earlier document goes through the same destructive-change gate.
 
@@ -19,19 +21,19 @@ Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1
 Typed declarations of deferrable foreign keys are not available yet.
 
 Default nullable indexes can remove sorts in both directions. When key orders are
-omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 50 stores the ordered
+omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 51 stores the ordered
 columns of an INCLUDE index. A single-table SELECT whose filter, projection and ordering are
 covered can read the versioned index alone. EXPLAIN ANALYZE reports the entries read and base
 rows fetched on IndexOnlyScan.
 
-CREATE INDEX supports USING FULLTEXT on character columns. Format 50 stores
+CREATE INDEX supports USING FULLTEXT on character columns. Format 51 stores
 posting roots and versioned analyzer descriptions. A matching to_tsvector
 expression can use the index for @@ and descending rank queries with LIMIT.
 See the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#full-text-search)
 for configurations, operators and limits.
 
 CREATE INDEX supports USING SPATIAL on geometry with a declared SRID and
-on geography. SQL format 50 stores the method and effective planar bounds.
+on geography. SQL format 51 stores the method and effective planar bounds.
 See [spatial indexes](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#spatial-indexes)
 for the supported predicates and exact evaluation rules.
 
@@ -174,7 +176,8 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
   writes to that column with `CS02010`. `CAST` applies the registry's casts, the engine's own
   (now including text to DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL, UUID, REAL and DOUBLE)
   and the application's alike. A typed schema names a domain with `table.Column(selector,
-  "email")`, and `schema.Type<T>(t => t.Decimal(p, s))` declares one. See DESIGN.md, "Types,
+  "email")`. For a declaration such as `schema.Type<T>(t => t.Decimal(p, s))`, the
+  migration add-on generates `CREATE DOMAIN` in the database. See DESIGN.md, "Types,
   domains and casts (E3)".
 - **Fixed-length characters** — CHAR(n) has its own Character type, stores and returns padded
   strings, and ignores trailing spaces for comparison, grouping and index keys. CHAR-to-text
@@ -184,7 +187,7 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
 - **SQL definitions and declared scripts (E4)** — database-local SQL functions use the same
   bound expression evaluator and scalar ABI as registered functions. SQL domains share type
   resolution and write enforcement with registered domains. Canonical definitions, dependencies,
-  ownership, script receipts and table reclamation intents persist in the catalog (format 50).
+  ownership, script receipts and table reclamation intents persist in the catalog (format 51).
   Declare fixed SQL with `database.Script(name, sql)` or compute scripts from database state
   with `database.Scripts(supply)`. Build calls each supplier after opening the database and
   before running any script. Use the borrowed session for reads
@@ -346,8 +349,8 @@ physical index registrations exported by `Database.Indexing`.
   in root headers; these registrations alone cannot re-attach trees safely. SQL reads those owners
   before attaching trees on reopen;
   checkpoint and shutdown cannot replace it with an independently captured snapshot.
-- **Record admission** — format 50 rejects unknown kinds, including 3, 6 and 9, with
-  CS06059. DDL generation advances in the transaction that publishes the catalog change.
+- **Record admission** — format 51 stores a script receipt in a header and ordered
+  continuations. Unknown kinds and broken chains report CS06059. DDL generation advances in the transaction that publishes the catalog change.
 
 - **SQL definitions and scripts** — the current format retains format 10's function bodies, domains, dependencies,
   ownership, statement-prefix script receipts and a script-set reconciliation marker. Catalog
@@ -526,7 +529,7 @@ The Defaults shared module resolves incompatible-value text through a consuming-
 and SDK extraction therefore retain identical ArgumentException text and the `value` parameter,
 without a resource lookup on successful rendering. SQL explanatory message fragments also use
 resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
-for language syntax and `CS03101` for unsupported principal declarations. Schema format remains
+for language syntax and `CS03105` for unsupported principal declarations. Schema format remains
 `cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
 
 

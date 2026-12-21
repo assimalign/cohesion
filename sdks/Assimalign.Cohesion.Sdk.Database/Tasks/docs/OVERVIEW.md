@@ -46,10 +46,11 @@ point. Each database has one declaration. Use an inline lambda on the callback p
 a helper method that receives the `SqlDatabaseBuilder` works at run time but fails the build
 (`COHDBSDK102`); declare a reusable schema as a `SqlSchema.Create(...)` value instead. A database
 name is unique across every engine of the project, and a schema principal fails
-the build (`COHDBSDK108`), because every SQL engine build refuses it. A table's
+the build (`COHDBSDK108`). SQL has no principal or grant DDL. The add-on refuses
+these operations before supplying a script (`CS03105`). A table's
 `table.Check("ck_name", "LENGTH(Name) > 0")` is read as two string constants; the SDK does not
 parse the SQL and does not see the engine's registered functions, so a CHECK that calls one
-compiles here and the engine's build validates it before touching a file. Every declared database gets
+compiles here. The engine binds the function when it executes the constraint statement. Every declared database gets
 its own canonical schema document,
 `$(IntermediateOutputPath)cohesion/database/<database>.schema.json`, and its lowercase SHA-256
 hash, `<database>.schema.sha256`, listed in the directory's `schemas.manifest`. The directory can
@@ -86,7 +87,9 @@ refused before creating migration files or their directory (#1787).
 Key-value compilation and migration requests fail explicitly until that model supplies its own
 schema contract.
 
-The separate SQL schema migration add-on applies one statement at a time. It appends
+The SQL schema migration add-on compares v13 documents and supplies one script per
+transition. The engine commits each statement and resumes after the committed prefix.
+The last INSERT records the new revision in `dbo.__cohesion_schema`. The add-on appends
 new columns and preserves existing physical order. Use explicit column lists in SELECT
 and INSERT. The SDK export keeps its own order checks and emits no runtime receipts or
 schema history rows.
@@ -105,7 +108,7 @@ The Defaults shared module resolves incompatible-value text through a consuming-
 and SDK extraction therefore retain identical ArgumentException text and the `value` parameter,
 without a resource lookup on successful rendering. SQL explanatory message fragments also use
 resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
-for language syntax and `CS03101` for unsupported principal declarations. Schema format remains
+for language syntax and `CS03105` for unsupported principal declarations. Schema format remains
 `cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
 
 

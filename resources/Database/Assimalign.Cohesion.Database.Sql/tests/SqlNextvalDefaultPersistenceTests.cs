@@ -250,7 +250,7 @@ public sealed class SqlNextvalDefaultPersistenceTests
             var unit = iterator.Current;
             var reader = new DatabaseKeyReader(unit.Data.Span);
             int kind = reader.ReadInt32();
-            if (kind is not (18 or 4) || (ulong)reader.ReadInt64() != id) { continue; }
+            if (kind is not (9 or 4) || (ulong)reader.ReadInt64() != id) { continue; }
             if (replace)
             {
                 byte[] record = unit.Data.ToArray();

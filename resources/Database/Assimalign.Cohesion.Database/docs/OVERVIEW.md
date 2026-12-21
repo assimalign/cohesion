@@ -74,12 +74,13 @@ the source boundary while the existing public construction and execution APIs re
   (`DatabaseApplication.CreateBuilder(args)`) so services start before servers and stop after
   them in reverse order.
 - **No schema type** — schemas and their provisioning belong to the model that owns their shape
-  (owner decision 50 of 2026-10-09): SQL declarations, the compiled schema and its migration result
-  live in `Database.Sql.Schema`, and the SQL engine builder provisions the databases it declares.
+  (owner decision 50 of 2026-10-09). `Database.Sql.Schema` compiles SQL declarations.
+  `Database.Sql.Schema.Migrations` registers a supplier that returns the transition
+  script to the SQL engine builder.
   `DatabaseInstance` has no capability member.
 - **Object ownership** — `DatabaseObjectOwner` distinguishes code-first provisioning from ad-hoc
-  statements. Schema-owned objects require schema apply to change; ad-hoc objects remain mutable
-  through session statements. `DatabaseObjectLockedException` identifies the refused object,
+  statements. In SQL, declared scripts can change script-owned objects. Session DDL can
+  change ad-hoc objects. `DatabaseObjectLockedException` identifies the refused object,
   owning schema, and operation; a model whose owner is not a compiled schema (the SQL engine's
   declared database) passes its own message.
 - **Session contracts** — `DatabaseSession` owns lifecycle, state and explicit transactions.

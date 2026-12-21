@@ -1163,6 +1163,7 @@ public sealed partial class SqlCatalog
     {
         ThrowIfOffline();
         using var iterator = _storage.GetUnitIterator();
+        var scripts = new Dictionary<string, List<ScriptRecord>>(StringComparer.Ordinal);
 
         while (iterator.MoveNext())
         {
@@ -1259,22 +1260,10 @@ public sealed partial class SqlCatalog
                         break;
 
                     case scriptRecordKind:
-                    {
-                        try
-                        {
-                            var receipt = JsonSerializer.Deserialize(reader.ReadString(out _), SqlCatalogJsonContext.Default.SqlCatalogScript)
-                                ?? throw new SqlCatalogException("CS03201", ErrorMessages.ScriptReceiptMalformed);
-                            if (!reader.IsAtEnd || !_scripts.TryAdd(receipt.Name, new DefinitionSlot<SqlCatalogScript>(receipt, (unit.PageId, unit.SlotIndex))))
-                            {
-                                throw new SqlCatalogException("CS03201", ErrorMessages.ScriptReceiptDuplicate);
-                            }
-                        }
-                        catch (Exception failure) when (failure is JsonException or ArgumentException)
-                        {
-                            throw new SqlCatalogException("CS03201", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ScriptReceiptReadFailed, failure.Message), failure);
-                        }
+                        string name = reader.ReadString(out _);
+                        if (!scripts.TryGetValue(name, out var parts)) { scripts.Add(name, parts = []); }
+                        parts.Add(new ScriptRecord(unit.Data.ToArray(), (unit.PageId, unit.SlotIndex)));
                         break;
-                    }
                     case scriptStateRecordKind:
                         if (_scriptState is not null)
                         {
@@ -1303,12 +1292,11 @@ public sealed partial class SqlCatalog
             catch (Exception error) when (error is SqlCatalogException or DatabaseTypeException
                 or System.IO.InvalidDataException or FormatException or ArgumentException or OverflowException or JsonException)
             {
-                var corruption = new StorageCorruptionException(unit.PageId, unit.SlotIndex, error.Message, error);
-                throw new SqlCatalogException(corruption.Message,
-                    error is SqlCatalogException { Diagnostics.Count: > 0 } catalog ? catalog.Diagnostics :
-                        [new Diagnostic { Code = "CS06059", Message = error.Message, Severity = DiagnosticSeverity.Error }], corruption);
+                throw CorruptRecord(unit.PageId, unit.SlotIndex, error);
             }
         }
+
+        foreach (var parts in scripts.Values) { LoadScript(parts); }
 
         // Kinds 1 and 11 may be scanned in either order. Bind the immutable
         // descriptor before publishing any table or decoding a physical row.
@@ -1324,6 +1312,14 @@ public sealed partial class SqlCatalog
         LoadIndexDirectory();
         ValidateSequenceDirectory(tablesById);
         ValidateViewDirectory(tablesById);
+    }
+
+    private static SqlCatalogException CorruptRecord(PageId page, int slot, Exception error)
+    {
+        var corruption = new StorageCorruptionException(page, slot, error.Message, error);
+        return new SqlCatalogException(corruption.Message,
+            error is SqlCatalogException { Diagnostics.Count: > 0 } catalog ? catalog.Diagnostics :
+                [new Diagnostic { Code = "CS06059", Message = error.Message, Severity = DiagnosticSeverity.Error }], corruption);
     }
 
     private void ThrowIfOffline()
@@ -1421,7 +1417,7 @@ public sealed partial class SqlCatalog
         ulong generation = _ddlGeneration + 1;
         ulong identity = nextObjectId ?? _nextObjectId;
         var location = PersistCounter(transaction, identity, generation);
-        DefinitionSlot<SqlCatalogScript>? script = null;
+        ScriptSlot? script = null;
         if (publication is not null)
         {
             script = StageScript(transaction, CreateScriptReceipt(publication, generation, actualObject!, createsObject, reservationOnly, parameterTypes));

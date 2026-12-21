@@ -138,7 +138,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
                 var busyBrackets = checkpoints.Events.Where(e => e.EventId == 19 && Equals(e.Payload![0], (string)database.DataStorage.Name)).ToArray();
                 busyBrackets.Length.ShouldBe(outsideBusy ? 2 : 0);
                 busyBrackets.ShouldAllBe(e => Equals(e.Payload![1], "OutsideTest"));
-                var yields = recorder.Events.Where(e => e.EventId == 26).ToArray();
+                var yields = recorder.Events.Where(e => e.EventId == 19).ToArray();
                 yields.Length.ShouldBe(outsideBusy ? 16 : 0);
                 yields.ShouldAllBe(e => e.EventName == "TableReclamationYielded");
                 if (outsideBusy)

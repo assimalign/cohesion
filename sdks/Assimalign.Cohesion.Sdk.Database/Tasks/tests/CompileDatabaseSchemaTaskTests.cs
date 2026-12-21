@@ -230,7 +230,7 @@ public partial class CompileDatabaseSchemaTaskTests
         File.ReadAllText(Path.Combine(task.OutputDirectory, "schemas.manifest")).ShouldBe("ledger\nreporting\n");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: a principal, which every engine build refuses, fails the build")]
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: a principal rejected by the migration add-on fails the build")]
     [InlineData("""database.Principal("app", principal => principal.Grant(SqlPermission.Read, "Orders"));""", "Principal")]
     public void Execute_WithUnprovisionableDeclaration_ShouldFailWithoutArtifacts(string declaration, string method)
     {
@@ -258,8 +258,8 @@ public partial class CompileDatabaseSchemaTaskTests
         engine.Errors.ShouldContain(error =>
             error.Code == "COHDBSDK108" &&
             error.Message != null &&
-            error.Message.StartsWith($"SqlSchemaBuilder.{method} declares what no SQL engine can provision yet", StringComparison.Ordinal) &&
-            error.Message.Contains("CS03101", StringComparison.Ordinal));
+            error.Message.StartsWith($"SqlSchemaBuilder.{method} requires principal and grant DDL", StringComparison.Ordinal) &&
+            error.Message.Contains("CS03105", StringComparison.Ordinal));
         Directory.Exists(task.OutputDirectory).ShouldBeFalse();
     }
 

@@ -17,7 +17,7 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
 {
-    private const int viewRecordKind = 17;
+    private const int viewRecordKind = 6;
     private readonly Dictionary<string, DefinitionSlot<SqlCatalogView>> _views = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Gets an immutable capture of persisted user views.</summary>

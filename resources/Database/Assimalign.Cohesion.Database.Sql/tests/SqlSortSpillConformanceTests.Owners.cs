@@ -169,7 +169,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await ReclamationWait.WaitDoneAsync(database, building ? [] : [retired], guard.Token);
         if (!building)
         {
-            recorder.Events.Where(entry => entry.EventId == 29 && Equals(entry.Payload![0], engine.Name.ToString()) && Equals(entry.Payload![2], (long)retired))
+            recorder.Events.Where(entry => entry.EventId == 22 && Equals(entry.Payload![0], engine.Name.ToString()) && Equals(entry.Payload![2], (long)retired))
                 .Sum(entry => (int)entry.Payload![3]!).ShouldBe(pages.Length);
             foreach (var page in pages) { database.DataStorage.FreeSpaceMap.IsAllocated(page).ShouldBeFalse(); }
         }

@@ -63,12 +63,9 @@ public sealed class SqlTableBuilder<TRow>
     /// </exception>
     /// <exception cref="ArgumentNullException"><paramref name="selector"/> or <paramref name="sqlType"/> is null.</exception>
     /// <remarks>
-    /// This package validates built-in modifiers but does not know the engine's domain registrations.
-    /// The name is kept as written, in the compiled
-    /// schema's document and hash, and the SQL engine that provisions the schema resolves it as its DDL
-    /// does, a built-in type name first and then a domain of its type catalog. The engine's build
-    /// refuses a name it does not know, or a type not stored as the member's CLR type is (a domain
-    /// over <c>VARCHAR(320)</c> for a <see cref="string"/> member), before it touches any file.
+    /// Compilation checks built-in modifiers and preserves the name in the document and hash.
+    /// The migration add-on checks the member's storage type against the declared SQL type and
+    /// available domains. SQL resolves built-in types before domains when it executes DDL.
     /// </remarks>
     /// <exception cref="SqlSchemaValidationException">The SQL type name is malformed or declares invalid or unsupported length, precision or scale modifiers.</exception>
     public void Column(Expression<Func<TRow, object?>> selector, string sqlType)
@@ -112,8 +109,8 @@ public sealed class SqlTableBuilder<TRow>
     /// <remarks>
     /// The column is declared if it has not been mentioned yet. Values render deterministically using
     /// invariant SQL literals. The SDK extracts C# compile-time constants without running the program;
-    /// use <see cref="DefaultSql"/> for values that cannot be evaluated at build time. The engine also
-    /// validates the literal against any named SQL type and its bounds before it touches a file.
+    /// use <see cref="DefaultSql"/> for values that cannot be evaluated at build time. SQL checks the
+    /// literal against the resolved type and its bounds when it executes DDL.
     /// </remarks>
     public void Default<TValue>(Expression<Func<TRow, TValue>> selector, TValue value)
     {
@@ -139,8 +136,7 @@ public sealed class SqlTableBuilder<TRow>
     /// <remarks>
     /// The column is declared if it has not been mentioned yet. Compilation preserves the text in the
     /// document and hash and checks that a typed SQL literal matches the column's storage type.
-    /// The SQL engine validates the text as exactly one
-    /// supported literal before it touches a file. SQL <c>NULL</c> is permitted
+    /// The migration add-on checks for one supported literal before supplying the script. SQL <c>NULL</c> is permitted
     /// and has the same database behavior as an absent default.
     /// </remarks>
     public void DefaultSql(Expression<Func<TRow, object?>> selector, string sqlLiteral)
@@ -205,16 +201,14 @@ public sealed class SqlTableBuilder<TRow>
     /// <remarks>
     /// <para>
     /// The CHECK predicate is kept as written in the compiled schema's document
-    /// and hash (a <see cref="CompiledSchemaConstraintKind.Check"/> constraint), and the SQL engine
-    /// that applies the schema parses it. Pass constant strings, so the <c>Sdk.Database</c> build task
+    /// and hash (a <see cref="CompiledSchemaConstraintKind.Check"/> constraint), and the migration
+    /// add-on checks its syntax. Pass constant strings, so the <c>Sdk.Database</c> build task
     /// can read the declaration without running the program.
     /// </para>
     /// <para>
-    /// A SQL engine's build binds every declared CHECK to its function catalog before it touches any
-    /// file, and refuses one that does not parse as exactly one predicate, names an unknown column or
-    /// function, calls a function with arguments no overload accepts, or calls a function that is not
-    /// registered as immutable (owner decision 64 of 2026-10-09). A function the application registers
-    /// on the engine builder is valid here; the schema package and the SDK never see it.
+    /// When executing the generated DDL, SQL binds each CHECK to the table and function catalog.
+    /// The predicate must name known columns and call immutable functions with matching overloads.
+    /// It may call an immutable function the application registers on the engine builder.
     /// </para>
     /// </remarks>
     public void Check(string name, string sql)

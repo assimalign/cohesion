@@ -2,8 +2,8 @@
 
 This non-packable sample is the executable acceptance fixture for
 `Assimalign.Cohesion.Database.Testing`. It is deliberately a plain
-`Assimalign.Cohesion.Sdk.Database` consumer: `Program.cs` composes the SQL engine, code-first
-schema provisioning, and a TCP server at `cohesion-db://127.0.0.1:5740` through the public
+`Assimalign.Cohesion.Sdk.Database` consumer. `Program.cs` composes the SQL engine, the
+`Sql.Schema.Migrations` add-on and a TCP server at `cohesion-db://127.0.0.1:5740` through the public
 Database builder surface, with its data path from the `Sample:DataPath` setting. The SDK's
 former enabled-resource mode generated its manifest and control-plane registration. That mode was
 turned off on 2026-10-31 (assimalign/cohesion#1759).

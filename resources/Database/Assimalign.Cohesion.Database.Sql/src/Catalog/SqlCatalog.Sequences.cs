@@ -16,7 +16,7 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
 {
-    private const int sequenceRecordKind = 18;
+    private const int sequenceRecordKind = 9;
     private const int sequenceCounterRecordKind = 4;
     private readonly Dictionary<(string Schema, string Name), DefinitionSlot<SqlCatalogSequence>> _sequences = new(TableNameComparer.Instance);
     private readonly Dictionary<ulong, SqlSequenceCounter> _sequenceCounters = new();

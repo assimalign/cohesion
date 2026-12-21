@@ -482,8 +482,7 @@ taken among stored registrations. Nothing reports or removes such a record today
 ### Code adopts a registration by its identifier
 
 Locking does not close the API. A registration can be created at run time first and brought under
-code later, the way a database object created with plain SQL can later be declared in the schema
-the code owns (owner decision, 2026-11-20):
+code later under the same identifier (owner decision, 2026-11-20).
 
 1. An operator creates a registration through the API under the identifier
    `IdentityAppId.FromName("orders-api")`. It is stored, and it can be replaced and removed.

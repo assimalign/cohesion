@@ -63,9 +63,10 @@ application packages one, as extension members on `SqlDatabaseEngineBuilder`:
 - `AddStudioFunctions()` registers `studio_initials(TEXT) -> TEXT` (immutable: the upper-case first
   letter of each word) and the aggregate `studio_product(BIGINT) -> BIGINT` through
   `sql.Functions`, the collection the built-ins are registered in.
-- `AddStudioDatabase("studio")` declares the database with a typed schema: a `notes` table
-  (`Id`, `Title`) whose CHECK `ck_notes_initials` calls `studio_initials`, so the engine's build
-  provisions the table and binds that CHECK to the registered function before it returns.
+- `AddStudioDatabase("studio")` uses `Database.Sql.Schema.Migrations` to declare the
+  `notes` table (`Id`, `Title`). The engine executes the generated script during Build.
+  Its CHECK `ck_notes_initials` calls the registered `studio_initials` function.
+  The add-on stores each applied revision in the visible table `dbo.__cohesion_schema`.
 
 ## Modes (Workspace page)
 
