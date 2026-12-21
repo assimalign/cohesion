@@ -100,10 +100,11 @@ internal sealed partial class SqlPlanner
                 EnsureTargetCapacity(projections, 1, column.Expression.Location);
                 ValidateExpression(column.Expression, evaluator, _subqueryTypes);
                 var value = evaluator.Bind(column.Expression, out SqlBoundCollation collation, out var candidate);
-                var type = GroupExpressionType(column.Expression, columns, evaluator);
+                var type = evaluator.ProjectionType(column.Expression);
                 projections.Add(new SqlProjection(
                     column.Alias ?? (column.Expression is SqlColumnReferenceExpression outerColumn
                         ? outerColumn.ColumnName : $"column{projections.Count + 1}"), null, column.Expression, type) { Value = value, Collation = collation,
+                        HasUnresolvedResult = evaluator.HasUnresolvedResult(column.Expression),
                         HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression,
                         HasSynthesizedName = column.Alias is null && column.Expression is SqlColumnReferenceExpression inheritedName &&
                             evaluator.ColumnMetadata(inheritedName).HasSynthesizedName,

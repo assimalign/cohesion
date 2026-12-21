@@ -59,7 +59,14 @@ internal sealed partial class SqlPlanner
             }
         }
         bool grouped = select.GroupBy.Count > 0 || select.Having is not null || ProjectsOrOrdersByAggregate(select);
-        if (!grouped || select.Where is not null && ContainsNode(select.Where, source) ||
+        // Mark the owning level, so a nested call can still belong to an intervening SELECT.
+        bool windowFilter = IsWindowFilterSource(select, source);
+        if (!grouped)
+        {
+            return windowFilter ? new SqlCorrelationScope(scope.Id, scope.Local, scope.Parent)
+                { Bindings = scope.Bindings, IsWindowFilter = true } : scope;
+        }
+        if (select.Where is not null && ContainsNode(select.Where, source) ||
             select.GroupBy.Any(key => ContainsNode(key, source))) { return scope; }
         // Aggregate operands run over source rows, before the grouped output frame exists.
         if (select.Columns.Any(column => UnderAggregate(column.Expression, source, false)) ||
@@ -78,7 +85,7 @@ internal sealed partial class SqlPlanner
             if (!calls.TryGetValue(select, out groupingCalls)) { calls.Add(select, groupingCalls = []); }
         }
         return new SqlCorrelationScope(scope.Id, scope.Local, scope.Parent, groupingKeys, groupingCalls)
-        { Bindings = scope.Bindings };
+        { Bindings = scope.Bindings, IsWindowFilter = windowFilter };
 
         bool WithinRepeatedGroupKey(SqlExpression expression)
         {
@@ -98,6 +105,17 @@ internal sealed partial class SqlPlanner
             }
             return Children(expression).Any(WithinRepeatedGroupKey);
         }
+    }
+
+    private bool IsWindowFilterSource(SqlSelectExpression select, SqlExpression source)
+    {
+        if (!HasWindows(select)) { return false; }
+        foreach (var window in WindowExpressions(select))
+        {
+            if (window.Function.Filter is { } filter && IsAggregate(window.Function) && ContainsNode(filter, source))
+            { return true; }
+        }
+        return false;
     }
 
     private bool UnderAggregate(SqlExpression expression, SqlExpression source, bool aggregate)
