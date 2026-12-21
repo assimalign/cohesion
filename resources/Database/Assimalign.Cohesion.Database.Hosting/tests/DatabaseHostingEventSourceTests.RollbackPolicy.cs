@@ -42,7 +42,7 @@ public sealed partial class DatabaseHostingEventSourceTests
             HealthFailureWorker? worker = null;
             var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions
             { ReopenInitialDelay = TimeSpan.FromMilliseconds(10), ReopenMaximumDelay = TimeSpan.FromMilliseconds(20) });
-            builder.AddSql("sql", sql =>
+            builder.AddSqlEngine("sql", sql =>
             {
                 sql.Options.RootPath = path;
                 sql.Options.WorkerFailureWindow = TimeSpan.FromTicks(1);
@@ -92,7 +92,7 @@ public sealed partial class DatabaseHostingEventSourceTests
                 count.ShouldBe(1);
             }
             var current = DatabaseApplication.CreateBuilder();
-            current.AddSql("sql", sql => { sql.Options.RootPath = path; sql.AddDatabase(second); });
+            current.AddSqlEngine("sql", sql => { sql.Options.RootPath = path; sql.AddDatabase(second); });
             await using var redeployed = current.Build(guard.Token);
             (await redeployed.Context.CheckAsync(guard.Token)).Status.ShouldBe(HealthStatus.Healthy);
         }

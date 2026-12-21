@@ -18,7 +18,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client.Tests;
 
 /// <summary>
 /// The key-value wire end-to-end: the full stack composed the builder-first way —
-/// file-backed key-value engine registered by <c>AddKeyValue</c>, a real
+/// file-backed key-value engine registered by <c>AddKeyValueEngine</c>, a real
 /// TCP loopback listener, a deferred server nested beneath the engine,
 /// the hosting application built from the root builder — driven with the typed
 /// key-value client, including restart recovery over the real file sets.
@@ -78,7 +78,7 @@ public sealed class KeyValueApplicationEndToEndTests : IDisposable
         DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
 
         TcpConnectionListener? listener = null;
-        builder.AddKeyValue("kv", options =>
+        builder.AddKeyValueEngine("kv", options =>
         {
             options.Options.RootPath = _rootPath;
             options.AddServer(engine =>

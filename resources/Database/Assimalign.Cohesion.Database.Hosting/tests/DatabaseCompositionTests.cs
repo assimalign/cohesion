@@ -93,9 +93,9 @@ public sealed class DatabaseCompositionTests
     public async Task Build_WithRepeatedAndDifferentModels_ShouldRetainEveryNamedEngine()
     {
         var builder = DatabaseApplication.CreateBuilder();
-        builder.AddSql("orders", _ => { });
-        builder.AddSql("analytics", _ => { });
-        builder.AddDocuments("catalog", _ => { });
+        builder.AddSqlEngine("orders", _ => { });
+        builder.AddSqlEngine("analytics", _ => { });
+        builder.AddDocumentsEngine("catalog", _ => { });
 
         await using var application = builder.Build();
 
@@ -322,9 +322,9 @@ public sealed class DatabaseCompositionTests
 
         var factory = Should.Throw<InvalidOperationException>(() => builder.AddEngine("same", _ => { factories++; return new RecordingEngine("same"); }));
         var instance = Should.Throw<InvalidOperationException>(() => builder.AddEngine(new RecordingEngine("same")));
-        var verb = Should.Throw<InvalidOperationException>(() => builder.AddSql("same", _ => factories++));
+        var verb = Should.Throw<InvalidOperationException>(() => builder.AddSqlEngine("same", _ => factories++));
         var root = Should.Throw<InvalidOperationException>(() => ((IDatabaseApplicationBuilder)builder).AddEngine("same", _ => { factories++; return new RecordingEngine("same"); }));
-        builder.AddSql("other", _ => factories++);
+        builder.AddSqlEngine("other", _ => factories++);
         builder.AddEngine("SAME", _ => { factories++; return new RecordingEngine("SAME"); });
 
         factories.ShouldBe(0);
@@ -344,8 +344,8 @@ public sealed class DatabaseCompositionTests
     public async Task Build_WithDeclaredDocumentAndBlobDatabases_ShouldOpenThemAndRefuseTheirDrop()
     {
         var builder = DatabaseApplication.CreateBuilder();
-        builder.AddDocuments("docs", documents => documents.AddDatabase("catalog"));
-        builder.AddBlob("files", blob =>
+        builder.AddDocumentsEngine("docs", documents => documents.AddDatabase("catalog"));
+        builder.AddBlobEngine("files", blob =>
         {
             blob.AddDatabase("assets");
             blob.AddServer(server => server.Listener = new InMemoryConnectionListener());
@@ -374,7 +374,7 @@ public sealed class DatabaseCompositionTests
         DocumentDatabaseEngine? documents = null;
         var builder = DatabaseApplication.CreateBuilder();
         builder.AddEngine("docs", _ => documents = DocumentDatabaseEngine.CreateBuilder("docs").AddDatabase("catalog").Build());
-        builder.AddBlob("files", blob => blob.AddDatabase("../escaped"));
+        builder.AddBlobEngine("files", blob => blob.AddDatabase("../escaped"));
 
         var failure = Should.Throw<ArgumentException>(() => builder.Build());
 

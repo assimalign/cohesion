@@ -9535,7 +9535,7 @@ and add it again" as the only remedy.
 
 ## Application composition (Phase 29)
 
-`AddSql(string name, Action<SqlDatabaseEngineBuilder>)` is an
+`AddSqlEngine(string name, Action<SqlDatabaseEngineBuilder>)` is an
 `extension(IDatabaseApplicationBuilder)` member in this model package, a shim over the root
 seam's named `AddEngine(name, factory)` (owner decision 52 of 2026-10-09): the name is reserved when
 the verb is called, and the factory creates `SqlDatabaseEngine.CreateBuilder(name)`, runs the callback
@@ -9561,7 +9561,7 @@ engine's composition is frozen. The base refuses a worker whose name another wor
 the engine has, a product attached twice and a server that fronts another engine; the
 shared builder state refuses a null product and disposes what a failed build leaves
 unowned (`DatabaseEngineBuilderState`). The former `AddSqlDatabase` and
-sibling application `AddSqlServer` verbs are replaced by `AddSql` with nested
+sibling application `AddSqlServer` verbs are replaced by `AddSqlEngine` with nested
 `AddServer`.
 
 `SqlDatabaseEngine.Servers` exposes the resulting read-only server collection.
@@ -9582,7 +9582,7 @@ written outside the repository could configure an engine through the interface. 
 production code consumed `IDatabaseEngineBuilder`, and the owner's 2026-10-04 decision (D5)
 made every model builder sealed, which supersedes the 2026-10-02 ruling, its 2026-10-03
 narrowing and #1232. A hosting-aware factory configures the same sealed builder through
-`AddSql`; the model still sees no DI or configuration contract.
+`AddSqlEngine`; the model still sees no DI or configuration contract.
 
 ## Diagnostics carrier and executable functions (#1103)
 
@@ -14143,8 +14143,8 @@ Ordinary index builds retain the initial data-allocation admission refusal (CK04
 
 ## Service registration verb (2026-11-23)
 
-`builder.Services.AddSql(string name, Action<SqlDatabaseEngineBuilder> configure)` is the same registration as
-`builder.AddSql(name, configure)`, projected onto `IServiceProviderBuilder` as a component
+`builder.Services.AddSqlEngine(string name, Action<SqlDatabaseEngineBuilder> configure)` is the same registration as
+`builder.AddSqlEngine(name, configure)`, projected onto `IServiceProviderBuilder` as a component
 integration (`src/Properties/ComponentIntegrations.cs`, `component-integration.md`), the way Web
 feature packages register on `builder.Services`. The package takes no DI reference: it compiles
 Core's `ComponentIntegration` shared-source module, and the generator emits the verb in every

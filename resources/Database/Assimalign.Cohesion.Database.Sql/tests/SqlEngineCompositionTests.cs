@@ -362,7 +362,7 @@ public sealed class SqlEngineCompositionTests
         // Act
         var direct = Should.Throw<ArgumentException>(() => SqlDatabaseEngine.Create(name, new SqlDatabaseEngineOptions()));
         var builder = Should.Throw<ArgumentException>(() => SqlDatabaseEngine.CreateBuilder(name));
-        var verb = Should.Throw<ArgumentException>(() => new RecordingApplicationBuilder().AddSql(name, _ => { }));
+        var verb = Should.Throw<ArgumentException>(() => new RecordingApplicationBuilder().AddSqlEngine(name, _ => { }));
 
         // Assert: Create, the builder and the verb each take the engine name once, and refuse a
         // blank one before anything is created or registered.
@@ -483,13 +483,13 @@ public sealed class SqlEngineCompositionTests
         retry.Message.ShouldBe("SQL engine 'sql-engine': the builder supports one build attempt.");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Composition: AddSql disposes an engine its configuration built and abandoned")]
-    public void AddSql_ConfigurationThatBuildsPrematurely_ShouldNotLeakItsEngine()
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Composition: AddSqlEngine disposes an engine its configuration built and abandoned")]
+    public void AddSqlEngine_ConfigurationThatBuildsPrematurely_ShouldNotLeakItsEngine()
     {
         // Arrange
         var application = new RecordingApplicationBuilder();
         SqlDatabaseEngine? early = null;
-        application.AddSql("premature", builder => early = builder.Build());
+        application.AddSqlEngine("premature", builder => early = builder.Build());
 
         // Act
         var failure = Should.Throw<InvalidOperationException>(() => application.MaterializeEngine());

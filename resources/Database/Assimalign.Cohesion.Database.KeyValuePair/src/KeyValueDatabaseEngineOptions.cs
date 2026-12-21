@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 /// </summary>
 /// <remarks>
 /// The options carry no engine name (B3 of the engine extensibility design): the engine is named
-/// once, by the first argument of <c>AddKeyValue(name, …)</c>, <see cref="KeyValueDatabaseEngine.CreateBuilder(string)"/>
+/// once, by the first argument of <c>AddKeyValueEngine(name, …)</c>, <see cref="KeyValueDatabaseEngine.CreateBuilder(string)"/>
 /// or <see cref="KeyValueDatabaseEngine.Create(string, KeyValueDatabaseEngineOptions)"/> (owner decision 52 of
 /// 2026-10-09).
 /// </remarks>

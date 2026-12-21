@@ -191,7 +191,7 @@ public sealed class DatabaseDevelopmentFilePublisherTests
         {
             DevelopmentFilesDirectory = program.RunDirectory,
         };
-        builder.AddSql("memory", sql => sql.AddServer(options => options.Listener = new InMemoryConnectionListener()));
+        builder.AddSqlEngine("memory", sql => sql.AddServer(options => options.Listener = new InMemoryConnectionListener()));
         await using IDatabaseApplication application = builder.Build();
 
         // Act
@@ -207,8 +207,8 @@ public sealed class DatabaseDevelopmentFilePublisherTests
         // Arrange
         using var program = new LocalDatabaseProgram();
         var builder = program.CreateBuilder();
-        builder.AddSql("embedded", sql => sql.AddDatabase("private"));
-        builder.AddSql("archive", sql =>
+        builder.AddSqlEngine("embedded", sql => sql.AddDatabase("private"));
+        builder.AddSqlEngine("archive", sql =>
         {
             sql.AddDatabase("retired").AddDatabase("closed");
             sql.AddServer(options => options.Listener = TcpConnectionListener.Create(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0)));

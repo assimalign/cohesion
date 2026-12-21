@@ -42,7 +42,7 @@ public static partial class SqlDatabaseApplicationExtensions
         /// are disposed.
         /// </para>
         /// </remarks>
-        public IDatabaseApplicationBuilder AddSql(string name, Action<SqlDatabaseEngineBuilder> configure)
+        public IDatabaseApplicationBuilder AddSqlEngine(string name, Action<SqlDatabaseEngineBuilder> configure)
         {
             ArgumentNullException.ThrowIfNull(builder);
             ArgumentException.ThrowIfNullOrWhiteSpace(name);

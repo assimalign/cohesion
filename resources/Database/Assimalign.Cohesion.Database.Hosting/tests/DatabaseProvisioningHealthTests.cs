@@ -29,7 +29,7 @@ public sealed class DatabaseProvisioningHealthTests
         {
             await SeedAsync(path, timeout.Token);
             DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-            builder.AddSql("sql", sql =>
+            builder.AddSqlEngine("sql", sql =>
             {
                 sql.Options.RootPath = path;
                 sql.Functions.Add(SqlScalarFunction.Create<int, bool>("provision_probe", value =>
@@ -93,7 +93,7 @@ public sealed class DatabaseProvisioningHealthTests
         {
             await SeedAsync(path, timeout.Token);
             DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-            builder.AddSql("sql", sql =>
+            builder.AddSqlEngine("sql", sql =>
             {
                 sql.Options.RootPath = path;
                 sql.Functions.Add(SqlScalarFunction.Create<int, bool>("provision_probe", value =>
@@ -108,7 +108,7 @@ public sealed class DatabaseProvisioningHealthTests
             // Act
             Should.Throw<OperationCanceledException>(() => builder.Build(cancellation.Token));
             var retry = DatabaseApplication.CreateBuilder();
-            retry.AddSql("sql", sql =>
+            retry.AddSqlEngine("sql", sql =>
             {
                 sql.Options.RootPath = path;
                 sql.Functions.Add(SqlScalarFunction.Create<int, bool>("provision_probe", value => value > 0, SqlFunctionVolatility.Immutable));

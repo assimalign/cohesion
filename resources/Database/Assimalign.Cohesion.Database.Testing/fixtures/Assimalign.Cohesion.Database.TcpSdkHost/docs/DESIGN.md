@@ -1,7 +1,7 @@
 # TCP SDK acceptance fixture design
 
 This fixture closes #1391's framework-consumer acceptance case. Its ordinary Program declares
-`AddKeyValue`, `AddGraph` and `AddBlob`; each engine declares `app` and calls
+`AddKeyValueEngine`, `AddGraphEngine` and `AddBlobEngine`; each engine declares `app` and calls
 `AddServer(server => server.Listen(uri))`. It imports `Assimalign.Cohesion.Database` for the
 single generic TCP helper. No direct project or package reference can expose the transport
 implementation to this consumer. `Sdk.Database` supplies App and App.Database and the local

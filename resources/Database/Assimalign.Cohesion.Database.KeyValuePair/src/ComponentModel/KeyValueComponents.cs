@@ -4,14 +4,14 @@ using System.ComponentModel;
 namespace Assimalign.Cohesion.Database.KeyValuePair;
 
 /// <summary>
-/// The factory behind <c>builder.Services.AddKeyValue(name, configure)</c>. Applications call that verb, or
-/// the root builder's <c>builder.AddKeyValue(name, configure)</c>, not this type.
+/// The factory behind <c>builder.Services.AddKeyValueEngine(name, configure)</c>. Applications call that verb, or
+/// the root builder's <c>builder.AddKeyValueEngine(name, configure)</c>, not this type.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The verb is a component integration (<c>Properties/ComponentIntegrations.cs</c>): every compilation
 /// that references both this package and <c>Assimalign.Cohesion.DependencyInjection</c>, as every
-/// database application does through <c>Database.Hosting</c>, receives <c>AddKeyValue(name, configure)</c> on
+/// database application does through <c>Database.Hosting</c>, receives <c>AddKeyValueEngine(name, configure)</c> on
 /// <c>IServiceProviderBuilder</c>. The verb registers the <see cref="DatabaseEngineRegistration"/> this
 /// factory returns as a singleton instance; <c>Database.Hosting</c> refuses a duplicate engine name
 /// before any engine factory runs, then builds the engine, once, during application Build.

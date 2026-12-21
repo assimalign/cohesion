@@ -353,7 +353,7 @@ and manifest defaults, the manifest as the model target's output and the artifac
 it, the migration target's parameters, and the fallback diagnostic for unknown/case-mismatched
 selectors. Task tests cover static/runtime canonical JSON and hash parity for both anchors, one
 artifact per database and the manifest, removal of an undeclared database's artifacts while a
-foreign `*.schema.json` stays, the hosted `AddSql` shape, the unanalyzable-name and file-name
+foreign `*.schema.json` stays, the hosted `AddSqlEngine` shape, the unanalyzable-name and file-name
 refusals, duplicate and missing declarations, the principal refusal, domain and column-type parity and refusals
 (`COHDBSDK108`), invalid C# schema diagnostics, per-database SQL migration numbering, the
 one-database default and dialect output, and the KeyValuePair compilation and migration errors.

@@ -22,7 +22,7 @@ public sealed class BlobApplicationBuilderTests
         var builder = new RecordingBuilder();
         var context = new RecordingContext();
         int configured = 0;
-        builder.AddBlob("registered", options =>
+        builder.AddBlobEngine("registered", options =>
         {
             configured++;
             options.Name.ShouldBe("registered");
@@ -46,7 +46,7 @@ public sealed class BlobApplicationBuilderTests
     {
         var builder = new RecordingBuilder(reject: true);
         bool configured = false;
-        Should.Throw<InvalidOperationException>(() => builder.AddBlob("refused", _ => configured = true))
+        Should.Throw<InvalidOperationException>(() => builder.AddBlobEngine("refused", _ => configured = true))
             .Message.ShouldBe("Registration refused.");
         configured.ShouldBeFalse();
     }
@@ -188,7 +188,7 @@ public sealed class BlobApplicationBuilderTests
     {
         var builder = new RecordingBuilder();
         BlobDatabaseEngine? product = null;
-        builder.AddBlob("premature", engine =>
+        builder.AddBlobEngine("premature", engine =>
         {
             product = engine.Build();
             if (throwAfterBuild) { throw new InvalidOperationException("Configuration failed."); }

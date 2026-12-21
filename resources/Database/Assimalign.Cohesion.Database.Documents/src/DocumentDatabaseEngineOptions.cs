@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Documents;
 /// </summary>
 /// <remarks>
 /// The options carry no engine name (B3 of the engine extensibility design): the engine is named
-/// once, by the first argument of <c>AddDocuments(name, …)</c>, <see cref="DocumentDatabaseEngine.CreateBuilder(string)"/>
+/// once, by the first argument of <c>AddDocumentsEngine(name, …)</c>, <see cref="DocumentDatabaseEngine.CreateBuilder(string)"/>
 /// or <see cref="DocumentDatabaseEngine.Create(string, DocumentDatabaseEngineOptions)"/> (owner decision 52 of
 /// 2026-10-09).
 /// </remarks>

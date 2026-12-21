@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Documents;
 /// <para>
 /// <b>The engine level</b> of the three composition levels (B3 of the engine extensibility design,
 /// the SQL builder's shape). The engine name is written once, as the first argument of
-/// <see cref="DocumentDatabaseEngine.CreateBuilder(string)"/> or the <c>AddDocuments</c> verb. The engine's
+/// <see cref="DocumentDatabaseEngine.CreateBuilder(string)"/> or the <c>AddDocumentsEngine</c> verb. The engine's
 /// settings are <see cref="Options"/>, values only, which <see cref="BuildAsync"/> copies, so a later
 /// change cannot reach the running engine. The builder holds no container, configuration binding or
 /// <see cref="IServiceProvider"/>.
@@ -46,7 +46,7 @@ namespace Assimalign.Cohesion.Database.Documents;
 /// </para>
 /// <para>
 /// <b>Shape (concrete-types plan, D5, phase 4, #1260).</b> Sealed, with an internal constructor:
-/// <see cref="DocumentDatabaseEngine.CreateBuilder"/> and the <c>AddDocuments</c> composition verb
+/// <see cref="DocumentDatabaseEngine.CreateBuilder"/> and the <c>AddDocumentsEngine</c> composition verb
 /// create it. It replaces the former <c>IDocumentDatabaseEngineBuilder</c> interface, and its
 /// factories are typed over the document engine instead of the root interfaces. The properties
 /// that mirrored the options type were replaced by <see cref="Options"/> in B3.
@@ -72,7 +72,7 @@ public sealed class DocumentDatabaseEngineBuilder
     }
 
     /// <summary>
-    /// Gets the engine name: the first argument of <c>AddDocuments</c> or
+    /// Gets the engine name: the first argument of <c>AddDocumentsEngine</c> or
     /// <see cref="DocumentDatabaseEngine.CreateBuilder(string)"/>, written once (owner decision 52 of
     /// 2026-10-09).
     /// </summary>
@@ -245,7 +245,7 @@ public sealed class DocumentDatabaseEngineBuilder
 
     /// <summary>
     /// Disposes the engine a completed build returned, when the composition that consumed it
-    /// failed afterwards (the <c>AddDocuments</c> verb's compensation).
+    /// failed afterwards (the <c>AddDocumentsEngine</c> verb's compensation).
     /// </summary>
     /// <param name="failure">The failure that abandoned the engine.</param>
     internal void Abort(Exception failure) => _state.Abort(failure);

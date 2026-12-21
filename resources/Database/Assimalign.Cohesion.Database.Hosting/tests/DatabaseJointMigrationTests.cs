@@ -40,7 +40,7 @@ public sealed class DatabaseJointMigrationTests
             }
             var builder = DatabaseApplication.CreateBuilder();
             builder.Options.ReopenOfflineDatabases = false;
-            builder.AddSql("sql", sql =>
+            builder.AddSqlEngine("sql", sql =>
             {
                 sql.Options.RootPath = path;
                 var domain = SqlType.CreateDomain("migrated", SqlType.BigInt);

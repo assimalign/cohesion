@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// </summary>
 /// <remarks>
 /// The options carry no engine name (B3 of the engine extensibility design): the engine is named
-/// once, by the first argument of <c>AddSql(name, …)</c>, <see cref="SqlDatabaseEngine.CreateBuilder(string)"/>
+/// once, by the first argument of <c>AddSqlEngine(name, …)</c>, <see cref="SqlDatabaseEngine.CreateBuilder(string)"/>
 /// or <see cref="SqlDatabaseEngine.Create(string, SqlDatabaseEngineOptions)"/> (owner decision 52 of
 /// 2026-10-09).
 /// </remarks>

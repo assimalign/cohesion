@@ -18,7 +18,7 @@ for (int attempt = 1; ; attempt++)
     bool handshake = builder.Configuration["Sample:TestHandshake"] == "true";
     int port = handshake ? Random.Shared.Next(20000, 32000) : 5740;
 
-    builder.AddSql("sample-sql", sql =>
+    builder.AddSqlEngine("sample-sql", sql =>
     {
         sql.Options.RootPath = builder.Configuration["Sample:DataPath"] ?? "data";
         sql.AddServer(server => server.Listen(Uri.CreateEndpoint("cohesion-db", "127.0.0.1", port)));
