@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -9,7 +10,6 @@ using Xunit;
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Schema;
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Sdk.Database.Tests;
@@ -40,7 +40,7 @@ public sealed class MigrationTypeParityTests
                 };
 
                 // Act
-                bool actual = SqlMigrationLowering.CanAssign(source.Storage, target.Storage);
+                bool actual = CanAssign(null, source.Storage, target.Storage);
 
                 // Assert
                 actual.ShouldBe(expected, $"{source.Storage} -> {target.Storage}");
@@ -63,12 +63,12 @@ public sealed class MigrationTypeParityTests
             // Act / Assert
             if (expected.Type is DatabaseType.Geometry or DatabaseType.Geography)
             {
-                var refusal = Should.Throw<DatabaseException>(() => SqlMigrationLowering.ResolveColumnType(column, out _));
+                var refusal = Should.Throw<DatabaseException>(() => ResolveColumnType(null, column, out _));
                 refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
                 continue;
             }
 
-            var storage = SqlMigrationLowering.ResolveColumnType(column, out string? domain);
+            var storage = ResolveColumnType(null, column, out string? domain);
             domain.ShouldBeNull(type.Name);
             (storage.Type, storage.MaxLength, storage.Precision, storage.Scale).ShouldBe(
                 (expected.Type, expected.MaxLength, expected.Precision, expected.Scale), type.Name);
@@ -87,22 +87,20 @@ public sealed class MigrationTypeParityTests
         // Act / Assert
         foreach (DatabaseType type in Enum.GetValues<DatabaseType>().Append((DatabaseType)byte.MaxValue))
         {
-            SqlMigrationLowering.DiagnosticTypeName(type).ShouldBe(names.GetValueOrDefault(type, "unknown"));
+            DiagnosticTypeName(null, type).ShouldBe(names.GetValueOrDefault(type, "unknown"));
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Lowering refuses raw array columns before assignment")]
-    public void Generate_RawArrayColumn_ShouldKeepUnsupportedTypeDiagnostic()
-    {
-        // Arrange
-        var array = new CompiledSchemaColumn("Value", DatabaseType.Array, true, CustomType: "BOOLEAN[]");
-        var plan = MigrationAlterColumnCases.Plan(array, new("Value", DatabaseType.String, true));
+    // Compare the engine catalog with the schema package's lowering rules, including
+    // storage pairs excluded from compiled documents, without linking a second copy.
+    private const string lowering = "Assimalign.Cohesion.Database.Sql.Schema.Internal.SqlMigrationLowering, Assimalign.Cohesion.Database.Sql.Schema";
 
-        // Act
-        var failure = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationLowering.RenderAlterColumns(
-            plan.Operations.Single(), static (_, _, _) => { }, SqlMigrationDefaultLiteral.CanonicalDefault));
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
+    private static extern bool CanAssign([UnsafeAccessorType(lowering)] object? owner, DatabaseTypeInfo source, DatabaseTypeInfo target);
 
-        // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
-    }
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
+    private static extern DatabaseTypeInfo ResolveColumnType([UnsafeAccessorType(lowering)] object? owner, CompiledSchemaColumn column, out string? domain);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
+    private static extern string DiagnosticTypeName([UnsafeAccessorType(lowering)] object? owner, DatabaseType type);
 }

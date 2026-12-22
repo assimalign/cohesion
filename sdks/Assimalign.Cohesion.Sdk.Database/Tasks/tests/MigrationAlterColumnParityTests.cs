@@ -13,8 +13,8 @@ using Xunit;
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql;
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Sdk.Database.Tasks;
@@ -36,22 +36,18 @@ public sealed class MigrationAlterColumnParityTests
             var log = new RecordingBuildEngine();
             var current = MigrationAlterColumnCases.Schema(item.Previous);
             var desired = MigrationAlterColumnCases.Schema(item.Desired);
-            var task = CreateTask(directory, log, current, desired);
-            var plan = SqlSchemaMigrationPlanner.Plan(current, desired);
+            var task = MigrationSql.CreateTask(directory, log, current, desired);
             var expected = Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(current, desired));
 
             // Act
             bool created = task.Execute();
-            var refusal = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationLowering.RenderAlterColumns(
-                plan.Operations.Single(), static (_, _, _) => { }, SqlMigrationDefaultLiteral.CanonicalDefault));
 
             // Assert
             created.ShouldBeFalse(item.Name);
-            refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02064");
+            expected.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02064");
             var error = log.Errors.ShouldHaveSingleItem();
-            error.Code.ShouldBe("COHDBSDK206");
+            error.Code.ShouldBe("CS02064");
             error.Message.ShouldBe(expected.Message);
-            error.Message.ShouldBe(refusal.Message);
             error.Message.ShouldNotBeNull().ShouldContain($"column 'Value' from {item.From} to {item.To}", Case.Sensitive);
             Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
         }
@@ -64,30 +60,14 @@ public sealed class MigrationAlterColumnParityTests
         using var directory = new TemporaryDirectory();
         var current = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true));
         var desired = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int64, true));
-        var task = CreateTask(directory, new RecordingBuildEngine(), current, desired);
+        var task = MigrationSql.CreateTask(directory, new RecordingBuildEngine(), current, desired);
 
         // Act
         bool created = task.Execute();
 
         // Assert
         created.ShouldBeTrue();
-        Statements(task).ShouldBe(["ALTER TABLE dbo.Orders ALTER COLUMN Value TYPE BIGINT;"]);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - The shared rule checks array elements and allows array output to TEXT")]
-    public void CanAssign_ArrayStorage_ShouldCheckElementsAndTextOutput()
-    {
-        // Arrange
-        var flags = new DatabaseTypeInfo(DatabaseType.Array, elementType: new(DatabaseType.Boolean));
-        var dates = new DatabaseTypeInfo(DatabaseType.Array, elementType: new(DatabaseType.Date));
-
-        // Act
-        bool toDates = SqlMigrationLowering.CanAssign(flags, dates);
-        bool toText = SqlMigrationLowering.CanAssign(flags, new(DatabaseType.String));
-
-        // Assert
-        toDates.ShouldBeFalse();
-        toText.ShouldBeTrue();
+        MigrationSql.Statements(task).ShouldBe(["ALTER TABLE dbo.Orders ALTER COLUMN Value TYPE BIGINT;"]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - An array baseline fails schema validation before migration rendering")]
@@ -98,8 +78,9 @@ public sealed class MigrationAlterColumnParityTests
         var log = new RecordingBuildEngine();
         var current = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Boolean, true));
         var desired = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.String, true));
-        var task = CreateTask(directory, log, current, desired);
-        File.WriteAllText(directory.File("migrations/orders/0001_initial.schema.json"), current.CanonicalDocument.Replace(
+        var task = MigrationSql.CreateTask(directory, log, current, desired);
+        string baseline = directory.File("migrations/orders/0001_initial.schema.json");
+        File.WriteAllText(baseline, current.CanonicalDocument.Replace(
             $"\"type\":{(int)DatabaseType.Boolean},", $"\"type\":{(int)DatabaseType.Array},", StringComparison.Ordinal));
 
         // Act
@@ -109,6 +90,9 @@ public sealed class MigrationAlterColumnParityTests
         created.ShouldBeFalse();
         var error = log.Errors.ShouldHaveSingleItem();
         error.Code.ShouldBe("COHDBSDK206");
+        var refusal = Should.Throw<SqlSchemaValidationException>(() => SqlCompiledSchemaSerializer.Read(baseline));
+        refusal.Diagnostics.ShouldAllBe(d => d.Code == "CS03101");
+        error.Message.ShouldBe(refusal.Message);
         error.Message.ShouldNotBeNull().ShouldContain("Database type 'Array' is not a supported stored value type.", Case.Sensitive);
         Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
     }
@@ -123,7 +107,7 @@ public sealed class MigrationAlterColumnParityTests
         var engine = new RecordingBuildEngine();
         var plain = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true));
         var defaulted = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true, DefaultLiteral: "7"));
-        var task = CreateTask(directory, engine, baseline ? defaulted : plain, baseline ? plain : defaulted);
+        var task = MigrationSql.CreateTask(directory, engine, baseline ? defaulted : plain, baseline ? plain : defaulted);
         string path = directory.File(baseline ? "migrations/orders/0001_initial.schema.json" : "schemas/orders.schema.json");
         File.WriteAllText(path, defaulted.CanonicalDocument.Replace(
             "\"defaultLiteral\":\"7\"", "\"defaultLiteral\":\"DATE '2026-01-02'\"", StringComparison.Ordinal));
@@ -147,54 +131,18 @@ public sealed class MigrationAlterColumnParityTests
         // Arrange / Act / Assert: direct-plan golden shapes that cannot reach the SDK writer.
         foreach (var item in MigrationAlterColumnCases.InvalidDeclarations())
         {
-            Should.Throw<SqlSchemaValidationException>(() => MigrationAlterColumnCases.Schema(item.Column), item.Name);
+            var refusal = Should.Throw<SqlSchemaValidationException>(() => MigrationAlterColumnCases.Schema(item.Column), item.Name);
+            refusal.Diagnostics.ShouldAllBe(d => d.Code == "CS03101");
         }
     }
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - ALTER COLUMN: every declaration shape matches per-step engine lowering and refusals")]
+
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - ALTER COLUMN: every declaration shape matches script statements and refusals")]
     public void Execute_AlterColumnCorpus_ShouldMatchEngine()
     {
-        // Arrange
         foreach (var item in MigrationAlterColumnCases.All())
         {
-            using var directory = new TemporaryDirectory();
-            var current = MigrationAlterColumnCases.Schema(item.Previous);
-            var desired = MigrationAlterColumnCases.Schema(item.Desired);
-            var engine = new RecordingBuildEngine();
-            var task = CreateTask(directory, engine, current, desired);
-            var plan = SqlSchemaMigrationPlanner.Plan(current, desired);
-            List<string>? expected = null;
-            DatabaseException? refusal = null;
-            try { expected = MigrationSql.Render(current, desired); }
-            catch (DatabaseException failure) { refusal = failure; }
-
-            // Act
-            bool created = task.Execute();
-
-            // Assert
-            if (refusal is not null)
-            {
-                created.ShouldBeFalse(item.Name);
-                var error = engine.Errors.ShouldHaveSingleItem();
-                error.Code.ShouldBe("COHDBSDK206", item.Name);
-                error.Message.ShouldBe(refusal.Message, item.Name);
-            }
-            else if (plan.IsEmpty)
-            {
-                created.ShouldBeFalse(item.Name);
-                engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("COHDBSDK204", item.Name);
-            }
-            else
-            {
-                created.ShouldBeTrue(item.Name + ": " + string.Join("; ", engine.Errors.Select(error => error.Message)));
-                Statements(task).ShouldBe(expected!.ToArray(), item.Name);
-                File.ReadAllText(task.MigrationPath).ShouldContain(
-                    "-- Each migration statement commits independently.\n", Case.Sensitive);
-                SqlCompiledSchemaSerializer.Read(task.BaselinePath).Hash.ShouldBe(desired.Hash, item.Name);
-            }
-            if (!created)
-            {
-                Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"], item.Name);
-            }
+            MigrationSql.VerifyFile(item.Name, MigrationAlterColumnCases.Schema(item.Previous),
+                MigrationAlterColumnCases.Schema(item.Desired));
         }
     }
 
@@ -208,29 +156,33 @@ public sealed class MigrationAlterColumnParityTests
         var current = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true, DefaultLiteral: previous));
         var target = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true, DefaultLiteral: desired), destructive: false);
         var engine = new RecordingBuildEngine();
-        var task = CreateTask(directory, engine, current, target);
-        var refusal = Should.Throw<SqlSchemaMigrationException>(() => SqlSchemaMigrationPlanner.Plan(current, target));
+        var task = MigrationSql.CreateTask(directory, engine, current, target);
+        var refusal = Should.Throw<SqlSchemaMigrationException>(() => SqlSchemaMigrationPlanner.PlanForScript(current, target));
 
         // Act
         bool created = task.Execute();
 
         // Assert
         created.ShouldBeFalse();
-        engine.Errors.ShouldHaveSingleItem().Message.ShouldBe(refusal.Message);
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe(refusal.Diagnostics[0].Code);
+        error.Message.ShouldBe(refusal.Message);
         Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - ALTER TABLE: exports refuse column reordering while scripts ignore it")]
-    public void Execute_ReorderedColumns_ShouldRefuseOnlyTheExport()
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - A pure column reorder produces no migration with either policy")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Execute_ReorderedColumns_ShouldReportNoChanges(bool destructive)
     {
         // Arrange
         using var directory = new TemporaryDirectory();
         var current = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true));
         var table = current.Tables[0];
-        var desired = new SqlCompiledSchema(current.Format, current.Name, true, [],
+        var desired = new SqlCompiledSchema(current.Format, current.Name, destructive, [],
             [new(table.Name, table.RowType, table.Columns.Reverse().ToArray(), table.PrimaryKey, [], [])], []);
         var engine = new RecordingBuildEngine();
-        var task = CreateTask(directory, engine, current, desired);
+        var task = MigrationSql.CreateTask(directory, engine, current, desired);
         SqlSchemaMigrationPlanner.PlanForScript(current, desired).IsEmpty.ShouldBeTrue();
 
         // Act
@@ -238,8 +190,7 @@ public sealed class MigrationAlterColumnParityTests
 
         // Assert
         created.ShouldBeFalse();
-        engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("COHDBSDK206");
-        engine.Errors[0].Message.ShouldBe("SQL migration operation 'AlterTable' for 'Orders' is unsupported: ALTER metadata is not implemented by the SQL DDL dialect.");
+        engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("COHDBSDK204");
         Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
     }
 
@@ -264,7 +215,7 @@ public sealed class MigrationAlterColumnParityTests
         var current = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true));
         var desired = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true, DefaultLiteral: literal));
         var engine = new RecordingBuildEngine();
-        var task = CreateTask(directory, engine, current, desired);
+        var task = MigrationSql.CreateTask(directory, engine, current, desired);
         var refusal = Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(current, desired));
 
         // Act
@@ -272,7 +223,7 @@ public sealed class MigrationAlterColumnParityTests
 
         // Assert
         created.ShouldBeFalse();
-        engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("COHDBSDK206");
+        engine.Errors.ShouldHaveSingleItem().Code.ShouldBe(refusal.Diagnostics[0].Code);
         engine.Errors[0].Message.ShouldBe(refusal.Message);
         Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
     }
@@ -284,34 +235,36 @@ public sealed class MigrationAlterColumnParityTests
     public void Execute_NestingBoundary_ShouldMatchEngine(int offset, string expression, bool supported)
     {
         // Arrange: use the same explicit stack for engine and task parsing on every platform.
-        int depth = Assimalign.Cohesion.Database.Sql.Language.SqlQueryParserOptions.DefaultExpressionNestingLimit + offset;
+        int depth = SqlQueryParserOptions.DefaultExpressionNestingLimit + offset;
         string literal = new string('(', depth) + expression + new string(')', depth);
         Exception? failure = null;
         var thread = new Thread(() =>
         {
             try
             {
-                using var directory = new TemporaryDirectory();
                 var current = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true));
                 var desired = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true, DefaultLiteral: literal));
-                var engine = new RecordingBuildEngine();
-                var task = CreateTask(directory, engine, current, desired);
-                var plan = SqlSchemaMigrationPlanner.Plan(current, desired);
+                var table = current.Tables[0];
+                var beforeAdd = new SqlCompiledSchema(current.Format, current.Name, true, [],
+                    [new(table.Name, table.RowType, [table.Columns[0]], table.PrimaryKey, [], [])], []);
+                string? refusal = supported ? null : offset == 1 ? "CS03059" : "CS03074";
 
                 // Act / Assert
+                MigrationSql.VerifyFile("create", null, desired, refusal).Length.ShouldBe(supported ? 1 : 0);
+                MigrationSql.VerifyFile("add", beforeAdd, desired, refusal).Length.ShouldBe(supported ? 1 : 0);
+                var altered = MigrationSql.VerifyFile("alter", current, desired, refusal);
                 if (supported)
                 {
-                    var expected = MigrationSql.Render(current, desired);
-                    task.Execute().ShouldBeTrue();
-                    Statements(task).ShouldBe(expected);
-                    Statements(task).ShouldBe(["ALTER TABLE dbo.Orders ALTER COLUMN Value SET DEFAULT 1;"]);
+                    altered.ShouldBe(["ALTER TABLE dbo.Orders ALTER COLUMN Value SET DEFAULT 1;"]);
                 }
-                else
+
+                if (offset == 1)
                 {
-                    var refusal = Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(current, desired));
-                    task.Execute().ShouldBeFalse();
-                    engine.Errors.ShouldHaveSingleItem().Message.ShouldBe(refusal.Message);
-                    Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
+                    // The declaration fails at 257, but validation of already-rendered SQL uses the higher ceiling.
+                    string sql = $"CREATE TABLE dbo.Orders (Value INT NULL DEFAULT {literal});";
+                    new SqlQueryParser().Parse(sql).Diagnostics.ShouldContain(d => d.Code == "CS00006");
+                    var plan = SqlSchemaMigrationPlanner.PlanForScript(null, current);
+                    CreateDatabaseMigrationTask.WriteMigration("0001_initial", plan, [sql]).ShouldEndWith(sql + "\n", Case.Sensitive);
                 }
             }
             catch (Exception exception) { failure = exception; }
@@ -350,9 +303,11 @@ public sealed class MigrationAlterColumnParityTests
         var sdkDatabase = await sdkEngine.CreateDatabaseAsync("orders", cancellationToken: timeout.Token);
         await using var sdkSession = await sdkDatabase.CreateSessionAsync(timeout.Token);
         var log = new RecordingBuildEngine();
-        var initialTask = CreateTask(directory, log, null, previous.Compile());
+        var initialTask = MigrationSql.CreateTask(directory, log, null, previous.Compile());
         initialTask.Execute().ShouldBeTrue();
-        foreach (string statement in Statements(initialTask))
+        var initialStatements = MigrationSql.Statements(initialTask);
+        initialStatements.ShouldBe(MigrationSql.Render(null, previous.Compile()));
+        foreach (string statement in initialStatements)
         {
             await sdkSession.ExecuteAsync(statement, cancellationToken: timeout.Token);
         }
@@ -360,11 +315,13 @@ public sealed class MigrationAlterColumnParityTests
         {
             await sdkSession.ExecuteAsync("INSERT INTO Orders (Id) VALUES (1)", cancellationToken: timeout.Token);
         }
-        var migration = CreateTask(directory, log, null, desired.Compile());
+        var migration = MigrationSql.CreateTask(directory, log, null, desired.Compile());
 
         // Act
         migration.Execute().ShouldBeTrue(string.Join("; ", log.Errors.Select(error => error.Message)));
-        foreach (string statement in Statements(migration))
+        var changes = MigrationSql.Statements(migration);
+        changes.ShouldBe(MigrationSql.Render(previous.Compile(), desired.Compile()));
+        foreach (string statement in changes)
         {
             await sdkSession.ExecuteAsync(statement, cancellationToken: timeout.Token);
         }
@@ -433,26 +390,5 @@ public sealed class MigrationAlterColumnParityTests
             rows.Add(string.Join("|", Enumerable.Range(0, row.FieldCount).Select(index => Convert.ToString(row.GetValue(index), CultureInfo.InvariantCulture) ?? "<null>")));
         }
         return rows.ToArray();
-    }
-
-    private static string[] Statements(CreateDatabaseMigrationTask task)
-        => File.ReadAllLines(task.MigrationPath).Where(line => !line.StartsWith("--", StringComparison.Ordinal)).ToArray();
-
-    private static CreateDatabaseMigrationTask CreateTask(TemporaryDirectory directory, RecordingBuildEngine engine,
-        SqlCompiledSchema? current, SqlCompiledSchema desired)
-    {
-        Directory.CreateDirectory(directory.File("schemas"));
-        SqlCompiledSchemaSerializer.Write(directory.File("schemas/orders.schema.json"), desired);
-        File.WriteAllText(directory.File("schemas/schemas.manifest"), "orders\n");
-        if (current is not null)
-        {
-            Directory.CreateDirectory(directory.File("migrations/orders"));
-            SqlCompiledSchemaSerializer.Write(directory.File("migrations/orders/0001_initial.schema.json"), current);
-        }
-        return new CreateDatabaseMigrationTask
-        {
-            BuildEngine = engine, SchemaDirectory = directory.File("schemas"), DatabaseName = "orders",
-            MigrationsRoot = directory.File("migrations"), MigrationName = "alter-column", Model = "Sql", ProjectDirectory = directory.Path,
-        };
     }
 }

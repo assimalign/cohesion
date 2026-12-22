@@ -9,7 +9,13 @@ and destructive opt-in as `Plan`. It ignores changes to surviving column positio
 [SQL schema migrations add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md)
 records a new hash even for an empty operation list. Physical column positions determine
 `SELECT *` and `INSERT` without a column list. Specify the columns explicitly to keep fresh
-and upgraded installations equivalent. SDK export uses `Plan`.
+and upgraded installations equivalent.
+
+The SDK calls `PlanForScript` with the latest migration baseline and the compiled target.
+For the same two documents the add-on and SDK receive identical forward statements in
+execution order. The SDK adds four comment lines and parses every statement at the dialect
+ceiling before writing the file pair. Only the add-on creates the history table and appends
+the revision record. Both plans take their source and target hashes from the documents.
 
 The optional statement receiver keeps the source and desired hashes and ordered operations
 available as a normal migration plan. The renderer validates the entire plan before invoking
@@ -19,8 +25,9 @@ The SQL dialect lacks primary-key removal, in-place domain redefinition and
 principal or grant DDL. Dropping or replacing a primary key, changing an existing
 domain under its own name, or declaring principals or grants fails before emission
 (`CS03105`). Required additions need a non-null literal default. SQL has no physical
-column-reorder operation. The runtime ignores order-only changes when generating
-DDL, while SDK export refuses the reorder.
+column-reorder operation. An order-only change produces an empty script plan. The SDK
+reports `COHDBSDK204` and leaves the latest baseline in place. When other changes accompany
+a reorder, only those changes count toward the destructive-change gate.
 
 The scheduler discovers foreign keys whose columns change type or whose parent unique index
 will be replaced. It suspends and rebuilds them even if the declaration is unchanged. A stable
@@ -30,10 +37,11 @@ indexes, checks, keys and references follow their prerequisites. Other constrain
 removals precede column and table drops. Unused domains drop last. Edges between successive
 additions preserve their relative declaration order even when their nullability differs.
 
-Identifier and type rendering, assignment admission, ALTER COLUMN sequencing, and scalar
-validation use shared source. This assembly never opens a database. Record assembly and
-receipt reconciliation belong to the add-on. Only the SQL engine binds statements to
-live objects and validates existing rows.
+`SqlSchemaScriptRenderer` owns the statement text. CREATE and DROP statements omit
+existence guards. The renderer qualifies tables with `dbo`, quotes reserved names and
+function names, and emits a named table constraint for each primary key. This assembly
+never opens a database. The add-on assembles the history record and reconciles receipts.
+Only the SQL engine binds statements to live objects and validates existing rows.
 
 ## TYPE migration safety (#1447, SQ-A3)
 
@@ -121,8 +129,8 @@ CLR char maps to Character with length one; a string member declared with CHAR(n
 normalizes to Character and n (bare CHAR means one). Explicit lengths use the existing shared
 SqlTypeModifiers rule. A CHAR/VARCHAR change is an AlterColumn type change, requiring the existing
 destructive-change opt-in; it is never an equal-hash/no-op. Earlier documents, including v5,
-are refused without normalization or compatibility readers. Runtime and SDK render Character as
-CHAR(n) and retain the author-provided CustomType name when present.
+are refused without normalization or compatibility readers. The script renderer writes
+Character as CHAR(n) and formats a declared CustomType from its name and arguments.
 
 This package owns SQL schema declarations, immutable compiled relational shapes,
 canonical JSON, validation, and migration planning. The [area root](../../../../docs/resources/Database/DESIGN.md#32-the-kernel)
@@ -213,8 +221,9 @@ type's name and a column's type changed meaning, E3 moved the document format to
 engine's domain or a built-in name), and checks the storage type of one it declares. The planner
 plans `AddDomain` before the tables (so columns can be declared with the domain) and `DropDomain`
 after them, both safe and carrying the `CompiledSchemaType` (`SqlSchemaMigrationOperation.Domain`);
-script planning refuses same-name redefinition. The add-on emits CREATE DOMAIN and DROP
-DOMAIN. The SDK file writer records domain changes as comments for host registration.
+script planning refuses same-name redefinition. Both the add-on and the SDK receive
+`CREATE DOMAIN` and `DROP DOMAIN` statements for schema-declared domains. Application
+registrations remain the engine's responsibility.
 
 **Column defaults (owner decision 74, 2026-10-11).**
 `table.Default<TValue>(selector, value)` declares a column's default from a CLR value, including
@@ -279,8 +288,8 @@ and migration baseline writer share the current v13 format with runtime schema c
 `NULL` text remains part of a declaration's identity even
 though SQL gives it the same database behavior as an absent default. Adding or removing a
 default changes column equivalence, so the planner carries both definitions in `AlterColumn`
-instead of reporting false convergence. The portable renderer and SDK lower that operation
-through the shared MigrationLowering module described below. New tables and columns carry
+instead of reporting false convergence. The script renderer lowers that operation
+through the MigrationLowering module described below. New tables and columns carry
 the default into their creation steps. Recovery plans from the previous document, leaving
 committed statements to the script runner. Principals and grants remain unsupported.
 
@@ -448,13 +457,11 @@ payloads or source hashes carry CS03106.
 
 ## Shared migration lowering
 
-Database.Sql.Schema and Sdk.Database.Tasks compile `shared/MigrationLowering`. Both
-also compile Sql.Language's shared Types module with the engine. Its Semantics folder
-holds built-in resolution, domain-name and cast rules, expression traversal, and
-literal and sequence predicates.
-Sql.Schema and Sdk.Database.Tasks also compile the shared Defaults
-module for typed literal rendering. The SDK has no engine reference. Each consumer binds
-the diagnostic resources in its own assembly.
+Only Database.Sql.Schema compiles `shared/MigrationLowering`. The SDK reaches the
+renderer through the public planner and needs no engine reference. The SDK still links
+`Defaults` for C# literal extraction and Sql.Language's `Types` for type modifiers.
+The schema renderer uses the latter module's built-in resolution, domain-name and cast
+rules, expression traversal, and literal and sequence predicates.
 
 `SqlMigrationLowering` owns ALTER COLUMN phase order, rewrite classification, identifier
 and type text, and the column definition used by the portable renderer for CREATE TABLE, ADD COLUMN
@@ -462,12 +469,12 @@ and full ALTER COLUMN statements. The type resolver checks member storage and no
 built-in modifiers. Portable scripts validate domain names and use the declared metadata.
 Domain registration and portable scripts use the same rules for native names.
 
-The validator and both ALTER writers use Sql.Language's scalar expression reader.
+The validator and script renderer use Sql.Language's scalar expression reader.
 `SqlMigrationDefaultLiteral` checks the declaration at the normal nesting limit and its
 parenthesized form at the higher ceiling. It checks for sequence operations before requiring
 a single literal, optionally negated for numbers. The persisted-node walk and literal test
-also serve engine binding and planning. The SDK verifies a render fixed point and parses
-both forward and rollback text at the ceiling. The add-on registers forward SQL only.
+also serve engine binding and planning. The renderer reparses the literal at the ceiling
+and requires the same text on the second rendering. Both consumers receive only forward SQL.
 The shared-source guard checks module statelessness and explicit consumer opt-ins.
 
 Physical rewrites remove an existing default, emit TYPE without reverse compensation, restore
@@ -477,16 +484,17 @@ absent/NULL equivalence. Domains render with their declared names and effective 
 In a full ALTER COLUMN definition, forward and rollback statements double-quote a type named
 `TYPE` in any case, preserving its spelling. The other action words cannot name a type.
 
-Before emitting TYPE, both script writers check assignment using only built-in casts.
+Before emitting TYPE, the renderer checks assignment using only built-in casts.
 The rule compares storage types. It uses a domain's base type and ignores changes to facets.
 It accepts identical storage and implicit or assignment casts. For two arrays it checks
 the element types. An array can also convert to TEXT or CHAR. Compiled schemas exclude arrays.
-Without an assignment path the writers report `CS02064`. They cannot supply a conversion
-expression. The engine validates stored values when executing each statement.
+Without an assignment path the renderer reports `CS02064`. Generated SQL cannot supply
+a conversion expression. The engine validates stored values when executing each statement.
 
-The golden corpus pins forward and compensation SQL, refusals and non-ALTER DDL
-using the shared type and identifier renderer. SDK files contain forward statements
-only and explain the statement commit boundary in their header.
+The golden corpus pins forward and compensation SQL, refusals and non-ALTER DDL.
+It includes raw operations that cannot be constructed through a compiled schema.
+SDK tests compare the actual file bytes with the header and the planner's statements
+for each representable change.
 
 ## Temporal default text and schema identity (#1422)
 

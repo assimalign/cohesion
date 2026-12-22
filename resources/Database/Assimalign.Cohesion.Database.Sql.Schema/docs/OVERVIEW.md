@@ -5,7 +5,7 @@ NoAction, Restrict and Cascade for deletes and all five actions for updates. The
 requires both fields. Migration equality includes both actions, index predicates and key orders.
 
 In v13, omitted or zero-filled index key orders mean ASC NULLS FIRST. DESC's default is NULLS
-LAST, matching ORDER BY. Runtime and SDK migration rendering preserve these defaults (#1787).
+LAST, matching ORDER BY. The migration script renderer preserves these defaults (#1787).
 
 Code-first objects are provisioned into the SQL namespace `dbo`. SQL `CREATE SCHEMA` creates
 other namespaces for SQL-authored objects; builders have no namespace-targeting option. A
@@ -21,10 +21,14 @@ A retained `SqlSchema` keeps its compiled result, so reusing it in subsequent en
 reuses the computed document and hash.
 
 The [script migration add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
-uses `SqlSchemaMigrationPlanner.PlanForScript`. It preserves the physical order of surviving
-columns and appends additions. A change of declaration order alone updates the recorded
-document. Use explicit SELECT and INSERT column lists because a fresh database and one
-upgraded to the same declaration can have different physical orders.
+and the SDK both call `SqlSchemaMigrationPlanner.PlanForScript`. Given the same compiled
+documents, the SDK file carries the same DDL in the same order. The SDK adds a comment
+header. The add-on handles history and receipts. Each statement commits independently.
+
+Script planning preserves the physical order of surviving columns and appends additions.
+Changing declaration order alone updates the add-on's recorded document. The SDK reports
+no changes and writes no file for an empty plan. Use explicit SELECT and INSERT column
+lists because fresh and upgraded databases can have different physical orders.
 
 Compiled tables, indexes, and constraints are schema-owned. The SQL catalog
 persists that ownership and the engine protects those objects from session DDL.

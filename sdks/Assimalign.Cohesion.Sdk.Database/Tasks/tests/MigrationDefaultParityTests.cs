@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -11,11 +10,9 @@ using Xunit;
 
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Sdk.Database.Tasks;
 
@@ -29,35 +26,26 @@ public sealed class MigrationDefaultParityTests
     [InlineData("NEXTVAL('seq')", "CS03074")]
     public void CanonicalDefault_InvalidDefault_ShouldCarrySqlDiagnostic(string text, string code)
     {
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        var engine = new RecordingBuildEngine();
+        var desired = Schema(DatabaseType.Int32, text);
+        var task = CreateTask(directory, engine, desired);
+
         // Act
-        var failure = Should.Throw<DatabaseException>(() => SqlMigrationDefaultLiteral.CanonicalDefault(text));
+        var failure = Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(null, desired));
+        task.Execute().ShouldBeFalse();
 
         // Assert
         var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe(code);
         diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
-        diagnostic.Message.ShouldBe(failure.Message);
+        failure.Message.ShouldContain(diagnostic.Message.ShouldNotBeNull(), Case.Sensitive);
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe(code);
+        error.Message.ShouldBe(failure.Message);
         if (code == "CS03074") { diagnostic.Start.ShouldNotBeNull(); }
     }
-
-    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Literal rendering distinguishes unsupported and invalid output")]
-    [InlineData(false, "CS03059")]
-    [InlineData(true, "CS05060")]
-    public void CanonicalizeLiteral_InvalidLiteral_ShouldReportRenderingFailure(bool roundTrip, string code)
-    {
-        // Arrange
-        var expression = CreateLiteral("(", roundTrip ? SqlLiteralType.Integer : (SqlLiteralType)999, null);
-
-        // Act
-        var failure = Should.Throw<DatabaseException>(() => SqlMigrationDefaultBindings.CanonicalizeLiteral(expression));
-
-        // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
-        if (!roundTrip) { failure.InnerException.ShouldBeOfType<NotSupportedException>(); }
-    }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern SqlLiteralExpression CreateLiteral(string value, SqlLiteralType literalType, Location? location);
 
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Migration statement rejection preserves parser diagnostics")]
     public void ParseMigrationStatement_InvalidSql_ShouldPreserveParserDiagnostics()
@@ -74,6 +62,21 @@ public sealed class MigrationDefaultParityTests
         failure.Message.ShouldBe($"SQL parse error {error.Code}: {error.Message}");
         failure.Diagnostics.Select(item => (item.Code, item.Start, item.End, item.Message))
             .ShouldBe(expected.Select(item => (item.Code, item.Start, item.End, item.Message)));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Migration file validation rejects a malformed later statement")]
+    public void WriteMigration_InvalidSecondStatement_ShouldRejectTheFile()
+    {
+        // Arrange
+        var plan = SqlSchemaMigrationPlanner.PlanForScript(null, Schema());
+        string[] statements = ["CREATE TABLE dbo.Orders (Id BIGINT NOT NULL);", "ALTER TABLE dbo.Orders ADD COLUMN ;"];
+
+        // Act
+        var failure = Should.Throw<DatabaseException>(() =>
+            CreateDatabaseMigrationTask.WriteMigration("0001_initial", plan, statements));
+
+        // Assert
+        failure.Diagnostics.ShouldContain(d => d.Severity == DiagnosticSeverity.Error);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Migration DEFAULT: new tables match runtime DDL and baseline")]
@@ -100,7 +103,7 @@ public sealed class MigrationDefaultParityTests
 
         // Assert
         created.ShouldBeTrue(string.Join(Environment.NewLine, buildEngine.Errors.Select(static error => error.Message)));
-        Statements(task).ShouldBe(runtime);
+        MigrationSql.Statements(task).ShouldBe(runtime);
         SqlCompiledSchemaSerializer.Read(task.BaselinePath).Hash.ShouldBe(desired.Hash);
     }
 
@@ -124,7 +127,7 @@ public sealed class MigrationDefaultParityTests
 
         // Assert
         created.ShouldBeTrue(string.Join(Environment.NewLine, buildEngine.Errors.Select(static error => error.Message)));
-        Statements(task).ShouldBe(runtime);
+        MigrationSql.Statements(task).ShouldBe(runtime);
         SqlCompiledSchemaSerializer.Read(task.BaselinePath).Hash.ShouldBe(desired.Hash);
     }
 
@@ -146,8 +149,10 @@ public sealed class MigrationDefaultParityTests
 
         // Assert
         created.ShouldBeFalse();
-        Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(current, desired));
-        buildEngine.Errors.ShouldHaveSingleItem().Code.ShouldBe("COHDBSDK206");
+        var refusal = Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(current, desired));
+        var error = buildEngine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("CS03105");
+        error.Message.ShouldBe(refusal.Message);
         Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
     }
 
@@ -173,8 +178,10 @@ public sealed class MigrationDefaultParityTests
 
         // Assert
         created.ShouldBeFalse();
-        Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(null, desired));
-        buildEngine.Errors.ShouldHaveSingleItem().Code.ShouldBe("COHDBSDK206");
+        var refusal = Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(null, desired));
+        var error = buildEngine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe(refusal.Diagnostics[0].Code);
+        error.Message.ShouldBe(refusal.Message);
         Directory.Exists(directory.File("migrations")).ShouldBeFalse();
     }
 
@@ -194,11 +201,11 @@ public sealed class MigrationDefaultParityTests
         var buildEngine = new RecordingBuildEngine();
         CreateDatabaseMigrationTask initial = CreateTask(directory, buildEngine, current);
         initial.Execute().ShouldBeTrue();
-        foreach (string statement in Statements(initial))
+        foreach (string statement in MigrationSql.Statements(initial))
         {
             await sdkSession.ExecuteAsync(statement, cancellationToken: CancellationToken.None);
         }
-        foreach (string statement in MigrationSql.Render(null, current, export: false))
+        foreach (string statement in MigrationSql.Render(null, current))
         {
             await runtimeSession.ExecuteAsync(statement, cancellationToken: CancellationToken.None);
         }
@@ -208,11 +215,11 @@ public sealed class MigrationDefaultParityTests
 
         // Act
         migration.Execute().ShouldBeTrue(string.Join(Environment.NewLine, buildEngine.Errors.Select(static error => error.Message)));
-        foreach (string statement in Statements(migration))
+        foreach (string statement in MigrationSql.Statements(migration))
         {
             await sdkSession.ExecuteAsync(statement, cancellationToken: CancellationToken.None);
         }
-        foreach (string statement in MigrationSql.Render(current, desired, export: false))
+        foreach (string statement in MigrationSql.Render(current, desired))
         {
             await runtimeSession.ExecuteAsync(statement, cancellationToken: CancellationToken.None);
         }
@@ -235,9 +242,6 @@ public sealed class MigrationDefaultParityTests
         }
         return values;
     }
-
-    private static string[] Statements(CreateDatabaseMigrationTask task)
-        => File.ReadAllLines(task.MigrationPath).Where(static line => !line.StartsWith("--", StringComparison.Ordinal)).ToArray();
 
     private static CreateDatabaseMigrationTask CreateTask(
         TemporaryDirectory directory,

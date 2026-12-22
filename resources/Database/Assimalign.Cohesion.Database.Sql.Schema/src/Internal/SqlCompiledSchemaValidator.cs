@@ -409,7 +409,7 @@ internal static class SqlCompiledSchemaValidator
             return;
         }
 
-        // Leave syntax, expression policy and value conversion to the writers and engine.
+        // Leave syntax, expression policy and value conversion to the script renderer and engine.
         if (SqlScalarExpressionReader.ParseDeclaration(text, out _) is SqlLiteralExpression literal &&
             SqlTypedLiteral.StorageType(literal.LiteralType) is { } required && required != storage)
         {

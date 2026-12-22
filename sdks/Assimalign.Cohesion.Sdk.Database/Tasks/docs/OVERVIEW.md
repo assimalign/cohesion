@@ -48,9 +48,9 @@ a helper method that receives the `SqlDatabaseBuilder` works at run time but fai
 name is unique across every engine of the project, and a schema principal fails
 the build (`COHDBSDK108`). SQL has no principal or grant DDL. The add-on refuses
 these operations before supplying a script (`CS03105`). A table's
-`table.Check("ck_name", "LENGTH(Name) > 0")` is read as two string constants; the SDK does not
-parse the SQL and does not see the engine's registered functions, so a CHECK that calls one
-compiles here. The engine binds the function when it executes the constraint statement. Every declared database gets
+`table.Check("ck_name", "LENGTH(Name) > 0")` is read as two string constants. The extractor preserves the
+text, including calls to functions registered with the engine. Migration generation
+checks its syntax. The engine binds the function when it executes the constraint statement. Every declared database gets
 its own canonical schema document,
 `$(IntermediateOutputPath)cohesion/database/<database>.schema.json`, and its lowercase SHA-256
 hash, `<database>.schema.sha256`, listed in the directory's `schemas.manifest`. The directory can
@@ -71,28 +71,25 @@ each database's migrations live under `Migrations/<database>/`:
 dotnet msbuild -t:CohesionDatabaseCreateMigration -p:CohesionDatabaseName=sales -p:CohesionDatabaseMigrationName=add-orders
 ```
 
-SQL schema compilation uses the `cohesion/database-schema/v13` contract in `Database.Sql.Schema`
-without loading the SQL engine into MSBuild. Migration generation uses `Database.Sql.Language`
-to validate and render DEFAULT literals, and supports required column additions with non-null
-literal defaults, matching runtime migrations.
-Column changes share the engine's ALTER COLUMN lowering: old-default removal before TYPE,
-the target default next, and nullability last. Compatible facets retain the engine's full-definition
-ALTER statement. Domain names stay declared names for engine validation. DEFAULT-only changes
-still require destructive-change opt-in. Each file explains in its header that statements
-commit independently. Unsupported changes
-fail before the SQL file or baseline is written, with COHDBSDK206 and the lowering refusal reason.
-Index migration SQL omits ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY defaults;
-explicit ASC NULLS LAST and DESC NULLS FIRST remain visible. Earlier artifacts and baselines are
-refused before creating migration files or their directory (#1787).
-Key-value compilation and migration requests fail explicitly until that model supplies its own
-schema contract.
+The task compares the latest `.schema.json` baseline with the compiled v13 document
+using `SqlSchemaMigrationPlanner.PlanForScript`. For the same two documents the file
+contains the exact DDL the [migrations add-on](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
+runs, in execution order. Four comment lines identify the migration, both hashes and
+the independent commit boundary. The task parses each statement before writing the
+SQL file and matching baseline. MSBuild loads no SQL engine.
 
-The SQL schema migration add-on compares v13 documents and supplies one script per
-transition. The engine commits each statement and resumes after the committed prefix.
-The last INSERT records the new revision in `dbo.__cohesion_schema`. The add-on appends
-new columns and preserves existing physical order. Use explicit column lists in SELECT
-and INSERT. The SDK export keeps its own order checks and emits no runtime receipts or
-schema history rows.
+Expect named primary keys, domain DDL, checks, foreign keys and indexes with their
+predicates and key orders. CREATE and DROP omit existence guards. Use
+`AllowDestructiveChanges()` on the target for changes such as adding a primary key
+to an existing table, changing a default or adding a required column. A required
+addition needs a non-null literal default. Planning failures report the shared SQL
+diagnostic code and reason. Invalid artifacts and earlier baseline formats report
+`COHDBSDK206`. Key-value compilation and migration requests fail explicitly.
+
+Surviving columns keep their physical positions and new columns append. Use explicit
+column lists in SELECT and INSERT. A pure reorder yields no migration or baseline
+(`COHDBSDK204`). The add-on still records that revision. Only runtime provisioning
+manages `dbo.__cohesion_schema` and resumes from statement receipts.
 
 Both `database.Script(name, sql)` and `database.Scripts(supply)` depend on runtime receipts.
 A project with `CohesionDatabaseProject` set refuses both with `COHDBSDK110`. To use scripts with SDK migrations, declare them in a separate executable that
@@ -128,7 +125,6 @@ SDK defaults and migration bookkeeping use separate item groups for each item ty
 
 ## Error message producers and catalog carriers
 
-Migration error factories and their refusal reasons, portable type-identity refusals, and
-compiled-schema source-writer refusals use generated ErrorMessages resources. Their original
-exception types/text and outer COHDBSDK compiler identities remain unchanged. Generated SQL,
-portable metadata identities and other artifact content keep their invariant spellings.
+The task uses generated ErrorMessages resources for file handling, statement parsing,
+portable type identity and compiled-schema output. Sql.Schema owns migration policy
+and rendering diagnostics. The SDK forwards their codes and messages.

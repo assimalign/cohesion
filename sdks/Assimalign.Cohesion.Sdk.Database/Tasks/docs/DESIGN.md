@@ -3,9 +3,9 @@
 ## Directed index migrations and compiled v13 (#1631, SQ-K1; #1787, SQ-K4)
 
 CompiledSchemaIndex.KeyOrders reaches migration SQL for initial indexes and drop/add replacements,
-including partial indexes. The writer emits DESC, ASC's NULLS LAST and DESC's NULLS FIRST;
+including partial indexes. The schema renderer emits DESC, ASC's NULLS LAST and DESC's NULLS FIRST;
 it omits ASC and each direction's default NULL placement (ASC NULLS FIRST, DESC NULLS LAST).
-Runtime and SDK render the same key order clauses. Zero-filled and omitted key vectors share the ascending
+Zero-filled and omitted key vectors share the ascending
 default. A rendered v13 schema plans no operations against the resulting catalog, including
 primary keys, UNIQUE indexes, plain/DESC defaults and explicit FIRST/LAST overrides.
 Key-order changes participate in the shared migration planner's equality test. SDK artifacts and
@@ -23,7 +23,7 @@ The shared compiled index record added optional Predicate text in v10. SDK artif
 used v10 and rejected v9 and earlier formats through the existing gate. SDK extraction keeps its
 unconditional typed Index declarations; no extractor API or project boundary changes.
 
-The migration writer retains predicates on initial indexes and drop/add replacements. It parses
+The schema renderer retains predicates on initial indexes and drop/add replacements. It parses
 the fragment both directly and inside parentheses, verifies the fixed SELECT carrier, and emits
 only the canonical expression AST. Identifier and string escaping therefore follow Sql.Language;
 trailing statements, clauses and comments cannot escape into the generated migration. Partial
@@ -35,10 +35,9 @@ UNIQUE indexes retain their subset and NULL-distinct semantics when the script e
 The runtime contract adds CompiledSchemaConstraint.OnUpdate and advances v8 -> v9. SDK extraction
 uses the same compiled records, so an ordinary typed References declaration serializes NO ACTION
 update metadata with the runtime's identical document/hash. The builder signature is unchanged.
-The shared compiled record preserves explicit update actions; the portable renderer emits them.
-SDK migration scaffolding retains its existing constraint-operation refusal. Earlier artifacts, including v8,
-are refused by the shared format gate before creating a migration; rebuild artifacts and recreate
-affected databases. This change updates the SDK's format pins and parity tests only.
+The shared compiled record preserves explicit update actions. The schema renderer includes
+both actions in each foreign key statement. Earlier artifacts, including v8, fail the shared
+format check before migration. Rebuild artifacts and recreate affected databases.
 
 ## SQL type aliases (#1108)
 
@@ -53,7 +52,8 @@ unbounded; NCHAR, NATIONAL CHAR and NATIONAL CHARACTER normalize to padded Chara
 precision, 7 included, stays COHDBSDK106 with CK00001 detail. The canonical format advanced
 v6 -> v7 in runtime and SDK together because NCHAR CustomType now normalizes to Character
 rather than remaining an unresolved domain name. Earlier artifacts and migration baselines
-are refused without an upgrade path. Migration SQL retains the validated CustomType spelling.
+are refused without an upgrade path. Migration SQL formats the validated CustomType name and
+arguments. For example, `DECIMAL(8,2)` becomes `DECIMAL(8, 2)` and `VARCHAR(MAX)` becomes `VARCHAR`.
 
 ## Fixed-length strings (#1437)
 
@@ -107,11 +107,9 @@ builder, and SQL-defined functions arrive through DDL.
 The SDK is a build-time layer. Its tasks may run under the JIT-based MSBuild host and reference
 the AOT-compatible `Database.Sql.Schema` package, but the task and Roslyn assemblies never enter the
 consumer's runtime closure. The task references `Database.Sql.Schema` and `Database.Sql.Language`
-(per the `COHLIB001` same-area rule). Migration DEFAULT validation uses the public SQL parser and
-expression renderer, avoiding a second literal grammar; it does not pull the SQL engine, its storage implementation, or
-`Connections.Tcp` into MSBuild. With #1113's named/derived FROM variant, the DEFAULT
-carrier check explicitly requires `SqlTableReference`; a derived relation cannot
-be substituted for the fixed carrier. No reference or schema-artifact format changes.
+(per the `COHLIB001` same-area rule). The schema package renders the migration and the
+language package parses the emitted statements. The task can do both without loading
+the SQL engine, the migrations add-on or the engine's storage implementation into MSBuild.
 
 ## Model selection
 
@@ -203,8 +201,8 @@ A value Roslyn cannot evaluate fails with `COHDBSDK109`, at its source location,
 or execute helper methods. Date/time, Guid, and binary CLR values are supported by the runtime
 builder; their nonconstant C# constructions use `DefaultSql` in SDK-analyzed declarations.
 `table.DefaultSql(selector, sqlLiteral)` retains the existing requirement for a non-empty
-compile-time string constant (`COHDBSDK104`) and preserves its SQL text. The migration add-on checks
-for exactly one supported literal before supplying the script. Typed mismatches are `COHDBSDK106`.
+compile-time string constant (`COHDBSDK104`) and preserves its SQL text. The script renderer
+checks for exactly one supported literal before emitting SQL. Typed mismatches are `COHDBSDK106`.
 
 Either verb selects a column on its own, before or after `Column`, including an explicit SQL
 type or inferred domain. Repeating the same rendered literal is idempotent; a different literal
@@ -273,79 +271,47 @@ name. The folder is found by its name ignoring case, as database names compare, 
 renamed only in case (`Sales` to `sales`) keeps its history on a case-sensitive file system too
 (#1392); a new folder takes the declared spelling, and two folders that match one database fail
 the target with `COHDBSDK208`. A required, sanitized `CohesionDatabaseMigrationName` is combined with the next four-digit
-ordinal. SQL compares the new document with the database's newest `NNNN_name.schema.json`
-baseline through the shared `SqlSchemaMigrationPlanner`, renders operations in planner order, and
-atomically emits matching `NNNN_name.sql` and `NNNN_name.schema.json` files. There are no
-timestamps. Missing names, invalid schemas, unsupported/destructive operations, and path
-collisions fail without partial outputs. `KeyValuePair` fails explicitly because a SQL script is
-not a valid migration artifact for that model. SQL text uses the same guarded, `dbo`-qualified
-dialect as the runtime renderer; the writer explicitly rejects constraint operations,
-ALTER TABLE metadata, and required column additions that have no non-null literal default or backfill.
-Every emitted column retains its DEFAULT. The literal carrier guard follows
-SqlSelectExpression.From's join-tree list (#1109): exactly one unaliased carrier table,
-with no joins or comma siblings. No new engine reference or visibility grant is needed. The migration writer validates it as exactly one SQL
-literal through `Sql.Language`, then renders the parsed value, accepting a minus sign on a numeric literal and no other expressions, so signs, Boolean spelling and
-escaped strings match the runtime's DDL. Required additions retain the shared planner's
-conservative destructive-change opt-in; after that opt-in, a non-null default makes the DDL valid;
-`DEFAULT NULL` has the same effect as absence and cannot supply that addition. Nonliteral text is
-`COHDBSDK206` before either the SQL script or the new baseline is written. Engine-specific domain
-resolution and default value conversion remain runtime validation, as the SDK does not build an
-engine. SDK tests compare the SQL with the portable renderer, accounting for export syntax.
+ordinal. The task compares the newest `NNNN_name.schema.json` baseline with the compiled
+target. The first migration starts from an empty catalog. It prepares both files before
+creating the directory and writes the SQL and the canonical target document as a pair.
+An invalid baseline, an ordinal past 9999 or an I/O failure reports `COHDBSDK206`.
+`KeyValuePair` has no SQL migration artifact.
 
-### ALTER COLUMN files (#1756)
+### Script text and policy
 
-The SDK writer and portable renderer compile Sql.Schema's stateless
-`shared/MigrationLowering` module. It owns ALTER COLUMN statement text, phase order, rewrite
-classification and payload/type refusals. Sql.Language's shared Types module supplies built-in
-resolution, domain-name and cast rules, the persisted expression walk and the literal and
-sequence predicates. The writer's other statements keep their own type,
-identifier and DEFAULT helpers: one file can spell a type two ways or refuse a bad DEFAULT
-with two reasons. Converging CREATE TABLE and ADD COLUMN rendering with the engine, including
-their DEFAULT guard limits and keyword quoting, and sharing index rendering are tracked by #1860.
+The task calls [`SqlSchemaMigrationPlanner.PlanForScript`](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md#planning-a-forward-only-script)
+once. The callback supplies exactly the forward statements the migrations add-on receives for
+the same documents. The task parses each statement with `SqlQueryParser` at the dialect ceiling
+and writes it unchanged with an LF terminator. Four comment lines give the migration name,
+source hash (`<empty>` for an initial migration), target hash and independent commit rule.
+The file uses UTF-8 without a BOM.
 
-ALTER DEFAULT admission shares the engine's scalar carrier, literal-only and persisted-sequence
-checks, with the normal declaration nesting limit and the higher ceiling for its grouping guard.
-The SDK binding raises `DatabaseException` with the engine's text and SQL diagnostics.
-Invalid declarations and unsupported rendering carry CS03059, nonliteral defaults CS03105,
-sequence use CS03074 and a failed round trip CS05060. The binding raises
-`InsufficientExecutionStackException` on stack exhaustion. It reparses rendered literals at
-the ceiling and requires a render fixed point. The engine also compares expression trees.
-The task parses both forward and rollback statements at the engine's ceiling before accepting
-each lowered step. It retains the parser diagnostics and uses the first error in the message.
-The shared lowering adds the operation context, and the task reports COHDBSDK206 before either
-file is written. The task takes no engine reference or internal visibility grant.
+The schema renderer qualifies tables with `dbo`, quotes reserved and function names, and writes
+explicit `NULL` or `NOT NULL`. Primary keys are named table constraints. CREATE and DROP omit
+existence guards. Declared domains precede use. Indexes, checks and foreign keys follow their
+dependencies. A type rewrite drops an old default before TYPE, then applies the target default
+and nullability. Compatible facets can use a full column definition.
 
-DEFAULT-only SET/DROP changes retain the planner's destructive-change opt-in requirement.
-Physical rewrites drop an old default before TYPE, set the target default next and change
-nullability last. Compatible facets keep the engine's full-definition ALTER. Files carry forward
-statements only, with no compensation text; the rollback text is validated but never written.
-Domain columns name the declared domain. The engine validates domain registrations, stored
-values and default bounds. ALTER TABLE metadata and constraints keep their existing refusals.
+The desired schema must opt into destructive changes, including required column additions,
+default changes and adding a primary key to an existing table. A required addition also needs
+a non-null literal default. Primary key removal or replacement, same-name domain redefinition,
+principals and grants fail script planning even with opt-in. Existing columns keep their
+physical positions. New columns append in declaration order. A pure reorder produces an empty
+plan (`COHDBSDK204`) and leaves both files unwritten.
 
-The SDK writer and portable renderer check for a built-in assignment
-path before emitting TYPE. They cannot supply a conversion expression. An explicit cast
-alone is insufficient. If the check fails, the lowering reports `CS02064` and the task
-reports `COHDBSDK206` without writing either file. Both writers refuse a change that needs
-an application cast.
+Planning and rendering failures reach MSBuild with the SQL diagnostic code and the
+`SqlSchemaMigrationException` message, including any operation context. Examples include
+`CS03105` for a policy refusal, `CS02055` for incompatible built-in storage, `CS02064` for a
+missing assignment cast and `CS03074` for a persisted sequence operation. DEFAULT declarations
+use the language's normal nesting limit. The grouping guard and canonical reread use the
+higher ceiling. The engine resolves registered domains and checks values when executing DDL.
 
-Each generated file explains the per-statement commit boundary in its header. Empty plans
-produce no file (COHDBSDK204). Exported SQL does not update the add-on's record or script receipts.
-
-The golden corpus pins portable forward and compensation SQL and refusals for every storage type,
-TYPE/DEFAULT/nullability combinations, compatible facets, domains, absent/NULL/equivalent defaults,
-parse failures, invalid payloads and type spellings. It also pins CREATE TABLE, ADD COLUMN,
-CREATE INDEX and constraint text for keyword, reserved, mixed-case, non-ASCII and quote-bearing
-identifiers. SDK parity covers every declaration-reachable ALTER shape, including refusal reasons;
-separate boundary checks pin raw metadata that declarations reject. Real-engine round trips compare
-catalog columns and values on empty and populated tables with both add-on registration
-forms. The tests observe ScriptApplied to verify receipt-backed execution.
-Resource equality checks cover
-every key used by both migration bindings and the task's statement parser. The shared-source guard
-derives every linked module from the SDK Tasks and Database.Sql CohesionSharedSource items and refuses
-static constructors and module initializers, including aliases collected across each module's files.
-Static field and property initializers remain allowed outside the schema modules, whose stricter guard
-checks static classes, const fields, expression-bodied static properties, locks, events and constructors,
-alongside explicit consumer opt-ins.
+The SDK links `Types` and `Defaults` for extraction. Only Sql.Schema compiles
+`MigrationLowering`. Its tests pin raw payload diagnostics and forward and compensation SQL
+in the migration golden corpus. SDK tests compare the complete file bytes for compiled
+document pairs, reparse the statements and exercise both add-on registration forms against
+empty and populated tables. Shared-source guards check consumer opt-ins and statelessness.
+Resource checks cover the remaining shared bindings and the task's statement parser.
 
 ## Verification
 
@@ -359,7 +325,7 @@ refusals, duplicate and missing declarations, the principal refusal, domain and 
 (`COHDBSDK108`), invalid C# schema diagnostics, per-database SQL migration numbering, the
 one-database default and dialect output, and the KeyValuePair compilation and migration errors.
 Migration task tests refuse v7 temporal artifacts and baselines with COHDBSDK206 at schema.format,
-name v8 and the rebuild remedy, and verify that every input byte remains unchanged and no migration
+name the current format and the rebuild remedy, and verify that every input byte remains unchanged and no migration
 file is written. The SampleHost end-to-end test in
 `Database.Testing` checks the remaining link: the SDK's hash equals the hash the running host
 recorded when its engine build provisioned the database. Packaging remains governed by the
@@ -368,11 +334,12 @@ dependency closure.
 
 ## E4 script artifact decision
 
-The runtime schema add-on calls `PlanForScript`. SDK export continues to use `Plan` and its
-existing SQL writer, including column-order comparisons, domain annotations and unsupported
-operation checks. A column inserted mid-declaration appends on a migrated runtime database.
-Use explicit SELECT and INSERT column lists in application SQL. The runtime history table
-and receipt identities have no place in the generated SQL file.
+The add-on wraps the shared DDL in history management. It creates
+`dbo.__cohesion_schema` on the first transition and inserts the new revision last,
+even for a declaration-only reorder. The SDK file contains only the header and DDL.
+Applying it directly cannot establish the add-on's history or script receipts.
+Use explicit SELECT and INSERT column lists in application SQL because physical
+column order can differ between fresh and upgraded databases.
 
 Declared scripts are outside the SDK's typed schema artifact. They require runtime statement
 receipts and checksummed history that generated SQL alone cannot establish. The extractor emits
@@ -448,7 +415,6 @@ MSBuild item declarations use one item type per group while retaining their orig
 
 ## Error message producers and catalog carriers
 
-Migration error factories and their refusal reasons, portable type-identity refusals, and
-compiled-schema source-writer refusals use generated ErrorMessages resources. Their original
-exception types/text and outer COHDBSDK compiler identities remain unchanged. Generated SQL,
-portable metadata identities and other artifact content keep their invariant spellings.
+The task uses generated ErrorMessages resources for file handling, statement parsing,
+portable type identity and compiled-schema output. Sql.Schema owns migration policy
+and rendering diagnostics. The SDK forwards their codes and messages.

@@ -1,11 +1,16 @@
 using System;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Sdk.Database.Tests;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema.Tests;
 
@@ -143,4 +148,54 @@ public sealed class SqlMigrationLoweringTests
         thread.Join(TimeSpan.FromSeconds(30)).ShouldBeTrue();
         failure.ShouldBeNull();
     }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema] - The shared rule checks array elements and allows array output to TEXT")]
+    public void CanAssign_ArrayStorage_ShouldCheckElementsAndTextOutput()
+    {
+        // Arrange
+        var flags = new DatabaseTypeInfo(DatabaseType.Array, elementType: new(DatabaseType.Boolean));
+        var dates = new DatabaseTypeInfo(DatabaseType.Array, elementType: new(DatabaseType.Date));
+
+        // Act
+        bool toDates = SqlMigrationLowering.CanAssign(flags, dates);
+        bool toText = SqlMigrationLowering.CanAssign(flags, new(DatabaseType.String));
+
+        // Assert
+        toDates.ShouldBeFalse();
+        toText.ShouldBeTrue();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Schema] - Lowering refuses raw array columns before assignment")]
+    public void Generate_RawArrayColumn_ShouldKeepUnsupportedTypeDiagnostic()
+    {
+        // Arrange
+        var array = new CompiledSchemaColumn("Value", DatabaseType.Array, true, CustomType: "BOOLEAN[]");
+        var plan = MigrationAlterColumnCases.Plan(array, new("Value", DatabaseType.String, true));
+
+        // Act
+        var failure = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationLowering.RenderAlterColumns(
+            plan.Operations.Single(), static (_, _, _) => { }, SqlMigrationDefaultLiteral.CanonicalDefault));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Schema] - Literal rendering distinguishes unsupported and invalid output")]
+    [InlineData(false, "CS03059")]
+    [InlineData(true, "CS05060")]
+    public void CanonicalizeLiteral_InvalidLiteral_ShouldReportRenderingFailure(bool roundTrip, string code)
+    {
+        // Arrange
+        var expression = CreateLiteral("(", roundTrip ? SqlLiteralType.Integer : (SqlLiteralType)999, null);
+
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => SqlMigrationDefaultBindings.CanonicalizeLiteral(expression));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+        if (!roundTrip) { failure.InnerException.ShouldBeOfType<NotSupportedException>(); }
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    private static extern SqlLiteralExpression CreateLiteral(string value, SqlLiteralType literalType, Location? location);
 }

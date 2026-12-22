@@ -3,7 +3,7 @@ using Assimalign.Cohesion.Database.Types;
 
 using ErrorMessages = Assimalign.Cohesion.Database.Sql.Schema.Internal.SqlMigrationLoweringErrorMessages;
 
-// Deviates from the repo RootNamespace rule per shared-source design: the schema package and SDK compile the same migration rules.
+// Deviates from the repo RootNamespace rule per shared-source design: migration rules keep the schema namespace.
 namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
 internal static partial class SqlMigrationLowering

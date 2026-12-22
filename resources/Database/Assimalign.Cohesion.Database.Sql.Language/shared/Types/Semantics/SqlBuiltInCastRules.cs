@@ -1,12 +1,12 @@
 using Assimalign.Cohesion.Database.Types;
 
-// Deviates from the repo RootNamespace rule per shared-source design: both writers compile the same cast rules.
+// Deviates from the repo RootNamespace rule per shared-source design: the engine and schema renderer use the same cast rules.
 namespace Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 internal static class SqlBuiltInCastRules
 {
-    // The engine supplies SqlCastContext values when registering converters. The writers
-    // need only a Boolean. Explicit casts and absent casts both lack an automatic path.
+    // The engine supplies SqlCastContext values when registering converters. The schema renderer
+    // needs only a Boolean. Explicit casts and absent casts both lack an automatic path.
     internal static T AutomaticContext<T>(DatabaseType source, DatabaseType target,
         T implicitCast, T assignmentCast, T otherwise)
         => (source, target) switch
