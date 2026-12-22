@@ -117,6 +117,7 @@
   <data name="FunctionNullValueRequired" xml:space="preserve"><value>A NULL function argument cannot be read as a non-nullable primitive.</value></data>
   <data name="SessionOperationActive" xml:space="preserve"><value>Another command or transaction begin is already active on this session.</value></data>
   <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
+  <data name="RecoveryInterrupted" xml:space="preserve"><value>Database '{0}' closed before transaction recovery completed. Its journal is retained for the next open.</value></data>
   <data name="RootForeignEntry" xml:space="preserve">
     <value>Engine root directory '{0}' has mode {1} and holds the foreign entry '{2}'. The engine will not change the mode of a directory holding it. Use 0700 or 0750, with no group write and no access to others. If the directory belongs to this engine, run chmod 700 "{0}", or point RootPath at a new subdirectory, which the engine creates with mode 0700.</value>
   </data>
