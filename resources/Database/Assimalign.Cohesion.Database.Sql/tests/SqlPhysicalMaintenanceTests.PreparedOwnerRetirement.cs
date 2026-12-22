@@ -56,11 +56,11 @@ public sealed partial class SqlPhysicalMaintenanceTests
                 // guarantees a different location as well as a new intent identity.
                 lock (sync)
                 {
-                    using var admission = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage)
+                    using var admission = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database))
                         .Enter("RepublishReclamation", cancellationToken: guard.Token, waitForAdmission: false);
-                    using var bracket = database.CatalogStorage.BeginTransaction();
-                    var location = database.CatalogStorage.InsertRow(bracket, owner, SqlReclamationRecord.Encode(owner, table.Schema, table.Name));
-                    database.CatalogStorage.DeleteRow(bracket, old.PageId, old.SlotIndex);
+                    using var bracket = SqlTestCatalog.Storage(database).BeginTransaction();
+                    var location = SqlTestCatalog.Insert(SqlTestCatalog.Storage(database), bracket, owner, SqlReclamationRecord.Encode(owner, table.Schema, table.Name));
+                    SqlTestCatalog.Delete(SqlTestCatalog.Storage(database), bracket, old.PageId, old.SlotIndex);
                     bracket.Commit();
                     current = new SqlReclamationIntent(location.PageId, location.SlotIndex);
                     pending[owner] = current;

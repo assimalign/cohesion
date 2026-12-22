@@ -3,7 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -22,10 +22,10 @@ public sealed class SqlCatalogCollationTests
         // Arrange
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(new NonClosingStream(data), new NonClosingStream(journal),
+        using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal),
             new MemoryStream(), "collation");
-        SqlCatalog.Open(storage).DefaultCollation.ShouldBe(Collation.Binary);
-        var catalog = SqlCatalog.Open(storage, Collation.CaseInsensitive);
+        SqlTestCatalog.Open(storage).DefaultCollation.ShouldBe(Collation.Binary);
+        var catalog = SqlTestCatalog.Open(storage, Collation.CaseInsensitive);
         catalog.DefaultCollation.ShouldBe(Collation.CaseInsensitive);
 
         // Act
@@ -37,9 +37,9 @@ public sealed class SqlCatalogCollationTests
         await catalog.AddColumnAsync("dbo", "people",
             new("accent", new(DatabaseType.String), collation: Collation.CaseAccentInsensitive), CancellationToken.None);
         await catalog.DropColumnAsync("dbo", "people", "legacy", CancellationToken.None);
-        using var reopenedStorage = SqlStorage.Open(new MemoryStream(data.ToArray()),
+        using var reopenedStorage = SqlTestCatalog.OpenStorage(new MemoryStream(data.ToArray()),
             new MemoryStream(journal.ToArray()), new MemoryStream());
-        var reopened = SqlCatalog.Open(reopenedStorage);
+        var reopened = SqlTestCatalog.Open(reopenedStorage);
 
         // Assert
         reopened.DefaultCollation.ShouldBe(Collation.CaseInsensitive);
@@ -59,21 +59,21 @@ public sealed class SqlCatalogCollationTests
         // Arrange
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(new NonClosingStream(data), new NonClosingStream(journal),
+        using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal),
             new MemoryStream(), "collation");
-        var catalog = SqlCatalog.Open(storage);
+        var catalog = SqlTestCatalog.Open(storage);
         await catalog.CreateTableAsync("dbo", "people", [new("name", new(DatabaseType.String))],
             cancellationToken: CancellationToken.None);
 
         // Act / Assert
-        using var sameStorage = SqlStorage.Open(new MemoryStream(data.ToArray()),
+        using var sameStorage = SqlTestCatalog.OpenStorage(new MemoryStream(data.ToArray()),
             new MemoryStream(journal.ToArray()), new MemoryStream());
-        SqlCatalog.Open(sameStorage, Collation.Binary).DefaultCollation.ShouldBe(Collation.Binary);
+        SqlTestCatalog.Open(sameStorage, Collation.Binary).DefaultCollation.ShouldBe(Collation.Binary);
 
-        using var changedStorage = SqlStorage.Open(new MemoryStream(data.ToArray()),
+        using var changedStorage = SqlTestCatalog.OpenStorage(new MemoryStream(data.ToArray()),
             new MemoryStream(journal.ToArray()), new MemoryStream());
         var exception = Should.Throw<SqlCatalogException>(() =>
-            SqlCatalog.Open(changedStorage, Collation.CaseInsensitive));
+            SqlTestCatalog.Open(changedStorage, Collation.CaseInsensitive));
         exception.Message.ShouldContain("existing index keys");
     }
 
@@ -81,17 +81,17 @@ public sealed class SqlCatalogCollationTests
     public void Open_UnknownDefaultCollation_ShouldRefuse()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "collation");
+        using var storage = SqlTestCatalog.CreateStorage("collation");
         var writer = new DatabaseKeyWriter();
         writer.AppendInt32(7).AppendInt8(1);
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, writer.ToArray());
+            SqlTestCatalog.Insert(storage, transaction, writer.ToArray());
             transaction.Commit();
         }
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("Unknown collation identifier 1");
+        Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)).Message.ShouldContain("Unknown collation identifier 1");
     }
 
     /// <summary>Table records require ownership and the full table extension.</summary>
@@ -101,7 +101,7 @@ public sealed class SqlCatalogCollationTests
     public void Open_MalformedTableMetadata_ShouldRefuse(bool hasConstraintExtension)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "legacy");
+        using var storage = SqlTestCatalog.CreateStorage("legacy");
         var writer = new DatabaseKeyWriter();
         writer.AppendInt32(1).AppendInt64(1).AppendString("dbo", Collation.Binary)
             .AppendString("people", Collation.Binary).AppendInt32(1)
@@ -114,12 +114,12 @@ public sealed class SqlCatalogCollationTests
         }
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, writer.ToArray());
+            SqlTestCatalog.Insert(storage, transaction, writer.ToArray());
             transaction.Commit();
         }
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain(hasConstraintExtension ? "Unsupported table-constraint metadata version 1" : "ownership metadata is invalid");
+        Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)).Message.ShouldContain(hasConstraintExtension ? "Unsupported table-constraint metadata version 1" : "ownership metadata is invalid");
     }
 
     /// <summary>A collation is meaningful only on a string column.</summary>

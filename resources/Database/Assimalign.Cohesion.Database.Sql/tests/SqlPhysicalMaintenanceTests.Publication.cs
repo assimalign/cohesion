@@ -47,7 +47,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             {
                 holder = Task.Factory.StartNew(() =>
                 {
-                    using var lease = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage).Enter("Test", cancellationToken: guard.Token);
+                    using var lease = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database)).Enter("Test", cancellationToken: guard.Token);
                     entered.Set();
                     release.Wait(guard.Token);
                 }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -75,7 +75,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             if (holder is not null) { await holder.WaitAsync(guard.Token); }
             if (publishing is not null) { await publishing.JoinAsync(); }
         }
-        database.CatalogStorage.HasActiveTransactions.ShouldBeFalse();
+        SqlTestCatalog.Storage(database).HasActiveTransactions.ShouldBeFalse();
         Table(database).ShouldBeSameAs(old);
         database.Catalog.IsTruncatedTable(old).ShouldBeFalse();
         (await RowsAsync(reader, "SELECT i.v,r.v FROM items i CROSS JOIN rewrite r", guard.Token))
@@ -95,7 +95,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         var table = Table(database);
         var indexes = database.Catalog.GetIndexes(table.ObjectId).ToArray();
         var duplicate = indexes.Single(index => index.Name == "IX_items_Part");
-        long before = database.CatalogStorage.JournalLength;
+        long before = SqlTestCatalog.Storage(database).JournalLength;
         ulong generation = database.Catalog.DdlGeneration;
 
         // Act
@@ -106,7 +106,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05060");
         failure.Message.ShouldContain("IX_items_Part", Case.Sensitive);
-        database.CatalogStorage.JournalLength.ShouldBe(before);
+        SqlTestCatalog.Storage(database).JournalLength.ShouldBe(before);
         database.Catalog.DdlGeneration.ShouldBe(generation);
         DurableIndexRows(database, "IX_items_Part").ShouldBe(1);
     }
@@ -163,7 +163,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
     private static int DurableIndexRows(SqlDatabase database, string name)
     {
         int count = 0;
-        using var rows = database.CatalogStorage.GetUnitIterator();
+        using var rows = SqlTestCatalog.Scan(database);
         while (rows.MoveNext())
         {
             var reader = new DatabaseKeyReader(rows.Current.Data.Span);
@@ -177,19 +177,28 @@ public sealed partial class SqlPhysicalMaintenanceTests
     // Count is read during preparation and again when the committed catalog drops
     // prepared-owner entries. Inject at the first post-commit access without adding
     // a failure hook to the engine.
-    private sealed class PublicationTables(SqlCatalogTable[] tables, Action onCount) : IReadOnlyList<SqlCatalogTable>
+    private sealed class PublicationTables : IReadOnlyList<SqlCatalogTable>
     {
+        private readonly SqlCatalogTable[] _tables;
+        private readonly Action _onCount;
+
+        internal PublicationTables(SqlCatalogTable[] tables, Action onCount)
+        {
+            _tables = tables;
+            _onCount = onCount;
+        }
+
         public int Count
         {
             get
             {
-                onCount();
-                return tables.Length;
+                _onCount();
+                return _tables.Length;
             }
         }
 
-        public SqlCatalogTable this[int index] => tables[index];
-        public IEnumerator<SqlCatalogTable> GetEnumerator() => ((IEnumerable<SqlCatalogTable>)tables).GetEnumerator();
+        public SqlCatalogTable this[int index] => _tables[index];
+        public IEnumerator<SqlCatalogTable> GetEnumerator() => ((IEnumerable<SqlCatalogTable>)_tables).GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

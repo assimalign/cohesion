@@ -11,6 +11,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Tests;
@@ -387,11 +388,11 @@ public sealed class MaintenanceCapacityTests
             await session.ExecuteAsync("CREATE TABLE t (id INT)");
             await session.ExecuteAsync("INSERT INTO t VALUES (1)");
             database.DataStorage.OnCheckpointNeeded = null;
-            database.CatalogStorage.OnCheckpointNeeded = null;
+            SqlTestCatalog.Storage(database).OnCheckpointNeeded = null;
             if (kind == DatabaseEngineWorkerKind.Checkpoint)
             {
                 database.DataStorage.CheckpointJournalSize = 1;
-                database.CatalogStorage.CheckpointJournalSize = 1;
+                SqlTestCatalog.Storage(database).CheckpointJournalSize = 1;
             }
         }
         using var held = new ManualResetEventSlim();

@@ -10,8 +10,8 @@ using Xunit;
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 
 /// <summary>
@@ -127,36 +127,36 @@ public sealed class SqlStorageDurabilityPolicyTests : IDisposable
         }
     }
 
-    private sealed class NonDurableStorageStrategy : SqlStorageStrategy
+    private sealed class NonDurableStorageStrategy : SqlTestStorageStrategy
     {
         private readonly bool _exists;
         internal NonDurableStorageStrategy(bool exists) { _exists = exists; }
         internal List<MemoryStream> Streams { get; } = [];
 
-        public override SqlStorage CreateStorage(string databaseName, bool catalog)
+        protected override SqlStorage CreateStorageCore(Target target)
         {
             var data = new MemoryStream();
             var journal = new MemoryStream();
             var backup = new MemoryStream();
             Streams.AddRange([data, journal, backup]);
-            return SqlStorage.Create(data, journal, backup, GetLabel(databaseName, catalog));
+            return SqlStorage.Create(data, journal, backup, target.Label);
         }
 
-        public override SqlStorage OpenStorage(string databaseName, bool catalog, CancellationToken cancellationToken = default, bool readOnly = false)
+        protected override SqlStorage OpenStorageCore(Target target, CancellationToken cancellationToken, bool readOnly)
         {
-            if (!readOnly) { return CreateStorage(databaseName, catalog); }
+            if (!readOnly) { return CreateStorageCore(target); }
             using var data = new MemoryStream();
             using var journal = new MemoryStream();
             using var backup = new MemoryStream();
-            using (var source = SqlStorage.Create(data, journal, backup, GetLabel(databaseName, catalog)))
+            using (var source = SqlStorage.Create(data, journal, backup, target.Label))
             {
-                if (catalog) { global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalog.Open(source).SetRecordSpaceFormatVersionAsync(SqlRowCodec.RecordSpaceFormatVersion).GetAwaiter().GetResult(); }
+                target.PrepareProbe(source);
             }
             return SqlStorage.Open(new MemoryStream(data.ToArray(), writable: false),
                 new MemoryStream(journal.ToArray(), writable: false), new MemoryStream(backup.ToArray(), writable: false), checkpointOnOpen: false);
         }
 
-        public override bool StorageExists(string databaseName, bool catalog) => _exists;
+        protected override bool StorageExistsCore(Target target) => _exists;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => _exists ? ["unsupported-store"] : [];
 
         public override void DropStorage(string databaseName) { }

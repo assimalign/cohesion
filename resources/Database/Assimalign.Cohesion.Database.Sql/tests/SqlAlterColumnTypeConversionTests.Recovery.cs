@@ -61,7 +61,7 @@ public sealed partial class SqlAlterColumnTypeConversionTests
                 if (stage == "Reserved") { prepared = checked((ulong)value); }
                 if (stage != "Copied") { return; }
                 database.Coordinator.Checkpoint(timeout.Token);
-                database.CatalogStorage.Checkpoint();
+                SqlTestCatalog.Checkpoint(database);
                 checkpoints++;
                 if (cancel) { cancellation.Cancel(); }
             };
@@ -81,7 +81,7 @@ public sealed partial class SqlAlterColumnTypeConversionTests
                     epoch = 0;
                     await ReclamationWait.WaitDoneAsync(database, [cancel ? prepared : old], timeout.Token);
                     database.Coordinator.Checkpoint(timeout.Token);
-                    database.CatalogStorage.Checkpoint();
+                    SqlTestCatalog.Checkpoint(database);
                 }
             }
             finally

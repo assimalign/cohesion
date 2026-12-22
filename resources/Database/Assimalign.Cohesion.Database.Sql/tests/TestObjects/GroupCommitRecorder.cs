@@ -3,6 +3,8 @@ using System.Collections.Concurrent;
 using System.Diagnostics.Tracing;
 using System.Linq;
 
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 // This filtered listener discovers the cross-assembly provider as storage initializes it.
@@ -18,7 +20,7 @@ internal sealed class GroupCommitRecorder : EventListener
 
     private int Count(string database, int id) => _events.Count(written => written.EventId == id
         && written.Payload is { Count: > 0 } payload
-        && (Equals(payload[0], database) || Equals(payload[0], database + "/catalog")));
+        && SqlTestCatalog.MatchesLabel(payload[0], database));
 
     protected override void OnEventSourceCreated(EventSource eventSource)
     {

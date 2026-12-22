@@ -40,7 +40,7 @@ public sealed partial class SqlSchemaExecutionTests
             await session.ExecuteAsync("DROP SCHEMA sales CASCADE", cancellationToken: timeout.Token);
             await ReclamationWait.WaitDoneAsync(database, [table.ObjectId, treeOwner], timeout.Token);
             database.DataStorage.GetOwnerPages(table.ObjectId).ShouldBeEmpty();
-            database.CatalogStorage.GetOwnerPages(table.ObjectId).ShouldBeEmpty();
+            SqlTestCatalog.IntentPages(database, table.ObjectId).ShouldBeEmpty();
             drops++;
         } while (elapsed.Elapsed < TimeSpan.FromMilliseconds(150) || drops < 3);
 

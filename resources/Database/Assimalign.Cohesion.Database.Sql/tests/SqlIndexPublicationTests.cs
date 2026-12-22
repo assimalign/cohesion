@@ -103,7 +103,7 @@ public sealed class SqlIndexPublicationTests
 
         // Act: checkpointing cannot republish the in-memory index directory.
         database.Coordinator.Checkpoint();
-        database.CatalogStorage.Checkpoint();
+        SqlTestCatalog.Checkpoint(database);
         var crash = storage.CaptureDurableImages();
 
         // Assert
@@ -262,7 +262,7 @@ public sealed class SqlIndexPublicationTests
         database.TableReclamation.RunBatch(cancellationToken);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.Coordinator.Checkpoint();
-        database.CatalogStorage.Checkpoint();
+        SqlTestCatalog.Checkpoint(database);
     }
 
     private static async Task VerifyRegistrationCrashPointsAsync(string operation, int expectedCount)
@@ -280,7 +280,7 @@ public sealed class SqlIndexPublicationTests
             await session.ExecuteAsync($"INSERT INTO {table} VALUES (1, 2)", cancellationToken: token);
         }
         database.Coordinator.Checkpoint(token);
-        database.CatalogStorage.Checkpoint();
+        SqlTestCatalog.Checkpoint(database);
         var before = database.Catalog.GetIndexRegistrations();
         before.Count.ShouldBe(4);
         database.Catalog.TryGetTable("dbo", "a", out var original).ShouldBeTrue();
@@ -349,7 +349,7 @@ public sealed class SqlIndexPublicationTests
     private static Dictionary<long, (PageId Page, int Slot)> RegistrationRecords(SqlDatabase database)
     {
         var records = new Dictionary<long, (PageId, int)>();
-        using var iterator = database.CatalogStorage.GetUnitIterator();
+        using var iterator = SqlTestCatalog.Scan(database);
         while (iterator.MoveNext())
         {
             var unit = iterator.Current;

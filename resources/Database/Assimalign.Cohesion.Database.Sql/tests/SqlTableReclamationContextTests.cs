@@ -33,7 +33,7 @@ public sealed class SqlTableReclamationContextTests
         // Exercise both heap access paths while the catalog monitor is available.
         await reader.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY, payload INT)", cancellationToken: ceiling.Token);
         await reader.ExecuteAsync("INSERT INTO t VALUES (1, 7)", cancellationToken: ceiling.Token);
-        var gate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
+        var gate = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database));
         var holder = DedicatedTestTask.Run(() =>
         {
             using var admission = gate.Enter("LongHolder", cancellationToken: ceiling.Token);
@@ -49,7 +49,7 @@ public sealed class SqlTableReclamationContextTests
         {
             await queued.Task.WaitAsync(ceiling.Token);
             // Act: publishing a pause must interrupt that wait before the holder ends.
-            database.CatalogStorage.CheckpointJournalSize = 1; gate.JournalSizeLimit = 2;
+            SqlTestCatalog.Storage(database).CheckpointJournalSize = 1; gate.JournalSizeLimit = 2;
             gate.ObserveAdmissionPause().ShouldBeTrue();
             await Should.ThrowAsync<TransactionAdmissionCanceledException>(() => writing.WaitAsync(ceiling.Token));
             // Assert: _sync is available while the original physical holder still runs.

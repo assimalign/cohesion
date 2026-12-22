@@ -38,8 +38,8 @@ public sealed class SqlCatalogBarrierTests
         var catalog = database.Catalog;
         ulong next = catalog.NextReservedIdentity;
         ulong generation = catalog.DdlGeneration;
-        var gate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
-        using var holder = database.CatalogStorage.BeginTransaction("HoldReservationCheckpoint");
+        var gate = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database));
+        using var holder = SqlTestCatalog.Storage(database).BeginTransaction("HoldReservationCheckpoint");
         using var events = RecordAdmission();
         gate.JournalSizeLimit = 2;
         try
@@ -143,8 +143,8 @@ public sealed class SqlCatalogBarrierTests
         await writer.ExecuteAsync("CREATE TABLE items(v INT)", cancellationToken: token);
         await writer.ExecuteAsync("INSERT INTO items VALUES(1)", cancellationToken: token);
         var original = database.Catalog.CaptureSnapshot().Tables.Single();
-        var gate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
-        using var holder = database.CatalogStorage.BeginTransaction("HoldPublicationCheckpoint");
+        var gate = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database));
+        using var holder = SqlTestCatalog.Storage(database).BeginTransaction("HoldPublicationCheckpoint");
         using var events = RecordAdmission();
         ulong owner = 0;
         void Pause()
@@ -205,8 +205,8 @@ public sealed class SqlCatalogBarrierTests
         await writer.ExecuteAsync("BEGIN", cancellationToken: token);
         await writer.ExecuteAsync("CREATE OR REPLACE FUNCTION advance(p INT) RETURNS INT RETURN p + 2", cancellationToken: token);
         await JournalAdmissionPauseTests.ReadRowsAsync(writer, "SELECT advance(0) - 1", 1, token);
-        var gate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
-        using var holder = database.CatalogStorage.BeginTransaction("HoldFunctionCheckpoint");
+        var gate = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database));
+        using var holder = SqlTestCatalog.Storage(database).BeginTransaction("HoldFunctionCheckpoint");
         using var events = RecordAdmission();
         gate.JournalSizeLimit = 2;
         try
@@ -317,9 +317,9 @@ public sealed class SqlCatalogBarrierTests
         var failure = await Should.ThrowAsync<SqlTimeoutException>(() => writer.ExecuteAsync(sql, cancellationToken: token).AsTask());
         failure.Diagnostics.ShouldContain(item => item.Code == "CK04014");
         token.IsCancellationRequested.ShouldBeFalse();
-        TransactionCheckpointInterlock.ForStorage(database.CatalogStorage).IsAdmissionPaused.ShouldBeTrue();
+        TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database)).IsAdmissionPaused.ShouldBeTrue();
         // Guarded admission logs the refusal itself. A subsequent retry wait would emit another event.
-        events.Events.Count(item => item.EventId == 25 && Equals(item.Payload![0], database.CatalogStorage.Name.ToString())).ShouldBe(1);
+        events.Events.Count(item => item.EventId == 25 && Equals(item.Payload![0], SqlTestCatalog.Storage(database).Name.ToString())).ShouldBe(1);
         database.IsOffline.ShouldBeFalse();
     }
 }

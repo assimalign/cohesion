@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,8 +14,7 @@ using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Catalog.Tests;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
-using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -26,7 +24,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// </summary>
 public sealed class SqlCatalogRecordSizeTests
 {
-    private const int limit = SlottedPage.MaxRecordSize;
+    private const int limit = SqlTestCatalog.PayloadLimit;
     private readonly ITestOutputHelper _output;
 
     /// <summary>
@@ -62,7 +60,7 @@ public sealed class SqlCatalogRecordSizeTests
         // Act
         await PublishAsync(exact, kind, new string('x', padding), CancellationToken.None);
         var record = Record(exact, kind);
-        SqlCatalog.Open(exact);
+        SqlTestCatalog.Open(exact);
         Task PublishOverAsync() => PublishAsync(over, kind, new string('x', padding + 1), CancellationToken.None);
 
         // Assert
@@ -75,7 +73,7 @@ public sealed class SqlCatalogRecordSizeTests
         {
             failure.Message.ShouldContain((limit + 1).ToString(CultureInfo.CurrentCulture), Case.Sensitive);
         }
-        SqlCatalog.Open(over);
+        SqlTestCatalog.Open(over);
         Records(over, kind).ShouldBeEmpty();
         _output.WriteLine($"kind={kind} accepted={record.Data.Length} rejected={limit + 1} reason={refusal}");
     }
@@ -102,7 +100,7 @@ public sealed class SqlCatalogRecordSizeTests
         string caller = new string('\u2C65', compact.Length) + padding;
         using var storage = CreateStorage();
         await PublishAsync(storage, 1, stored, CancellationToken.None);
-        var catalog = SqlCatalog.Open(storage);
+        var catalog = SqlTestCatalog.Open(storage);
         ulong tableId = catalog.Tables.ShouldHaveSingleItem().ObjectId;
         int tableSize = Record(storage, 1).Data.Length;
         tableSize.ShouldBe(limit);
@@ -127,12 +125,12 @@ public sealed class SqlCatalogRecordSizeTests
         reader.ReadInt32().ShouldBe(SqlReclamationRecord.Kind);
         SqlReclamationRecord.Decode(ref reader).ShouldBe((owner, "dbo", stored));
         _output.WriteLine($"kind=14 tree={reserveTree} table={tableSize} suffix={suffix} accepted={intent.Data.Length}");
-        var reopened = SqlCatalog.Open(storage);
+        var reopened = SqlTestCatalog.Open(storage);
         reopened.Tables.Count.ShouldBe(reserveTree ? 1 : 0);
         reopened.GetPendingTableReclamations().ShouldHaveSingleItem().ShouldBe(owner);
         await reopened.CompleteTableReclamationAsync(owner, CancellationToken.None);
-        storage.GetOwnerPages(owner).ShouldBeEmpty();
-        SqlCatalog.Open(storage).GetPendingTableReclamations().ShouldBeEmpty();
+        SqlTestCatalog.IntentPages(storage, owner).ShouldBeEmpty();
+        SqlTestCatalog.Open(storage).GetPendingTableReclamations().ShouldBeEmpty();
     }
 
     /// <summary>
@@ -152,7 +150,7 @@ public sealed class SqlCatalogRecordSizeTests
     {
         // Arrange. No input can widen these tuples, so append the extra byte at the slot.
         using var storage = CreateStorage();
-        var catalog = SqlCatalog.Open(storage, Collation.CaseInsensitive);
+        var catalog = SqlTestCatalog.Open(storage, Collation.CaseInsensitive);
         await catalog.SetRecordSpaceFormatVersionAsync(SqlRowCodec.RecordSpaceFormatVersion, CancellationToken.None);
         await catalog.CreateSchemaAsync(new SqlCatalogNamespace("dbo"), CancellationToken.None);
         var sequence = await catalog.CreateSequenceAsync("dbo", "s", new(), CancellationToken.None);
@@ -165,14 +163,14 @@ public sealed class SqlCatalogRecordSizeTests
                 catalog.SaveScriptStateAsync(state with { ContentHash = state.ContentHash + "b" }, CancellationToken.None).AsTask());
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
         }
-        SqlCatalog.Open(storage).ScriptState.ShouldBe(state);
+        SqlTestCatalog.Open(storage).ScriptState.ShouldBe(state);
         var record = Record(storage, kind);
         record.Data.Length.ShouldBe(width);
         byte[] malformed = [.. record.Data.Span, 0];
-        storage.UpdateRow(record.PageId, record.SlotIndex, malformed);
+        SqlTestCatalog.Update(storage, record.PageId, record.SlotIndex, malformed);
 
         // Act
-        var error = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var error = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
@@ -180,26 +178,26 @@ public sealed class SqlCatalogRecordSizeTests
     }
 
     private static SqlStorage CreateStorage()
-        => SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "catalog-size");
+        => SqlTestCatalog.CreateStorage("catalog-size");
 
-    private static StorageUnit Record(SqlStorage storage, int kind)
+    private static SqlTestCatalog.Record Record(SqlStorage storage, int kind)
         => Records(storage, kind).ShouldHaveSingleItem();
 
-    private static List<StorageUnit> Records(SqlStorage storage, int kind)
+    private static List<SqlTestCatalog.Record> Records(SqlStorage storage, int kind)
     {
-        var result = new List<StorageUnit>();
-        using var iterator = storage.GetUnitIterator();
-        while (iterator.Next(out var unit))
+        var result = new List<SqlTestCatalog.Record>();
+        using var iterator = SqlTestCatalog.Scan(storage);
+        while (iterator.MoveNext())
         {
-            var reader = new DatabaseKeyReader(unit.Data.Span);
-            if (reader.ReadInt32() == kind) { result.Add(unit); }
+            var unit = iterator.Current;
+            if (unit.Kind == kind) { result.Add(unit); }
         }
         return result;
     }
 
     private static async Task PublishAsync(SqlStorage storage, int kind, string field, CancellationToken cancellationToken)
     {
-        var catalog = SqlCatalog.Open(storage);
+        var catalog = SqlTestCatalog.Open(storage);
         if (kind != SqlCatalogCreation.NamespaceRecordKind)
         {
             await catalog.CreateSchemaAsync(new SqlCatalogNamespace("dbo"), cancellationToken);

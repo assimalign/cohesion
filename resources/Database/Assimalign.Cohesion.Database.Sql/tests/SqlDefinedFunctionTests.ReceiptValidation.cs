@@ -40,10 +40,10 @@ public sealed partial class SqlDefinedFunctionTests
             ulong generation = database.Catalog.DdlGeneration;
             const string target = "T:\"dbo\".\"unrelated\"";
             var receipt = new SqlCatalogScript("001", hash, 1, 1, generation, generation, [target], [target]);
-            using var transaction = database.CatalogStorage.BeginTransaction();
+            using var transaction = SqlTestCatalog.Storage(database).BeginTransaction();
             foreach (var record in SqlCatalog.ScriptReceiptCodec.Encode(receipt))
             {
-                database.CatalogStorage.InsertRow(transaction, record);
+                SqlTestCatalog.Insert(SqlTestCatalog.Storage(database), transaction, record);
             }
             transaction.Commit();
         }

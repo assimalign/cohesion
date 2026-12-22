@@ -8,6 +8,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
@@ -20,8 +21,8 @@ public partial class SqlCatalogTests
     {
         // Arrange
         var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(new MemoryStream(), journal, new MemoryStream(), "identity-load-review");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage(new MemoryStream(), journal, new MemoryStream(), "identity-load-review");
+        var catalog = SqlTestCatalog.Open(storage);
         await catalog.CreateSchemaAsync(new SqlCatalogNamespace("dbo"));
         var table = await catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32),
             identity: new SqlCatalogIdentity(false, 1, 1))]);
@@ -35,7 +36,7 @@ public partial class SqlCatalogTests
         else
         {
             using var transaction = storage.BeginTransaction();
-            storage.InsertRow(transaction, table.ObjectId, SqlReclamationRecord.Encode(table.ObjectId, "dbo", "t"));
+            SqlTestCatalog.Insert(storage, transaction, table.ObjectId, SqlReclamationRecord.Encode(table.ObjectId, "dbo", "t"));
             transaction.Commit();
         }
         var before = ReadRecords(storage);
@@ -43,8 +44,8 @@ public partial class SqlCatalogTests
         // Act
         SqlCatalog? restored = null;
         Exception? failure = null;
-        if (liveCollision) { failure = Should.Throw<Exception>(() => SqlCatalog.Open(storage)); }
-        else { restored = SqlCatalog.Open(storage); }
+        if (liveCollision) { failure = Should.Throw<Exception>(() => SqlTestCatalog.Open(storage)); }
+        else { restored = SqlTestCatalog.Open(storage); }
         // Assert: compare every kind/location/value, not only the visible catalog.
         ReadRecords(storage).ShouldBe(before);
         journal.Length.ShouldBe(journalBefore);
@@ -58,7 +59,7 @@ public partial class SqlCatalogTests
 
         static string[] ReadRecords(SqlStorage source)
         {
-            using var iterator = source.GetUnitIterator();
+            using var iterator = SqlTestCatalog.Scan(source);
             var records = new System.Collections.Generic.List<string>();
             while (iterator.MoveNext()) { records.Add(Convert.ToHexString(iterator.Current.Data.Span)); }
             return records.Order(StringComparer.Ordinal).ToArray();

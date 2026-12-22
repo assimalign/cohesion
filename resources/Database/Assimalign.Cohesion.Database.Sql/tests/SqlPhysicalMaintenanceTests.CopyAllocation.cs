@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics.Tracing;
-using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -12,7 +11,6 @@ using Xunit;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -44,7 +42,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             for (int cycle = 0; cycle < 8 && database.Catalog.CaptureTableReclamations().Length != 0; cycle++)
             {
                 database.Coordinator.Checkpoint(guard.Token);
-                database.CatalogStorage.Checkpoint();
+                SqlTestCatalog.Checkpoint(database);
                 engine.CheckpointNeededSignal.Reset();
                 database.TableReclamation.RunBatch(guard.Token);
             }
@@ -78,7 +76,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             SeedOwner(database, table, [new string('x', 7000)], 128);
             await session.ExecuteAsync("DROP TABLE retired", cancellationToken: guard.Token);
             database.Coordinator.Checkpoint(guard.Token);
-            database.CatalogStorage.Checkpoint();
+            SqlTestCatalog.Checkpoint(database);
             database.DataStorage.CheckpointJournalSize = 64 * 1024;
             var worker = engine.Workers.OfType<SqlCheckpointWorker>().Single();
             int deferrals = 0, commits = 0;

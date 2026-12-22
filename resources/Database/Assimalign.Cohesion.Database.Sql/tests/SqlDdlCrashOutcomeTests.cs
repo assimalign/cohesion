@@ -32,27 +32,26 @@ public sealed class SqlDdlCrashOutcomeTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var storage = new CrashCaptureSqlStorageStrategy();
         await using var engine = CreateEngine(storage);
-        using var data = storage.CreateStorage("db", catalog: false);
-        using var metadata = storage.CreateStorage("db", catalog: true);
-        var catalog = SqlCatalog.Open(metadata);
+        using var files = new SqlTestCatalog.UnmarkedDatabase(storage, "db");
+        var catalog = files.OpenCatalog();
         await catalog.CreateTableAsync("dbo", "items", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32))],
             cancellationToken: timeout.Token);
         catalog.RecordSpaceFormatVersion.ShouldBe(0);
-        var before = storage.GetDurableImage("db", catalog: true);
-        long last = metadata.WriteAheadJournal.LastLsn;
+        var before = storage.CatalogImage("db");
+        long last = files.LastLsn;
 
         // Act
         var failure = Should.Throw<DatabaseException>(() =>
         {
-            using var database = new SqlDatabase("db", engine, data, metadata, catalog, recover: false, timeout.Token);
+            using var database = files.CreateDatabase(engine, catalog, timeout.Token);
         });
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06041");
         catalog.RecordSpaceFormatVersion.ShouldBe(0);
         catalog.Tables.ShouldHaveSingleItem().Name.ShouldBe("items");
-        metadata.WriteAheadJournal.LastLsn.ShouldBe(last);
-        var after = storage.GetDurableImage("db", catalog: true);
+        files.LastLsn.ShouldBe(last);
+        var after = storage.CatalogImage("db");
         after.Data.ShouldBe(before.Data);
         after.Journal.ShouldBe(before.Journal);
         after.Backup.ShouldBe(before.Backup);

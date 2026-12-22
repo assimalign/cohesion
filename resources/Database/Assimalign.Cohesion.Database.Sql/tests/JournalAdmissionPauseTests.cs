@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Storage;
@@ -44,12 +45,12 @@ public sealed class JournalAdmissionPauseTests
         await using var reader = await database.CreateSessionAsync(ceiling.Token);
         await writer.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: ceiling.Token);
         await writer.ExecuteAsync("INSERT INTO t VALUES(1)", cancellationToken: ceiling.Token);
-        var gate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
+        var gate = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database));
         var worker = engine.Workers.OfType<Internal.SqlCheckpointWorker>().Single();
         worker.BeforeCheckpoint = _ => throw new StorageTransactionException("checkpoint deliberately pending");
         Internal.SqlPlanExecutor.TruncatePrepared = () =>
         {
-            database.CatalogStorage.CheckpointJournalSize = 1;
+            SqlTestCatalog.Storage(database).CheckpointJournalSize = 1;
             gate.JournalSizeLimit = 2;
             gate.ObserveAdmissionPause().ShouldBeTrue();
         };
@@ -69,7 +70,7 @@ public sealed class JournalAdmissionPauseTests
         {
             Internal.SqlPlanExecutor.TruncatePrepared = null;
             worker.BeforeCheckpoint = null; gate.JournalSizeLimit = 0;
-            database.CatalogStorage.CheckpointJournalSize = 0;
+            SqlTestCatalog.Storage(database).CheckpointJournalSize = 0;
         }
     }
 
@@ -93,9 +94,9 @@ public sealed class JournalAdmissionPauseTests
         await writer.ExecuteAsync("CREATE TABLE identities(id INT IDENTITY(1,1), value INT)", cancellationToken: guard.Token);
         var worker = engine.Workers.OfType<Internal.SqlCheckpointWorker>().Single();
         worker.BeforeCheckpoint = _ => throw new System.IO.IOException("checkpoint deliberately pending");
-        var gate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
-        using (var bracket = database.CatalogStorage.BeginTransaction()) { bracket.Commit(); }
-        database.CatalogStorage.CheckpointJournalSize = 1;
+        var gate = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database));
+        using (var bracket = SqlTestCatalog.Storage(database).BeginTransaction()) { bracket.Commit(); }
+        SqlTestCatalog.Storage(database).CheckpointJournalSize = 1;
         gate.JournalSizeLimit = 2;
         gate.ObserveAdmissionPause().ShouldBeTrue();
         var source = EventSource.GetSources().Single(s => s.Name == "Assimalign.Cohesion.Database.Transactions");

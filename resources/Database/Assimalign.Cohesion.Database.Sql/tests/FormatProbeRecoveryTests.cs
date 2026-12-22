@@ -9,8 +9,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Testing;
@@ -126,16 +126,17 @@ public sealed class FormatProbeRecoveryTests
         using var unrelated = SqlStorage.Open(new MemoryStream(data.ToArray()), new MemoryStream(journal.ToArray()), new MemoryStream(backup.ToArray()));
     }
 
-    private sealed class IgnoringProbeStrategy : SqlStorageStrategy
+    private sealed class IgnoringProbeStrategy : SqlTestStorageStrategy
     {
         private readonly string _root;
         internal IgnoringProbeStrategy(string root) => _root = root;
-        public override SqlStorage CreateStorage(string databaseName, bool catalog) => throw new NotSupportedException();
-        public override SqlStorage OpenStorage(string databaseName, bool catalog, CancellationToken cancellationToken = default, bool readOnly = false)
-            => SqlStorage.Open(Open(catalog, "dat"), Open(catalog, "log"), Open(catalog, "bak"), checkpointOnOpen: false);
-        private StorageStream Open(bool catalog, string extension) => StorageStream.FromFile(Path.Combine(_root, "probe", (catalog ? "catalog" : "sql") + "." + extension), FileMode.Open, FileShare.Read);
+        protected override SqlStorage CreateStorageCore(Target target) => throw new NotSupportedException();
+        protected override SqlStorage OpenStorageCore(Target target, CancellationToken cancellationToken, bool readOnly)
+            => SqlStorage.Open(Open(target, "dat"), Open(target, "log"), Open(target, "bak"), checkpointOnOpen: false);
+        private StorageStream Open(Target target, string extension)
+            => StorageStream.FromFile(Path.Combine(_root, "probe", target.FileSet + "." + extension), FileMode.Open, FileShare.Read);
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
-        public override bool StorageExists(string databaseName, bool catalog) => true;
+        protected override bool StorageExistsCore(Target target) => true;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => ["probe"];
     }
 }

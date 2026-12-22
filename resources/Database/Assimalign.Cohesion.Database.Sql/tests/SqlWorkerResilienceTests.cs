@@ -100,7 +100,7 @@ public sealed class SqlWorkerResilienceTests
         using var commits = new GroupCommitRecorder();
         await using var engine = SqlDatabaseEngine.Create("provisional-engine", options);
         var worker = WorkerOf(engine, DatabaseEngineWorkerKind.WriteAheadFlush);
-        var faults = strategy.Faults(failingDatabaseName, catalog: true);
+        var faults = strategy.CatalogFaults(failingDatabaseName);
         faults.SwitchOn(fault);
 
         // Act: the constructor receives the failed flush and disposes the provisional file sets.
@@ -400,9 +400,9 @@ public sealed class SqlWorkerResilienceTests
             clock.Advance(options.WorkerFailureWindow);
             while (!failing.IsOffline) { await Task.Delay(10, guard.Token); }
             var refusal = await Should.ThrowAsync<DatabaseOfflineException>(async () => await failing.CreateSessionAsync(guard.Token));
-            long writes = storage.PageWrites(healthyDatabaseName, catalog: false);
+            long writes = storage.DataPageWrites(healthyDatabaseName);
             await InsertAsync(healthy, 0, 1);
-            while (storage.PageWrites(healthyDatabaseName, catalog: false) == writes || worker.Fault is not null)
+            while (storage.DataPageWrites(healthyDatabaseName) == writes || worker.Fault is not null)
             { await Task.Delay(10, guard.Token); }
 
             // Assert
@@ -450,7 +450,7 @@ public sealed class SqlWorkerResilienceTests
             source.Name == "Assimalign.Cohesion.Database.Storage"), EventLevel.Verbose);
         int EventsFor(string database, int id) => commits.Events.Count(item => item.EventId == id
             && item.Payload is { Count: > 0 } payload
-            && (Equals(payload[0], database) || Equals(payload[0], database + "/catalog")));
+            && SqlTestCatalog.MatchesLabel(payload[0], database));
         var worker = WorkerOf(engine, DatabaseEngineWorkerKind.WriteAheadFlush);
         var faults = strategy.Faults(failingDatabaseName);
         await using var session = await failing.CreateSessionAsync();
@@ -517,7 +517,7 @@ public sealed class SqlWorkerResilienceTests
         bool offline = await Eventually(() => engine.OfflineDatabases.Contains((DatabaseName)failingDatabaseName));
         long journalAtTheFault = failing.DataStorage.JournalLength;
         var dataAtTheFault = strategy.Capture(failingDatabaseName);
-        var catalogAtTheFault = strategy.Capture(failingDatabaseName, catalog: true);
+        var catalogAtTheFault = strategy.CaptureCatalog(failingDatabaseName);
 
         var refusals = new List<DatabaseOfflineException>
         {
@@ -531,7 +531,7 @@ public sealed class SqlWorkerResilienceTests
         long healthyWritten = healthy.DataStorage.JournalLength;
         bool healthyCheckpointed = await Eventually(() => healthy.DataStorage.JournalLength < healthyWritten);
         var dataAfter = strategy.Capture(failingDatabaseName);
-        var catalogAfter = strategy.Capture(failingDatabaseName, catalog: true);
+        var catalogAfter = strategy.CaptureCatalog(failingDatabaseName);
 
         faults.Clear();
         var reopened = await engine.OpenDatabaseAsync(failingDatabaseName);

@@ -63,7 +63,7 @@ public sealed class SqlCatalogPublicationTests
         foreach (ulong id in retired)
         {
             database.DataStorage.GetOwnerPages(id).ShouldBeEmpty();
-            database.CatalogStorage.GetOwnerPages(id).ShouldBeEmpty();
+            SqlTestCatalog.IntentPages(database, id).ShouldBeEmpty();
         }
         database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(0);
         foreach (var index in indexes) { database.IndexManager.TryGetIndex(index.TableObjectId, index.Name, out _).ShouldBeFalse(); }
@@ -191,10 +191,10 @@ public sealed class SqlCatalogPublicationTests
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         int cancelled = 0;
-        storage.StorageWriteStarting = catalog =>
+        storage.CatalogWriteStarting = () =>
         {
             // Grouped durability may publish the write on its dedicated flush thread.
-            if (catalog && Interlocked.Exchange(ref cancelled, 1) == 0) { cancellation.Cancel(); }
+            if (Interlocked.Exchange(ref cancelled, 1) == 0) { cancellation.Cancel(); }
         };
         try
         {
@@ -204,7 +204,7 @@ public sealed class SqlCatalogPublicationTests
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         finally
         {
-            storage.StorageWriteStarting = null;
+            storage.CatalogWriteStarting = null;
         }
         cancelled.ShouldBe(1);
     }

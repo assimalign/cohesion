@@ -9,8 +9,8 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
@@ -34,7 +34,7 @@ public partial class SqlCatalogTests
         using var storage = harness.Storage;
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, new DatabaseKeyWriter().AppendInt32(kind).ToArray());
+            SqlTestCatalog.Insert(storage, transaction, new DatabaseKeyWriter().AppendInt32(kind).ToArray());
             transaction.Commit();
         }
 
@@ -63,13 +63,13 @@ public partial class SqlCatalogTests
 
         public SqlCatalog Open()
         {
-            var storage = SqlStorage.Create(
+            var storage = SqlTestCatalog.CreateStorage(
                 new NonClosingStream(_data), new NonClosingStream(_journal), new MemoryStream(), "catalog-test");
             Storage = storage;
-            return SqlCatalog.Open(storage);
+            return SqlTestCatalog.Open(storage);
         }
 
-        public SqlCatalog Reopen() => SqlCatalog.Open(OpenCopy());
+        public SqlCatalog Reopen() => SqlTestCatalog.Open(OpenCopy());
 
         /// <summary>
         /// Reads the raw catalog records the way a catalog's load does and returns
@@ -78,13 +78,12 @@ public partial class SqlCatalogTests
         public List<int> MarkerKinds()
         {
             using var storage = OpenCopy();
-            using var iterator = storage.GetUnitIterator();
+            using var iterator = SqlTestCatalog.Scan(storage);
             var kinds = new List<int>();
 
             while (iterator.MoveNext())
             {
-                var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
-                int kind = reader.ReadInt32();
+                int kind = iterator.Current.Kind;
 
                 if (kind == 8)
                 {
@@ -102,7 +101,7 @@ public partial class SqlCatalogTests
             var journalCopy = new MemoryStream();
             journalCopy.Write(_journal.ToArray());
 
-            return SqlStorage.Open(dataCopy, journalCopy, new MemoryStream());
+            return SqlTestCatalog.OpenStorage(dataCopy, journalCopy, new MemoryStream());
         }
     }
 
@@ -151,7 +150,7 @@ public partial class SqlCatalogTests
     public void Open_RecordWithoutOwnership_ShouldRefuse(bool isTable)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "legacy-catalog");
+        using var storage = SqlTestCatalog.CreateStorage("legacy-catalog");
         var table = new DatabaseKeyWriter();
         table.AppendInt32(1).AppendInt64(1).AppendString("dbo", Collation.Binary)
             .AppendString("legacy", Collation.Binary).AppendInt32(1)
@@ -163,12 +162,12 @@ public partial class SqlCatalogTests
             .AppendBoolean(false).AppendInt32(1).AppendString("id", Collation.Binary);
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, isTable ? table.ToArray() : index.ToArray());
+            SqlTestCatalog.Insert(storage, transaction, isTable ? table.ToArray() : index.ToArray());
             transaction.Commit();
         }
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("ownership metadata is invalid");
+        Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)).Message.ShouldContain("ownership metadata is invalid");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Ownership: inconsistent metadata is rejected")]
@@ -319,25 +318,24 @@ public partial class SqlCatalogTests
 
         // A missing or duplicate slot must refuse open before any tree can attach.
         var records = new List<(PageId Page, int Slot, byte[] Bytes)>();
-        using (var iterator = harness.Storage.GetUnitIterator())
+        using (var iterator = SqlTestCatalog.Scan(harness.Storage))
         {
             while (iterator.MoveNext())
             {
                 var unit = iterator.Current;
-                var reader = new DatabaseKeyReader(unit.Data.Span);
-                if (reader.ReadInt32() == 3) { records.Add((unit.PageId, unit.SlotIndex, unit.Data.ToArray())); }
+                if (unit.Kind == 3) { records.Add((unit.PageId, unit.SlotIndex, unit.Data.ToArray())); }
             }
         }
         records.Count.ShouldBe(2);
         using (var remove = harness.Storage.BeginTransaction())
         {
-            harness.Storage.DeleteRow(remove, records[1].Page, records[1].Slot);
+            SqlTestCatalog.Delete(harness.Storage, remove, records[1].Page, records[1].Slot);
             remove.Commit();
         }
         Should.Throw<SqlCatalogException>(() => Reopen(harness)).Diagnostics.Single().Code.ShouldBe("CS06059");
         using (var duplicate = harness.Storage.BeginTransaction())
         {
-            harness.Storage.InsertRow(duplicate, records[0].Bytes);
+            SqlTestCatalog.Insert(harness.Storage, duplicate, records[0].Bytes);
             duplicate.Commit();
         }
         Should.Throw<SqlCatalogException>(() => Reopen(harness)).Diagnostics.Single().Code.ShouldBe("CS06059");
@@ -420,7 +418,7 @@ public partial class SqlCatalogTests
         // that fit, in memory and after a reopen; smaller changes still succeed.
         failure.ShouldNotBeNull();
         failure.Message.ShouldContain("table 'dbo.wide'", Case.Sensitive);
-        failure.Message.ShouldContain(SlottedPage.MaxRecordSize.ToString(CultureInfo.InvariantCulture), Case.Sensitive);
+        failure.Message.ShouldContain(SqlTestCatalog.PayloadLimit.ToString(CultureInfo.InvariantCulture), Case.Sensitive);
         added.ShouldBeGreaterThan(40);
         catalog.TryGetTable("dbo", "wide", out var table).ShouldBeTrue();
         table.Columns.Count.ShouldBe(1 + added);

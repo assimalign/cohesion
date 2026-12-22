@@ -3,7 +3,7 @@ using System.IO;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -23,8 +23,8 @@ public sealed class SqlCatalogConstraintTests
     {
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "constraints");
-        SqlCatalog catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "constraints");
+        SqlCatalog catalog = SqlTestCatalog.Open(storage);
         var reference = new SqlCatalogConstraint("fk_parent", SqlCatalogConstraintKind.Reference,
             ["parent_id"], "dbo", "parent", ["id"], onDelete: action, onUpdate: action);
         var check = new SqlCatalogConstraint("ck_positive", SqlCatalogConstraintKind.Check,
@@ -36,8 +36,8 @@ public sealed class SqlCatalogConstraintTests
         await catalog.AddColumnAsync("dbo", "child", Column("extra"));
 
         // Copy the live no-force data and WAL, without checkpoint or clean shutdown.
-        using var recoveredStorage = SqlStorage.Open(Copy(data), Copy(journal), new MemoryStream());
-        SqlCatalog recovered = SqlCatalog.Open(recoveredStorage);
+        using var recoveredStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream());
+        SqlCatalog recovered = SqlTestCatalog.Open(recoveredStorage);
         recovered.TryGetTable("dbo", "child", out SqlCatalogTable table).ShouldBeTrue();
         table.Owner.ShouldBe(DatabaseObjectOwner.Schema);
         table.OwningSchema.ShouldBe("app");
@@ -52,7 +52,7 @@ public sealed class SqlCatalogConstraintTests
         table.FindColumn("extra").ShouldNotBeNull();
 
         await recovered.DropConstraintAsync("dbo", "child", "ck_positive", default);
-        SqlCatalog.Open(recoveredStorage).Tables.ShouldHaveSingleItem().Constraints.ShouldHaveSingleItem().Name.ShouldBe("fk_parent");
+        SqlTestCatalog.Open(recoveredStorage).Tables.ShouldHaveSingleItem().Constraints.ShouldHaveSingleItem().Name.ShouldBe("fk_parent");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Table records require ownership and the complete extension")]
@@ -61,7 +61,7 @@ public sealed class SqlCatalogConstraintTests
     public void Open_TruncatedTableRecord_ShouldRefuse(bool ownershipSuffix)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "legacy");
+        using var storage = SqlTestCatalog.CreateStorage("legacy");
         var writer = LegacyTable();
         if (ownershipSuffix)
         {
@@ -69,25 +69,25 @@ public sealed class SqlCatalogConstraintTests
         }
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, writer.ToArray());
+            SqlTestCatalog.Insert(storage, transaction, writer.ToArray());
             transaction.Commit();
         }
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Diagnostics.ShouldContain(d => d.Code == "CS06059");
+        Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)).Diagnostics.ShouldContain(d => d.Code == "CS06059");
     }
 
     [Fact]
     public void UnknownConstraintRecordVersion_ShouldFailClosed()
     {
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "future");
+        using var storage = SqlTestCatalog.CreateStorage("future");
         var writer = LegacyTable();
         writer.AppendInt8((sbyte)DatabaseObjectOwner.Adhoc).AppendNull().AppendInt32(99).AppendInt32(0);
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, writer.ToArray());
+            SqlTestCatalog.Insert(storage, transaction, writer.ToArray());
             transaction.Commit();
         }
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("version 99");
+        Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)).Message.ShouldContain("version 99");
     }
 
     [Fact]
@@ -95,15 +95,15 @@ public sealed class SqlCatalogConstraintTests
     {
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "publish");
-        SqlCatalog catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "publish");
+        SqlCatalog catalog = SqlTestCatalog.Open(storage);
         var check = new SqlCatalogConstraint("ck_id", SqlCatalogConstraintKind.Check, ["id"], checkExpression: "id > 0");
         SqlCatalogTable table = await catalog.ReserveTableAsync("dbo", "t", [Column("id")], [], [check],
             DatabaseObjectOwner.Adhoc, null, default);
         catalog.Tables.ShouldBeEmpty();
-        using (var reservedStorage = SqlStorage.Open(Copy(data), Copy(journal), new MemoryStream()))
+        using (var reservedStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream()))
         {
-            SqlCatalog reservedCatalog = SqlCatalog.Open(reservedStorage);
+            SqlCatalog reservedCatalog = SqlTestCatalog.Open(reservedStorage);
             reservedCatalog.Tables.ShouldBeEmpty();
             (await reservedCatalog.CreateTableAsync("dbo", "next", [Column("id")])).ObjectId.ShouldBeGreaterThan(table.ObjectId);
         }
@@ -113,8 +113,8 @@ public sealed class SqlCatalogConstraintTests
             new IndexDefinition("uq_id", IndexKind.BTree, true))];
         await catalog.PublishTableAsync(table, [index], registrations, cancellationToken: default);
 
-        using var reopenedStorage = SqlStorage.Open(Copy(data), Copy(journal), new MemoryStream());
-        SqlCatalog reopened = SqlCatalog.Open(reopenedStorage);
+        using var reopenedStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream());
+        SqlCatalog reopened = SqlTestCatalog.Open(reopenedStorage);
         reopened.Tables.ShouldHaveSingleItem().Constraints.ShouldHaveSingleItem().Name.ShouldBe("ck_id");
         reopened.GetIndexes(table.ObjectId).ShouldHaveSingleItem().IsUnique.ShouldBeTrue();
         reopened.GetIndexRegistrations().ShouldHaveSingleItem().Definition.IsUnique.ShouldBeTrue();
@@ -125,8 +125,8 @@ public sealed class SqlCatalogConstraintTests
     {
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "pk-index");
-        SqlCatalog catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "pk-index");
+        SqlCatalog catalog = SqlTestCatalog.Open(storage);
         SqlCatalogTable table = await catalog.ReserveTableAsync("dbo", "t", [Column("id")], ["id"], [],
             DatabaseObjectOwner.Adhoc, null, default);
         SqlCatalogIndex[] indexes = [new(table.ObjectId, "pk_t", ["id"], true, isPrimaryKey: true), new(table.ObjectId, "uq_id", ["id"], true)];
@@ -137,8 +137,8 @@ public sealed class SqlCatalogConstraintTests
         ];
         await catalog.PublishTableAsync(table, indexes, registrations, cancellationToken: default);
 
-        using var reopenedStorage = SqlStorage.Open(Copy(data), Copy(journal), new MemoryStream());
-        SqlCatalog reopened = SqlCatalog.Open(reopenedStorage);
+        using var reopenedStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream());
+        SqlCatalog reopened = SqlTestCatalog.Open(reopenedStorage);
         reopened.TryGetIndex(table.ObjectId, "pk_t", out SqlCatalogIndex primary).ShouldBeTrue();
         reopened.TryGetIndex(table.ObjectId, "uq_id", out SqlCatalogIndex unique).ShouldBeTrue();
         primary.IsPrimaryKey.ShouldBeTrue();
@@ -162,7 +162,7 @@ public sealed class SqlCatalogConstraintTests
     public void Open_Extension7ForeignKey_ShouldRefuseVersion()
     {
         // Arrange: extension 7 has a delete byte and no update byte, followed by column metadata.
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "legacy-update");
+        using var storage = SqlTestCatalog.CreateStorage("legacy-update");
         var writer = LegacyTable();
         writer.AppendInt8((sbyte)DatabaseObjectOwner.Adhoc).AppendNull().AppendInt32(7).AppendInt32(1)
             .AppendString("fk", Collation.Binary).AppendInt8((sbyte)SqlCatalogConstraintKind.Reference)
@@ -173,12 +173,12 @@ public sealed class SqlCatalogConstraintTests
             .AppendBoolean(false).AppendNull().AppendBoolean(false);
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, writer.ToArray());
+            SqlTestCatalog.Insert(storage, transaction, writer.ToArray());
             transaction.Commit();
         }
 
         // Act
-        var error = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var error = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06060");

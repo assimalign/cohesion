@@ -65,7 +65,7 @@ public sealed partial class SqlTableReclamationTests
             treePages = database.DataStorage.GetOwnerIndexPages(owner).ToArray();
             treePages.Length.ShouldBeGreaterThan(32);
             database.Coordinator.Checkpoint(token);
-            database.CatalogStorage.Checkpoint();
+            SqlTestCatalog.Checkpoint(database);
             storage = storage.CaptureDurableImages();
         }
 

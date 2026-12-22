@@ -267,7 +267,7 @@ public sealed class SqlEngineContractTests
         await using var engine = SqlDatabaseEngine.Create("closing", QuietOptions(strategy));
         var database = await CreateWithRowsAsync(engine);
         database.DataStorage.CheckpointJournalSize = 1;
-        database.CatalogStorage.CheckpointJournalSize = 1;
+        SqlTestCatalog.Storage(database).CheckpointJournalSize = 1;
         var faults = strategy.Faults("held");
         faults.StallDataFlushes();
         using var released = new Release(faults.ReleaseDataFlushes);
@@ -324,7 +324,7 @@ public sealed class SqlEngineContractTests
         bool stalled = await Eventually(() => faults.StalledDataFlushes == 1);
         var drop = DedicatedTestTask.Run(async () => await engine.DropDatabaseAsync("held", TestTimeout.Token(30)));
         bool dropWaited = !await CompletesWithin(drop, TimeSpan.FromMilliseconds(200));
-        bool filesWhileClosing = strategy.StorageExists("held", catalog: false);
+        bool filesWhileClosing = SqlTestCatalog.DataExists(strategy, "held");
         faults.ReleaseDataFlushes();
         await close.WaitAsync(TestTimeout.Token(30));
         await drop.WaitAsync(TestTimeout.Token(30));
@@ -333,8 +333,8 @@ public sealed class SqlEngineContractTests
         stalled.ShouldBeTrue();
         dropWaited.ShouldBeTrue();
         filesWhileClosing.ShouldBeTrue();
-        strategy.StorageExists("held", catalog: false).ShouldBeFalse();
-        strategy.StorageExists("held", catalog: true).ShouldBeFalse();
+        SqlTestCatalog.DataExists(strategy, "held").ShouldBeFalse();
+        SqlTestCatalog.Exists(strategy, "held").ShouldBeFalse();
         await Should.ThrowAsync<DatabaseNotFoundException>(async () => await engine.OpenDatabaseAsync("held", TestTimeout.Token()));
         var recreated = await engine.CreateDatabaseAsync("held", TestTimeout.Token());
         engine.IsOpen(recreated).ShouldBeTrue();

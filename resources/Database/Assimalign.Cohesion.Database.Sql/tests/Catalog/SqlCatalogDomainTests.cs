@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -24,8 +25,8 @@ public sealed class SqlCatalogDomainTests
         // Arrange
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "domains");
-        SqlCatalog catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "domains");
+        SqlCatalog catalog = SqlTestCatalog.Open(storage);
         await catalog.CreateTableAsync("dbo", "contacts",
         [
             new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int64), isNullable: false),
@@ -43,8 +44,8 @@ public sealed class SqlCatalogDomainTests
         // Assert: live, then after a reopen without a checkpoint.
         catalog.TryGetTable("dbo", "contacts", out var live).ShouldBeTrue();
         AssertDomains(live);
-        using var reopenedStorage = SqlStorage.Open(Copy(data), Copy(journal), new MemoryStream());
-        SqlCatalog.Open(reopenedStorage).TryGetTable("dbo", "contacts", out var persisted).ShouldBeTrue();
+        using var reopenedStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream());
+        SqlTestCatalog.Open(reopenedStorage).TryGetTable("dbo", "contacts", out var persisted).ShouldBeTrue();
         AssertDomains(persisted);
 
         static void AssertDomains(SqlCatalogTable table)
@@ -61,7 +62,7 @@ public sealed class SqlCatalogDomainTests
     public void TableRecord_ExtensionVersionThree_ShouldRefuseUnsupportedVersion()
     {
         // Arrange: a table record as data-storage format 6 wrote it.
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "format-six");
+        using var storage = SqlTestCatalog.CreateStorage("format-six");
         var record = TableRecordPrefix("legacy", ("id", false), ("note", true))
             .AppendInt32(3).AppendInt32(0)          // extension version 3, no constraints
             .AppendInt32(-1).AppendInt32(-1)        // no collation overrides
@@ -69,7 +70,7 @@ public sealed class SqlCatalogDomainTests
         Insert(storage, record.ToArray());
 
         // Act / Assert
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
         failure.Message.ShouldContain("Unsupported table-constraint metadata version 3", Case.Sensitive);
         failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06060");
     }
@@ -78,14 +79,14 @@ public sealed class SqlCatalogDomainTests
     public void TableRecord_BlankDomainName_ShouldBeRefusedAtLoad()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "damaged");
+        using var storage = SqlTestCatalog.CreateStorage("damaged");
         var record = TableRecordPrefix("damaged", ("id", false), ("note", true))
             .AppendInt32(10).AppendInt32(0).AppendInt32(-1).AppendInt32(-1).AppendInt32(0);
         record.AppendNull().AppendString(" ", Collation.Binary);
         Insert(storage, record.ToArray());
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("domain name of column 'note'");
+        Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)).Message.ShouldContain("domain name of column 'note'");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Domains: a column description refuses a blank domain name")]
@@ -113,7 +114,7 @@ public sealed class SqlCatalogDomainTests
     private static void Insert(SqlStorage storage, byte[] record)
     {
         using var transaction = storage.BeginTransaction();
-        storage.InsertRow(transaction, record);
+        SqlTestCatalog.Insert(storage, transaction, record);
         transaction.Commit();
     }
 
