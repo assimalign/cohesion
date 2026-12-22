@@ -12,9 +12,10 @@ using Assimalign.Cohesion.Database.Storage;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every record returned here or by the associated storage's unit iterator starts
-/// with the <see cref="RecordVersionStamp"/> prefix. Updates of that prefix must
-/// preserve the record's location; deletions physically remove the version.
+/// The recovery scrub reads every live slot of every allocated Data page, regardless
+/// of owner. Each record must start with the <see cref="RecordVersionStamp"/> prefix.
+/// Updates to the prefix must preserve the record's location. Deletions physically
+/// remove the version.
 /// </para>
 /// <para>
 /// A variant set and an inverted seam: the five model storages each supply one, in their own

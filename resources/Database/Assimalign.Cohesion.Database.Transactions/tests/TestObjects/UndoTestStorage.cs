@@ -39,7 +39,8 @@ internal sealed class UndoTestStorage : Storage.Storage
     internal TransactionRecordSpace Records { get; }
     internal (byte[] Data, byte[] Journal) Capture() => (_data.CaptureDurable(), _journal.CaptureDurable());
     internal void FlushDurable() { PageManager.FlushAll(); Log.Flush(); }
-    internal (PageId PageId, int SlotIndex) Insert(StorageTransaction bracket, ReadOnlySpan<byte> record) => InsertRecord(bracket, record);
+    internal (PageId PageId, int SlotIndex) Insert(StorageTransaction bracket, ReadOnlySpan<byte> record, ulong ownerId = 0)
+        => InsertRecord(bracket, ownerId, record);
     internal ReadOnlyMemory<byte> Read(ulong location)
     {
         var (page, slot) = Unpack(location);

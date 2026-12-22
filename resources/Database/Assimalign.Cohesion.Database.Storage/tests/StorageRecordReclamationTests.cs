@@ -34,6 +34,115 @@ public sealed class StorageRecordReclamationTests
     /// <summary>The longest a race waits past its minimum for the work it needs.</summary>
     private static readonly TimeSpan _raceCeiling = TimeSpan.FromSeconds(60);
 
+    /// <summary>
+    /// Checks the cached writer path and a forced eviction before undo registration.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Storage] - GetPageOwner: a resident read allocates nothing and a reloaded page retains its owner")]
+    public void GetPageOwner_WrittenPage_ShouldAvoidAllocationsAndSurviveEviction()
+    {
+        // Arrange
+        using var storage = TornStorage.Create();
+        using var bracket = storage.BeginTransaction();
+        var row = storage.Insert(bracket, ulong.MaxValue, [42]);
+        var manager = storage.PageManager;
+        manager.GetPageOwner(row.PageId).ShouldBe(ulong.MaxValue);
+
+        // Act
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        ulong owner = manager.GetPageOwner(row.PageId);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        storage.BufferPool.Evict(row.PageId, storage.Data);
+        ulong reloaded = manager.GetPageOwner(row.PageId);
+
+        // Assert
+        allocated.ShouldBe(0);
+        owner.ShouldBe(ulong.MaxValue);
+        reloaded.ShouldBe(owner);
+        using (var page = manager.GetPage(row.PageId)) { page.PinCount.ShouldBe(1); }
+        Should.Throw<StorageIOException>(() => manager.GetPageOwner((PageId)0L));
+        bracket.Commit();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - GetPageOwner: an id past the file cannot add a buffer frame")]
+    public void GetPageOwner_PastEnd_ShouldLeavePoolUnchanged()
+    {
+        // Arrange
+        using var storage = TornStorage.Create();
+        var beyond = (PageId)storage.PageManager.PageCount;
+        int count = storage.BufferPool.Count;
+
+        // Act
+        var failure = Record.Exception(() => storage.PageManager.GetPageOwner(beyond));
+
+        // Assert
+        failure.ShouldBeOfType<StorageIOException>();
+        storage.BufferPool.Count.ShouldBe(count);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - GetPageOwner: a reclaimed page releases its pin on refusal before and after commit")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GetPageOwner_ReclaimedPage_ShouldRefuseAndReleasePin(bool committed)
+    {
+        // Arrange
+        using var storage = TornStorage.Create();
+        using var bracket = storage.BeginTransaction();
+        var row = storage.Insert(bracket, ownerValue, [42]);
+        storage.Delete(bracket, row.PageId, row.SlotIndex);
+        if (committed) { bracket.Commit(); }
+        storage.FreeSpaceMap.IsAllocated(row.PageId).ShouldBe(!committed);
+        int count = storage.BufferPool.Count;
+
+        // Act
+        var failure = Record.Exception(() => storage.PageManager.GetPageOwner(row.PageId));
+
+        // Assert
+        failure.ShouldBeOfType<StorageIOException>();
+        storage.BufferPool.Evict(row.PageId, storage.Data);
+        storage.BufferPool.Count.ShouldBe(count - 1);
+        Should.Throw<StorageIOException>(() => storage.PageManager.GetPageOwner(row.PageId));
+        // Before commit the page is still allocated and reloads as Reclaimed.
+        // Once free it must stay out of the pool.
+        storage.BufferPool.Count.ShouldBe(committed ? count - 1 : count);
+        if (!committed) { bracket.Commit(); }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - GetPageOwner: an index page has no record owner on a cached read or a reload")]
+    public void GetPageOwner_IndexPage_ShouldRefuseResidentAndReloadedPage()
+    {
+        // Arrange
+        using var storage = TornStorage.Create();
+        using var bracket = storage.BeginTransaction();
+        PageId id;
+        using (var node = storage.AllocatePageForWrite(bracket, PageType.Index, ownerValue)) { id = node.Id; }
+        bracket.Commit();
+
+        // Act
+        var resident = Record.Exception(() => storage.PageManager.GetPageOwner(id));
+        storage.BufferPool.Evict(id, storage.Data);
+        var reloaded = Record.Exception(() => storage.PageManager.GetPageOwner(id));
+
+        // Assert
+        resident.ShouldBeOfType<StorageIOException>();
+        reloaded.ShouldBeOfType<StorageIOException>();
+        storage.BufferPool.Evict(id, storage.Data);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - GetPageOwner: a page outside the stream address range fails the argument check")]
+    [InlineData(-1L)]
+    [InlineData(long.MaxValue / Page.Size)]
+    public void GetPageOwner_UnaddressablePage_ShouldRejectArgument(long number)
+    {
+        // Arrange
+        using var storage = TornStorage.Create();
+
+        // Act
+        var failure = Should.Throw<ArgumentOutOfRangeException>(() => storage.PageManager.GetPageOwner((PageId)number));
+
+        // Assert
+        failure.ParamName.ShouldBe("pageId");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Storage] - Reclaimed records: a live record reads back through both overloads")]
     public void TryReadRecord_LiveRecord_ShouldReturnACopy()
     {
