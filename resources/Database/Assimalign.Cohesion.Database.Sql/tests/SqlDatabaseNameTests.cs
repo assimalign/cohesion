@@ -390,6 +390,9 @@ public sealed class SqlDatabaseNameTests : IDisposable
         Directory.CreateDirectory(directory);
         await File.WriteAllBytesAsync(Path.Combine(directory, "catalog.dat"), [], TestTimeout.Token());
 
+        // The engine names the directory from its root path, which keeps '/' on every operating system.
+        string reported = Path.Combine(((FileSystemPath)_rootPath).ToString(), "sales");
+
         // Act
         var open = await Should.ThrowAsync<DatabaseNotFoundException>(async () => await engine.OpenDatabaseAsync("SALES", TestTimeout.Token()));
         var create = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("sales", TestTimeout.Token()));
@@ -401,10 +404,10 @@ public sealed class SqlDatabaseNameTests : IDisposable
         // Assert: not found, refused with the remedy and without touching the stale catalog set,
         // then cleared by the drop.
         CheckDiagnostic(open, "CK06004");
-        open.Message.ShouldBe($"Database 'SALES' has a directory without a database in it at '{directory}'. Call DropDatabaseAsync, then CreateDatabaseAsync.");
+        open.Message.ShouldBe($"Database 'SALES' has a directory without a database in it at '{reported}'. Call DropDatabaseAsync, then CreateDatabaseAsync.");
         create.ShouldNotBeOfType<DatabaseNotFoundException>();
         CheckDiagnostic(create, "CK06004");
-        create.Message.ShouldBe($"Database 'sales' has a directory without a database in it at '{directory}'. Call DropDatabaseAsync, then CreateDatabaseAsync.");
+        create.Message.ShouldBe($"Database 'sales' has a directory without a database in it at '{reported}'. Call DropDatabaseAsync, then CreateDatabaseAsync.");
         afterCreate.ShouldBe(["catalog.dat"]);
         afterDrop.ShouldBeEmpty();
         created.Name.ToString().ShouldBe("Sales");
