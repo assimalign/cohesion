@@ -1716,7 +1716,13 @@ Instances are created/opened by the engine's storage strategy and disposed by th
 engine's database instance. `Open(..., checkpointOnOpen: false)` is the reopen
 contract: the engine runs `TransactionRecovery.Analyze` over the recovered journal
 before any truncation (classification reads lifecycle records a checkpoint would
-destroy) and checkpoints through its coordinator once analysis completes.
+destroy). The coordinator checkpoints only after the record scrub and primary
+index purge both succeed. A scrub batch can commit while the primary still
+contains an unproven writer's entries. On a recovery exception other than
+`OutOfMemoryException`, the database takes both file sets offline before
+cleanup so disposal cannot checkpoint away the writer evidence. The open
+propagates the original failure. A retry classifies the retained journal again
+and finishes both purges before checkpointing.
 
 `WriteAheadJournal` publicly returns the storage's `StorageJournal` so a
 transaction coordinator can share the storage's actual WAL. This is the same

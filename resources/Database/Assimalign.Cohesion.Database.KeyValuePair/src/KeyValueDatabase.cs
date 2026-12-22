@@ -159,17 +159,27 @@ public sealed class KeyValueDatabase : DatabaseInstance
             // checkpoint (the open-time checkpoint the storage strategy
             // deferred — it must come last, because truncation destroys the
             // lifecycle records classification reads).
-            var plan = _coordinator.AnalyzeAndScrub();
-
-            if (plan.Aborted.Count > 0)
+            try
             {
-                using var scrub = _storage.BeginTransaction();
-                _indexManager.PurgeWritersAsync(scrub, plan.Aborted)
-                    .AsTask().GetAwaiter().GetResult();
-                scrub.Commit();
+                var plan = _coordinator.AnalyzeAndScrub();
+                if (plan.Aborted.Count > 0)
+                {
+                    using var scrub = _storage.BeginTransaction();
+                    _indexManager.PurgeWritersAsync(scrub, plan.Aborted)
+                        .AsTask().GetAwaiter().GetResult();
+                    scrub.Commit();
+                }
+                _coordinator.CompleteRecovery();
             }
-
-            _coordinator.CompleteRecovery();
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                // Scrub batches can commit before the primary purge finishes. Fence both
+                // sets through OnOffline before disposal can truncate the writer evidence.
+                _storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RecoveryInterrupted, Name), failure);
+                DisposeFailedCoordinator();
+                throw;
+            }
         }
 
         try
