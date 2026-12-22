@@ -30,7 +30,9 @@ public sealed partial class SqlCatalog
         get { lock (_sync) { ThrowIfOffline(); return _scriptState; } }
     }
 
-    /// <summary>Records a script's identity before any statements execute, or returns its matching durable receipt.</summary>
+    /// <summary>
+    /// Records a script's identity before any statements execute, or returns its matching durable receipt.
+    /// </summary>
     /// <param name="name">The stable, case-sensitive script name.</param>
     /// <param name="contentHash">The SHA-256 of the exact UTF-8 script body.</param>
     /// <param name="statementCount">The parsed statement count.</param>
@@ -40,6 +42,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The script identity changed or the name exceeds the header limit.</exception>
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogScript> BeginScriptAsync(
         string name,
         string contentHash,
@@ -47,6 +50,7 @@ public sealed partial class SqlCatalog
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
@@ -59,7 +63,7 @@ public sealed partial class SqlCatalog
                 }
                 return ValueTask.FromResult(existing.Value);
             }
-            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var slot = StageScript(transaction, receipt);
             transaction.Commit();
@@ -68,7 +72,9 @@ public sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>Completes one non-DDL statement after its read or independently committed data transaction succeeds.</summary>
+    /// <summary>
+    /// Completes one non-DDL statement after its read or independently committed data transaction succeeds.
+    /// </summary>
     /// <param name="publication">The expected preceding receipt and catalog generation, with an empty expected object.</param>
     /// <param name="cancellationToken">Cancels before the commit.</param>
     /// <returns>A completed durable operation.</returns>
@@ -76,17 +82,19 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The preceding state changed or the publication targets a DDL object.</exception>
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask CompleteScriptStatementAsync(
         SqlCatalogScriptPublication publication,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(publication);
         cancellationToken.ThrowIfCancellationRequested();
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
             ValidateScriptPublication(publication, string.Empty);
-            using var checkpointAdmission2 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission2 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var slot = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, string.Empty, false, false));
             transaction.Commit();
@@ -95,19 +103,23 @@ public sealed partial class SqlCatalog
         return default;
     }
 
-    /// <summary>Saves the script-set marker after all declared scripts were reconciled.</summary>
+    /// <summary>
+    /// Saves the script-set marker after all declared scripts were reconciled.
+    /// </summary>
     /// <param name="state">The compiled declaration digest and current generation.</param>
     /// <param name="cancellationToken">Cancels before the commit.</param>
     /// <returns>A completed durable operation.</returns>
     /// <exception cref="SqlCatalogException">The generation changed or the digest is invalid.</exception>
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask SaveScriptStateAsync(
         SqlCatalogScriptState state,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(state);
         cancellationToken.ThrowIfCancellationRequested();
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
@@ -115,7 +127,7 @@ public sealed partial class SqlCatalog
             {
                 throw new SqlCatalogException("CS03201", ErrorMessages.CatalogSaveScriptStateAsyncSqlCatalog);
             }
-            using var checkpointAdmission3 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission3 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var record = new DatabaseKeyWriter().AppendInt32(scriptStateRecordKind).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
             var location = _storage.Upsert(transaction, metadataOwner, _scriptStateLocation, record);
@@ -235,7 +247,7 @@ public sealed partial class SqlCatalog
     private void CommitScriptAbsence(SqlCatalogScriptPublication publication, string actualObject, CancellationToken cancellationToken)
     {
         ValidateScriptPublication(publication, actualObject);
-        using var checkpointAdmission4 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+        using var checkpointAdmission4 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
         using var transaction = _storage.BeginTransaction("SqlCatalog");
         var script = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, actualObject, false, false));
         transaction.Commit();

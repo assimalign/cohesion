@@ -76,6 +76,8 @@ internal sealed partial class SqlPlanExecutor
     private async Task BuildPostingsAsync(SqlCatalogTable table, SqlCatalogIndex metadata, PostingIndex posting,
         int[] ordinals, SqlStatementContext statement, CancellationToken token)
     {
+        // BulkBuild opens its own physical brackets outside the root apply.
+        TransactionCheckpointInterlock.ForStorage(_storage).ThrowIfWriteNested();
         // The DDL table lock excludes writers. Retain only the sorted build
         // streams, charging capacity, key and position bytes before retaining.
         using var memory = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);

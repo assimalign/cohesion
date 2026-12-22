@@ -34,6 +34,8 @@ public sealed class TransactionCheckpointInterlock
     private Action _checkpoint;
     private object? _binding;
     private Func<bool>? _insideCoordinatedApply;
+    private readonly AsyncLocal<Ownership?> _flow = new();
+    private Ownership? _rawFlow;
     private string _holder = "Admission";
     private long _owner;
     private int _rawThread;
@@ -130,19 +132,129 @@ public sealed class TransactionCheckpointInterlock
         return _storages.GetValue(storage, static storage => new TransactionCheckpointInterlock(storage));
     }
 
-    /// <summary>Enters a synchronous physical write scope; nested scopes on this thread share its gate.</summary>
+    /// <summary>
+    /// Refuses an independent write from a flow already working on this storage.
+    /// </summary>
+    /// <remarks>
+    /// Check before taking a model monitor or consuming cached state. This check never
+    /// waits for admission. It detects the raw holder's thread, a coordinated apply
+    /// (including partial undo) and any active marker inherited by this flow.
+    /// <see cref="EnterIndependent"/> always marks its flow. A coordinator marks its
+    /// operations when <see cref="TransactionCoordinator.GuardIndependentWrites"/> is set.
+    /// </remarks>
+    /// <exception cref="StorageTransactionException">This flow already owns the operation.</exception>
+    public void ThrowIfWriteNested()
+    {
+        if (OwnsOperation())
+        { throw new StorageTransactionException(ErrorMessages.CheckpointInterlockNestedWrite); }
+    }
+
+    /// <summary>
+    /// Admits an independent synchronous writer and guards its callbacks against reentry.
+    /// </summary>
+    /// <param name="bracketClass">The operation name for admission and checkpoint diagnostics.</param>
+    /// <param name="owner">The physical owner or logical writer for diagnostics.</param>
+    /// <param name="cancellationToken">Cancels acquisition before admission.</param>
+    /// <param name="waitForAdmission">Whether the writer may wait for a journal pause to end.</param>
+    /// <param name="drain">Whether mandatory cleanup bypasses the pause.</param>
+    /// <returns>The lease to dispose on the entering thread after all physical brackets close.</returns>
+    /// <remarks>
+    /// Call before opening a separate physical transaction. This entry never shares
+    /// admission. It marks the flow even without a coordinator. A child that captures
+    /// the execution context shares the restriction until the outer scope exits.
+    /// The lease remains thread-affine. Participating helpers use <see cref="Enter"/>.
+    /// Set <see cref="TransactionCoordinator.GuardIndependentWrites"/> to mark the
+    /// coordinator's logical end, maintenance, checkpoint and recovery work too.
+    /// </remarks>
+    /// <exception cref="StorageTransactionException">This flow already owns the operation.</exception>
+    /// <exception cref="ArgumentException"><paramref name="bracketClass"/> is blank.</exception>
+    /// <exception cref="OperationCanceledException">Acquisition was canceled.</exception>
+    /// <exception cref="TransactionAdmissionCanceledException">Admission was refused or its wait canceled.</exception>
+    /// <exception cref="StorageOfflineException">The storage is offline.</exception>
+    /// <exception cref="ObjectDisposedException">Admission has closed.</exception>
+    public Lease EnterIndependent(string bracketClass, long owner = 0, CancellationToken cancellationToken = default,
+        bool waitForAdmission = true, bool drain = false)
+    {
+        ThrowIfWriteNested();
+        var lease = Enter(bracketClass, owner, cancellationToken, waitForAdmission, drain);
+        try
+        {
+            _rawFlow = MarkOwnership(independent: true);
+            return lease;
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    // Each captured execution context sees the same revocable marker. Never reuse one:
+    // a delayed child must not acquire the identity of a later operation. Synchronous
+    // scopes clear their slot on exit. Commit and abort only revoke the marker here.
+    // The awaiting manager frame restores the caller's context, as with async apply.
+    internal bool IsApplying => _flow.Value is { Active: true, Apply: true };
+
+    // Gate acquisition refuses an active marker, and a revoked marker cannot revive.
+    // Each admitted holder therefore installs its own marker. A checkpoint handed to
+    // a releasing holder, logical end and recovery can reuse an active marker without
+    // taking the gate again. Only the operation that installed it may revoke it.
+    internal Ownership? MarkOwnership(bool apply = false, bool independent = false)
+    {
+        if (!independent && _binding is not TransactionCoordinator { GuardIndependentWrites: true }) { return null; }
+        if (_flow.Value is { Active: true }) { return null; }
+        var ownership = new Ownership(apply);
+        _flow.Value = ownership;
+        return ownership;
+    }
+
+    internal void ClearOwnership(Ownership? ownership)
+    {
+        if (ownership is null) { return; }
+        ownership.Dispose();
+        _flow.Value = null;
+    }
+
+    [DebuggerDisplay("Storage write ownership")]
+    [DebuggerTypeProxy(typeof(Ownership.DebugView))]
+    internal sealed class Ownership : IDisposable
+    {
+        internal readonly bool Apply;
+        internal volatile bool Active = true;
+
+        internal Ownership(bool apply) => Apply = apply;
+
+        public void Dispose() => Active = false;
+
+        private sealed class DebugView
+        {
+            public DebugView(Ownership ownership) { }
+        }
+    }
+
+    /// <summary>
+    /// Takes admission for a synchronous scope or shares a coordinated apply or
+    /// this thread's raw scope. Refuses entry from any other marked operation on this storage.
+    /// </summary>
     /// <param name="bracketClass">The operation class reported when a checkpoint is deferred.</param>
     /// <param name="owner">An optional logical writer or physical object identity.</param>
     /// <param name="cancellationToken">Cancels acquisition before the scope enters.</param>
     /// <param name="waitForAdmission">False to refuse a pause immediately, including a pause that begins during physical gate acquisition, when the caller must retain a monitor or metadata lease.</param>
     /// <param name="drain">True for mandatory cleanup that must finish despite an admission pause.</param>
-    /// <returns>A scope that services a deferred checkpoint before releasing the gate.</returns>
+    /// <returns>An inert, nested or newly admitted lease. The outer holder services deferred checkpoints.</returns>
+    /// <exception cref="StorageTransactionException">This flow carries another active operation's marker and cannot share its admission.</exception>
     /// <exception cref="ArgumentException"><paramref name="bracketClass"/> is empty.</exception>
     /// <exception cref="OperationCanceledException">Acquisition was canceled.</exception>
     /// <exception cref="TransactionAdmissionCanceledException">Non-waiting admission was refused, or a pause wait was canceled.</exception>
     /// <exception cref="StorageOfflineException">The storage is offline.</exception>
     /// <exception cref="ObjectDisposedException">Admission has closed.</exception>
-    /// <remarks>Dispose on the entering thread, after every bracket and page latch has ended.</remarks>
+    /// <remarks>
+    /// Inside statement apply or partial undo the lease is inert on any thread.
+    /// On the raw holder's own thread it nests. No other flow carrying an active
+    /// marker may wait for or take this gate, including a child on another thread.
+    /// Dispose on the entering thread after brackets and page latches end.
+    /// Use <see cref="EnterIndependent"/> to start a separate write.
+    /// </remarks>
     public Lease Enter(string bracketClass, long owner = 0, CancellationToken cancellationToken = default,
         bool waitForAdmission = true, bool drain = false)
     {
@@ -168,20 +280,21 @@ public sealed class TransactionCheckpointInterlock
         }
     }
 
-    /// <summary>Runs a checkpoint, or transfers it to the scope currently holding the gate.</summary>
+    /// <summary>
+    /// Runs a checkpoint, or transfers it to the scope currently holding the gate.
+    /// </summary>
     /// <param name="gateTimeout">The maximum gate wait, or zero for an immediate attempt.</param>
     /// <param name="cancellationToken">Cancels the gate wait.</param>
     /// <returns>True when this call completed the checkpoint; false when a holder will run it.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="gateTimeout"/> is invalid.</exception>
     /// <exception cref="OperationCanceledException">The wait was canceled.</exception>
-    /// <exception cref="StorageTransactionException">Called from this thread's own synchronous scope, or a raw bracket is active.</exception>
+    /// <exception cref="StorageTransactionException">The calling thread holds the raw scope, the flow is inside a coordinated apply or carries an active marker, or a raw bracket is active.</exception>
     /// <exception cref="StorageOfflineException">The storage is offline or a durable checkpoint fails.</exception>
     /// <exception cref="Exception">The current checkpoint, or an earlier deferred checkpoint, failed.</exception>
     /// <remarks>A deferred operational failure is rethrown by the next call, preserving its identity.</remarks>
     public bool TryCheckpoint(TimeSpan gateTimeout, CancellationToken cancellationToken = default)
     {
-        if (Volatile.Read(ref _rawThread) == Environment.CurrentManagedThreadId || _insideCoordinatedApply?.Invoke() == true)
-        { throw new StorageTransactionException(ErrorMessages.CheckpointInterlockRecursiveWait); }
+        ThrowIfRecursiveWait();
         ObservePause();
         ExceptionDispatchInfo? failure;
         lock (_state)
@@ -276,6 +389,7 @@ public sealed class TransactionCheckpointInterlock
     private void RunCheckpoint()
     {
         lock (_state) { _pending = 0; _retryRequested = false; }
+        var ownership = MarkOwnership();
         try { _checkpoint(); }
         catch (StorageTransactionException exception) when (exception.Code != StorageTransactionErrorCode.ForeignStorage)
         {
@@ -288,6 +402,7 @@ public sealed class TransactionCheckpointInterlock
             ObservePause();
             throw;
         }
+        finally { ClearOwnership(ownership); }
         // This sharp checkpoint covered requests received while it ran too.
         lock (_state) { _pending = 0; _busy = false; _retryRequested = false; _checkpointSucceeded = true; _suppressForeground = false; _checkpointFailed = false; }
         EndPause("CheckpointCompleted");
@@ -616,9 +731,13 @@ public sealed class TransactionCheckpointInterlock
         }
     }
 
+    private bool OwnsOperation()
+        => Volatile.Read(ref _rawThread) == Environment.CurrentManagedThreadId ||
+            _flow.Value is { Active: true } || _insideCoordinatedApply?.Invoke() == true;
+
     private void ThrowIfRecursiveWait()
     {
-        if (Volatile.Read(ref _rawThread) == Environment.CurrentManagedThreadId || _insideCoordinatedApply?.Invoke() == true)
+        if (OwnsOperation())
         { throw new StorageTransactionException(ErrorMessages.CheckpointInterlockRecursiveWait); }
     }
 
@@ -731,8 +850,11 @@ public sealed class TransactionCheckpointInterlock
         // allocation per lease. Capacity follows maximum nesting, not operation count.
         if (!_leases.Remove(identity)) { return; }
         if (--_rawDepth != 0) { return; }
+        var ownership = _rawFlow;
+        _rawFlow = null;
         Volatile.Write(ref _rawThread, 0);
-        Release();
+        try { Release(); }
+        finally { ClearOwnership(ownership); }
     }
 
     /// <summary>A thread-affine engine write scope. Value copies share one disposal identity.</summary>

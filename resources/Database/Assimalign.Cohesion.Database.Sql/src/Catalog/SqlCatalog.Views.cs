@@ -38,7 +38,9 @@ public sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>Publishes a new view or replaces a view with a compatible output contract.</summary>
+    /// <summary>
+    /// Publishes a new view or replaces a view with a compatible output contract.
+    /// </summary>
     /// <param name="view">The engine-validated canonical definition.</param>
     /// <param name="orReplace">Whether an existing view may be replaced.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
@@ -47,10 +49,13 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">A name collides, a dependency changed, replacement is incompatible or the record exceeds the catalog payload limit.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageException">Storage cannot persist the change.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask CreateViewAsync(SqlCatalogView view, bool orReplace = false, CancellationToken cancellationToken = default)
         => CreateViewCoreAsync(view, orReplace, null, cancellationToken);
 
-    /// <summary>Publishes a view and its declared-script receipt in one transaction.</summary>
+    /// <summary>
+    /// Publishes a view and its declared-script receipt in one transaction.
+    /// </summary>
     /// <param name="view">The engine-validated canonical definition.</param>
     /// <param name="orReplace">Whether an existing view may be replaced.</param>
     /// <param name="publication">The exact preceding script receipt and generation.</param>
@@ -60,6 +65,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The definition is invalid or the publication is stale.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageException">Storage cannot persist the change.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask CreateViewAsync(SqlCatalogView view, bool orReplace, SqlCatalogScriptPublication publication, CancellationToken cancellationToken = default)
     { ArgumentNullException.ThrowIfNull(publication); return CreateViewCoreAsync(view, orReplace, publication, cancellationToken); }
 
@@ -70,6 +76,7 @@ public sealed partial class SqlCatalog
         var record = new DatabaseKeyWriter().AppendInt32(viewRecordKind)
             .AppendString(JsonSerializer.Serialize(SqlViewRecord.From(view), SqlCatalogJsonContext.Default.SqlViewRecord), Collation.Binary).ToArray();
         if (record.Length > maximumPayloadSize) { throw new SqlCatalogException("CS03033", SizeRefusal(ErrorMessages.ViewRecordTooLarge)); }
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
@@ -95,7 +102,7 @@ public sealed partial class SqlCatalog
                 if (dependency.StartsWith("C:", StringComparison.Ordinal) && !_tables.Values.Any(slot => slot.Table.Columns.Any(column => SqlObjectIdentity.Column(slot.Table.ObjectId, column.Name).Equals(dependency, StringComparison.OrdinalIgnoreCase))))
                 { throw new SqlCatalogException("CS03033", ErrorMessages.ViewDependencyChanged); }
             }
-            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var orphan = StageOrphanSequenceName(transaction, view.Schema, view.Name);
             var location = _storage.Upsert(transaction, metadataOwner, previous?.Location, record);
@@ -135,7 +142,9 @@ public sealed partial class SqlCatalog
             left.Type.MaxLength == right.Type.MaxLength && left.Type.Precision == right.Type.Precision && left.Type.Scale == right.Type.Scale &&
             left.Collation == right.Collation && string.Equals(left.DomainName, right.DomainName, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Drops a view, optionally cascading to dependent views.</summary>
+    /// <summary>
+    /// Drops a view, optionally cascading to dependent views.
+    /// </summary>
     /// <param name="schema">The SQL namespace.</param>
     /// <param name="name">The view name.</param>
     /// <param name="cascade">Whether dependent views are removed.</param>
@@ -144,10 +153,13 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The target is absent, is a table, has dependent views under RESTRICT, or a function depends on a view being removed.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageException">Storage cannot persist the change.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask DropViewAsync(string schema, string name, bool cascade = false, CancellationToken cancellationToken = default)
         => DropViewCoreAsync(schema, name, cascade, null, cancellationToken);
 
-    /// <summary>Drops a view and commits its declared-script receipt, including verified absence.</summary>
+    /// <summary>
+    /// Drops a view and commits its declared-script receipt, including verified absence.
+    /// </summary>
     /// <param name="schema">The SQL namespace.</param>
     /// <param name="name">The view name.</param>
     /// <param name="cascade">Whether dependent views are removed.</param>
@@ -158,12 +170,14 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The target is invalid, has dependents, or the publication is stale.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageException">Storage cannot persist the change.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask DropViewAsync(string schema, string name, bool cascade, SqlCatalogScriptPublication publication, CancellationToken cancellationToken = default)
     { ArgumentNullException.ThrowIfNull(publication); return DropViewCoreAsync(schema, name, cascade, publication, cancellationToken); }
 
     private ValueTask DropViewCoreAsync(string schema, string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
@@ -181,7 +195,7 @@ public sealed partial class SqlCatalog
             {
                 if (pair.Value != slot) { EnsureNoFunctionReads(pair.Value.Value); }
             }
-            using var checkpointAdmission2 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission2 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             foreach (var pair in dropped) { _storage.Delete(transaction, metadataOwner, pair.Value.Location.PageId, pair.Value.Location.SlotIndex); }
             CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.View(slot.Value.Schema, slot.Value.Name));

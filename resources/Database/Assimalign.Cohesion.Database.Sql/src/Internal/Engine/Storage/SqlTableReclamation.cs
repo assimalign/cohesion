@@ -160,7 +160,7 @@ internal sealed class SqlTableReclamation
                     // table or row lock is acquired or awaited inside this interlock.
                     // These identities can never acquire new writers or be reused by CREATE.
                     using (TransactionCheckpointInterlock.ForStorage(_database.DataStorage)
-                        .Enter("SqlTableReclamation", unchecked((long)pending.ObjectId), token, waitForAdmission: false))
+                        .EnterIndependent("SqlTableReclamation", unchecked((long)pending.ObjectId), token, waitForAdmission: false))
                     {
                         // Admission may have waited behind a writer that crossed the trigger.
                         // Disposal services a size-due checkpoint before the next admission.

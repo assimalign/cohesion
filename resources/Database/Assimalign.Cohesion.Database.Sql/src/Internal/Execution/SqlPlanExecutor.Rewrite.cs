@@ -112,7 +112,7 @@ internal sealed partial class SqlPlanExecutor
                         else
                         {
                             await _indexManager.CreateIndexAsync(statement.Transaction, index.TableObjectId,
-                                definition, cancellationToken, treeOwners[index]).ConfigureAwait(false);
+                                treeOwners[index], definition, cancellationToken).ConfigureAwait(false);
                         }
                         created.Add(index);
                     }
@@ -167,8 +167,10 @@ internal sealed partial class SqlPlanExecutor
         {
             try
             {
+                // On failure the finally below abandons every reservation, including
+                // trees that did not reach the directory. Detach here without notifying twice.
                 await RemoveDroppedIndexesAsync(statement, published ? oldIndexes : created,
-                    cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                    cancellationToken: CancellationToken.None, abandonOwner: published).ConfigureAwait(false);
             }
             catch (Exception cleanupFailure) when (operationFailure is not null)
             {

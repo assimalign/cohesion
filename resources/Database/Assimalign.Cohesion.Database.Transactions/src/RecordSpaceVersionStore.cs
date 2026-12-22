@@ -461,8 +461,10 @@ public sealed class RecordSpaceVersionStore : VersionStore
 
         try { await _applyGate.WaitAsync(cancellationToken, "Prune", waitForAdmission: false).ConfigureAwait(false); }
         catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested) { return 0; }
+        TransactionCheckpointInterlock.Ownership? ownership = null;
         try
         {
+            ownership = _applyGate.MarkOwnership();
             for (int offset = 0; offset < candidates.Count; offset += mutationBatchSize)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -503,7 +505,8 @@ public sealed class RecordSpaceVersionStore : VersionStore
         }
         finally
         {
-            _applyGate.Release();
+            try { _applyGate.Release(); }
+            finally { ownership?.Dispose(); }
 
             lock (_sync)
             {
@@ -685,11 +688,17 @@ public sealed class RecordSpaceVersionStore : VersionStore
     private async ValueTask<long> UndoAsync(TransactionSequence writer, UndoLedger entries, CancellationToken cancellationToken)
     {
         await _applyGate.WaitAsync(cancellationToken, "Undo", unchecked((long)writer.Value), drain: true).ConfigureAwait(false);
+        TransactionCheckpointInterlock.Ownership? ownership = null;
         try
         {
+            ownership = _applyGate.MarkOwnership();
             return await UndoSuffixAsync(writer, entries, 0, null, partial: false, cancellationToken).ConfigureAwait(false);
         }
-        finally { _applyGate.Release(); }
+        finally
+        {
+            try { _applyGate.Release(); }
+            finally { ownership?.Dispose(); }
+        }
     }
 
     // Both paths preserve the combined reverse order. A failed savepoint keeps

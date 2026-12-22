@@ -25,13 +25,14 @@ public sealed partial class SqlCatalog
         cancellationToken.ThrowIfCancellationRequested();
         string key = replacement.Signature;
         byte[] record = EncodeDefinition(key, replacement, functionRecordKind, SqlCatalogJsonContext.Default.SqlCatalogFunction);
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
             if (expectedGeneration is { } generation && generation != DdlGeneration ||
                 !_functions.TryGetValue(key, out var slot) || !ReferenceEquals(slot.Value, previous))
             { throw new SqlCatalogException("CS04064", ErrorMessages.FunctionReplacementConflict); }
-            using var admission = _storage.Interlock.Enter("SqlCatalog",
+            using var admission = _storage.Interlock.EnterIndependent("SqlCatalog",
                 cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var location = _storage.Upsert(transaction, metadataOwner, slot.Location, record);
@@ -64,7 +65,9 @@ public sealed partial class SqlCatalog
         get { lock (_sync) { ThrowIfOffline(); return Array.AsReadOnly(_domains.Values.Select(slot => slot.Value).ToArray()); } }
     }
 
-    /// <summary>Publishes a new SQL function and advances the DDL generation atomically.</summary>
+    /// <summary>
+    /// Publishes a new SQL function and advances the DDL generation atomically.
+    /// </summary>
     /// <param name="function">The validated canonical definition.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>A completed operation after the durable commit.</returns>
@@ -72,12 +75,15 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The signature exists or the record is too large.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask CreateFunctionAsync(
         SqlCatalogFunction function,
         CancellationToken cancellationToken = default)
         => CreateFunctionCoreAsync(function, cancellationToken, publication: null);
 
-    /// <summary>Publishes a new SQL function and advances the DDL generation atomically.</summary>
+    /// <summary>
+    /// Publishes a new SQL function and advances the DDL generation atomically.
+    /// </summary>
     /// <param name="function">The validated canonical definition.</param>
     /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
@@ -88,6 +94,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask CreateFunctionAsync(
         SqlCatalogFunction function,
         SqlCatalogScriptPublication publication,
@@ -107,7 +114,9 @@ public sealed partial class SqlCatalog
             SqlCatalogJsonContext.Default.SqlCatalogFunction, cancellationToken, publication, "F:" + function.Signature);
     }
 
-    /// <summary>Publishes a new SQL domain and advances the DDL generation atomically.</summary>
+    /// <summary>
+    /// Publishes a new SQL domain and advances the DDL generation atomically.
+    /// </summary>
     /// <param name="domain">The validated canonical definition.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>A completed operation after the durable commit.</returns>
@@ -115,12 +124,15 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The name exists or the record is too large.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask CreateDomainAsync(
         SqlCatalogDomain domain,
         CancellationToken cancellationToken = default)
         => CreateDomainCoreAsync(domain, cancellationToken, publication: null);
 
-    /// <summary>Publishes a new SQL domain and advances the DDL generation atomically.</summary>
+    /// <summary>
+    /// Publishes a new SQL domain and advances the DDL generation atomically.
+    /// </summary>
     /// <param name="domain">The validated canonical definition.</param>
     /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
@@ -131,6 +143,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask CreateDomainAsync(
         SqlCatalogDomain domain,
         SqlCatalogScriptPublication publication,
@@ -150,19 +163,24 @@ public sealed partial class SqlCatalog
             SqlCatalogJsonContext.Default.SqlCatalogDomain, cancellationToken, publication, SqlObjectIdentity.Domain(domain.Name));
     }
 
-    /// <summary>Drops a SQL function after the engine has checked ownership and dependencies.</summary>
+    /// <summary>
+    /// Drops a SQL function after the engine has checked ownership and dependencies.
+    /// </summary>
     /// <param name="signature">The normalized overload identity.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>A completed operation after the durable commit.</returns>
     /// <exception cref="SqlCatalogException">The signature does not exist.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask DropFunctionAsync(
         string signature,
         CancellationToken cancellationToken = default)
         => DropFunctionCoreAsync(signature, cancellationToken, publication: null, requestedParameterTypes: null);
 
-    /// <summary>Drops a SQL function after the engine has checked ownership and dependencies.</summary>
+    /// <summary>
+    /// Drops a SQL function after the engine has checked ownership and dependencies.
+    /// </summary>
     /// <param name="signature">The normalized overload identity.</param>
     /// <param name="parameterTypes">The ordered requested SQL type spellings already resolved by the caller to <paramref name="signature"/>, retaining equivalent domain aliases for receipt validation after reopen.</param>
     /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
@@ -176,6 +194,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="ArgumentException">A requested parameter type is blank.</exception>
     /// <exception cref="SqlCatalogException">The target, parameter count or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
     /// <remarks>The SQL caller resolves the requested types, including native domains, to the normalized signature. The catalog validates the signature against the removed definition and records the requested spellings; it does not own the engine's native type registry.</remarks>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask DropFunctionAsync(
         string signature,
         IReadOnlyList<string> parameterTypes,
@@ -199,19 +218,24 @@ public sealed partial class SqlCatalog
         IReadOnlyList<string>? requestedParameterTypes)
         => DropDefinitionAsync(_functions, signature, cancellationToken, publication, "F:" + signature, requestedParameterTypes);
 
-    /// <summary>Drops a SQL domain after the engine has checked ownership and dependencies.</summary>
+    /// <summary>
+    /// Drops a SQL domain after the engine has checked ownership and dependencies.
+    /// </summary>
     /// <param name="name">The domain name.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>A completed operation after the durable commit.</returns>
     /// <exception cref="SqlCatalogException">The name does not exist.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask DropDomainAsync(
         string name,
         CancellationToken cancellationToken = default)
         => DropDomainCoreAsync(name, cancellationToken, publication: null);
 
-    /// <summary>Drops a SQL domain after the engine has checked ownership and dependencies.</summary>
+    /// <summary>
+    /// Drops a SQL domain after the engine has checked ownership and dependencies.
+    /// </summary>
     /// <param name="name">The domain name.</param>
     /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
@@ -221,6 +245,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask DropDomainAsync(
         string name,
         SqlCatalogScriptPublication publication,
@@ -256,6 +281,7 @@ public sealed partial class SqlCatalog
         string name = previous.Name;
         bool changed = !ReferenceEquals(previous, replacement);
         byte[]? record = changed ? EncodeDefinition(name, replacement, domainRecordKind, SqlCatalogJsonContext.Default.SqlCatalogDomain) : null;
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
@@ -280,7 +306,7 @@ public sealed partial class SqlCatalog
                     tables.Add(entry with { Table = updated });
                 }
             }
-            using var admission = _storage.Interlock.Enter("SqlCatalog",
+            using var admission = _storage.Interlock.EnterIndependent("SqlCatalog",
                 cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var next = record is null ? slot : new DefinitionSlot<SqlCatalogDomain>(replacement, _storage.Upsert(transaction, metadataOwner, slot.Location, record));
@@ -309,10 +335,11 @@ public sealed partial class SqlCatalog
         SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
-            using var admission = _storage.Interlock.Enter("SqlCatalog",
+            using var admission = _storage.Interlock.EnterIndependent("SqlCatalog",
                 cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             foreach (string name in names)
@@ -346,6 +373,7 @@ public sealed partial class SqlCatalog
         cancellationToken.ThrowIfCancellationRequested();
         byte[] record = EncodeDefinition(key, value, kind, typeInfo);
 
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
@@ -353,7 +381,7 @@ public sealed partial class SqlCatalog
             {
                 throw new SqlCatalogException(value is SqlCatalogFunction ? "CS03065" : "CS03050", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreateDefinitionAsyncSqlCatalog2, key));
             }
-            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var location = _storage.Insert(transaction, metadataOwner, record);
             CommitCatalogChange(transaction, publication: publication, actualObject: actualObject,
@@ -369,6 +397,7 @@ public sealed partial class SqlCatalog
         SqlCatalogScriptPublication? publication, string actualObject, IReadOnlyList<string>? requestedParameterTypes = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
@@ -387,7 +416,7 @@ public sealed partial class SqlCatalog
             }
             var dependentView = _views.Values.Select(value => value.Value).FirstOrDefault(view => view.Dependencies.Contains(actualObject, StringComparer.OrdinalIgnoreCase) || view.FunctionCalls.Contains(actualObject, StringComparer.OrdinalIgnoreCase));
             if (dependentView is not null) { RefuseViewDependency(dependentView); }
-            using var checkpointAdmission2 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission2 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
             CommitCatalogChange(transaction, publication: publication, actualObject: actualObject,

@@ -1871,7 +1871,8 @@ internal sealed partial class SqlPlanExecutor
     // Catalog unpublication is irrevocable. Caller cancellation or a failed binding/directory
     // removal must not leave other retired handles live when reclamation frees their pages.
     private async Task RemoveDroppedIndexesAsync(SqlStatementContext statement,
-        IReadOnlyList<SqlCatalogIndex> indexes, List<Exception>? failures = null, CancellationToken cancellationToken = default)
+        IReadOnlyList<SqlCatalogIndex> indexes, List<Exception>? failures = null, CancellationToken cancellationToken = default,
+        bool abandonOwner = true)
     {
         foreach (var index in indexes)
         {
@@ -1879,7 +1880,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (index.Posting is not null || _indexManager.TryGetIndex(index.TableObjectId, index.Name, out _))
                 {
-                    await _indexManager.DropIndexAsync(statement.Transaction, index.TableObjectId, index.Name, cancellationToken).ConfigureAwait(false);
+                    await _indexManager.DropIndexAsync(statement.Transaction, index.TableObjectId, index.Name, cancellationToken, abandonOwner).ConfigureAwait(false);
                 }
             }
             catch (Exception failure)

@@ -7488,8 +7488,14 @@ durability.
 
 ### Owner lifetime and build bounds
 
-Before root allocation, the catalog reserves a monotonic identity and a kind-14 abandonment
-intent. Successful registration publication removes that intent in the same catalog commit.
+Before entering the statement gate, the builder reserves a monotonic tree identity
+and a kind-14 abandonment intent in the catalog. Every root receives its physical
+owner explicitly, including posting roots and roots for a storage replacement.
+A failed apply rolls back its bracket and releases admission before the code
+responsible for the reservation abandons it. The builder abandons an unattached
+owner. For a registered tree the caller detaches it and abandons its owner.
+A replacement detaches its trees and abandons all its reservations together.
+Successful registration publication removes the intent in the same catalog commit.
 The preparation fence prevents reclamation even when the physical builder has committed
 and its publishing transaction has not begun. An unpublished failure releases that fence,
 so the durable intent survives for ordinary bounded owner reclamation. DROP INDEX stages a new intent atomically
@@ -11751,6 +11757,11 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
 - **A dedicated catalog storage file set.** Each database uses a separate
   `SqlStorage` for the catalog so that metadata has its own journal and checkpoint.
   `SqlCatalog` controls admission, transaction lifetime, durability and publication.
+  Writers check for same-storage reentry before taking the catalog monitor,
+  including identity and sequence calls that can consume a cached value.
+  Each raw bracket uses `EnterIndependent` on the catalog interlock.
+  A statement can read a cold index binding under the data gate. A catalog
+  writer holding the monitor never waits for that data gate.
   It holds an internal `SqlCatalogStorage` adapter that keeps the storage private.
   All catalog writes pass the physical owner explicitly. Ordinary metadata uses
   owner zero. A reservation or retirement intent uses the object or tree owner it

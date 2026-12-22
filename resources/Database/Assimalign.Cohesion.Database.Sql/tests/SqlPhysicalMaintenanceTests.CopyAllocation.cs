@@ -89,8 +89,14 @@ public sealed partial class SqlPhysicalMaintenanceTests
                 {
                     // The worker cannot checkpoint a gated reclamation bracket. Only the
                     // deliberately ungated bracket below can make the releasing attempt busy.
-                    Task.Factory.StartNew(() => PollCheckpoint(worker, database, TimeSpan.FromDays(1), guard.Token),
-                        CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).GetAwaiter().GetResult().ShouldBeFalse();
+                    // The engine starts its workers without a caller's flow, so this one has none either.
+                    Task<bool> poll;
+                    using (ExecutionContext.SuppressFlow())
+                    {
+                        poll = Task.Factory.StartNew(() => PollCheckpoint(worker, database, TimeSpan.FromDays(1), guard.Token),
+                            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    }
+                    poll.GetAwaiter().GetResult().ShouldBeFalse();
                     deferrals++;
                     outside = database.DataStorage.BeginTransaction("OutsideTest");
                 }
