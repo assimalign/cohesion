@@ -16,17 +16,16 @@ namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 // Linked into each engine test assembly. The seeder exits without unwinding its live brackets.
 internal static class FormatProbeCrash
 {
-    internal static async Task SeedAsync(string model, string root, bool legacy, string? refusal = null)
+    private static async Task<string> RunAsync(CancellationToken token, params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet")
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "FormatProbeFixture", "Assimalign.Cohesion.Database.Storage.FormatProbeFixture.dll"));
-        start.ArgumentList.Add(model); start.ArgumentList.Add(root); start.ArgumentList.Add(refusal ?? (legacy ? "legacy" : "current"));
+        foreach (string argument in arguments) { start.ArgumentList.Add(argument); }
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start format-probe fixture.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        try { await process.WaitForExitAsync(timeout.Token); }
+        try { await process.WaitForExitAsync(token); }
         finally
         {
             if (!process.HasExited)
@@ -37,7 +36,22 @@ internal static class FormatProbeCrash
             }
         }
         process.ExitCode.ShouldBe(0, await output + await error);
-        (await output).ShouldContain("SEEDED", Case.Sensitive);
+        return await output;
+    }
+
+    internal static async Task<string> OpenWithHeldDataAsync(string root, string model, bool declared)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var held = File.OpenHandle(Path.Combine(root, "sales", model + ".dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        string output = await RunAsync(timeout.Token, "database-open-probe", root, model, declared ? "declare" : "open");
+        return output.Trim();
+    }
+
+    internal static async Task SeedAsync(string model, string root, bool legacy, string? refusal = null)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        string output = await RunAsync(timeout.Token, model, root, refusal ?? (legacy ? "legacy" : "current"));
+        output.ShouldContain("SEEDED", Case.Sensitive);
         foreach (string path in Directory.GetFiles(root, "*.dat", SearchOption.AllDirectories))
         {
             await CrashReopen.OpenAsync(path, _ =>

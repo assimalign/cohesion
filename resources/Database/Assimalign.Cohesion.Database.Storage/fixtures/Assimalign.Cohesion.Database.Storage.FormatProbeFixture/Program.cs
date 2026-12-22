@@ -242,6 +242,7 @@ internal static class Program
         if (args[0] == "sql-ctas-sort-stop" || args[0] == "sql-ctas-copy-stop")
         { await SqlTableAsStopAsync(args[1], args[0] == "sql-ctas-copy-stop"); return; }
         if (args[0] == "database-lease-probe") { await DatabaseLeaseProbe.RunAsync(args[1], args[2]); return; }
+        if (args[0] == "database-open-probe") { await DatabaseLeaseProbe.OpenAsync(args[1], args[2], args[3] == "declare"); return; }
         if (args[0] == "temp-lease-probe") { await TempLeaseProbeAsync(args[1]); return; }
         // This process deliberately exits with live physical brackets. Never dispose them before Exit.
         string model = args[0];
