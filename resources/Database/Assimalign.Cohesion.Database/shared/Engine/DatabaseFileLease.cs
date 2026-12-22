@@ -37,6 +37,10 @@ internal sealed class DatabaseFileLease
     internal static void WithFiles(string name, string directory, Action<DatabaseFileLease> action)
         => Inspect(name, directory, null, action);
 
+    // The same refusals for links and other entries as WithFiles, with no file opened.
+    internal static void WithListing(string name, string directory, Action<DatabaseFileLease> action)
+        => action(new DatabaseFileLease(name, ListFiles(name, directory, null), null));
+
     private static void Inspect(string name, string directory, Func<string, bool>? include, Action<DatabaseFileLease> action)
     {
         var held = new Dictionary<string, FileStream>(StringComparer.Ordinal);

@@ -28,9 +28,12 @@ internal static class DatabaseCreation
 
             var primary = DatabaseFileNames.GetFiles(string.Empty, set);
             var catalog = DatabaseFileNames.GetFiles(string.Empty, DatabaseFileNames.CatalogFileSet);
+            // Only a declaration, or an engine that finds a creation claim, removes files or
+            // continues a creation. Every other caller can only be refused.
+            bool acts = declared || claim is not null && File.Exists(Path.Combine(directory, claim));
             if (Complete(directory, set) && (!hasCatalog || Complete(directory, DatabaseFileNames.CatalogFileSet)))
             {
-                if (declared || claim is not null && File.Exists(Path.Combine(directory, claim)))
+                if (acts)
                 {
                     DatabaseFileLease.CheckBusy(name, directory, key =>
                         key == claim || BelongsTo(key, primary) || hasCatalog && BelongsTo(key, catalog));
@@ -39,7 +42,7 @@ internal static class DatabaseCreation
             }
 
             bool removed = false;
-            DatabaseFileLease.WithFiles(name, directory, lease =>
+            Action<DatabaseFileLease> inspect = lease =>
             {
                 long? dataLength = lease.Length(primary.Data);
                 bool hasData = dataLength.HasValue;
@@ -84,7 +87,13 @@ internal static class DatabaseCreation
                     throw new DatabaseNotFoundException(failure.Message, failure.Diagnostics, failure);
                 }
                 throw failure;
-            });
+            };
+
+            // A refused open of a database whose data is past its first page opens none of
+            // its files: it classifies the same listing without a handle (#1238).
+            var data = new FileInfo(Path.Combine(directory, primary.Data));
+            if (!acts && data.Exists && data.Length > Page.Size) { DatabaseFileLease.WithListing(name, directory, inspect); }
+            else { DatabaseFileLease.WithFiles(name, directory, inspect); }
             if (removed) { DatabaseFileLease.RemoveDirectory(name, directory); }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
