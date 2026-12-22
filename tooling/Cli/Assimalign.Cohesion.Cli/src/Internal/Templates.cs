@@ -8,7 +8,7 @@ internal static class Templates
     internal const string PackageId = "Assimalign.Cohesion.Templates";
     internal static readonly string[] Names =
     [
-        "cohesion-app",
+        "cohesion-app", "cohesion-library", "cohesion-console",
         "cohesion-web", "cohesion-spa", "cohesion-database", "cohesion-secretstore",
         "cohesion-configurationstore", "cohesion-identityhub", "cohesion-rezolvr"
     ];

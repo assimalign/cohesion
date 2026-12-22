@@ -2,14 +2,15 @@
 
 This L1 tooling area ships the `Assimalign.Cohesion.Templates` package for `dotnet new`.
 Its scaffolds consume the SDKs and runtime families without depending on repository build files.
-Every generated project includes `Properties/launchSettings.json` with a project-named
-launch profile; resource profiles set `COHESION_ENVIRONMENT=Local` for the developer machine.
+Every generated executable includes `Properties/launchSettings.json` with a project-named
+launch profile that sets `COHESION_ENVIRONMENT=Local` for the developer machine.
+The class library has no launch profile.
 Development uses the same strict posture as other deployed environments; an unset framework
 environment still defaults to Production.
 
 | Project | Purpose |
 | --- | --- |
-| [Assimalign.Cohesion.Templates](Assimalign.Cohesion.Templates/docs/OVERVIEW.md) | Application and standalone resource templates. |
+| [Assimalign.Cohesion.Templates](Assimalign.Cohesion.Templates/docs/OVERVIEW.md) | Library, console, application and standalone resource templates. |
 
 See the [design](Assimalign.Cohesion.Templates/docs/DESIGN.md) for the package lifecycle,
 template roster, version substitution and consumer acceptance tests.
