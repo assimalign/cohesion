@@ -19,7 +19,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 [Collection("Savepoint engine races")]
 public sealed class SavepointAdapterTests
 {
-    [Theory(DisplayName = "Cohesion Test [KeyValuePair] - Savepoint adapters: primary keys, replacements and crash images follow undo")]
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Savepoint adapters: primary keys, replacements and crash images follow undo")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Undo_ModelWrites_ShouldMatchOracleAndCrashImage(bool commit)
@@ -55,11 +55,8 @@ public sealed class SavepointAdapterTests
         await database.PutAsync(session, new byte[] { 1 }, new byte[] { 3 });
         await database.PutAsync(session, new byte[] { 2 }, new byte[] { 9 });
         if (commit) { await transaction.CommitAsync(); }
-        foreach (var storage in new[] { database.DataStorage, database.CatalogStorage })
-        {
-            storage.WriteBackDirtyPages(int.MaxValue);
-            storage.WriteAheadJournal.Flush(forceDurable: false);
-        }
+        database.DataStorage.WriteBackDirtyPages(int.MaxValue);
+        database.DataStorage.WriteAheadJournal.Flush(forceDurable: false);
         strategy.CopyDatabase("source", "image");
         var image = await engine.OpenDatabaseAsync("image");
         await using var reader = await image.CreateSessionAsync();

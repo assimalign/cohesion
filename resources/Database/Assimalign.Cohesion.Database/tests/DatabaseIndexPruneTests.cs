@@ -83,7 +83,7 @@ public sealed class DatabaseIndexPruneTests
         {
             var setup = await coordinator.BeginAsync(IsolationLevel.Snapshot);
             index = await coordinator.ApplyStatementAsync<BTreeIndex>(setup,
-                _ => indexes.CreateIndexAsync(setup, ulong.MaxValue - 1, new IndexDefinition("prune-probe")));
+                _ => indexes.CreateIndexAsync(setup, (ulong)long.MaxValue, new IndexDefinition("prune-probe")));
             await coordinator.CommitAsync(setup);
         }
         var creator = await coordinator.BeginAsync(IsolationLevel.Snapshot);

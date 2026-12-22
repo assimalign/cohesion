@@ -14,8 +14,9 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized: those five sets' .dat/.log/.bak files,
-catalog.dat/catalog.log/catalog.bak and sql.create. The default .cohesion-temp directory is
+one holding only interrupted file sets is also recognized. The names include the five sets'
+.dat/.log/.bak files and SQL's catalog.dat/catalog.log/catalog.bak and sql.create.
+The default .cohesion-temp directory is
 recognized by name; this model has no configurable temp directory.
 .DS_Store files are recognized. Other root entries, including reparse points, are foreign.
 
@@ -210,9 +211,9 @@ index stubs dispatch only through their internal test hook until a real maintena
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
-share one critical section. Provisional and published SQL/Key-Value data file sets keep the same
-lane identity; a published database waits for an outstanding provisional catalog flush before
-flushing that catalog itself. The provisional collection path also rechecks later registrations.
+share one critical section. Provisional and published storage share a flush lane in SQL and
+KeyValuePair. SQL also waits for any outstanding provisional catalog flush before flushing
+that catalog itself. The provisional collection path rechecks later registrations.
 
 Disposal continues joining every lane before storage closes. Root event 36 names each database
 and worker kind still running, once per second while disposal waits. **Open owner question:
@@ -338,9 +339,8 @@ content; configurable blob-name collation is deferred.
 ## Composition and lifetime
 
 The engine owns one Blob.Storage file set, one TransactionCoordinator, and one Blob.Catalog
-per logical database. Metadata and content share the same data file and journal. This differs
-from Key-Value's separate catalog file because a blob's head pointer must have the same commit
-decision as its chunk chain. All paging, CRC checks, page allocation, WAL records, recovery,
+per logical database. Metadata and content share the same data file and journal so a blob’s
+head pointer and its chunk chain commit together. All paging, CRC checks, page allocation, WAL records, recovery,
 transaction coordination, locks, and version reclamation come from the shared kernels.
 
 The model client depends on the Blob.Protocol-owned message family and the shared connection client;

@@ -24,15 +24,15 @@ public sealed partial class DatabaseContractTests
 
     private sealed class PausedStrategy(CreatePause pause) : KeyValueStorageStrategy
     {
-        public override KeyValueStorage CreateStorage(string databaseName, bool catalog)
+        public override KeyValueStorage CreateStorage(string databaseName)
         {
-            var files = pause.OpenFiles(catalog);
-            return KeyValueStorage.Create(files.Data, files.Journal, files.Backup, GetLabel(databaseName, catalog), StorageCommitDurability.None);
+            var files = pause.OpenFiles(false);
+            return KeyValueStorage.Create(files.Data, files.Journal, files.Backup, databaseName, StorageCommitDurability.None);
         }
 
-        public override KeyValueStorage OpenStorage(string databaseName, bool catalog, bool readOnly = false) => throw new NotSupportedException();
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false) => throw new NotSupportedException();
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
-        public override bool StorageExists(string databaseName, bool catalog) => false;
+        public override bool StorageExists(string databaseName) => false;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => [];
     }
 }

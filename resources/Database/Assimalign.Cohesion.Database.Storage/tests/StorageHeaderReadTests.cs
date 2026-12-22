@@ -105,7 +105,7 @@ public sealed class StorageHeaderReadTests
         source.Checkpoint([23, 29]);
         var newer = source.HeaderState;
         var images = source.CaptureDurable();
-        StorageHeaderPage.TryReadSlot(images.Data.AsSpan(StorageHeaderPage.SlotOffset(newer.Slot)), out var newest).ShouldBeTrue();
+        StorageHeaderPage.TryReadSlot(images.Data, newer.Slot, out var newest).ShouldBeTrue();
         source.Dispose();
         if (emptyJournal) { images.Journal = []; }
         using var data = new CrashSimulationStream(images.Data, writeThrough: true);
@@ -209,7 +209,7 @@ public sealed class StorageHeaderReadTests
         source.FlushHeader();
         var newer = source.HeaderState;
         var images = source.CaptureDurable();
-        StorageHeaderPage.TryReadSlot(images.Data.AsSpan(StorageHeaderPage.SlotOffset(newer.Slot)), out var newest).ShouldBeTrue();
+        StorageHeaderPage.TryReadSlot(images.Data, newer.Slot, out var newest).ShouldBeTrue();
         source.Dispose();
         using var recorder = new EventSourceRecorder(StorageEventSource.Log, EventLevel.Warning);
 

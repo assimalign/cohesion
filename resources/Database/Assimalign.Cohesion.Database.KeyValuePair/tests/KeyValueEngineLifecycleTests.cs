@@ -9,7 +9,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.KeyValuePair.Catalog;
+using Assimalign.Cohesion.Database.KeyValuePair.Internal;
 using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
@@ -22,8 +22,7 @@ using static KeyValueTestHarness;
 /// <summary>
 /// The engine as a data machine: operational from creation with its worker
 /// inventory pumping, database lifecycle (create/open/drop), durable disposal,
-/// and restart recovery over both file sets (data + catalog) — entries AND the
-/// primary key index must survive a reopen.
+/// and restart recovery of entries and their primary key index.
 /// </summary>
 public sealed class KeyValueEngineLifecycleTests : IDisposable
 {
@@ -199,12 +198,10 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Recovery: Committed entries and the primary index survive a restart over both file sets")]
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Recovery: Committed entries and the primary index survive a restart")]
     public async Task Restart_CommittedEntries_ShouldRecoverDataAndIndex()
     {
-        // Arrange: a file-backed engine — the restart reopens the REAL file sets
-        // (data + catalog), so this proves journal recovery, catalog reload, and
-        // primary-index re-attachment together.
+        // Arrange: reopening the files exercises catalog reload and primary index attachment.
         var putETags = new Dictionary<string, long>();
 
         await using (var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath }))
@@ -282,8 +279,7 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Format: A database on a newer entry-space format is rejected at open")]
     public async Task Open_NewerEntrySpaceFormat_ShouldBeRejected()
     {
-        // Arrange: create a database, then forge its catalog's format marker to a
-        // future version (the compatibility gate is the catalog marker).
+        // Arrange: stamp the catalog with an unsupported entry-space version.
         await using (var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath }))
         {
             var database = await engine.CreateDatabaseAsync("kv", TestTimeout.Token());
@@ -297,7 +293,7 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
                 await reopened.OpenDatabaseAsync("kv", TestTimeout.Token()));
 
             failure.Message.ShouldContain("uses entry-space format 99, but this engine supports only format 5", Case.Sensitive);
-            failure.Message.ShouldContain("newer engine");
+            failure.Message.ShouldContain("newer engine", Case.Sensitive);
         }
     }
 
@@ -323,20 +319,20 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
         Text((await reopenedDatabase.GetAsync(reader, Bytes("alpha"), TestTimeout.Token()))!.Value.Value).ShouldBe("one");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Format: Earlier entry-space formats are refused at open, their files untouched (#1808)")]
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Format: Unsupported entry-space markers are refused at open, their files untouched (#1808)")]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
-    public async Task Open_OlderEntrySpaceFormat_ShouldBeRefusedWithoutTouchingFiles(int older)
+    public async Task Open_UnsupportedEntrySpaceFormat_ShouldBeRefusedWithoutTouchingFilesAsync(int marker)
     {
-        // An older marker must refuse even a tree with a compatible page format.
+        // Arrange: a valid primary index and an unsupported marker.
         await using (var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath }))
         {
             var database = await engine.CreateDatabaseAsync("kv", TestTimeout.Token());
             await using var session = await database.CreateSessionAsync();
             await database.PutAsync(session, Bytes("alpha"), Bytes("one"), cancellationToken: TestTimeout.Token());
-            await database.Catalog.SetEntrySpaceFormatVersionAsync(older, TestTimeout.Token());
+            await database.Catalog.SetEntrySpaceFormatVersionAsync(marker, TestTimeout.Token());
         }
 
         var before = Directory.GetFiles(_rootPath, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
@@ -345,11 +341,10 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
         await using var reopened = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath });
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await reopened.OpenDatabaseAsync("kv", TestTimeout.Token()));
 
-        // Assert: the refusal names the database, both formats and the remedy, and the
-        // gate read only the catalog: nothing was written.
+        // Assert: the refusal names the database, both formats and the remedy without writing.
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06107");
-        failure.Message.ShouldStartWith($"Database 'kv' uses entry-space format {older}, but this engine supports only format 5.", Case.Sensitive);
-        failure.Message.ShouldContain("#1152");
+        failure.Message.ShouldStartWith($"Database 'kv' uses entry-space format {marker}, but this engine supports only format 5.", Case.Sensitive);
+        failure.Message.ShouldContain("#1152", Case.Sensitive);
         reopened.TryGetDatabase("kv", out _).ShouldBeFalse();
         await reopened.DisposeAsync();
 
@@ -359,114 +354,42 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Only an absent or current marker permits primary index bootstrap")]
-    [InlineData(null)]
-    [InlineData(1)]
-    [InlineData(4)]
-    [InlineData(5)]
-    public async Task Open_CatalogWithoutRegistration_ShouldCheckMarkerBeforeBootstrap(int? marker)
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: A checkpointed database without a primary registration is refused without writes")]
+    [InlineData(null, "CV06104")]
+    [InlineData(1, "CV06107")]
+    [InlineData(4, "CV06107")]
+    [InlineData(5, "CV06104")]
+    public async Task OpenDatabaseAsync_CheckpointWithoutRegistration_ShouldRefuseWithoutWritingAsync(int? marker, string code)
     {
-        // Arrange: both initial file sets exist, but no primary index was registered.
-        // Deleting the catalog of a finished database instead models a lost catalog or drop.
-        string directory = Path.Combine(_rootPath, "kv");
-        Directory.CreateDirectory(directory);
-        foreach (string set in new[] { "keyvalue", "catalog" })
+        // Arrange: the checkpoint advanced the header generation without publishing a primary tree.
+        string directory = Directory.CreateDirectory(Path.Combine(_rootPath, "kv")).FullName;
+        using (var initial = KeyValueStorage.Create(
+            StorageStream.FromFile(Path.Combine(directory, "keyvalue.dat"), FileMode.CreateNew, FileShare.Read),
+            StorageStream.FromFile(Path.Combine(directory, "keyvalue.log"), FileMode.CreateNew, FileShare.Read),
+            StorageStream.FromFile(Path.Combine(directory, "keyvalue.bak"), FileMode.CreateNew, FileShare.Read),
+            "kv"))
         {
-            using var initial = KeyValueStorage.Create(
-                StorageStream.FromFile(Path.Combine(directory, set + ".dat"), FileMode.CreateNew, FileShare.Read),
-                StorageStream.FromFile(Path.Combine(directory, set + ".log"), FileMode.CreateNew, FileShare.Read),
-                StorageStream.FromFile(Path.Combine(directory, set + ".bak"), FileMode.CreateNew, FileShare.Read),
-                set == "catalog" ? "kv/catalog" : "kv");
-            if (set == "catalog" && marker.HasValue)
+            if (marker.HasValue)
             {
                 await KeyValueCatalog.Open(initial).SetEntrySpaceFormatVersionAsync(marker.Value, TestTimeout.Token());
             }
+            initial.Checkpoint();
         }
+        var before = FormatProbeCrash.Snapshot(_rootPath);
+        await using var reopened = KeyValueDatabaseEngine.Create("keyvalue-engine", new() { RootPath = _rootPath });
 
         // Act
-        await using var reopened = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath });
+        var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+            await reopened.OpenDatabaseAsync("kv", TestTimeout.Token()));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
         if (marker is 1 or 4)
         {
-            var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-                await reopened.OpenDatabaseAsync("kv", TestTimeout.Token()));
-            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06107");
-            failure.Message.ShouldContain($"uses entry-space format {marker},");
-            return;
+            failure.Message.ShouldContain($"uses entry-space format {marker},", Case.Sensitive);
         }
-        var database = await reopened.OpenDatabaseAsync("kv", TestTimeout.Token());
-
-        // Assert: the primary index was bootstrapped and the current marker stamped.
-        var catalog = database.Catalog;
-        catalog.EntrySpaceFormatVersion.ShouldBe(5);
-        catalog.GetIndexRegistrations().ShouldHaveSingleItem();
-        await using var session = await database.CreateSessionAsync();
-        await database.PutAsync(session, Bytes("alpha"), Bytes("one"), cancellationToken: TestTimeout.Token());
-        Text((await database.GetAsync(session, Bytes("alpha"), TestTimeout.Token()))!.Value.Value).ShouldBe("one");
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: A missing catalog is refused before opening data (#1238)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Open_MissingCatalog_ShouldRefuseWithoutChangingFiles(bool populated)
-    {
-        // Arrange
-        await using (var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath }))
-        {
-            var database = await engine.CreateDatabaseAsync("kv", TestTimeout.Token());
-            await using var session = await database.CreateSessionAsync();
-            if (populated)
-            {
-                await database.PutAsync(session, Bytes("alpha"), Bytes("one"), cancellationToken: TestTimeout.Token());
-            }
-        }
-        foreach (string path in Directory.GetFiles(Path.Combine(_rootPath, "kv"), "catalog.*")) { File.Delete(path); }
-        var before = Directory.GetFiles(_rootPath, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
-
-        // Act: even an unavailable data file must not be opened before the missing-catalog check.
-        await using var reopened = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath });
-        DatabaseException failure;
-        using (var held = File.Open(Path.Combine(_rootPath, "kv", "keyvalue.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-        {
-            failure = await Should.ThrowAsync<DatabaseException>(async () => await reopened.OpenDatabaseAsync("kv", TestTimeout.Token()));
-        }
-        // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06106");
-        failure.Message.ShouldContain("data set", Case.Sensitive);
-        failure.Message.ShouldContain("catalog", Case.Sensitive);
-        failure.Message.ShouldContain("restore the complete database from backup", Case.Sensitive);
         reopened.TryGetDatabase("kv", out _).ShouldBeFalse();
-        await reopened.DisposeAsync();
-        Directory.GetFiles(_rootPath, "*", SearchOption.AllDirectories).ShouldBe(before.Keys, ignoreOrder: true);
-        foreach (var (path, bytes) in before) { File.ReadAllBytes(path).ShouldBe(bytes, $"{path} was modified by the refused open"); }
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: Catalog format gates run before opening data (#1238, #1270)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Open_RefusedCatalog_ShouldValidateBeforeOpeningData(bool storageFormat)
-    {
-        // Arrange
-        await using (var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath }))
-        {
-            var database = await engine.CreateDatabaseAsync("kv", TestTimeout.Token());
-            if (!storageFormat) { await database.Catalog.SetEntrySpaceFormatVersionAsync(1, TestTimeout.Token()); }
-        }
-        if (storageFormat) { StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, "kv", "catalog.dat"), version: 2); }
-        string dataPath = Path.Combine(_rootPath, "kv", "keyvalue.dat");
-        byte[] before = File.ReadAllBytes(dataPath);
-
-        // Act
-        await using var reopened = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath });
-        DatabaseException failure;
-        using (var held = File.Open(dataPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-        {
-            failure = await Should.ThrowAsync<DatabaseException>(async () => await reopened.OpenDatabaseAsync("kv", TestTimeout.Token()));
-        }
-
-        // Assert
-        failure.Message.ShouldContain(storageFormat ? "catalog file set" : "entry-space format 1", Case.Sensitive);
-        reopened.TryGetDatabase("kv", out _).ShouldBeFalse();
-        File.ReadAllBytes(dataPath).ShouldBe(before);
+        FormatProbeCrash.AssertUnchanged(_rootPath, before);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Format: A database whose primary index is in B-tree page format 1 is refused at open with CK06101, its files untouched (#1194)")]
@@ -500,17 +423,10 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
         }
     }
 
-    /// <summary>
-    /// The storage refuses a file set in another storage format with <c>CK06001</c> (#1251).
-    /// A database has a data and a catalog file set, so the engine names the database and the
-    /// one that was refused.
-    /// </summary>
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Format: a file set in storage format 4 is refused at open with CK06001 naming the database and the file set, its files untouched (#1251, #1253)")]
-    [InlineData("data")]
-    [InlineData("catalog")]
-    public async Task Open_FileSetInPreviousStorageFormat_ShouldBeRefusedNamingTheDatabaseAndTheFileSet(string role)
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Format: Open refuses storage format 4 with CK06001 and leaves all files untouched (#1251, #1253)")]
+    public async Task OpenDatabaseAsync_StorageFormatFour_ShouldRefuseNamingTheDatabaseAndDataFileAsync()
     {
-        // Arrange: a closed database whose page 0 in one file set names storage format 4.
+        // Arrange: the data file header names storage format 4.
         await using (var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath }))
         {
             var database = await engine.CreateDatabaseAsync("kv", TestTimeout.Token());
@@ -518,9 +434,7 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
             await database.PutAsync(session, Bytes("alpha"), Bytes("one"), cancellationToken: TestTimeout.Token());
         }
 
-        bool catalog = role == "catalog";
-        string storageName = catalog ? "kv/catalog" : "kv";
-        StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, "kv", catalog ? "catalog.dat" : "keyvalue.dat"), version: 4);
+        StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, "kv", "keyvalue.dat"), version: 4);
         var before = Directory.GetFiles(_rootPath, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
 
         // Act
@@ -529,7 +443,7 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
 
         // Assert
         failure.Message.ShouldStartWith(
-            $"Database 'kv' cannot be opened: its {role} file set '{storageName}' was refused. {StorageFormatException.ErrorCode}: ",
+            $"Database 'kv' cannot be opened: its data file was refused. {StorageFormatException.ErrorCode}: ",
             Case.Sensitive);
         failure.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
         failure.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);

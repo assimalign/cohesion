@@ -8,17 +8,14 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Storage;
 
-
 namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 
 public sealed class StorageOpenFailureTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: data and catalog I/O failures are coded and permit retry")]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task OpenDatabaseAsync_StorageReadFailure_ShouldCodeAndReleaseFileSets(bool catalog, bool rawIo)
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: storage I/O failures are coded and permit retry")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenDatabaseAsync_StorageReadFailure_ShouldCodeAndReleaseStorageAsync(bool rawIo)
     {
         // Arrange
         var strategy = new FaultInjectingJournalStorageStrategy();
@@ -30,7 +27,7 @@ public sealed class StorageOpenFailureTests
         }
         await database.DisposeAsync();
         Exception cause = rawIo ? new IOException("Injected device failure.") : new StorageIOException("Injected storage failure.");
-        strategy.OpenFailure = isCatalog => isCatalog == catalog ? cause : null;
+        strategy.OpenFailure = () => cause;
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("test", CancellationToken.None).AsTask());
@@ -47,14 +44,13 @@ public sealed class StorageOpenFailureTests
         var entry = (await reopened.GetAsync(reader, "key"u8.ToArray(), CancellationToken.None)).ShouldNotBeNull();
         entry.Value.ToArray().ShouldBe("acknowledged"u8.ToArray());
     }
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Create: wrapped storage subclasses carry the model code before publication")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CreateDatabaseAsync_WrappedStorageFailure_ShouldCodeAndLeaveUnpublished(bool catalog)
+
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Create: wrapped storage subclasses carry the model code before publication")]
+    public async Task CreateDatabaseAsync_WrappedStorageFailure_ShouldCodeAndLeaveUnpublishedAsync()
     {
         // Arrange
         var cause = new AggregateException(new InvalidOperationException("Other failure."), new StorageTransactionException("Injected create failure."));
-        var strategy = new FaultInjectingJournalStorageStrategy { CreateFailure = isCatalog => isCatalog == catalog ? cause : null };
+        var strategy = new FaultInjectingJournalStorageStrategy { CreateFailure = () => cause };
         await using var engine = KeyValueDatabaseEngine.Create("create-failures", new() { StorageStrategy = strategy });
 
         // Act
@@ -65,5 +61,4 @@ public sealed class StorageOpenFailureTests
         failure.InnerException.ShouldBeSameAs(cause);
         engine.TryGetDatabase("test", out _).ShouldBeFalse();
     }
-
 }

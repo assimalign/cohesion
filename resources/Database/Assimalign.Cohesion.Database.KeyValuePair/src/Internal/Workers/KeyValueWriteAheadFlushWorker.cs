@@ -27,7 +27,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 /// database and the pass goes on to the next (#1268); the database is flushed again after
 /// <see cref="DatabaseEngineWorker.FailureBackoff"/>, and its committers self-help within their
 /// window meanwhile, as they do whenever the worker is late. An offline database is skipped, and
-/// so is a database its holder closed, whose close flushes both file sets.
+/// so is a database its holder closed.
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("KeyValueWriteAheadFlushWorker {Name,nq}")]
@@ -49,10 +49,9 @@ internal sealed class KeyValueWriteAheadFlushWorker : DatabaseWriteWorker<KeyVal
 
     protected override ManualResetEventSlim LaneSignal => _commitPending;
     protected override bool RepeatAfterCollection => true;
-    // Publication cannot change a data file set's lane identity. A provisional catalog
-    // flush is collected before the published database may flush that catalog as well.
+    // Use the same lane for provisional and published flushes. Publication can race
+    // the completion of the flush that released the constructor.
     protected override object GetLaneKey(KeyValueDatabase database) => database.DataStorage;
-    protected override bool HasConcurrentWork(KeyValueDatabase database) => Lanes.IsRunning(database.CatalogStorage);
 
     protected override KeyValueDatabase[] GetDatabases()
     {
@@ -63,26 +62,20 @@ internal sealed class KeyValueWriteAheadFlushWorker : DatabaseWriteWorker<KeyVal
     protected override string GetName(KeyValueDatabase database) => database.Name;
     protected override bool IsClosed(KeyValueDatabase database) => database.IsClosed;
     protected override bool IsOffline(KeyValueDatabase database) => database.IsOffline;
-    protected override bool IsDue(KeyValueDatabase database) => database.DataStorage.HasPendingCommits || database.CatalogStorage.HasPendingCommits;
+    protected override bool IsDue(KeyValueDatabase database) => database.DataStorage.HasPendingCommits;
     protected override bool IsOpen(KeyValueDatabase database) => _engine.IsOpen(database);
 
     protected override DatabaseWriteResult RunDatabase(KeyValueDatabase database, CancellationToken cancellationToken)
     {
         DatabaseWriteResult failures = default;
         TryWrite(() => database.DataStorage.FlushPendingCommits() ? 1 : 0, ref failures);
-        TryWrite(() => database.CatalogStorage.FlushPendingCommits() ? 1 : 0, ref failures);
         return failures;
     }
 
     protected override void PreparePass(KeyValueDatabase[] databases)
     {
         _published.Clear();
-        foreach (var database in databases)
-        {
-            Lanes.Collect(database.CatalogStorage, out _);
-            _published.Add(database.DataStorage);
-            _published.Add(database.CatalogStorage);
-        }
+        foreach (var database in databases) { _published.Add(database.DataStorage); }
     }
 
     protected override void FinishPass(CancellationToken cancellationToken, DatabaseWorkerPass? pass)

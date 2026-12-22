@@ -50,9 +50,9 @@ namespace Assimalign.Cohesion.Database;
 /// <para>
 /// <b>File sets.</b> A database's file sets live in its directory, each as <c>{set}.dat</c>,
 /// <c>{set}.log</c> and <c>{set}.bak</c> (<see cref="GetFiles"/>): the model's data set, named for
-/// the model, and for SQL and key-value the <see cref="CatalogFileSet"/> set. No file set is named
+/// the model, and for SQL the <see cref="CatalogFileSet"/> set. No file set is named
 /// from the database name, so a file set of one database is never the directory of another. Until
-/// #1392 the SQL and key-value catalog of <c>sales</c> was the directory <c>sales.catalog</c>, the
+/// #1392 the SQL catalog of <c>sales</c> was the directory <c>sales.catalog</c>, the
 /// directory of a database by that name. In memory, an engine keys each file set by storage name and
 /// set name (<see cref="DatabaseMemoryFiles"/>).
 /// </para>
@@ -74,7 +74,7 @@ namespace Assimalign.Cohesion.Database;
 internal static partial class DatabaseFileNames
 {
     /// <summary>
-    /// The file set that holds a SQL or key-value database's catalog, in the database's directory.
+    /// The file set that holds a SQL database's catalog, in the database's directory.
     /// </summary>
     internal const string CatalogFileSet = "catalog";
 
@@ -150,7 +150,7 @@ internal static partial class DatabaseFileNames
         => string.Format(System.Globalization.CultureInfo.CurrentCulture, EngineErrorMessages.FileNamesOrphanDirectory, name, directory);
 
     /// <summary>
-    /// Gets how a SQL or key-value database's catalog file set is named in messages and in its
+    /// Gets how a SQL database's catalog file set is named in messages and in its
     /// storage header: <c>{name}/catalog</c>. No database name holds a slash, so the label never
     /// reads as a database's name.
     /// </summary>
