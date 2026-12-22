@@ -95,11 +95,7 @@ internal sealed partial class SqlPlanExecutor
                 var sortWork = statement.Metrics.Analysis(group.Functions);
                 if (!group.SortShared)
                 {
-                    if (keyBytes > 0)
-                    {
-                        foreach (var key in keys!) { foreach (var value in key) { if (value is not null) { memory.ReleaseValue(value); } } }
-                        keys = null; collations = null; memory.Release(keyBytes); keyBytes = 0;
-                    }
+                    if (keyBytes > 0) { ReleaseKeys(); }
                     ReserveKeys(128L + (group.Partition.Count + group.Ordering.Count) * 64L + 8L * rows.Count);
                     var ordering = group.Partition.Concat(group.Ordering).ToArray();
                     keys = new object?[rows.Count][];
@@ -137,40 +133,77 @@ internal sealed partial class SqlPlanExecutor
                     { ExceptionDispatchInfo.Throw(failure.InnerException); throw; }
                     if (sortWork is not null) { sortWork.Candidates++; }
                 }
-                if (rows.Count > 0)
+                else if (group.HasGroupColumn)
                 {
-                    foreach (var function in group.Functions)
+                    // A shorter ordering no longer needs the suffix. Holding it through
+                    // subsequent frames could cost more than a separate, shorter sort.
+                    int keep = group.Partition.Count + group.Ordering.Count;
+                    long suffix = (collations!.Length - keep) * 64L;
+                    Array.Resize(ref collations, keep);
+                    memory.Release(suffix); keyBytes -= suffix;
+                    for (int i = 0; i < keys!.Length; i++)
                     {
-                        if (function.Frame is { } frame && !frameOffsets.ContainsKey(frame))
+                        var key = keys[i];
+                        if (key.Length == keep) { break; }
+                        cancellationToken.ThrowIfCancellationRequested();
+                        ReserveKeys(24L + 8L * keep);
+                        keys[i] = key[..keep];
+                        for (int k = keep; k < key.Length; k++) { if (key[k] is { } value) { memory.ReleaseValue(value); } }
+                        long bytes = 24L + 8L * key.Length;
+                        memory.Release(bytes); keyBytes -= bytes;
+                    }
+                    if (group.OrderPeersByOrdinal)
+                    {
+                        // The prefix is already ordered. Restore only the input ordinals
+                        // inside each peer set, without evaluating the keys again.
+                        for (int start = 0, end; start < sorted.Indexes.Length; start = end)
                         {
-                            memory.Reserve(128);
-                            var offsets = (await FrameOffsetAsync(frame.StartOffset, frame.Syntax.Mode).ConfigureAwait(false), await FrameOffsetAsync(frame.EndOffset, frame.Syntax.Mode).ConfigureAwait(false));
-                            memory.RetainValue(offsets.Item1); memory.RetainValue(offsets.Item2);
-                            frameOffsets.Add(frame, offsets);
+                            end = start + 1;
+                            while (end < sorted.Indexes.Length && SameKeys(start, end, keep)) { end++; }
+                            if (end > start + 1) { Array.Sort(sorted.Indexes, start, end - start); }
                         }
                     }
                 }
-                int partitionStart = 0;
-                while (partitionStart < sorted.Indexes.Length)
+                for (int passIndex = 0; passIndex < group.PassCount; passIndex++)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int partitionEnd = partitionStart + 1;
-                    while (partitionEnd < sorted.Indexes.Length && SameKeys(partitionStart, partitionEnd, group.Partition.Count)) { partitionEnd++; }
-                    // Partition scratch is admitted and released at the partition boundary. Output
-                    // cells remain in the separately charged input/result rows until the stage ends.
-                    long scratch = 768L + group.Functions.Count * 128L;
-                    memory.Reserve(scratch);
-                    memory.BeginPartition();
-                    try { await ComputePartitionAsync(partitionStart, partitionEnd, group, bytes => { memory.Reserve(bytes); scratch += bytes; }).ConfigureAwait(false); }
-                    finally
+                    var pass = group.Pass(passIndex);
+                    if (rows.Count > 0)
                     {
-                        if (_subqueryValues is { HasCorrelatedQueries: true } frame) { frame.BeginRow([], RecursiveState?.Memory); }
-                        memory.EndPartition();
-                        memory.Release(scratch);
+                        foreach (var function in pass.Functions)
+                        {
+                            if (function.Frame is { } frame && !frameOffsets.ContainsKey(frame))
+                            {
+                                memory.Reserve(128);
+                                var offsets = (await FrameOffsetAsync(frame.StartOffset, frame.Syntax.Mode).ConfigureAwait(false), await FrameOffsetAsync(frame.EndOffset, frame.Syntax.Mode).ConfigureAwait(false));
+                                memory.RetainValue(offsets.Item1); memory.RetainValue(offsets.Item2);
+                                frameOffsets.Add(frame, offsets);
+                            }
+                        }
                     }
-                    partitionStart = partitionEnd;
+                    int partitionStart = 0;
+                    while (partitionStart < sorted.Indexes.Length)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        int partitionEnd = partitionStart + 1;
+                        while (partitionEnd < sorted.Indexes.Length && SameKeys(partitionStart, partitionEnd, pass.Partition.Count)) { partitionEnd++; }
+                        // Partition scratch is admitted and released at the partition boundary. Output
+                        // cells remain in the separately charged input/result rows until the stage ends.
+                        long scratch = 768L + pass.Functions.Count * 128L;
+                        memory.Reserve(scratch);
+                        memory.BeginPartition();
+                        try { await ComputePartitionAsync(partitionStart, partitionEnd, pass, bytes => { memory.Reserve(bytes); scratch += bytes; }).ConfigureAwait(false); }
+                        finally
+                        {
+                            if (_subqueryValues is { HasCorrelatedQueries: true } frame) { frame.BeginRow([], RecursiveState?.Memory); }
+                            memory.EndPartition();
+                            memory.Release(scratch);
+                        }
+                        partitionStart = partitionEnd;
+                    }
                 }
             }
+            // The final projection reads the grouped row and its window results directly.
+            if (plan.Groups[^1].HasGroupColumn) { ReleaseKeys(); }
             var result = _subqueryValues is { HasCorrelatedQueries: true }
                 ? await ExecuteCorrelatedSelectAsync(rows, plan.Projections, null, plan.OrderBy, plan.Limit, plan.Offset,
                     plan.IsDistinct, statement, cancellationToken).ConfigureAwait(false)
@@ -223,6 +256,12 @@ internal sealed partial class SqlPlanExecutor
         }
 
         void ReserveKeys(long bytes) { memory.Reserve(bytes); keyBytes += bytes; }
+
+        void ReleaseKeys()
+        {
+            foreach (var key in keys!) { foreach (var value in key) { if (value is not null) { memory.ReleaseValue(value); } } }
+            keys = null; collations = null; memory.Release(keyBytes); keyBytes = 0;
+        }
 
         static void ClearWork(SqlOperatorWork? work)
         { if (work is not null) { work.Candidates = 0; work.WindowTransitions = 0; work.WindowInverseTransitions = 0; work.WindowBoundaryVisits = 0; } }
@@ -644,7 +683,7 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private static bool WindowRestartSensitive(SqlBoundExpression? expression)
+    internal static bool WindowRestartSensitive(SqlBoundExpression? expression)
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is null) { return false; }

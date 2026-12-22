@@ -61,8 +61,9 @@ internal sealed partial class SqlPlanExecutor
         SqlBoundOrdering[] ordering = [];
         try
         {
-            foreach (var group in spilledPlan.Groups)
+            for (int index = 0; index < spilledPlan.Groups.Count; index++)
             {
+                var group = spilledPlan.Groups[index];
                 ResetStage();
                 if (statement.Metrics.Analysis(group) is { } work) { work.Candidates += current.Count; }
                 if (!group.SortShared)
@@ -72,35 +73,56 @@ internal sealed partial class SqlPlanExecutor
                     { throw SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget); }
                     ordering = group.Partition.Concat(group.Ordering).ToArray();
                 }
-                using var ordered = await SortWindowSpoolAsync(current, augmentedWidth, savedKeyCount, ordering,
-                    !group.SortShared, group, statement, evaluator, cancellationToken).ConfigureAwait(false);
-                current.Dispose();
+                int discard = 0;
+                if (!group.SortShared || spilledPlan.Input is not SqlGroupPlan)
+                {
+                    current = await SortWindowSpoolAsync(current, augmentedWidth, savedKeyCount, ordering,
+                        !group.SortShared, group, statement, evaluator, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    int keep = group.Partition.Count + group.Ordering.Count;
+                    discard = ordering.Length - keep;
+                    Array.Resize(ref ordering, keep);
+                }
                 savedKeyCount = ordering.Length;
                 collations = ordering.Select(key => key.Collation.Resolve(_subqueryValues)).ToArray();
                 if (!group.SortShared && statement.Metrics.Analysis(group.Functions) is { } sortWork) { sortWork.Candidates++; }
-                if (ordered.Count > 0)
+                for (int passIndex = 0; passIndex < group.PassCount; passIndex++)
                 {
-                    foreach (var function in group.Functions)
+                    var pass = group.Pass(passIndex);
+                    if (current.Count > 0)
                     {
-                        if (function.Frame is not { } frame || frameOffsets.ContainsKey(frame)) { continue; }
-                        memory.Reserve(128);
-                        var offsets = (await frameOffset(frame.StartOffset, frame.Syntax.Mode).ConfigureAwait(false),
-                            await frameOffset(frame.EndOffset, frame.Syntax.Mode).ConfigureAwait(false));
-                        memory.RetainValue(offsets.Item1); memory.RetainValue(offsets.Item2); frameOffsets.Add(frame, offsets);
+                        foreach (var function in pass.Functions)
+                        {
+                            if (function.Frame is not { } frame || frameOffsets.ContainsKey(frame)) { continue; }
+                            memory.Reserve(128);
+                            var offsets = (await frameOffset(frame.StartOffset, frame.Syntax.Mode).ConfigureAwait(false),
+                                await frameOffset(frame.EndOffset, frame.Syntax.Mode).ConfigureAwait(false));
+                            memory.RetainValue(offsets.Item1); memory.RetainValue(offsets.Item2); frameOffsets.Add(frame, offsets);
+                        }
                     }
+                    using var ordered = current;
+                    current = new SqlWindowInputSpool(statement.Metrics, _definitions.StatementMemoryBudget, owner!, cancellationToken);
+                    var input = ordered.Read(cancellationToken);
+                    if (passIndex == 0 && discard > 0) { input = PrefixRows(input, discard); }
+                    using (var reader = input.GetEnumerator())
+                    {
+                        bool more = reader.MoveNext();
+                        while (more) { more = await ProcessPartitionAsync(pass, reader, current).ConfigureAwait(false); }
+                    }
+                    ResetStage(); current.Seal(cancellationToken, releaseWriter: spilledPlan.Input is SqlGroupPlan);
+                    SqlRowCollector.ObserveSpill?.Invoke("window-output");
                 }
-                using var output = new SqlWindowInputSpool(statement.Metrics, _definitions.StatementMemoryBudget, owner!, cancellationToken);
-                using (var reader = ordered.Read(cancellationToken).GetEnumerator())
+                // A grouped successor can consume the completed pass in key order.
+                // Restore encounter order once, before new keys or the final projection.
+                var next = index + 1 < spilledPlan.Groups.Count ? spilledPlan.Groups[index + 1] : null;
+                if (spilledPlan.Input is not SqlGroupPlan || next is not { SortShared: true } || next.OrderPeersByOrdinal)
                 {
-                    bool more = reader.MoveNext();
-                    while (more) { more = await ProcessPartitionAsync(group, reader, output).ConfigureAwait(false); }
+                    current = await SortWindowSpoolAsync(current, augmentedWidth, savedKeyCount, null, false,
+                        group, statement, evaluator, cancellationToken, next?.OrderPeersByOrdinal == true
+                            ? (a, b) => SamePartition(a, b, next.Partition.Count + next.Ordering.Count) : null).ConfigureAwait(false);
                 }
-                ResetStage(); output.Seal(cancellationToken);
-                SqlRowCollector.ObserveSpill?.Invoke("window-output");
-                current = await SortWindowSpoolAsync(output, augmentedWidth, savedKeyCount, null, false,
-                    group, statement, evaluator, cancellationToken).ConfigureAwait(false);
-                // Complete the whole group, including ordinal restoration, before the
-                // next group's offsets/arguments run. Shared keys are carried as cells.
             }
             memory.Dispose();
             var result = MaterializeSelect(OutputRows(), spilledPlan.Projections, spilledPlan.OrderBy, spilledPlan.Limit, spilledPlan.Offset,
@@ -116,6 +138,21 @@ internal sealed partial class SqlPlanExecutor
             finally
             {
                 if (attachment is { } registered) { registered.Session.DetachStatement(registered.Statement); }
+            }
+        }
+
+        // Drop the longer ordering's suffix before admitting a partition, just as
+        // a separate shorter sort would. The ordinal and augmented row stay intact.
+        IEnumerable<object?[]> PrefixRows(IEnumerable<object?[]> input, int discard)
+        {
+            foreach (var sourceRow in input)
+            {
+                if (sourceRow.Length != 1 + savedKeyCount + discard + augmentedWidth)
+                { throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged); }
+                var record = new object?[sourceRow.Length - discard];
+                Array.Copy(sourceRow, record, 1 + savedKeyCount);
+                Array.Copy(sourceRow, 1 + savedKeyCount + discard, record, 1 + savedKeyCount, augmentedWidth);
+                yield return record;
             }
         }
 
@@ -223,7 +260,7 @@ internal sealed partial class SqlPlanExecutor
                     try
                     {
                         await computePartition(0, partition.Count, group, bytes => { memory.Reserve(bytes); scratch += bytes; }).ConfigureAwait(false);
-                        SqlWindowSpillMetrics.Record(statement.Metrics, group, output.Statement, partition.RunsCreated, partition.MergePasses);
+                        SqlWindowSpillMetrics.Record(statement.Metrics, group.Stage ?? group, output.Statement, partition.RunsCreated, partition.MergePasses);
                     }
                     finally
                     {

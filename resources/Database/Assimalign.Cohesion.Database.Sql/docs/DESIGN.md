@@ -2368,9 +2368,35 @@ The brief's once-per-partition NTILE rule includes a NULL first argument, which 
 for that partition. PostgreSQL windowfuncs.c:424-440 leaves initialization unset after NULL
 and can retry on a later row; Cohesion keeps the first NULL for the whole partition.
 
-The WindowAgg stage groups equal partition/order specifications and processes longer orderings
-before compatible prefixes so those groups share a sort. EXPLAIN names partition/order keys,
-functions and sort_shared for each group. Window inputs, augmented result rows, sort indexes,
+WindowAgg groups equal partition and order specifications and processes longer orderings
+before compatible prefixes. Grouped queries share a sort on the same terms (#1822).
+Partition keys must match. Order keys must match through the shorter ordering, including
+type, collation, direction and effective NULL placement. A volatile call in any key,
+including a suffix, or a subquery whose effects are unknown prevents merging separate
+occurrences. References to one named window that already evaluated its key once retain
+that behavior (#1789).
+EXPLAIN lists all functions of an identical specification on one WindowAgg with
+`sort_shared=false`. A separate stage consuming its predecessor's ordering reports
+`sort_shared=true`.
+
+The structural comparison resolves a grouped column by its ordinal in the completed
+group row. Qualified and bare references to that position match. Different positions
+remain distinct even when their names match. The same rule applies to GROUPING SETS,
+ROLLUP and CUBE, including their NULL placeholders. A whole grouping expression such as
+`a + 1` can match the same expression. The planner does no algebraic simplification
+to equate `p` with `p + 0`. Aggregate keys such as `SUM(x)` must read the same
+completed aggregate slot, including inside a scalar expression (#1763). Reading that
+slot does not call its inputs again. Equal `GROUPING(...)` calls may have separate
+mask slots but compute the same mask for the same ordered grouping arguments.
+
+Functions sharing a grouped column's sort retain separate evaluation passes so their
+arguments run in order and only one function's frame state needs space at a time.
+The planner keeps sorts separate if sharing would move a pass across an intervening
+window with volatile inputs.
+For a shorter ordering the executor drops unused key cells and restores encounter order
+within peers when the function can observe ties. Peer ranks only need the boundaries.
+
+Window inputs, augmented result rows, sort indexes,
 key payloads and partition scratch reserve the statement grant before retention; CS05079 refuses
 an excess of window bytes, and CS05067 refuses when concurrently retained plain SELECT bytes fill the grant first. Every reservation unwinds on success, error or cancellation. Whole input and
 output rows remain charged until the stage ends; scratch releases at each partition boundary.
@@ -2623,8 +2649,11 @@ input advances. A scratch failure after evaluation begins can replay the current
 only when its function arguments, filters, aggregate ordering and transitions are restartable.
 That replay restores the partition's visit and ANALYZE counters and retains the saved sort
 keys, frame offsets and completed results from preceding groups. Completed rows carry
-their saved keys to an output run, which sorts back by ordinal before the next group or final
-projection. Compatible successor groups reuse saved keys without evaluating them again.
+their saved keys to an output run. A pass sharing a grouped column's ordering reads that
+run directly. If a shorter ordering needs encounter order within ties, the ordinal sort
+keeps peer sets together by their sequence in the run and orders rows within each by input
+ordinal. The stage restores input order before evaluating new keys or the final projection.
+Compatible successor groups reuse saved keys without evaluating them again.
 They make a separate pass so all of one group's functions finish before the next group's
 offsets or arguments; fusing shared groups per partition would change volatile calls and
 first errors. The inter-group sorts still read their inputs sequentially.

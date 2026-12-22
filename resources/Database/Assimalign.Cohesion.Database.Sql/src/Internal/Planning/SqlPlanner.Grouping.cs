@@ -455,6 +455,15 @@ internal sealed partial class SqlPlanner
             }
             if (first is SqlBoundVirtualColumn left && second is SqlBoundVirtualColumn right)
             { return left.Ordinal == right.Ordinal; }
+            // Each reference binds afresh. Within one grouped row the ordinal identifies
+            // the completed key, including the NULLs supplied by grouping sets.
+            if (first is SqlBoundSlot firstSlot && second is SqlBoundSlot secondSlot)
+            {
+                if (firstSlot.Ordinal != secondSlot.Ordinal) { return false; }
+                var firstColumn = evaluator.ColumnMetadata(a);
+                var secondColumn = evaluator.ColumnMetadata(b);
+                return firstColumn.Type.Type == secondColumn.Type.Type && firstColumn.Collation == secondColumn.Collation;
+            }
             return first is SqlBoundColumn x && second is SqlBoundColumn y
                 ? x.Ordinal == y.Ordinal && evaluator.ColumnMetadata(a).Type.Type == evaluator.ColumnMetadata(b).Type.Type
                 : first is SqlBoundOuterColumn outerA && second is SqlBoundOuterColumn outerB

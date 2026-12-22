@@ -27,11 +27,13 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static bool CanRestartWindow(SqlWindowAggregatePlan plan)
-        => plan.Groups.All(group => group.Partition.Concat(group.Ordering).All(key => !WindowRestartSensitive(key.Key))
-            && CanRestartWindowPartition(group) && group.Functions.All(function => function.Frame is not { } frame
-                || !WindowRestartSensitive(frame.StartOffset) && !WindowRestartSensitive(frame.EndOffset)))
+        => plan.Groups.All(CanRestartWindowGroup)
             && plan.Projections.All(projection => !WindowRestartSensitive(projection.Value))
             && plan.OrderBy.All(key => !WindowRestartSensitive(key.Key));
+
+    internal static bool CanRestartWindowGroup(SqlWindowGroup group)
+        => !group.HasVolatileKey && CanRestartWindowPartition(group) && group.Functions.All(function =>
+            function.Frame is not { } frame || !WindowRestartSensitive(frame.StartOffset) && !WindowRestartSensitive(frame.EndOffset));
 
     // Partition and order keys and frame offsets are already saved when a partition drains.
     private static bool CanRestartWindowPartition(SqlWindowGroup group)
@@ -45,7 +47,7 @@ internal sealed partial class SqlPlanExecutor
 
     private async Task<SqlWindowInputSpool> SortWindowSpoolAsync(SqlWindowInputSpool input, int width, int oldKeyCount,
         IReadOnlyList<SqlBoundOrdering>? ordering, bool evaluateKeys, SqlWindowGroup group, SqlStatementContext statement,
-        SqlExpressionEvaluator evaluator, CancellationToken token)
+        SqlExpressionEvaluator evaluator, CancellationToken token, Func<object?[], object?[], bool>? samePeer = null)
     {
         long budget = _definitions.StatementMemoryBudget;
         long metadata = 256L + 64L * (ordering?.Count ?? 0);
@@ -65,13 +67,17 @@ internal sealed partial class SqlPlanExecutor
             var families = new byte[columns.Length];
             // Append copies the key into the sorter. Keep its ordinal in the same
             // scratch buffer and grow only the component space, as before.
-            var keyScratch = new byte[ordering is null ? sizeof(long) : bound];
+            // For ordinary runs both ordinals fit in the original eight-byte scratch.
+            bool widePeer = samePeer is not null && input.Count > uint.MaxValue;
+            var keyScratch = new byte[ordering is null ? (widePeer ? 2 : 1) * sizeof(long) : bound];
+            long peer = 0;
+            object?[]? previous = null;
             sorter = StorageTempSorter.Create(input.Statement, grant, bound, 64);
             SqlRowCollector.ObserveSpill?.Invoke(ordering is null ? "window-ordinal-sorting" : "window-key-sorting");
             foreach (var record in input.Read(token))
             {
                 token.ThrowIfCancellationRequested();
-                if (record.Length != 1 + oldKeyCount + width || record[0] is not long)
+                if (record.Length != 1 + oldKeyCount + width || record[0] is not long ordinal)
                 { throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged); }
                 var row = record[(1 + oldKeyCount)..];
                 var keys = new object?[columns.Length];
@@ -96,6 +102,19 @@ internal sealed partial class SqlPlanExecutor
                 if (ordering is null)
                 {
                     value = record;
+                    // The input is already in prefix order. Keep each peer set together
+                    // during ordinal restoration instead of sorting the window keys again.
+                    if (samePeer is not null)
+                    {
+                        if (previous is not null && !samePeer(previous, record)) { peer++; }
+                        previous = record;
+                        if (widePeer)
+                        {
+                            BinaryPrimitives.WriteInt64BigEndian(keyScratch, peer);
+                            keyLength = sizeof(long);
+                        }
+                        else { ordinal |= peer << 32; }
+                    }
                 }
                 else
                 {
@@ -109,7 +128,7 @@ internal sealed partial class SqlPlanExecutor
                     value = new object?[1 + keys.Length + width]; value[0] = record[0];
                     keys.CopyTo(value, 1); row.CopyTo(value, 1 + keys.Length);
                 }
-                BinaryPrimitives.WriteInt64BigEndian(keyScratch.AsSpan(keyLength), (long)record[0]!);
+                BinaryPrimitives.WriteInt64BigEndian(keyScratch.AsSpan(keyLength), ordinal);
                 keyLength += sizeof(long);
                 if (!SqlTempRowCodec.TryGetSpillLength(value, statement.Metrics, budget, out int length)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
                 if (16L + keyLength + length > capacity) { throw SqlExecutionException.StatementMemoryBudget(budget); }
@@ -120,7 +139,7 @@ internal sealed partial class SqlPlanExecutor
             reader = sorter.Complete(token);
             SqlSortSpillMetrics.Record(statement.Metrics, input.Statement, sorter);
             SqlHashSpillMetrics.Sort(statement.Metrics, input.Statement, sorter);
-            SqlWindowSpillMetrics.Record(statement.Metrics, group, input.Statement, sorter);
+            SqlWindowSpillMetrics.Record(statement.Metrics, group.Stage ?? group, input.Statement, sorter);
             SqlRowCollector.ObserveSpill?.Invoke(ordering is null ? "window-ordinal" : "window-keys");
         }
         // A sorter can fail while unwinding flushed runs. Keep the initiating error,
