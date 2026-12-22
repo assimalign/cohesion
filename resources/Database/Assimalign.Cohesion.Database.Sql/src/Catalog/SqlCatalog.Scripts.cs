@@ -9,8 +9,6 @@ using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
-using Assimalign.Cohesion.Database.Transactions;
-
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
@@ -61,7 +59,7 @@ public sealed partial class SqlCatalog
                 }
                 return ValueTask.FromResult(existing.Value);
             }
-            using var checkpointAdmission1 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var slot = StageScript(transaction, receipt);
             transaction.Commit();
@@ -88,7 +86,7 @@ public sealed partial class SqlCatalog
         {
             ThrowIfOffline();
             ValidateScriptPublication(publication, string.Empty);
-            using var checkpointAdmission2 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission2 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var slot = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, string.Empty, false, false));
             transaction.Commit();
@@ -117,10 +115,10 @@ public sealed partial class SqlCatalog
             {
                 throw new SqlCatalogException("CS03201", ErrorMessages.CatalogSaveScriptStateAsyncSqlCatalog);
             }
-            using var checkpointAdmission3 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission3 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var record = new DatabaseKeyWriter().AppendInt32(scriptStateRecordKind).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
-            var location = UpsertRecord(transaction, _scriptStateLocation, record);
+            var location = _storage.Upsert(transaction, metadataOwner, _scriptStateLocation, record);
             transaction.Commit();
             _scriptStateLocation = location;
             _scriptState = state;
@@ -185,18 +183,18 @@ public sealed partial class SqlCatalog
             {
                 var prior = previous[old++];
                 next[i] = prior.Data.AsSpan().SequenceEqual(data) ? prior :
-                    new ScriptRecord(data, UpsertRecord(transaction, prior.Location, data));
+                    new ScriptRecord(data, _storage.Upsert(transaction, metadataOwner, prior.Location, data));
             }
             else
             {
-                next[i] = new ScriptRecord(data, _storage.InsertRow(transaction, data));
+                next[i] = new ScriptRecord(data, _storage.Insert(transaction, metadataOwner, data));
             }
         }
         while (old < previous.Length) { Delete(previous[old++]); }
         return next;
 
         void Delete(ScriptRecord record)
-            => _storage.DeleteRow(transaction, record.Location.PageId, record.Location.SlotIndex);
+            => _storage.Delete(transaction, metadataOwner, record.Location.PageId, record.Location.SlotIndex);
     }
 
     // Check the generation and encoding before any independently committed effect.
@@ -237,7 +235,7 @@ public sealed partial class SqlCatalog
     private void CommitScriptAbsence(SqlCatalogScriptPublication publication, string actualObject, CancellationToken cancellationToken)
     {
         ValidateScriptPublication(publication, actualObject);
-        using var checkpointAdmission4 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+        using var checkpointAdmission4 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
         using var transaction = _storage.BeginTransaction("SqlCatalog");
         var script = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, actualObject, false, false));
         transaction.Commit();

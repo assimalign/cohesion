@@ -11564,12 +11564,15 @@ snapshot layouts through owner replacement follows the owner's deliberate TRUNCA
 
 #### Catalog: Durable table reclamation (decision 77, #1443)
 
-SQL format 11 (formerly 10) adds catalog kind **14**: a typed tuple containing kind Int32,
-retired table object id Int64, schema and table name as Binary-collated strings. DROP writes
-one intent atomically with deleting the table/index descriptions, registrations, advancing the
-DDL generation and (for declared scripts) recording the statement receipt. Its work is constant
-in data-page count. The intent occupies a page owned by the retired id in the catalog file set;
-normal metadata uses owner zero. Maintenance can therefore remove it without modifying a live
+Catalog kind **14** stores the kind (Int32), the reserved or retired owner (Int64),
+and the schema and table name as Binary-collated strings. DROP TABLE copies both names from
+the stored table definition. A case-insensitive lookup can match a spelling with more
+UTF-8 bytes, but the intent always fits within the size of the definition it retires.
+In one commit, DROP writes the intent, removes table and index descriptions and
+registrations, advances the DDL generation and records the statement receipt for
+declared scripts. Its work is constant in data-page count. The retired id owns the
+intent page in the catalog file set. Normal metadata uses owner zero.
+Maintenance can therefore remove the intent without modifying a live
 catalog page. Load rejects duplicate retired identities and an identity both live and retired,
 and advances the identity allocator past every pending id. Reusing a name never reuses its id.
 
@@ -11745,13 +11748,18 @@ Format 21 fences the new namespace record. Earlier databases without first-class
 are refused, rather than synthesized or upgraded on open: export with the old engine, recreate,
 explicitly create non-dbo namespaces and import. Table extension version 6 is unchanged.
 
-- **A dedicated catalog storage file set** — not catalog rows mixed into the data
-  file. The current row facade exposes one record space per storage instance;
-  sharing it would put metadata records inside user table scans. A second
-  `SqlStorage` (the `catalog` file set in the database's directory) buys complete isolation while
-  reusing the exact same durability machinery — no bespoke metadata persistence.
-  When the data file gains per-object record spaces, folding the catalog back in
-  becomes an option, not a requirement.
+- **A dedicated catalog storage file set.** Each database uses a separate
+  `SqlStorage` for the catalog so that metadata has its own journal and checkpoint.
+  `SqlCatalog` controls admission, transaction lifetime, durability and publication.
+  It holds an internal `SqlCatalogStorage` adapter that keeps the storage private.
+  All catalog writes pass the physical owner explicitly. Ordinary metadata uses
+  owner zero. A reservation or retirement intent uses the object or tree owner it
+  names. Before updating or deleting a slot, the adapter checks the page header's
+  owner against the supplied owner. A mismatch raises a corruption error with the
+  page and slot. The adapter stores each encoded tuple verbatim, updating in place
+  when it fits. A growing tuple that needs relocation uses that same check for
+  the delete and reinsertion in the same transaction. Storage schedules empty-page
+  release on the last deletion.
 - **Self-committing DDL.** Every catalog mutation runs in its own storage
   transaction and is durable (WAL commit record) when the call returns. DDL inside
   a user DML transaction is deliberately unsupported in the MVP: the in-memory

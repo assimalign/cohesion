@@ -147,12 +147,12 @@ public sealed partial class SqlCatalog
             var replacements = expected.Select(table => describe is not null ? describe(table, checked(next++)) : new SqlCatalogTable(checked(next++), table.Schema, table.Name,
                 table.Columns, table.PrimaryKeyColumns, table.Owner, table.OwningSchema, table.Constraints,
                 table.DroppedColumnOrdinals)).ToArray();
-            using var checkpointAdmission1 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             // Reuse kind 14 for unreachable prepared owners too. A failed build or crash
             // leaves durable reclamation work. The active statement pins these owners until
             // publication/cleanup has finished; successful publication removes these intents.
-            var locations = replacements.Select(table => _storage.InsertRow(transaction, table.ObjectId,
+            var locations = replacements.Select(table => _storage.Insert(transaction, table.ObjectId,
                 SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name))).ToArray();
             Action[] owned = describe is null ? [] : replacements.Select((table, index) =>
             {
@@ -249,21 +249,21 @@ public sealed partial class SqlCatalog
                 { Sequences = _sequences.Count == 0 ? [] : Array.AsReadOnly(_sequencesById.Values.Where(sequence => ids.Contains(sequence.OwnerTableId)).ToArray()) };
             var tableRecords = replacements.Select(EncodeTable).ToArray();
             var indexRecords = indexes.Select(EncodeIndex).ToArray();
-            using var checkpointAdmission2 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission2 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             bool committed = false;
             try
             {
                 using var transaction = _storage.BeginTransaction("SqlCatalog");
                 var tableSlots = replacements.Select((table, index) => new TableSlot(table,
-                    UpsertRecord(transaction, _tables.TryGetValue((table.Schema, table.Name), out var existing) ? existing.Location : null, tableRecords[index]))).ToArray();
+                    _storage.Upsert(transaction, metadataOwner, _tables.TryGetValue((table.Schema, table.Name), out var existing) ? existing.Location : null, tableRecords[index]))).ToArray();
                 var indexSlots = indexes.Select((index, ordinal) => new IndexSlot(index,
-                    _storage.InsertRow(transaction, indexRecords[ordinal]))).ToArray();
+                    _storage.Insert(transaction, metadataOwner, indexRecords[ordinal]))).ToArray();
                 var viewSlots = views.Select(view => (view.Key, Slot: new DefinitionSlot<SqlCatalogView>(view.View,
-                    UpsertRecord(transaction, view.Old.Location, view.Record)))).ToArray();
+                    _storage.Upsert(transaction, metadataOwner, view.Old.Location, view.Record)))).ToArray();
                 var oldIndexes = ids.SelectMany(IndexSlots).ToArray();
                 var publishRegistrations = StageRegistrations(transaction, oldIndexes, published, expected.Count, marker);
-                foreach (var slot in oldIndexes) { _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex); }
-                var retired = expected.Select(table => (table.ObjectId, Location: _storage.InsertRow(transaction, table.ObjectId,
+                foreach (var slot in oldIndexes) { _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex); }
+                var retired = expected.Select(table => (table.ObjectId, Location: _storage.Insert(transaction, table.ObjectId,
                     SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)))).ToArray();
                 ulong next = _nextObjectId;
                 Action[] owned = _sequences.Count == 0 ? [] : expected.Select(table =>
@@ -271,12 +271,12 @@ public sealed partial class SqlCatalog
                 foreach (var table in replacements)
                 {
                     var location = _pendingReclamations[table.ObjectId];
-                    _storage.DeleteRow(transaction, location.PageId, location.SlotIndex);
+                    _storage.Delete(transaction, table.ObjectId, location.PageId, location.SlotIndex);
                 }
                 foreach (ulong owner in treeOwners)
                 {
                     var location = _pendingReclamations[owner];
-                    _storage.DeleteRow(transaction, location.PageId, location.SlotIndex);
+                    _storage.Delete(transaction, owner, location.PageId, location.SlotIndex);
                 }
                 // Allocate every publication directory/vector before the irrevocable commit.
                 // The monitor excludes readers; the post-commit section only assigns/removes

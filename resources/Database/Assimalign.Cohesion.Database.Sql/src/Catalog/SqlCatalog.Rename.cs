@@ -9,8 +9,6 @@ using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
-using Assimalign.Cohesion.Database.Transactions;
-
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
@@ -222,14 +220,14 @@ public sealed partial class SqlCatalog
                 }
                 return (Key: function.Signature, Function: function, Record: record);
             }).ToArray();
-            using var checkpointAdmission1 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)expected.ObjectId));
-            var tableSlots = tables.Select(item => new TableSlot(item.Table, UpsertRecord(transaction, item.Old.Location, item.Record))).ToArray();
-            var indexSlots = indexes.Select(item => new IndexSlot(item.Index, UpsertRecord(transaction, item.Old.Location, item.Record))).ToArray();
+            var tableSlots = tables.Select(item => new TableSlot(item.Table, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
+            var indexSlots = indexes.Select(item => new IndexSlot(item.Index, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
             var viewSlots = views.Select(item => (item.Key, Slot: new DefinitionSlot<SqlCatalogView>(item.View,
-                UpsertRecord(transaction, _views[item.Key].Location, item.Record)))).ToArray();
+                _storage.Upsert(transaction, metadataOwner, _views[item.Key].Location, item.Record)))).ToArray();
             var functionSlots = functions.Select(item => (item.Key, Slot: new DefinitionSlot<SqlCatalogFunction>(item.Function,
-                UpsertRecord(transaction, _functions[item.Key].Location, item.Record)))).ToArray();
+                _storage.Upsert(transaction, metadataOwner, _functions[item.Key].Location, item.Record)))).ToArray();
             ulong next = _nextObjectId;
             var owned = StageOwnedSequences(transaction, expected, tableSlots.Single(slot => slot.Table.ObjectId == expected.ObjectId).Table,
                 ref next, renamedColumn: columnName, newColumn: newName);

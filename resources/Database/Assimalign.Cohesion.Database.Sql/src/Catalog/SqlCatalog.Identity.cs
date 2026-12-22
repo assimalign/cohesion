@@ -194,7 +194,7 @@ public sealed partial class SqlCatalog
                 }
                 var replacement = new SqlCatalogSequence(sequence.ObjectId, sequence.Schema, sequence.Name, options,
                     updated!.ObjectId, name, sequence.IsIdentity);
-                staged.Add(new(replacement, UpsertRecord(transaction, slot.Location, EncodeSequence(replacement))));
+                staged.Add(new(replacement, _storage.Upsert(transaction, metadataOwner, slot.Location, EncodeSequence(replacement))));
                 if (restart || !ReferenceEquals(options, sequence.Options))
                 {
                     _sequenceCounters.TryGetValue(sequence.ObjectId, out var previousCounter);
@@ -202,7 +202,7 @@ public sealed partial class SqlCatalog
                     long reserved = restart ? options.Start : called ? checked((long)(previousCounter!.Next - sequence.Options.Increment))
                         : previousCounter?.Reserved ?? sequence.Options.Start;
                     options.ValidateRestart(reserved);
-                    var location = UpsertRecord(transaction, previousCounter?.Location,
+                    var location = _storage.Upsert(transaction, metadataOwner, previousCounter?.Location,
                         EncodeAllocation(sequenceCounterRecordKind, sequence.ObjectId, reserved, called));
                     reset.Add((sequence.ObjectId, new SqlSequenceCounter { Next = RecoverAllocation(reserved, options.Increment, called), Reserved = reserved, IsCalled = called, Location = location }));
                 }
@@ -225,7 +225,7 @@ public sealed partial class SqlCatalog
                 var orphan = StageOrphanSequenceName(transaction, updated.Schema, name);
                 if (orphan is not null) { removed.Add(orphan); }
                 var sequence = new SqlCatalogSequence(checked(nextId++), updated.Schema, name, options, updated.ObjectId, column.Name, identity: true);
-                staged.Add(new(sequence, _storage.InsertRow(transaction, EncodeSequence(sequence))));
+                staged.Add(new(sequence, _storage.Insert(transaction, metadataOwner, EncodeSequence(sequence))));
             }
         }
         if (removed.Count != 0)
@@ -251,11 +251,11 @@ public sealed partial class SqlCatalog
             var slot = GetSlot(expected.Schema, expected.Name);
             if (!ReferenceEquals(slot.Table, expected)) { throw new SqlCatalogException("CS04064", ErrorMessages.SequenceChanged); }
             ValidateColumns(updated.Schema, updated.Name, updated.Columns, updated.PrimaryKeyColumns);
-            using var checkpointAdmission1 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)expected.ObjectId));
             ulong next = _nextObjectId;
             var owned = StageOwnedSequences(transaction, expected, updated, ref next);
-            var location = UpsertRecord(transaction, slot.Location, EncodeTable(updated));
+            var location = _storage.Upsert(transaction, metadataOwner, slot.Location, EncodeTable(updated));
             SqlCatalogSequence? replacement = null;
             SqlSequenceCounter? counter = null;
             DefinitionSlot<SqlCatalogSequence>? sequenceSlot = null;
@@ -267,8 +267,8 @@ public sealed partial class SqlCatalog
                 long reserved = restart ?? (called ? checked((long)(previous!.Next - old.Options.Increment)) : previous?.Reserved ?? old.Options.Start);
                 options.ValidateRestart(reserved);
                 replacement = new SqlCatalogSequence(old.ObjectId, old.Schema, old.Name, options, old.OwnerTableId, old.OwnerColumn, true);
-                sequenceSlot = new(replacement, UpsertRecord(transaction, RequireSequence(old).Location, EncodeSequence(replacement)));
-                var counterLocation = UpsertRecord(transaction, previous?.Location, EncodeAllocation(sequenceCounterRecordKind, old.ObjectId, reserved, called));
+                sequenceSlot = new(replacement, _storage.Upsert(transaction, metadataOwner, RequireSequence(old).Location, EncodeSequence(replacement)));
+                var counterLocation = _storage.Upsert(transaction, metadataOwner, previous?.Location, EncodeAllocation(sequenceCounterRecordKind, old.ObjectId, reserved, called));
                 counter = new SqlSequenceCounter { Next = RecoverAllocation(reserved, options.Increment, called), Reserved = reserved, IsCalled = called, Location = counterLocation };
             }
             CommitCatalogChange(transaction, next, publication, actualObject: SqlObjectIdentity.Table(updated.Schema, updated.Name));

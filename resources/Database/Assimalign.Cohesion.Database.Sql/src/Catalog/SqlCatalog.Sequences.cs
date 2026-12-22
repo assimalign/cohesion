@@ -62,10 +62,10 @@ public sealed partial class SqlCatalog
             if (RelationExists(schema, name)) { throw RelationNameCollision(schema, name); }
             var sequence = new SqlCatalogSequence(_nextObjectId, schema, name, options, ownerTableId, ownerColumn);
             byte[] record = EncodeSequence(sequence);
-            using var checkpointAdmission1 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)sequence.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)sequence.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)sequence.ObjectId));
             var orphan = StageOrphanSequenceName(transaction, schema, name);
-            var location = _storage.InsertRow(transaction, record);
+            var location = _storage.Insert(transaction, metadataOwner, record);
             CommitCatalogChange(transaction, checked(_nextObjectId + 1));
             if (orphan is not null) { RemoveSequence(orphan); }
             _sequences.Add((schema, name), new(sequence, location));
@@ -119,11 +119,11 @@ public sealed partial class SqlCatalog
             options.ValidateRestart(reserved);
             var updated = new SqlCatalogSequence(expected.ObjectId, expected.Schema, expected.Name, options, ownership?.Table ?? expected.OwnerTableId, ownership is null ? expected.OwnerColumn : ownership.Value.Column, expected.IsIdentity);
             byte[] record = EncodeSequence(updated);
-            using var checkpointAdmission2 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission2 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)expected.ObjectId));
-            var location = UpsertRecord(transaction, previous.Location, record);
+            var location = _storage.Upsert(transaction, metadataOwner, previous.Location, record);
             var counterLocation = oldCounter?.Location;
-            if (!ownershipOnly) { counterLocation = UpsertRecord(transaction, oldCounter?.Location,
+            if (!ownershipOnly) { counterLocation = _storage.Upsert(transaction, metadataOwner, oldCounter?.Location,
                 EncodeAllocation(sequenceCounterRecordKind, expected.ObjectId, reserved, called)); }
             CommitCatalogChange(transaction);
             _sequences[(expected.Schema, expected.Name)] = new(updated, location);
@@ -145,7 +145,7 @@ public sealed partial class SqlCatalog
             cancellationToken.ThrowIfCancellationRequested();
             var slot = RequireSequence(expected);
             EnsureSequenceDroppable(expected);
-            using var checkpointAdmission3 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission3 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)expected.ObjectId));
             StageSequenceDefaults(transaction, [expected], false);
             DeleteSequence(transaction, slot);
@@ -174,7 +174,7 @@ public sealed partial class SqlCatalog
                 // Reservation state and the incarnation are revalidated under _sync.
                 // Only ordinary sequence/DML evaluation may wait here: DDL and
                 // provisioning retain metadata leases and refuse instead.
-                using var admission = TransactionCheckpointInterlock.ForStorage(_storage)
+                using var admission = _storage.Interlock
                     .Enter("SqlCatalog", unchecked((long)sequence.ObjectId), cancellationToken);
             }
         }
@@ -213,7 +213,7 @@ public sealed partial class SqlCatalog
         {
             ThrowIfOffline();
             foreach (var sequence in sequences) { RequireSequence(sequence); EnsureSequenceDroppable(sequence); }
-            using var checkpointAdmission4 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission4 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var changed = StageSequenceDefaults(transaction, sequences, cascade);
             foreach (var sequence in sequences) { DeleteSequence(transaction, RequireSequence(sequence)); }
@@ -235,9 +235,9 @@ public sealed partial class SqlCatalog
             if (value < sequence.Options.Minimum || value > sequence.Options.Maximum)
             { throw new SqlCatalogException("CS03075", ErrorMessages.SequenceSetvalBounds); }
             _sequenceCounters.TryGetValue(sequence.ObjectId, out var counter);
-            using var checkpointAdmission5 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)sequence.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission5 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)sequence.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)sequence.ObjectId));
-            var location = UpsertRecord(transaction, counter?.Location,
+            var location = _storage.Upsert(transaction, metadataOwner, counter?.Location,
                 EncodeAllocation(sequenceCounterRecordKind, sequence.ObjectId, value, isCalled));
             ReservationCommitting?.Invoke();
             transaction.Commit();
@@ -268,7 +268,7 @@ public sealed partial class SqlCatalog
                     [], column.Identity, column.MissingValueLiteral) : column).ToArray();
             var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, table.PrimaryKeyColumns,
                 table.Owner, table.OwningSchema, table.Constraints, table.DroppedColumnOrdinals);
-            changed.Add(new TableSlot(replacement, UpsertRecord(transaction, tableSlot.Location, EncodeTable(replacement))));
+            changed.Add(new TableSlot(replacement, _storage.Upsert(transaction, metadataOwner, tableSlot.Location, EncodeTable(replacement))));
         }
         return changed.ToArray();
     }
@@ -322,9 +322,9 @@ public sealed partial class SqlCatalog
 
     private void DeleteSequence(StorageTransaction transaction, DefinitionSlot<SqlCatalogSequence> slot)
     {
-        _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex);
+        _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
         if (_sequenceCounters.TryGetValue(slot.Value.ObjectId, out var counter) && counter.Location is { } location)
-        { _storage.DeleteRow(transaction, location.PageId, location.SlotIndex); }
+        { _storage.Delete(transaction, metadataOwner, location.PageId, location.SlotIndex); }
     }
 
     private static byte[] EncodeSequence(SqlCatalogSequence sequence)

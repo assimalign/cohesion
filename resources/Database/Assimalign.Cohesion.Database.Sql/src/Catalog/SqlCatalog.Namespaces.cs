@@ -10,8 +10,6 @@ using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 
-using Assimalign.Cohesion.Database.Transactions;
-
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
@@ -141,23 +139,23 @@ public sealed partial class SqlCatalog
                 replacements.Add((slot, replacement, EncodeTable(replacement)));
             }
             var indexes = identities.SelectMany(IndexSlots).ToArray();
-            using var checkpointAdmission1 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var pending = new Dictionary<ulong, (PageId PageId, int SlotIndex)>();
             var publishRegistrations = StageRegistrations(transaction, indexes, [], objects.Length);
             foreach (var slot in objects)
             {
                 var table = slot.Table;
-                pending.Add(table.ObjectId, _storage.InsertRow(transaction, table.ObjectId, SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)));
-                _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex);
+                pending.Add(table.ObjectId, _storage.Insert(transaction, table.ObjectId, SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)));
+                _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
             }
-            foreach (var slot in indexes) { _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex); }
-            var tableSlots = replacements.Select(item => new TableSlot(item.Table, UpsertRecord(transaction, item.Old.Location, item.Record))).ToArray();
-            foreach (var view in droppedViews.Values) { _storage.DeleteRow(transaction, view.Location.PageId, view.Location.SlotIndex); }
+            foreach (var slot in indexes) { _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex); }
+            var tableSlots = replacements.Select(item => new TableSlot(item.Table, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
+            foreach (var view in droppedViews.Values) { _storage.Delete(transaction, metadataOwner, view.Location.PageId, view.Location.SlotIndex); }
             var defaults = StageSequenceDefaults(transaction, sequences.Select(slot => slot.Value).ToArray(), cascade, identities,
                 replacements.ToDictionary(item => item.Table.ObjectId, item => item.Table));
             foreach (var sequence in sequences) { DeleteSequence(transaction, sequence); }
-            _storage.DeleteRow(transaction, schema.Location.PageId, schema.Location.SlotIndex);
+            _storage.Delete(transaction, metadataOwner, schema.Location.PageId, schema.Location.SlotIndex);
             CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Schema(schema.Value.Name));
             publishRegistrations();
             foreach (var key in droppedViews.Keys) { _views.Remove(key); }
