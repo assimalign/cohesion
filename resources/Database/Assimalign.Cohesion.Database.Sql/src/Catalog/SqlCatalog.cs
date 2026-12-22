@@ -65,6 +65,9 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalog.DebugView))]
 public sealed partial class SqlCatalog
 {
+    // Definitions and receipt chunks share the payload available in a single catalog slot.
+    private const int maximumPayloadSize = SlottedPage.MaxRecordSize;
+
     private const int tableRecordKind = 1;
     private const int counterRecordKind = SqlCatalogCreation.CounterRecordKind;
     private const int indexRecordKind = 5;
@@ -77,6 +80,9 @@ public sealed partial class SqlCatalog
     private const int indexExtensionVersion = 4;
     private const int fullTextExtensionVersion = 5;
     private const int spatialExtensionVersion = 6;
+
+    private static string SizeRefusal(string format)
+        => string.Format(System.Globalization.CultureInfo.CurrentCulture, format, maximumPayloadSize);
 
     private readonly SqlStorage _storage;
     private readonly Dictionary<(string Schema, string Name), TableSlot> _tables = new(TableNameComparer.Instance);
@@ -1497,7 +1503,7 @@ public sealed partial class SqlCatalog
 
     /// <summary>
     /// Refuses a catalog record that cannot be stored. Every catalog record lives in one
-    /// slotted-page slot, so a definition encoded past <see cref="SlottedPage.MaxRecordSize"/>
+    /// slotted-page slot, so a definition encoded past <see cref="maximumPayloadSize"/>
     /// can never be written. Failing here, before the storage is touched, reports the
     /// definition that outgrew a page as a catalog error rather than letting a storage
     /// failure reach the client half-way through a relocation.
@@ -1509,10 +1515,10 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The record exceeds the maximum record size.</exception>
     private static byte[] EnsureStorable(byte[] record, string description, string? remedy = null)
     {
-        if (record.Length > SlottedPage.MaxRecordSize)
+        if (record.Length > maximumPayloadSize)
         {
             throw new SqlCatalogException("CS05042",
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogEnsureStorableSqlCatalog, description, record.Length, SlottedPage.MaxRecordSize, (remedy is null ? string.Empty : " " + remedy)));
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogEnsureStorableSqlCatalog, description, record.Length, maximumPayloadSize, (remedy is null ? string.Empty : " " + remedy)));
         }
 
         return record;

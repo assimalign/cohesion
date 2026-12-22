@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Transactions;
@@ -47,7 +46,7 @@ public sealed partial class SqlCatalog
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>The completed durable publication.</returns>
     /// <exception cref="ArgumentNullException">The view is null.</exception>
-    /// <exception cref="SqlCatalogException">A name collides, a dependency changed, replacement is incompatible or the record exceeds 8,092 bytes.</exception>
+    /// <exception cref="SqlCatalogException">A name collides, a dependency changed, replacement is incompatible or the record exceeds the catalog payload limit.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageException">Storage cannot persist the change.</exception>
     public ValueTask CreateViewAsync(SqlCatalogView view, bool orReplace = false, CancellationToken cancellationToken = default)
@@ -72,7 +71,7 @@ public sealed partial class SqlCatalog
         cancellationToken.ThrowIfCancellationRequested();
         var record = new DatabaseKeyWriter().AppendInt32(viewRecordKind)
             .AppendString(JsonSerializer.Serialize(SqlViewRecord.From(view), SqlCatalogJsonContext.Default.SqlViewRecord), Collation.Binary).ToArray();
-        if (record.Length > SlottedPage.MaxRecordSize) { throw new SqlCatalogException("CS03033", ErrorMessages.ViewRecordTooLarge); }
+        if (record.Length > maximumPayloadSize) { throw new SqlCatalogException("CS03033", SizeRefusal(ErrorMessages.ViewRecordTooLarge)); }
         lock (_sync)
         {
             ThrowIfOffline();

@@ -6,7 +6,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
@@ -33,10 +32,10 @@ public sealed partial class SqlCatalog
                 .AppendInt32(receipt.StatementCount).AppendInt32(receipt.CompletedStatements)
                 .AppendInt64((long)receipt.BaseGeneration).AppendInt64((long)receipt.Generation);
             metadata.AppendInt32(claims.Length).AppendInt32(statements.Length).AppendInt32(types.Length);
-            if (metadata.Length > SlottedPage.MaxRecordSize)
+            if (metadata.Length > maximumPayloadSize)
             {
                 throw new SqlCatalogException("CS05042", string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ScriptHeaderTooLarge, receipt.Name, metadata.Length, SlottedPage.MaxRecordSize));
+                    ErrorMessages.ScriptHeaderTooLarge, receipt.Name, metadata.Length, maximumPayloadSize));
             }
 
             var records = new List<byte[]> { metadata.ToArray() };
@@ -69,7 +68,7 @@ public sealed partial class SqlCatalog
         // JSON escapes U+0000, so AppendBinary needs only its tag and terminator. Measure
         // the key to include UTF-8 and escaped zeros in the case-sensitive script name.
         private static int PayloadCapacity(string name, string hash)
-            => SlottedPage.MaxRecordSize - Prefix(name, hash, objects).AppendInt32(0).AppendBinary([]).Length;
+            => maximumPayloadSize - Prefix(name, hash, objects).AppendInt32(0).AppendBinary([]).Length;
 
         // Physical slots can move independently. The logical key after the name and
         // digest stays stable when a preceding list gains or loses a continuation.
@@ -149,7 +148,7 @@ public sealed partial class SqlCatalog
 
         private static DatabaseKeyReader Next(IReadOnlyList<byte[]> records, ref int position)
         {
-            if (position >= records.Count || records[position].Length > SlottedPage.MaxRecordSize) { throw Malformed(); }
+            if (position >= records.Count || records[position].Length > maximumPayloadSize) { throw Malformed(); }
             var reader = new DatabaseKeyReader(records[position++]);
             if (reader.ReadInt32() != scriptRecordKind) { throw Malformed(); }
             return reader;

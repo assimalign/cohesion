@@ -251,7 +251,7 @@
   <data name="SequencePersistedUnsupported" xml:space="preserve"><value>Sequence operations in persisted DEFAULT, CHECK, view and SQL function expressions are not supported.</value></data>
   <data name="SequenceSetvalBounds" xml:space="preserve"><value>The setval value is outside the sequence bounds.</value></data>
   <data name="SequenceChanged" xml:space="preserve"><value>The sequence was dropped or changed; resolve its current catalog description.</value></data>
-  <data name="SequenceRecordTooLarge" xml:space="preserve"><value>The sequence definition exceeds the catalog record limit of 8,092 bytes.</value></data>
+  <data name="SequenceRecordTooLarge" xml:space="preserve"><value>The sequence definition exceeds the catalog record limit of {0:N0} bytes.</value></data>
   <data name="SequenceRecordMalformed" xml:space="preserve"><value>Sequence catalog metadata or reservation is malformed.</value></data>
   <data name="IdentityAlreadyDeclared" xml:space="preserve"><value>a table may have only one identity column</value></data>
   <data name="IdentityZeroIncrement" xml:space="preserve"><value>INCREMENT must not be zero</value></data>
@@ -502,7 +502,7 @@
 
   <data name="ViewMetadataInvalid" xml:space="preserve"><value>Invalid persisted view metadata.</value></data>
 
-  <data name="ViewRecordTooLarge" xml:space="preserve"><value>The view definition exceeds the catalog record limit of 8,092 bytes.</value></data>
+  <data name="ViewRecordTooLarge" xml:space="preserve"><value>The view definition exceeds the catalog record limit of {0:N0} bytes.</value></data>
 
 
   <data name="ViewExists" xml:space="preserve"><value>Relation &#x27;{0}.{1}&#x27; already exists.</value></data>

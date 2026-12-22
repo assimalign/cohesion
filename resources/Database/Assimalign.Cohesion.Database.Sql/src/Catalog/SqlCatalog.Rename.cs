@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Transactions;
@@ -209,17 +208,17 @@ public sealed partial class SqlCatalog
                 string key = SqlObjectIdentity.View(view.Schema, view.Name);
                 byte[] record = new DatabaseKeyWriter().AppendInt32(viewRecordKind)
                     .AppendString(JsonSerializer.Serialize(SqlViewRecord.From(view), SqlCatalogJsonContext.Default.SqlViewRecord), Collation.Binary).ToArray();
-                if (record.Length > SlottedPage.MaxRecordSize) { throw new SqlCatalogException("CS03033", ErrorMessages.ViewRecordTooLarge); }
+                if (record.Length > maximumPayloadSize) { throw new SqlCatalogException("CS03033", SizeRefusal(ErrorMessages.ViewRecordTooLarge)); }
                 return (Key: key, View: view, Record: record);
             }).ToArray();
             var functions = (rewrittenFunctions ?? []).Select(function =>
             {
                 byte[] record = new DatabaseKeyWriter().AppendInt32(functionRecordKind)
                     .AppendString(JsonSerializer.Serialize(function, SqlCatalogJsonContext.Default.SqlCatalogFunction), Collation.Binary).ToArray();
-                if (record.Length > SlottedPage.MaxRecordSize)
+                if (record.Length > maximumPayloadSize)
                 {
                     throw new SqlCatalogException("CS05042", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                        ErrorMessages.CreateDefinitionAsyncSqlCatalog, function.Signature, SlottedPage.MaxRecordSize));
+                        ErrorMessages.CreateDefinitionAsyncSqlCatalog, function.Signature, maximumPayloadSize));
                 }
                 return (Key: function.Signature, Function: function, Record: record);
             }).ToArray();
