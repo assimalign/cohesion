@@ -1,7 +1,9 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions.Internal;
 
 namespace Assimalign.Cohesion.Database.Transactions;
@@ -48,13 +50,28 @@ public abstract class VersionStore
     /// Appends a new version for the specified entry, stamped with the writing
     /// transaction's sequence.
     /// </summary>
-    /// <param name="objectId">The identity of the containing object (table, collection, container).</param>
+    /// <param name="objectId">The containing object. For page-backed records, use the physical page owner.</param>
     /// <param name="entryId">The identity of the entry within the object.</param>
     /// <param name="payload">The version payload.</param>
     /// <param name="writer">The sequence of the writing transaction.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>A task representing the append.</returns>
-    /// <exception cref="OperationCanceledException">The token was canceled before the append.</exception>
+    /// <remarks>For page-backed versions, keep the page allocated while <see cref="StoragePageManager.GetPageOwner"/>
+    /// checks its owner, reloading the page if necessary. A failed read leaves the ledger unchanged.</remarks>
+    /// <exception cref="ArgumentException">For a page-backed record, <paramref name="objectId"/>
+    /// differs from the physical owner of the page containing <paramref name="entryId"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The page offset is outside the stream address range.</exception>
+    /// <exception cref="StorageIOException">The location does not name an allocated Data page or the page cannot be loaded.</exception>
+    /// <exception cref="StorageCorruptionException">The reloaded page fails validation.</exception>
+    /// <exception cref="StorageFormatException">The recovered view encounters an unsupported journal format.</exception>
+    /// <exception cref="StorageTransactionException">Nested mutable page scopes conflict across threads.</exception>
+    /// <exception cref="StorageOfflineException">Storage refuses write-back during a reload.</exception>
+    /// <exception cref="ObjectDisposedException">The pool or stream has been disposed.</exception>
+    /// <exception cref="IOException">The underlying storage fails during a reload.</exception>
+    /// <exception cref="NotSupportedException">The underlying storage cannot perform the required I/O.</exception>
+    /// <exception cref="ThreadInterruptedException">The thread was interrupted while waiting for the page.</exception>
+    /// <exception cref="TransactionUndoLimitException">The entry would exceed the writer's undo limit.</exception>
+    /// <exception cref="OperationCanceledException">The token was canceled before the append or the recovered view canceled a read.</exception>
     public ValueTask AppendVersionAsync(ulong objectId, ulong entryId, ReadOnlyMemory<byte> payload, TransactionSequence writer, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -64,11 +81,11 @@ public abstract class VersionStore
     /// <summary>
     /// Resolves the newest version of the specified entry visible through the snapshot.
     /// </summary>
-    /// <param name="objectId">The identity of the containing object.</param>
+    /// <param name="objectId">The containing object. For page-backed records, use the physical page owner.</param>
     /// <param name="entryId">The identity of the entry within the object.</param>
     /// <param name="snapshot">The snapshot visibility is resolved against.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The visible version payload, or null when no visible version exists.</returns>
+    /// <returns>The visible version payload, or null when no visible version exists for this owner.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
     /// <exception cref="OperationCanceledException">The token was canceled before the read.</exception>
     public ValueTask<ReadOnlyMemory<byte>?> GetVisibleVersionAsync(ulong objectId, ulong entryId, TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
@@ -102,7 +119,7 @@ public abstract class VersionStore
     /// <summary>
     /// Appends the version (see <see cref="AppendVersionAsync"/>); the token was not canceled on entry.
     /// </summary>
-    /// <param name="objectId">The identity of the containing object.</param>
+    /// <param name="objectId">The containing object. For page-backed records, use the physical page owner.</param>
     /// <param name="entryId">The identity of the entry within the object.</param>
     /// <param name="payload">The version payload.</param>
     /// <param name="writer">The sequence of the writing transaction.</param>
@@ -114,11 +131,11 @@ public abstract class VersionStore
     /// Resolves the visible version (see <see cref="GetVisibleVersionAsync"/>); the snapshot is
     /// not null and the token was not canceled on entry.
     /// </summary>
-    /// <param name="objectId">The identity of the containing object.</param>
+    /// <param name="objectId">The containing object. For page-backed records, use the physical page owner.</param>
     /// <param name="entryId">The identity of the entry within the object.</param>
     /// <param name="snapshot">The snapshot visibility is resolved against.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The visible version payload, or null when no visible version exists.</returns>
+    /// <returns>The visible version payload, or null when no visible version exists for this owner.</returns>
     protected abstract ValueTask<ReadOnlyMemory<byte>?> GetVisibleVersionCoreAsync(ulong objectId, ulong entryId, TransactionSnapshot snapshot, CancellationToken cancellationToken);
 
     /// <summary>

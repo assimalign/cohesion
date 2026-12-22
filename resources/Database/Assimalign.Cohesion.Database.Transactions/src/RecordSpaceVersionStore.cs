@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 namespace Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions.Internal;
 using LedgerEntry = Assimalign.Cohesion.Database.Transactions.Internal.UndoLedger.Entry;
 using LedgerEntryKind = Assimalign.Cohesion.Database.Transactions.Internal.UndoLedger.Kind;
@@ -281,8 +282,22 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// <param name="writer">The transaction creating the version.</param>
     /// <param name="pageId">The page containing the version.</param>
     /// <param name="slotIndex">The version's slot within the page.</param>
+    /// <remarks>The caller keeps the page allocated while <see cref="StoragePageManager.GetPageOwner"/>
+    /// reads its owner, reloading the page if necessary. A failed read leaves the ledger unchanged.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The page offset is outside the stream address range.</exception>
+    /// <exception cref="StorageIOException">The location does not name an allocated Data page or the page cannot be loaded.</exception>
+    /// <exception cref="StorageCorruptionException">The reloaded page fails validation.</exception>
+    /// <exception cref="StorageFormatException">The recovered view encounters an unsupported journal format.</exception>
+    /// <exception cref="StorageTransactionException">Nested mutable page scopes conflict across threads.</exception>
+    /// <exception cref="StorageOfflineException">Storage refuses write-back during a reload.</exception>
+    /// <exception cref="ObjectDisposedException">The pool or stream has been disposed.</exception>
+    /// <exception cref="IOException">The underlying storage fails during a reload.</exception>
+    /// <exception cref="NotSupportedException">The underlying storage cannot perform the required I/O.</exception>
+    /// <exception cref="ThreadInterruptedException">The thread was interrupted while waiting for the page.</exception>
+    /// <exception cref="TransactionUndoLimitException">The entry would exceed the writer's undo limit.</exception>
+    /// <exception cref="OperationCanceledException">A read from the recovered view was canceled.</exception>
     public void RecordCreated(TransactionSequence writer, PageId pageId, int slotIndex)
-        => Record(writer, new LedgerEntry(LedgerEntryKind.Created, _records.PackLocation(pageId, slotIndex)));
+        => RecordRow(writer, LedgerEntryKind.Created, pageId, slotIndex);
 
     /// <summary>
     /// Records that <paramref name="writer"/> tombstoned the version at the
@@ -291,8 +306,30 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// <param name="writer">The transaction tombstoning the version.</param>
     /// <param name="pageId">The page containing the version.</param>
     /// <param name="slotIndex">The version's slot within the page.</param>
+    /// <remarks>The caller keeps the page allocated while <see cref="StoragePageManager.GetPageOwner"/>
+    /// reads its owner, reloading the page if necessary. A failed read leaves the ledger unchanged.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The page offset is outside the stream address range.</exception>
+    /// <exception cref="StorageIOException">The location does not name an allocated Data page or the page cannot be loaded.</exception>
+    /// <exception cref="StorageCorruptionException">The reloaded page fails validation.</exception>
+    /// <exception cref="StorageFormatException">The recovered view encounters an unsupported journal format.</exception>
+    /// <exception cref="StorageTransactionException">Nested mutable page scopes conflict across threads.</exception>
+    /// <exception cref="StorageOfflineException">Storage refuses write-back during a reload.</exception>
+    /// <exception cref="ObjectDisposedException">The pool or stream has been disposed.</exception>
+    /// <exception cref="IOException">The underlying storage fails during a reload.</exception>
+    /// <exception cref="NotSupportedException">The underlying storage cannot perform the required I/O.</exception>
+    /// <exception cref="ThreadInterruptedException">The thread was interrupted while waiting for the page.</exception>
+    /// <exception cref="TransactionUndoLimitException">The entry would exceed the writer's undo limit.</exception>
+    /// <exception cref="OperationCanceledException">A read from the recovered view was canceled.</exception>
     public void RecordTombstoned(TransactionSequence writer, PageId pageId, int slotIndex)
-        => Record(writer, new LedgerEntry(LedgerEntryKind.Tombstoned, _records.PackLocation(pageId, slotIndex)));
+        => RecordRow(writer, LedgerEntryKind.Tombstoned, pageId, slotIndex);
+
+    // The statement still holds the write gate and owns the page. Release the
+    // pin before taking the ledger monitor. A retry must use this original owner.
+    private void RecordRow(TransactionSequence writer, LedgerEntryKind kind, PageId pageId, int slotIndex)
+    {
+        ulong ownerId = _storage.PageManager.GetPageOwner(pageId);
+        Record(writer, new LedgerEntry(kind, _records.PackLocation(pageId, slotIndex), OwnerId: ownerId));
+    }
 
     /// <summary>
     /// Records that <paramref name="writer"/> inserted an index entry — the
@@ -338,7 +375,10 @@ public sealed class RecordSpaceVersionStore : VersionStore
                 for (int start = 0; start < entries.Position; start = entries.Next(start))
                 {
                     if (entries.KindAt(start) == LedgerEntryKind.Tombstoned)
-                    { _prunable.Add(new PrunableVersion(writer.Value, entries.Read(start).Location)); }
+                    {
+                        var entry = entries.Read(start);
+                        _prunable.Add(new PrunableVersion(writer.Value, entry.OwnerId, entry.Location));
+                    }
                 }
             }
         }
@@ -349,7 +389,14 @@ public sealed class RecordSpaceVersionStore : VersionStore
     {
         // The record space holds the payload; the contract member records the
         // creation in the ledger (entryId is the packed location).
-        Record(writer, new LedgerEntry(LedgerEntryKind.Created, entryId));
+        var (pageId, _) = _records.UnpackLocation(entryId);
+        ulong ownerId = _storage.PageManager.GetPageOwner(pageId);
+        if (objectId != ownerId)
+        {
+            throw new ArgumentException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.VersionOwnerMismatch, objectId, ownerId), nameof(objectId));
+        }
+        Record(writer, new LedgerEntry(LedgerEntryKind.Created, entryId, OwnerId: ownerId));
         return default;
     }
 
@@ -360,17 +407,10 @@ public sealed class RecordSpaceVersionStore : VersionStore
 
         // A reclaimed location (a deleted or reverted slot, a freed or reallocated page) has
         // no visible version; a page that fails its checksum or cannot be read throws (#1342).
-        if (!_storage.TryReadRecord(pageId, slotIndex, out var record))
+        if (!TryReadStamps(pageId, slotIndex, objectId, out var writer, out var deleter, out var record))
         {
             return new ValueTask<ReadOnlyMemory<byte>?>((ReadOnlyMemory<byte>?)null);
         }
-
-        if (record.Length < RecordVersionStamp.HeaderSize)
-        {
-            throw ShortRecord(pageId, slotIndex, record.Length);
-        }
-
-        var (writer, deleter) = RecordVersionStamp.ReadStamps(record.Span);
 
         bool visible = snapshot.IsVisible(writer)
             && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter));
@@ -439,7 +479,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
 
                     try
                     {
-                        held = TryReadStamps(pageId, slotIndex, out _, out deleter);
+                        held = TryReadStamps(pageId, slotIndex, candidate.OwnerId, out _, out deleter, out _);
                     }
                     catch (Exception exception) when (exception is StorageCorruptionException or StorageIOException or IOException)
                     {
@@ -549,84 +589,90 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// with the committed tombstones the pass encounters, so pre-restart garbage
     /// is reclaimed by the purge worker. The caller scrubs indexes separately through its model-specific index manager.
     /// </summary>
+    /// <remarks>
+    /// During exclusive recovery, visit every allocated Data page in physical order,
+    /// including unknown and abandoned owners. Under one scan pin, capture the owner
+    /// and slot count, skip dead slots and read only each live stamp. A present record
+    /// shorter than a stamp is corruption. An all-zero stamp needs neither undo nor
+    /// pruning. Release the pin before applying any batch. Recheck the owner and both
+    /// stamps inside the mutation bracket.
+    /// </remarks>
     /// <param name="aborted">The sequences the journal cannot prove committed.</param>
+    /// <param name="cancellationToken">Observed between pages and slots, outside mutation brackets.</param>
     /// <returns>The number of versions physically undone.</returns>
     internal long ScrubRecovered(IReadOnlySet<TransactionSequence> aborted, CancellationToken cancellationToken = default)
     {
-        var mutations = new List<(PageId PageId, int SlotIndex, byte[]? Restored)>(mutationBatchSize);
+        var mutations = new Queue<(PageId Page, int Slot, ulong Owner, TransactionSequence Writer, TransactionSequence Deleter)>(mutationBatchSize);
         var prunable = new List<PrunableVersion>();
         long changed = 0;
 
         void ApplyBatch()
         {
-            if (mutations.Count == 0)
-            {
-                return;
-            }
-
+            cancellationToken.ThrowIfCancellationRequested();
+            int count = Math.Min(mutations.Count, mutationBatchSize);
             using var bracket = _storage.BeginTransaction("Recovery");
-            foreach (var (pageId, slotIndex, restored) in mutations)
+            for (int i = 0; i < count; i++)
             {
-                if (restored is null)
+                var target = mutations.Dequeue();
+                if (!TryReadStamps(target.Page, target.Slot, target.Owner, out var writer, out var deleter, out var record)
+                    || writer != target.Writer || deleter != target.Deleter)
                 {
-                    _records.Delete(bracket, pageId, slotIndex);
-                }
-                else
-                {
-                    _records.Update(bracket, pageId, slotIndex, restored);
-                }
-            }
-            bracket.Commit();
-            changed += mutations.Count;
-            mutations.Clear();
-        }
-
-        using (var iterator = _storage.GetUnitIterator())
-        {
-            while (iterator.MoveNext())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var unit = iterator.Current;
-
-                if (unit.Data.Length < RecordVersionStamp.HeaderSize)
-                {
-                    throw ShortRecord(unit.PageId, unit.SlotIndex, unit.Data.Length);
-                }
-
-                var (writer, deleter) = RecordVersionStamp.ReadStamps(unit.Data.Span);
-
-                if (writer != TransactionSequence.None && aborted.Contains(writer))
-                {
-                    mutations.Add((unit.PageId, unit.SlotIndex, null));
-                    if (mutations.Count == mutationBatchSize)
-                    {
-                        ApplyBatch();
-                    }
-
                     continue;
                 }
 
-                if (deleter != TransactionSequence.None)
+                if (writer != TransactionSequence.None && aborted.Contains(writer))
                 {
-                    if (aborted.Contains(deleter))
+                    _records.Delete(bracket, target.Page, target.Slot);
+                }
+                else
+                {
+                    _records.Update(bracket, target.Page, target.Slot, RecordVersionStamp.WithoutDeleter(record.Span));
+                }
+                changed++;
+            }
+            bracket.Commit();
+        }
+
+        Span<byte> stamp = stackalloc byte[RecordVersionStamp.HeaderSize];
+        long pageCount = _storage.PageManager.PageCount;
+        for (long number = 1; number < pageCount; number++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var pageId = (PageId)number;
+            if (!_storage.FreeSpaceMap.IsAllocated(pageId)) { continue; }
+
+            using (var handle = _storage.PageManager.GetPage(pageId))
+            {
+                var page = handle.Page;
+                if (page.Type != PageType.Data) { continue; }
+                ulong ownerId = page.OwnerId;
+                var slots = new SlottedPage(page);
+                int slotCount = slots.SlotCount;
+                for (int slot = 0; slot < slotCount; slot++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int length = slots.GetSlotLength(slot);
+                    if (length == 0) { continue; }
+                    if (length < stamp.Length) { throw ShortRecord(pageId, slot, length); }
+                    slots.ReadSlot(slot, stamp);
+                    var (writer, deleter) = RecordVersionStamp.ReadStamps(stamp);
+                    if ((writer != TransactionSequence.None && aborted.Contains(writer)) ||
+                        (deleter != TransactionSequence.None && aborted.Contains(deleter)))
                     {
-                        mutations.Add((unit.PageId, unit.SlotIndex, RecordVersionStamp.WithoutDeleter(unit.Data.Span)));
-                        if (mutations.Count == mutationBatchSize)
-                        {
-                            ApplyBatch();
-                        }
+                        mutations.Enqueue((pageId, slot, ownerId, writer, deleter));
                     }
-                    else
+                    else if (deleter != TransactionSequence.None)
                     {
-                        // A committed tombstone from before the restart: eligible
-                        // for pruning once the bound passes its deleter.
-                        prunable.Add(new PrunableVersion(deleter.Value, _records.PackLocation(unit.PageId, unit.SlotIndex)));
+                        prunable.Add(new PrunableVersion(deleter.Value, ownerId, _records.PackLocation(pageId, slot)));
                     }
                 }
             }
+
+            // A single page can supply several complete batches.
+            while (mutations.Count >= mutationBatchSize) { ApplyBatch(); }
         }
 
-        ApplyBatch();
+        if (mutations.Count != 0) { ApplyBatch(); }
 
         lock (_sync)
         {
@@ -695,7 +741,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
         switch (entry.Kind)
         {
             case LedgerEntryKind.Created:
-                if (TryReadStamps(pageId, slotIndex, out var createdWriter, out _, out var before) && createdWriter == writer)
+                if (TryReadStamps(pageId, slotIndex, entry.OwnerId, out var createdWriter, out _, out var before) && createdWriter == writer)
                 {
                     _records.Delete(bracket, pageId, slotIndex);
                     // The confirmed stamp read already owns these bytes. Reuse them for
@@ -707,9 +753,8 @@ public sealed class RecordSpaceVersionStore : VersionStore
                 break;
 
             case LedgerEntryKind.Tombstoned:
-                if (TryReadStamps(pageId, slotIndex, out _, out var deleter) && deleter == writer)
+                if (TryReadStamps(pageId, slotIndex, entry.OwnerId, out _, out var deleter, out var record) && deleter == writer)
                 {
-                    var record = _records.Read(pageId, slotIndex);
                     _records.Update(bracket, pageId, slotIndex, RecordVersionStamp.WithoutDeleter(record.Span));
                     removed++;
                 }
@@ -753,7 +798,8 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// holds a record. A reclaimed location reads as nothing to do: a failed statement's bracket
     /// rollback restored a pre-image without the slot (reverting the very insert the entry
     /// recorded), an earlier pass deleted the slot, or the emptied page was freed and perhaps
-    /// reallocated, which the stamp rechecks of the callers then reject.
+    /// reallocated. Storage checks the owner before copying a slot. The caller's
+    /// stamp checks still reject another writer at the same owner's location.
     /// </summary>
     /// <exception cref="StorageCorruptionException">
     /// The version's page failed its checksum or is malformed. The undo or prune fails instead of
@@ -763,16 +809,13 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// keeps that candidate, reclaims the others and then fails the pass.
     /// </exception>
     /// <exception cref="StorageIOException">The version's page could not be read; handled as a failed checksum is.</exception>
-    private bool TryReadStamps(PageId pageId, int slotIndex, out TransactionSequence writer, out TransactionSequence deleter)
-        => TryReadStamps(pageId, slotIndex, out writer, out deleter, out _);
-
-    private bool TryReadStamps(PageId pageId, int slotIndex, out TransactionSequence writer, out TransactionSequence deleter,
+    private bool TryReadStamps(PageId pageId, int slotIndex, ulong ownerId, out TransactionSequence writer, out TransactionSequence deleter,
         out ReadOnlyMemory<byte> record)
     {
         writer = default;
         deleter = default;
 
-        if (!_storage.TryReadRecord(pageId, slotIndex, out record))
+        if (!_storage.TryReadRecord(pageId, slotIndex, ownerId, out record))
         {
             return false;
         }
@@ -795,13 +838,14 @@ public sealed class RecordSpaceVersionStore : VersionStore
         internal static readonly TombstoneComparer Instance = new();
 
         public bool Equals(LedgerEntry left, LedgerEntry right)
-            => left.Kind == right.Kind && left.Location == right.Location && Equals(left.Index, right.Index)
+            => left.Kind == right.Kind && left.OwnerId == right.OwnerId && left.Location == right.Location && Equals(left.Index, right.Index)
                 && left.Key.Span.SequenceEqual(right.Key.Span);
 
         public int GetHashCode(LedgerEntry entry)
         {
             var hash = new HashCode();
             hash.Add(entry.Kind);
+            hash.Add(entry.OwnerId);
             hash.Add(entry.Location);
             hash.Add(entry.Index);
             hash.AddBytes(entry.Key.Span);
@@ -823,7 +867,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
         }
     }
 
-    private readonly record struct PrunableVersion(ulong Deleter, ulong Location);
+    private readonly record struct PrunableVersion(ulong Deleter, ulong OwnerId, ulong Location);
 
     private sealed class DebugView
     {

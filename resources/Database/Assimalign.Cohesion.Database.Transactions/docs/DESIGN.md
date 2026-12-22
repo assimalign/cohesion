@@ -118,14 +118,18 @@ An auto-commit failure leaves no changes.
 
 ### Record stream
 
-The stream concatenates records without padding. Every integer is little-endian.
-A 32-bit total byte length precedes the one-byte kind and repeats at the end so
-rollback can walk backwards without an offset per effect. The lengths include
-both copies. A marker holds the exclusive byte offset after the last kept record.
+The in-memory stream concatenates records without padding. Every integer is
+little-endian. A marker holds the exclusive byte offset after the last kept record.
+Each record starts with a kind byte. For index and memory entries a positive
+32-bit total length follows the kind and repeats at the end. Its final bit
+(the high bit of the last byte) is always clear. A row has a fixed length, so
+the same space holds its physical owner without increasing the undo charge.
+Rows set that final bit to allow reverse traversal, moving the owner's original
+high bit into the high bit of the kind byte. Both identifiers retain all 64 bits.
 
-| Kind | Payload between kind and trailing length | Bytes including framing |
+| Kind | Payload | Bytes including framing |
 |---|---|---:|
-| Created or Tombstoned | Opaque 64-bit packed row location | 17 |
+| Created or Tombstoned | Opaque 64-bit packed row location, 64-bit owner | 17 |
 | IndexEntryCreated or IndexEntryTombstoned | 64-bit entry reference, one-byte adapter id, owned key bytes | 18 + key |
 | Index with a side slot | 64-bit entry reference, id 255, 32-bit side slot, owned key bytes | 22 + key |
 | Memory | 32-bit side slot | 13 |
@@ -477,8 +481,9 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
 
 `TransactionRecovery.Analyze`, `TransactionCoordinator.AnalyzeAndScrub` and `CompleteRecovery`
 accept cancellation. Verification observes it between frames and checkpoint entries.
-Classification checks each summary and anchor identity. Scrub checks between records and
-checkpoint entry checks before the atomic checkpoint. Scrub commits may precede
+Classification checks each summary and anchor identity. The scrub checks before each
+page, slot and mutation batch. Once a batch starts, it runs to completion.
+`CompleteRecovery` checks before the atomic checkpoint. Scrub commits may precede
 cancellation. A caller must preserve the classification journal until all recovery stages
 complete: SQL marks an interrupted open `RecoveryInterrupted` before closing the unpublished
 storage, preventing its normal shutdown checkpoint. The next open reclassifies and finishes
@@ -486,8 +491,9 @@ scrubbing instead of treating the remaining abandoned stamps as committed.
 
 ## Version lookup integrity (#1160)
 
-`VersionStore.GetVisibleVersionAsync` returns absence only for a reclaimed location or an
-invisible version. A checksum failure propagates `StorageCorruptionException` with
+`VersionStore.GetVisibleVersionAsync` takes the physical owner as `objectId` for
+page-backed versions. A reclaimed location, a page belonging to another owner or an
+invisible version returns absence. A checksum failure propagates `StorageCorruptionException` with
 `CK06003` and the page id; the record-space test corrupts media after eviction and proves
 both failure and a successful lookup after repair. Engines translate the storage failure
 at their own boundary. The short-record rule is tracked separately by #1372.
@@ -1318,8 +1324,8 @@ copy of its ledger, recovery, prune-bound, or journal-gate mechanics.
 The seam follows the executable differences between the original implementations:
 
 - `TransactionRecordSpace` supplies read/update/delete and physical location
-  packing/unpacking. The storage's existing unit iterator scans the stamped
-  records. SQL retains its object-id/column tuple and row APIs; KeyValuePair
+  packing/unpacking. The recovery walk is defined on
+  `RecordSpaceVersionStore.ScrubRecovered`. SQL retains its object-id/column tuple and row APIs. KeyValuePair
   retains its key/value tuple and entry APIs. Their current location encoding is
   `(pageId << 16) | (ushort)slotIndex`, but the ledger treats it as an opaque identity.
 - `RecordVersionIndex` supplies stamp-checked erase and clear-deleter operations
@@ -1332,13 +1338,18 @@ The seam follows the executable differences between the original implementations
   seam, retaining its `DatabaseException` when no statement bracket exists.
   Transactions never references the area root or its exceptions.
 
-`RecordSpaceVersionStore` is a ledger over actual records, not a second payload
-store. Logical rollback deletes created versions and clears tombstones only
-when their current stamps match the recorded writer. A failed physical statement
-discards its suffix. A retry can still see a location reclaimed during a prior
-undo bracket. The store reads it with `Storage.TryReadRecord`, which reports a reclaimed location
-(a deleted or reverted slot, a freed page, a page reallocated as a non-data page)
-as nothing to do, and the stamp rechecks reject a location another writer reused.
+`RecordSpaceVersionStore` records the physical owner when the statement reports
+a creation or tombstone under the write gate. While the writer holds the allocation
+stable, `StoragePageManager.GetPageOwner` pins the pool frame directly. The resident
+read allocates no handle and takes no free-space-map lock. An evicted page follows
+the normal checked reload path. A page-backed `AppendVersionAsync` rejects an
+`objectId` different from the page owner before registering undo.
+Undo, recovery and pruning carry
+that owner with each retained location. The owner-aware `Storage.TryReadRecord`
+rejects a missing slot or a freed, repurposed or differently owned page before
+copying a record. Even at a matching owner, logical rollback deletes a creation
+or clears a tombstone only when its current stamp matches the recorded writer.
+A failed physical statement discards its suffix.
 Committed tombstones enter the prunable set. Only committed writers enter it, so a
 rollback searches the set for the writer's tombstones only when the writer has a
 ledger: a transaction that wrote nothing, such as a read-committed statement's
@@ -1742,7 +1753,7 @@ Statement apply, logical undo, and pruning share one semaphore. Engine conflict
 locks are acquired before statement apply, keeping genuine lock waits outside
 that semaphore and visible to deadlock detection. **The coordinator's checkpoint takes it
 too (#1254).** A storage checkpoint runs only while no storage bracket is active, and every
-bracket the coordinator opens runs under the semaphore, so `Checkpoint(CancellationToken)`
+statement, logical undo and prune bracket runs under the semaphore, so `Checkpoint(CancellationToken)`
 waits for the statement applying now and runs before the next one is admitted. Without it a
 sustained statement load kept a bracket open almost all the time, the engines' checkpoint
 workers were refused as busy on nearly every pass, and the journal grew without bound; the
@@ -1796,8 +1807,17 @@ spilling them to the journal past a budget, but batching keeps undo brackets sho
 batch commits before the next begins. Stamp checks
 make retries idempotent even when earlier batches committed before a later batch
 failed: the full ledger is requeued, already-undone versions are skipped, and the
-remaining work completes. Recovery scrub keeps at most 64 replacement payloads in
-memory. The transaction limit bounds the volatile ledger. Prune candidates still scale with record count.
+remaining work completes.
+
+During exclusive recovery the scrub scans every allocated Data page in physical
+order, including unregistered and abandoned owners. With one scan pin per page
+it reads the owner and slot count, skips zero-length slots and reads just the
+16 stamp bytes of each live slot. A shorter live record is corruption. A zero
+stamp needs no action. The scrub queues locations and stamps, releases the pin,
+then drains full batches and carries any remainder to the next page. At most one
+page of candidates plus an incomplete batch waits for undo. Each bracket reads
+the record again against the saved owner and both stamps before mutating it.
+The transaction limit bounds the volatile ledger. Prune candidates still scale with record count.
 
 The safe prune bound starts at `max(manager.PruneBound, recoveredSequenceFloor)`
 and is reduced to every open context's `Snapshot.Minimum`. A snapshot captured

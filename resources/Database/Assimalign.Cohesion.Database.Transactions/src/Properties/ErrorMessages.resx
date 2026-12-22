@@ -7,6 +7,9 @@
   <data name="VersionRecordTooShort" xml:space="preserve">
     <value>Versioned record contains {0} bytes; at least {1} are required for its stamps.</value>
   </data>
+  <data name="VersionOwnerMismatch" xml:space="preserve">
+    <value>Object id {0} does not match the physical page owner {1}.</value>
+  </data>
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
   <data name="LockManagerEnterEngineModeFailure" xml:space="preserve"><value>The lock manager is already in engine mode.</value></data>

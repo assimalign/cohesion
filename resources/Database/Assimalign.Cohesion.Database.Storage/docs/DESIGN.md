@@ -1228,12 +1228,18 @@ there. No read failure is classified as reclamation. The allocation check and th
 atomic, so a page freed after the check, and perhaps reallocated, is pinned anyway; it then fails
 the type, owner or slot check. Catching the pin's "not allocated" failure and checking the map
 again would not do: a page freed and reallocated between the two checks reads as an I/O error,
-which a two-second race test (`StorageRecordReclamationTests`) reproduces on every run. The overload
-without an owner serves the version ledger, which does not know a record's owner and rechecks its
-stamps instead. Type, owner, slot and payload are inside one frame-sequence confirmation.
+which a two-second race test (`StorageRecordReclamationTests`) reproduces on every run.
+Type, owner, slot and payload are inside one frame-sequence confirmation.
 A free/reuse rewrite cannot publish torn geometry or a partly overwritten payload; stable
 reclamation still returns false and stable corruption still throws. This extends #1371's
 rollback-only confirmation to every in-place writer (D1).
+
+`StoragePageManager.GetPageOwner` reads the header tag while the caller holds a data
+page's allocation stable. A resident read pins the frame without a handle or a free-space
+map lookup. After eviction, `GetPage` checks allocation before loading any bytes. Both
+paths refuse page zero, free or reclaimed pages and every other page type except Data.
+The version ledger records this owner at write time. Later reads of a stale location use
+the owner overload of `TryReadRecord` and recheck the version stamps.
 
 A scan meets the same reclamation without a reference. `StorageUnitIterator`
 can retain an owner snapshot or a pin across `MoveNext` calls. Rollback can

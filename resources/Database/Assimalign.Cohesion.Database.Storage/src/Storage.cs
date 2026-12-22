@@ -2033,13 +2033,12 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Reads the record at a location captured earlier (an index entry, a cached directory
-    /// reference, a version-ledger entry) when the location still holds a record on a data
-    /// page of any owner.
+    /// reference) when the location still holds a record on a data page of any owner.
     /// </summary>
     /// <remarks>
     /// The classification is the one <see cref="TryReadRecord(PageId, int, ulong, out ReadOnlyMemory{byte})"/>
-    /// describes, without the owner check: a caller that does not know the record's owner,
-    /// such as the version ledger, rechecks the record's stamps instead.
+    /// describes, without the owner check: a caller that does not know the record's owner
+    /// validates the record it gets by other means.
     /// </remarks>
     /// <param name="pageId">The page the reference names.</param>
     /// <param name="slotIndex">The slot the reference names.</param>

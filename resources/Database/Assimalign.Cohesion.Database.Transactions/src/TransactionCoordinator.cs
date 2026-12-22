@@ -944,7 +944,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <see cref="CompleteRecovery"/> — the checkpoint must come last because
     /// the truncation destroys the lifecycle records classification reads.
     /// </summary>
-    /// <param name="cancellationToken">Cancels classification and scrub between records.</param>
+    /// <param name="cancellationToken">Checked between anchor and journal identities during
+    /// classification and before each page, slot and mutation batch during the scrub.</param>
     /// <returns>The recovery classification, for the caller's own scrub passes.</returns>
     /// <exception cref="OperationCanceledException">Recovery was interrupted; the caller must retain its classification journal.</exception>
     /// <remarks>
@@ -1013,10 +1014,11 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// </exception>
     /// <exception cref="OperationCanceledException">The wait for the apply gate was canceled.</exception>
     /// <remarks>
-    /// A checkpoint truncates the journal only while no storage bracket is active. Every
-    /// statement, undo, prune and recovery-scrub bracket of the coordinator runs under the apply
-    /// gate, so without taking it a checkpoint under a sustained write load found a bracket
-    /// open nearly every time, was refused as busy, and the journal grew without bound. Taking
+    /// A checkpoint truncates the journal only while no storage bracket is active. The
+    /// coordinator runs statement, logical undo and prune brackets under the apply gate.
+    /// Recovery scrubs run outside the gate during exclusive open, before any session exists.
+    /// Without the gate, a checkpoint under sustained writes found a bracket open nearly
+    /// every time, was refused as busy, and the journal grew without bound. Taking
     /// the gate waits for the statement already applying, however long it runs (an index build
     /// or an <c>INSERT ... SELECT</c> applies in one bracket); a caller that checkpoints several
     /// databases in turn uses <see cref="TryCheckpoint"/>, so one long statement does not hold

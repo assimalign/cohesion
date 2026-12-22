@@ -160,6 +160,46 @@ public sealed class UndoLedgerTests
         ledger.Bytes.ShouldBe(0L);
     }
 
+    /// <summary>
+    /// Exercises forward and reverse traversal at every split of a row across chunks.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Ledger: 17-byte rows preserve full owners in both directions after truncation")]
+    public void Append_OwnedRowsAcrossChunkBoundary_ShouldPreserveChargeAndReverseOffsets()
+    {
+        // Arrange
+        for (int split = 0; split <= 17; split++)
+        {
+            using var ledger = new UndoLedger(UndoLedger.DefaultLimit, ArrayPool<byte>.Shared);
+            var adapter = new Probe();
+            var low = new UndoLedger.Entry(UndoLedger.Kind.Created, ulong.MaxValue, OwnerId: long.MaxValue);
+            var high = new UndoLedger.Entry(UndoLedger.Kind.Tombstoned, 1UL << 63, OwnerId: ulong.MaxValue);
+            ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 7, adapter, new byte[UndoLedger.ChunkSize - 18 - split]));
+            int row = ledger.Position;
+
+            // Act
+            ledger.Append(low);
+            ledger.Append(high);
+            ledger.Append(new(UndoLedger.Kind.Memory, 0, adapter));
+            ledger.Truncate(row);
+            ledger.Append(high);
+            ledger.Append(low);
+            ledger.Append(new(UndoLedger.Kind.Memory, 0, adapter));
+
+            // Assert
+            row.ShouldBe(UndoLedger.ChunkSize - split);
+            ledger.Next(0).ShouldBe(row);
+            ledger.Next(row).ShouldBe(row + 17);
+            ledger.Next(row + 17).ShouldBe(row + 34);
+            ledger.Previous(ledger.Position).ShouldBe(row + 34);
+            ledger.Previous(row + 34).ShouldBe(row + 17);
+            ledger.Previous(row + 17).ShouldBe(row);
+            ledger.Previous(row).ShouldBe(0);
+            ledger.Read(row).ShouldBe(high);
+            ledger.Read(row + 17).ShouldBe(low);
+            ledger.Read(row + 34).Index.ShouldBeSameAs(adapter);
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Unique callbacks are charged and keys survive adapter table overflow")]
     public void Append_MixedAdapters_ShouldRetainOnlyLiveSideSlots()
     {

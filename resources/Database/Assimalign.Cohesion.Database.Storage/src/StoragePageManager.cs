@@ -185,6 +185,61 @@ public sealed class StoragePageManager
     }
 
     /// <summary>
+    /// Reads the owner of a data page whose allocation the caller already holds stable.
+    /// </summary>
+    /// <remarks>
+    /// A writer registering undo reads a resident frame without consulting the free-space
+    /// map or allocating a handle. If the frame was evicted, <see cref="GetPage"/> checks
+    /// allocation before reloading it. This read cannot establish whether a stale
+    /// location still belongs to a record. Backing handle failures propagate to the caller.
+    /// </remarks>
+    /// <param name="pageId">The allocated page to inspect.</param>
+    /// <returns>The physical owner stored in the page header.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The page offset is outside the stream address range.</exception>
+    /// <exception cref="StorageIOException">The page is not an allocated data page, the stream
+    /// ends inside the page, or every buffer frame is pinned.</exception>
+    /// <exception cref="StorageCorruptionException">The page or its recovery records fail validation.</exception>
+    /// <exception cref="StorageFormatException">A recovered view encounters an unsupported journal frame.</exception>
+    /// <exception cref="StorageTransactionException">Nested mutable scopes cross threads during the read.</exception>
+    /// <exception cref="StorageOfflineException">Reload needs a dirty page written back and the
+    /// storage or journal is offline or goes offline flushing the journal.</exception>
+    /// <exception cref="System.IO.IOException">The backing handle fails during reload or eviction.</exception>
+    /// <exception cref="NotSupportedException">The backing handle does not support the required operation.</exception>
+    /// <exception cref="ObjectDisposedException">The pool or backing handle has been disposed.</exception>
+    /// <exception cref="OperationCanceledException">The recovered view's read was canceled.</exception>
+    /// <exception cref="ThreadInterruptedException">The thread was interrupted while waiting.</exception>
+    public ulong GetPageOwner(PageId pageId)
+    {
+        ThrowIfHeaderPage(pageId);
+        ArgumentOutOfRangeException.ThrowIfNegative(pageId.Value, nameof(pageId));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(pageId.Value, long.MaxValue / Page.Size - 1, nameof(pageId));
+        if (_bufferPool.PinIfResident(pageId) is { } frame)
+        {
+            try { return ReadDataOwner(pageId, frame); }
+            finally { _bufferPool.Unpin(frame); }
+        }
+
+        using var handle = GetPage(pageId);
+        return ReadDataOwner(pageId, handle.Entry);
+    }
+
+    private static ulong ReadDataOwner(PageId pageId, StorageBufferPool.BufferEntry frame)
+    {
+        while (true)
+        {
+            long sequence = frame.BeginRead();
+            var type = frame.Page.Type;
+            ulong owner = frame.Page.OwnerId;
+            if (!frame.IsUnchangedSince(sequence)) { continue; }
+            if (type != PageType.Data)
+            {
+                throw new StorageIOException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PageNotAllocated, (long)pageId));
+            }
+            return owner;
+        }
+    }
+
+    /// <summary>
     /// Retrieves a page by its identifier. The page is loaded from the buffer pool
     /// if cached, or read from the storage stream if not.
     /// </summary>
