@@ -14,7 +14,6 @@ using Assimalign.Cohesion.Database.Storage.Units;
 
 namespace Assimalign.Cohesion.Database.Storage.FormatProbeFixture;
 
-// The caller disables Unix file locking in this process. Windows sharing still applies.
 internal static class DatabaseLeaseProbe
 {
     private const string signature = "COHSQLCREATE1\n";
@@ -23,6 +22,26 @@ internal static class DatabaseLeaseProbe
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_BeforeProvisioning")]
     private static extern void BeforeProvisioning(SqlDatabaseEngine engine, Action<SqlDatabase> observe);
 
+    // The parent holds the data file exclusively throughout this process.
+    internal static async Task OpenAsync(string root, string model, bool declare)
+    {
+        DatabaseEngine? engine = null;
+        try
+        {
+            engine = await BuildAsync(root, model, declare);
+            if (!declare) { await engine.OpenDatabaseAsync("sales"); }
+        }
+        catch (DatabaseException failure) when (declare || engine is not null && !engine.TryGetDatabase("sales", out _))
+        {
+            Console.WriteLine($"REFUSED {failure.Diagnostics.Single().Code}");
+        }
+        finally
+        {
+            if (engine is not null) { await engine.DisposeAsync(); }
+        }
+    }
+
+    // The caller disables Unix file locking in this mode. Windows sharing still applies.
     internal static async Task RunAsync(string root, string model)
     {
         string directory = Path.Combine(root, "sales");
