@@ -239,7 +239,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS02055 | Incompatible value types, including distinct enums, COLLATE on an enum, an undeclared enum result, JSONB containment and key operands, array operand or element types, and an array index, dimension or start argument of the wrong SQL type (42804) |
 | CS02062 | Values/types |
 | CS02063 | Values/types |
-| CS02064 | An old column value, USING result, dependent DEFAULT or generation expression lacks an assignment cast (42804). This includes array elements. For ALTER COLUMN TYPE, both migration writers check only built-in casts. They refuse changes that require an application cast. |
+| CS02064 | An old column value, USING result, dependent DEFAULT or generation expression lacks an assignment cast (42804). This includes array elements. For ALTER COLUMN TYPE, the schema script renderer checks only built-in casts and refuses changes that require an application cast. |
 | CS02065 | Values/types — Recursive anchor, recursive output or declared column-list width mismatch (42601) |
 | CS02066 | Values/types — Recursive UNION changes the anchor type, domain or type modifiers; cast hint (42804) |
 | CS02067 | Values/types — Recursive UNION changes or conflicts with the anchor collation; COLLATE hint (42P21) |

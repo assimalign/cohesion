@@ -19,7 +19,7 @@ flowchart LR
 | `Assimalign.Cohesion.Database.Sql.Schema` | Compile canonical documents, classify changes, order operations and generate portable SQL |
 | `Assimalign.Cohesion.Database.Sql` | Open databases and run scripts with ordinary checksum, statement receipt and recovery rules |
 | `Assimalign.Cohesion.Database.Sql.Language` | Parse SQL and render expressions |
-| `Assimalign.Cohesion.Sdk.Database.Tasks` | Extract declarations and export migrations with the SDK's own SQL policy |
+| `Assimalign.Cohesion.Sdk.Database.Tasks` | Extract declarations and write the same `PlanForScript` statements with a file header |
 
 The engine references neither schema assembly. Import the add-on namespace for
 [builder extensions](OVERVIEW.md#declare-a-database). A weak registration table prevents

@@ -1,14 +1,22 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
+// Test data shared with Sql.Schema.Tests for raw operations and compensation SQL.
 namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
 internal static class MigrationAlterColumnCases
 {
+    internal static string GoldenPath => GetGoldenPath();
+
+    private static string GetGoldenPath([CallerFilePath] string source = "")
+        => Path.Combine(Path.GetDirectoryName(source)!, "MigrationAlterColumn.expected.txt");
+
     internal static IEnumerable<(string Name, CompiledSchemaColumn Previous, CompiledSchemaColumn Desired)> All()
     {
         CompiledSchemaColumn integer = new("Value", DatabaseType.Int32, true);
@@ -144,9 +152,11 @@ internal static class MigrationAlterColumnCases
         yield return ("scale-without-precision", new("Value", DatabaseType.Decimal, true, Scale: 2));
     }
 
-    internal static IEnumerable<(string Name, SqlSchemaMigrationPlan Plan)> DdlPlans()
+    internal static IEnumerable<(string Name, SqlSchemaMigrationPlan Plan)> DdlPlans(bool includeInvalidDeclarations = true)
     {
-        var columns = All().SelectMany(item => new[] { item.Previous, item.Desired }).Concat(InvalidDeclarations().Select(item => item.Column))
+        var types = All().SelectMany(item => new[] { item.Previous, item.Desired });
+        if (includeInvalidDeclarations) { types = types.Concat(InvalidDeclarations().Select(item => item.Column)); }
+        var columns = types
             .Select(column => column with { Name = "Value", IsNullable = true, DefaultLiteral = null }).Distinct().ToArray();
         string[] names = ["select", "LOCALTIME", "MixedCase", "café", "quote\"name"];
         for (int index = 0; index < columns.Length; index++)

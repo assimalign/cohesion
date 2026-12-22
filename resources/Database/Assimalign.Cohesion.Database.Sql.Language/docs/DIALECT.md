@@ -7898,8 +7898,9 @@ The add-on refuses those plans before any script runs in that database. SQL has 
 column-reorder operation. The add-on ignores declaration order for surviving columns
 and appends new columns. A pure reorder records a revision with no table change.
 `SELECT *` and `INSERT` without a column list follow physical order. Name columns
-explicitly to keep fresh and upgraded databases interchangeable. SDK file export
-retains its separate refusal of column reordering.
+explicitly to keep fresh and upgraded databases interchangeable. SDK migration files
+contain the same ordered DDL with a comment header. A pure reorder produces no DDL,
+so the SDK reports no changes and writes no migration or baseline.
 
 ## Quoted calls (#1103 review)
 

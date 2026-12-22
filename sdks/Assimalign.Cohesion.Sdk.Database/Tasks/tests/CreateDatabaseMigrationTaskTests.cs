@@ -163,7 +163,7 @@ public class CreateDatabaseMigrationTaskTests
         Path.GetFileName(task.MigrationPath).ShouldBe("0001_initial.sql");
         Path.GetFileName(task.BaselinePath).ShouldBe("0001_initial.schema.json");
         string script = File.ReadAllText(task.MigrationPath);
-        script.ShouldContain("CREATE TABLE IF NOT EXISTS dbo.Orders (Id BIGINT PRIMARY KEY NOT NULL);");
+        script.ShouldContain("CREATE TABLE dbo.Orders (Id BIGINT NOT NULL, CONSTRAINT PK_Orders PRIMARY KEY (Id));");
         script.ShouldNotContain("BEGIN;");
         script.ShouldNotContain("COMMIT;");
         SqlCompiledSchemaSerializer.Read(task.BaselinePath).Hash.ShouldBe(CreateSchema(includeDescription: false).Hash);
@@ -329,7 +329,7 @@ public class CreateDatabaseMigrationTaskTests
         task.Execute().ShouldBeTrue(string.Join(Environment.NewLine, engine.Errors.Select(static error => error.Message)));
 
         File.ReadAllText(task.MigrationPath)
-            .ShouldContain("CREATE TABLE IF NOT EXISTS dbo.Sessions (Id TEXT PRIMARY KEY NOT NULL);");
+            .ShouldContain("CREATE TABLE dbo.Sessions (Id TEXT NOT NULL, CONSTRAINT PK_Sessions PRIMARY KEY (Id));");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Create migration: required column without backfill fails")]
@@ -347,7 +347,7 @@ public class CreateDatabaseMigrationTaskTests
 
         task.Execute().ShouldBeFalse();
 
-        engine.Errors.ShouldContain(error => error.Code == "COHDBSDK206");
+        engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("CS03105");
         File.Exists(Path.Combine(migrationsRoot, "0002_required-description.sql")).ShouldBeFalse();
         File.Exists(Path.Combine(migrationsRoot, "0002_required-description.schema.json")).ShouldBeFalse();
     }

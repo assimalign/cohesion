@@ -3,7 +3,7 @@ using System.Linq;
 using Assimalign.Cohesion.Database.Types;
 
 // Deviates from the repo RootNamespace rule per shared-source design: the stateless SQL
-// expression reader keeps its owning language namespace in the schema and migration writers.
+// expression reader keeps its owning language namespace in the schema validator and script renderer.
 namespace Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 internal static class SqlScalarExpressionReader

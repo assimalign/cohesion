@@ -1,18 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
+using Microsoft.Build.Framework;
+
 using Assimalign.Cohesion.Database;
-using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
-
-using Microsoft.Build.Framework;
 
 namespace Assimalign.Cohesion.Sdk.Database.Tasks;
 
@@ -185,7 +184,9 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
             SqlCompiledSchema? current = latest is null
                 ? null
                 : SqlCompiledSchemaSerializer.Read(latest.Path);
-            SqlSchemaMigrationPlan plan = SqlSchemaMigrationPlanner.Plan(current, desired);
+            var statements = new List<string>();
+            SqlSchemaMigrationPlan plan = SqlSchemaMigrationPlanner.PlanForScript(current, desired,
+                (_, statement) => statements.Add(statement));
             if (plan.IsEmpty)
             {
                 Log.LogError(
@@ -225,7 +226,7 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
                 return false;
             }
 
-            string script = SqlMigrationWriter.Write(prefix, plan);
+            string script = WriteMigration(prefix, plan, statements);
             string baseline = SqlCompiledSchemaSerializer.Serialize(desired);
             Directory.CreateDirectory(migrationsRoot);
             WritePair(MigrationPath, script, BaselinePath, baseline);
@@ -236,9 +237,16 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
         }
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or ArgumentException or
-            InvalidOperationException or InsufficientExecutionStackException or SqlSchemaValidationException or SqlSchemaMigrationException)
+            InvalidOperationException or InsufficientExecutionStackException or SqlSchemaValidationException)
         {
             Log.LogError(null, "COHDBSDK206", null, null, 0, 0, 0, 0, exception.Message);
+            return false;
+        }
+        catch (DatabaseException exception)
+        {
+            // Preserve the planner's operation context and the underlying SQL diagnostic code.
+            var error = exception.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+            Log.LogError(null, error?.Code ?? exception.Diagnostics[0].Code, null, null, 0, 0, 0, 0, exception.Message);
             return false;
         }
     }
@@ -316,8 +324,6 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
 
     internal static void ParseMigrationStatement(string text)
     {
-        // Validate both directions at the dialect's ceiling,
-        // even though a migration file carries forward statements only.
         var statement = new SqlQueryParser(new SqlQueryParserOptions
         {
             ExpressionNestingLimit = SqlQueryParserOptions.MaximumExpressionNestingLimit,
@@ -332,286 +338,18 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
         throw new DatabaseException(message, statement.Diagnostics);
     }
 
-    private static class SqlMigrationWriter
+    internal static string WriteMigration(string migrationName, SqlSchemaMigrationPlan plan, IReadOnlyList<string> statements)
     {
-        internal static string Write(string migrationName, SqlSchemaMigrationPlan plan)
+        var builder = new StringBuilder();
+        builder.Append("-- Cohesion database migration ").Append(migrationName).Append('\n');
+        builder.Append("-- Source schema: ").Append(plan.SourceHash ?? "<empty>").Append('\n');
+        builder.Append("-- Target schema: ").Append(plan.TargetHash).Append('\n');
+        builder.Append("-- Each migration statement commits independently.\n");
+        foreach (string statement in statements)
         {
-            var builder = new StringBuilder();
-            builder.Append("-- Cohesion database migration ").Append(migrationName).Append('\n');
-            builder.Append("-- Source schema: ").Append(plan.SourceHash ?? "<empty>").Append('\n');
-            builder.Append("-- Target schema: ").Append(plan.TargetHash).Append('\n');
-            builder.Append("-- Each migration statement commits independently.\n");
-            foreach (SqlSchemaMigrationOperation operation in plan.Operations)
-            {
-                WriteOperation(builder, operation);
-            }
-            return builder.ToString();
+            ParseMigrationStatement(statement);
+            builder.Append(statement).Append('\n');
         }
-
-        private static void WriteOperation(StringBuilder builder, SqlSchemaMigrationOperation operation)
-        {
-            switch (operation.Kind)
-            {
-                case SqlSchemaMigrationOperationKind.AddTable:
-                    WriteAddTable(builder, Required(operation.Table, operation));
-                    break;
-                case SqlSchemaMigrationOperationKind.DropTable:
-                    builder.Append("DROP TABLE IF EXISTS ").Append(QualifiedTable(operation.ObjectName)).Append(";\n");
-                    break;
-                case SqlSchemaMigrationOperationKind.AddColumn:
-                    CompiledSchemaColumn addedColumn = Required(operation.Column, operation);
-                    if (!addedColumn.IsNullable && CanonicalDefault(addedColumn.DefaultLiteral) is null)
-                    {
-                        throw Unsupported(
-                            operation,
-                            ErrorMessages.RequiredColumnDefaultMissing);
-                    }
-                    builder.Append("ALTER TABLE ").Append(QualifiedTable(Required(operation.ParentName, operation)))
-                        .Append(" ADD COLUMN ");
-                    WriteColumn(builder, addedColumn, isPrimaryKey: false);
-                    builder.Append(";\n");
-                    break;
-                case SqlSchemaMigrationOperationKind.AlterColumn:
-                    SqlMigrationLowering.RenderAlterColumns(operation,
-                        (_, statement, rollback) =>
-                        {
-                            ParseMigrationStatement(statement);
-                            if (rollback is not null) { ParseMigrationStatement(rollback); }
-                            builder.Append(statement).Append('\n');
-                        }, SqlMigrationDefaultLiteral.CanonicalDefault);
-                    break;
-                case SqlSchemaMigrationOperationKind.DropColumn:
-                    builder.Append("ALTER TABLE ").Append(QualifiedTable(Required(operation.ParentName, operation)))
-                        .Append(" DROP COLUMN ").Append(Identifier(operation.ObjectName)).Append(";\n");
-                    break;
-                case SqlSchemaMigrationOperationKind.AddIndex:
-                    WriteAddIndex(builder, Required(operation.ParentName, operation), Required(operation.Index, operation));
-                    break;
-                case SqlSchemaMigrationOperationKind.DropIndex:
-                    builder.Append("DROP INDEX IF EXISTS ").Append(Identifier(operation.ObjectName))
-                        .Append(" ON ").Append(QualifiedTable(Required(operation.ParentName, operation))).Append(";\n");
-                    break;
-                case SqlSchemaMigrationOperationKind.AlterTable:
-                    throw Unsupported(operation, ErrorMessages.AlterMetadataUnsupported);
-                case SqlSchemaMigrationOperationKind.AddDomain or SqlSchemaMigrationOperationKind.DropDomain:
-                    // Standalone exports rely on a host registration for each domain.
-                    builder.Append("-- ").Append(operation.Kind == SqlSchemaMigrationOperationKind.AddDomain ? "Domain added: " : "Domain dropped: ")
-                        .Append(Identifier(operation.ObjectName)).Append(" (requires host registration; no statement)\n");
-                    break;
-                default:
-                    throw Unsupported(operation, ErrorMessages.MigrationKindUnknown);
-            }
-        }
-
-        private static void WriteAddTable(StringBuilder builder, CompiledSchemaTable table)
-        {
-            if (table.Constraints.Count > 0)
-            {
-                throw new InvalidOperationException(
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MigrationConstraintsUnsupported, table.Name));
-            }
-
-            builder.Append("CREATE TABLE IF NOT EXISTS ").Append(QualifiedTable(table.Name)).Append(" (");
-            for (int index = 0; index < table.Columns.Count; index++)
-            {
-                if (index > 0)
-                {
-                    builder.Append(", ");
-                }
-
-                CompiledSchemaColumn column = table.Columns[index];
-                WriteColumn(builder, column, IsPrimaryKeyColumn(table.PrimaryKey, column.Name));
-            }
-
-            builder.Append(");\n");
-        }
-
-        private static void WriteAddIndex(StringBuilder builder, string table, CompiledSchemaIndex index)
-        {
-            builder.Append("CREATE ");
-            if (index.IsUnique)
-            {
-                builder.Append("UNIQUE ");
-            }
-            builder.Append("INDEX IF NOT EXISTS ").Append(Identifier(index.Name))
-                .Append(" ON ").Append(QualifiedTable(table))
-                .Append(" (");
-            for (int i = 0; i < index.Columns.Count; i++)
-            {
-                if (i > 0) { builder.Append(", "); }
-                builder.Append(Identifier(index.Columns[i])).Append(index.KeyOrders[i] switch
-                {
-                    CompiledSchemaIndexKeyOrder.AscendingNullsLast => " NULLS LAST",
-                    CompiledSchemaIndexKeyOrder.DescendingNullsLast => " DESC",
-                    CompiledSchemaIndexKeyOrder.DescendingNullsFirst => " DESC NULLS FIRST",
-                    _ => "",
-                });
-            }
-            builder.Append(')');
-            if (index.Predicate is { } predicate)
-            {
-                // Parse both the fragment and a parenthesized carrier to reject trailing
-                // statements, clauses and comments. Only the rendered AST reaches SQL.
-                var expression = ParseDefault(predicate, predicate: true);
-                _ = ParseDefault($"({predicate})", predicate: true);
-                builder.Append(" WHERE ").Append(SqlExpressionRenderer.Render(expression));
-            }
-            builder.Append(";\n");
-        }
-
-        private static void WriteColumn(StringBuilder builder, CompiledSchemaColumn column, bool isPrimaryKey)
-        {
-            builder.Append(Identifier(column.Name)).Append(' ').Append(SqlType(column));
-            if (isPrimaryKey)
-            {
-                builder.Append(" PRIMARY KEY");
-            }
-
-            builder.Append(isPrimaryKey || !column.IsNullable ? " NOT NULL" : " NULL");
-            if (column.DefaultLiteral is not null)
-            {
-                builder.Append(" DEFAULT ").Append(CanonicalDefault(column.DefaultLiteral) ?? "NULL");
-            }
-        }
-
-        private static string? CanonicalDefault(string? text)
-        {
-            if (text is null)
-            {
-                return null;
-            }
-
-            // Match the runtime's literal-only declaration admission. The second parse prevents
-            // a terminator or trailing comment from escaping the expression; render only the AST.
-            SqlExpression literal = ParseDefault(text);
-            _ = ParseDefault($"({text})");
-            return literal is SqlLiteralExpression { LiteralType: SqlLiteralType.Null } ? null : SqlExpressionRenderer.Render(literal);
-        }
-
-        private static SqlExpression ParseDefault(string text, bool predicate = false)
-        {
-            const string carrierTable = "__migration_default";
-            var statement = new SqlQueryParser().Parse($"SELECT * FROM {carrierTable} WHERE {text}");
-            if (statement.Diagnostics.Any(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error) ||
-                statement is not SqlQueryStatement { SqlExpression: SqlSelectExpression select } ||
-                select.Where is not { } literal || !predicate && !IsDefaultLiteral(literal) || select.IsDistinct || select.Columns.Count != 1 ||
-                select.Columns[0] is not { Expression: SqlStarExpression, Alias: null } ||
-                select.From is not [{ Table: SqlTableReference { TableName: carrierTable, SchemaName: null, Alias: null }, Joins.Count: 0 }] ||
-                select.GroupBy.Count > 0 || select.Having is not null ||
-                select.OrderBy.Count > 0 || select.Limit is not null || select.Offset is not null)
-            {
-                throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    predicate ? ErrorMessages.MigrationPredicateInvalid : ErrorMessages.DefaultLiteralInvalid, text));
-            }
-
-            return literal;
-        }
-
-        private static bool IsDefaultLiteral(SqlExpression expression)
-            => expression is SqlLiteralExpression or SqlUnaryExpression
-            {
-                Operator: SqlUnaryOperator.Negate,
-                Operand: SqlLiteralExpression { LiteralType: SqlLiteralType.Integer or SqlLiteralType.Float }
-            };
-
-        private static string SqlType(CompiledSchemaColumn column)
-        {
-            if (!string.IsNullOrWhiteSpace(column.CustomType))
-            {
-                // A domain's name or a built-in type name as declared (phase E3); the compiled schema
-                // checked its shape, an identifier with up to two unsigned arguments.
-                return column.CustomType;
-            }
-
-            return column.Type switch
-            {
-                DatabaseType.Boolean => "BOOLEAN",
-                DatabaseType.Int8 => "TINYINT",
-                DatabaseType.Int16 => "SMALLINT",
-                DatabaseType.Int32 => "INT",
-                DatabaseType.Int64 => "BIGINT",
-                DatabaseType.Float32 => "REAL",
-                DatabaseType.Float64 => "DOUBLE",
-                DatabaseType.Decimal => DecimalTypeName(column),
-                DatabaseType.Character => SizedTypeName("CHAR", "CHAR", column.MaxLength ?? 1),
-                DatabaseType.String => SizedTypeName("VARCHAR", "TEXT", column.MaxLength),
-                DatabaseType.Binary => SizedTypeName("VARBINARY", "BLOB", column.MaxLength),
-                DatabaseType.Date => "DATE",
-                DatabaseType.Time => "TIME",
-                DatabaseType.DateTime => "TIMESTAMP",
-                DatabaseType.DateTimeOffset => "TIMESTAMPTZ",
-                DatabaseType.TimeSpan => "INTERVAL",
-                DatabaseType.Guid => "UUID",
-                DatabaseType.Json => "JSON",
-                DatabaseType.JsonBinary => "JSONB",
-                _ => throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MigrationTypeUnsupported, column.Type))
-            };
-        }
-
-        private static string DecimalTypeName(CompiledSchemaColumn column)
-        {
-            if (column.Scale is not null && column.Precision is null)
-            {
-                throw new InvalidOperationException(
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DecimalPrecisionMissing, column.Name));
-            }
-
-            if (column.Precision is null)
-            {
-                return "DECIMAL";
-            }
-
-            string precision = column.Precision.Value.ToString(CultureInfo.InvariantCulture);
-            return column.Scale is null
-                ? $"DECIMAL({precision})"
-                : $"DECIMAL({precision},{column.Scale.Value.ToString(CultureInfo.InvariantCulture)})";
-        }
-
-        private static string SizedTypeName(string sizedName, string unboundedName, int? maxLength)
-            => maxLength is null
-                ? unboundedName
-                : $"{sizedName}({maxLength.Value.ToString(CultureInfo.InvariantCulture)})";
-
-        private static bool IsPrimaryKeyColumn(CompiledSchemaKey? key, string columnName)
-            => key?.Columns.Any(keyColumn => string.Equals(keyColumn, columnName, StringComparison.OrdinalIgnoreCase)) == true;
-
-        private static string ColumnList(System.Collections.Generic.IReadOnlyList<string> columns)
-            => string.Join(", ", columns.Select(Identifier));
-
-        private static string QualifiedTable(string tableName) => $"{Assimalign.Cohesion.Database.Sql.Language.Internal.SqlNamespaceNames.Default}.{Identifier(tableName)}";
-
-        private static string Identifier(string value)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(value);
-            if (!(char.IsLetter(value[0]) || value[0] == '_'))
-            {
-                throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SchemaIdentifierUnsupported, value));
-            }
-
-            for (int index = 1; index < value.Length; index++)
-            {
-                if (!(char.IsLetterOrDigit(value[index]) || value[index] == '_'))
-                {
-                    throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SchemaIdentifierUnsupported, value));
-                }
-            }
-
-            return value;
-        }
-
-        private static InvalidOperationException Unsupported(SqlSchemaMigrationOperation operation, string reason)
-            => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MigrationOperationUnsupported, operation.Kind, QualifiedName(operation), reason));
-
-        private static string QualifiedName(SqlSchemaMigrationOperation operation)
-            => operation.ParentName is null
-                ? operation.ObjectName
-                : $"{operation.ParentName}.{operation.ObjectName}";
-
-        private static T Required<T>(T? value, SqlSchemaMigrationOperation operation) where T : class
-            => value ?? throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MigrationDataMissing, operation.Kind, operation.ObjectName));
-
-        private static string Required(string? value, SqlSchemaMigrationOperation operation)
-            => value ?? throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MigrationParentMissing, operation.Kind, operation.ObjectName));
-
+        return builder.ToString();
     }
 }

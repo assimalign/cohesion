@@ -1,53 +1,106 @@
-using System;
 using System.Collections.Generic;
-using System.Runtime.ExceptionServices;
+using System.IO;
+using System.Linq;
 using System.Text;
 
+using Shouldly;
+
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
+using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Sdk.Database.Tasks;
 
 namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
-/// <summary>Compare standalone exports with the portable renderer, accounting for the export dialect.</summary>
 internal static class MigrationSql
 {
-    internal static List<string> Render(SqlCompiledSchema? current, SqlCompiledSchema desired, bool export = true)
+    internal static List<string> Render(SqlCompiledSchema? current, SqlCompiledSchema desired)
     {
         var statements = new List<string>();
-        try
+        SqlSchemaMigrationPlanner.PlanForScript(current, desired, (_, text) => statements.Add(text));
+        return statements;
+    }
+
+    internal static string[] Statements(CreateDatabaseMigrationTask task)
+    {
+        // Only the four header lines belong to the SDK. An extra comment is a difference.
+        string[] statements = File.ReadAllLines(task.MigrationPath).Skip(4).ToArray();
+        var parser = new SqlQueryParser(new SqlQueryParserOptions
         {
-            SqlSchemaMigrationPlanner.PlanForScript(current, desired, (operation, text) =>
-                statements.Add(export ? ExportSyntax(operation, text) : text));
-        }
-        catch (SqlSchemaMigrationException error) when (error.InnerException is SqlSchemaMigrationException cause)
+            ExpressionNestingLimit = SqlQueryParserOptions.MaximumExpressionNestingLimit,
+        });
+        foreach (string statement in statements)
         {
-            // Compare the precise lowering diagnostic before the script renderer adds object context.
-            ExceptionDispatchInfo.Throw(cause);
+            parser.Parse(statement).Diagnostics.ShouldNotContain(d => d.Severity == DiagnosticSeverity.Error, statement);
         }
         return statements;
     }
 
-    private static string ExportSyntax(SqlSchemaMigrationOperation operation, string sql)
+    internal static string[] VerifyFile(string name, SqlCompiledSchema? current, SqlCompiledSchema desired,
+        string? expectedRefusal = null)
     {
-        switch (operation.Kind)
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        var engine = new RecordingBuildEngine();
+        var task = CreateTask(directory, engine, current, desired);
+        var expected = new List<string>();
+        SqlSchemaMigrationPlan plan;
+        try
         {
-            case SqlSchemaMigrationOperationKind.AddTable:
-                // SDK files use guarded CREATE and spell a single-column key inline.
-                var table = operation.Table!;
-                var builder = new StringBuilder("CREATE TABLE IF NOT EXISTS ")
-                    .Append(SqlMigrationLowering.QualifiedTable(table.Name)).Append(" (");
-                for (int i = 0; i < table.Columns.Count; i++)
-                {
-                    if (i > 0) { builder.Append(", "); }
-                    SqlMigrationLowering.AppendColumn(builder, table.Columns[i], SqlMigrationDefaultLiteral.CanonicalDefault, table.PrimaryKey);
-                }
-                return builder.Append(");").ToString();
-            case SqlSchemaMigrationOperationKind.AddIndex:
-                return sql.Insert(sql.IndexOf("INDEX ", StringComparison.Ordinal) + "INDEX ".Length, "IF NOT EXISTS ");
-            case SqlSchemaMigrationOperationKind.DropIndex:
-                return sql.Insert("DROP INDEX ".Length, "IF EXISTS ");
-            default:
-                return sql;
+            plan = SqlSchemaMigrationPlanner.PlanForScript(current, desired, (_, sql) => expected.Add(sql));
         }
+        catch (SqlSchemaMigrationException refusal)
+        {
+            if (expectedRefusal is not null) { refusal.Diagnostics[0].Code.ShouldBe(expectedRefusal, name); }
+            task.Execute().ShouldBeFalse(name);
+            var error = engine.Errors.ShouldHaveSingleItem();
+            error.Code.ShouldBe(refusal.Diagnostics[0].Code, name);
+            error.Message.ShouldBe(refusal.Message, name);
+            Directory.GetFiles(directory.Path, "*.sql", SearchOption.AllDirectories).ShouldBeEmpty(name);
+            Directory.GetFiles(directory.Path, "*.schema.json", SearchOption.AllDirectories).Length.ShouldBe(current is null ? 1 : 2, name);
+            return [];
+        }
+
+        expectedRefusal.ShouldBeNull(name);
+
+        // Act
+        bool created = task.Execute();
+
+        // Assert
+        if (plan.IsEmpty)
+        {
+            created.ShouldBeFalse(name);
+            engine.Errors.ShouldHaveSingleItem().Code.ShouldBe("COHDBSDK204", name);
+            Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"], name);
+            return [];
+        }
+        created.ShouldBeTrue(name + ": " + string.Join("; ", engine.Errors.Select(error => error.Message)));
+        string[] statements = Statements(task);
+        statements.ShouldBe(expected.ToArray(), name);
+        string prefix = current is null ? "0001" : "0002";
+        string file = $"-- Cohesion database migration {prefix}_{task.MigrationName}\n" +
+            $"-- Source schema: {plan.SourceHash ?? "<empty>"}\n-- Target schema: {plan.TargetHash}\n" +
+            "-- Each migration statement commits independently.\n" + string.Join('\n', expected) + "\n";
+        File.ReadAllBytes(task.MigrationPath).ShouldBe(Encoding.UTF8.GetBytes(file), name);
+        SqlCompiledSchemaSerializer.Read(task.BaselinePath).Hash.ShouldBe(desired.Hash, name);
+        return statements;
+    }
+
+    internal static CreateDatabaseMigrationTask CreateTask(TemporaryDirectory directory, RecordingBuildEngine engine,
+        SqlCompiledSchema? current, SqlCompiledSchema desired)
+    {
+        Directory.CreateDirectory(directory.File("schemas"));
+        SqlCompiledSchemaSerializer.Write(directory.File("schemas/orders.schema.json"), desired);
+        File.WriteAllText(directory.File("schemas/schemas.manifest"), "orders\n");
+        if (current is not null)
+        {
+            Directory.CreateDirectory(directory.File("migrations/orders"));
+            SqlCompiledSchemaSerializer.Write(directory.File("migrations/orders/0001_initial.schema.json"), current);
+        }
+        return new CreateDatabaseMigrationTask
+        {
+            BuildEngine = engine, SchemaDirectory = directory.File("schemas"), DatabaseName = "orders",
+            MigrationsRoot = directory.File("migrations"), MigrationName = "alter-column", Model = "Sql", ProjectDirectory = directory.Path,
+        };
     }
 }

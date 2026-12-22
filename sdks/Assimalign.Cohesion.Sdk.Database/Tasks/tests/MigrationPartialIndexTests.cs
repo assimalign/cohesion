@@ -30,14 +30,19 @@ public sealed class MigrationPartialIndexTests
         Directory.CreateDirectory(directory.File("schemas"));
         SqlCompiledSchemaSerializer.Write(directory.File("schemas/orders.schema.json"), desired);
         File.WriteAllText(directory.File("schemas/schemas.manifest"), "orders\n");
+        var build = new RecordingBuildEngine();
         var task = new CreateDatabaseMigrationTask
         {
-            BuildEngine = new RecordingBuildEngine(), SchemaDirectory = directory.File("schemas"), DatabaseName = "orders",
+            BuildEngine = build, SchemaDirectory = directory.File("schemas"), DatabaseName = "orders",
             MigrationsRoot = directory.File("migrations"), MigrationName = "escape", Model = "Sql", ProjectDirectory = directory.Path
         };
 
         // Act / Assert
+        var refusal = Should.Throw<SqlSchemaMigrationException>(() => MigrationSql.Render(null, desired));
         task.Execute().ShouldBeFalse();
+        var error = build.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe(refusal.Diagnostics[0].Code);
+        error.Message.ShouldBe(refusal.Message);
         Directory.Exists(directory.File("migrations")).ShouldBeFalse();
     }
 
@@ -79,7 +84,7 @@ public sealed class MigrationPartialIndexTests
 
         // Act
         task.Execute().ShouldBeTrue(string.Join(Environment.NewLine, build.Errors.Select(error => error.Message)));
-        string[] statements = File.ReadAllLines(task.MigrationPath).Where(line => !line.StartsWith("--", StringComparison.Ordinal)).ToArray();
+        string[] statements = MigrationSql.Statements(task);
         foreach (string statement in statements) { await session.ExecuteAsync(statement, cancellationToken: CancellationToken.None); }
         string values = nulls ? "(NULL,TRUE),(NULL,TRUE),(NULL,FALSE)" : "(7,TRUE),(7,FALSE)";
         await session.ExecuteAsync("INSERT INTO t VALUES" + values, cancellationToken: CancellationToken.None);
@@ -108,6 +113,7 @@ public sealed class MigrationPartialIndexTests
 
         // Act / Assert
         task.Execute().ShouldBeTrue();
+        MigrationSql.Statements(task).ShouldBe(MigrationSql.Render(null, desired));
         File.ReadAllText(task.MigrationPath).ShouldContain("WHERE note = 'it''s; safe --';", Case.Sensitive);
     }
 }

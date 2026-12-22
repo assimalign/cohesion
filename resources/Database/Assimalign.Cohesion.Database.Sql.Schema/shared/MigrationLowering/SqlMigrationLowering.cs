@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 
 using Assimalign.Cohesion.Database.Language;
@@ -11,11 +10,11 @@ using Assimalign.Cohesion.Database.Types;
 using ErrorMessages = Assimalign.Cohesion.Database.Sql.Schema.Internal.SqlMigrationLoweringErrorMessages;
 
 // Deviates from the repo RootNamespace rule per shared-source design: stateless migration
-// lowering keeps its owning schema namespace in the schema and SDK task assemblies.
+// lowering keeps its owning schema namespace in the script renderer.
 namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
 /// <summary>
-/// Column definitions and ALTER COLUMN lowering shared by the schema package and the SDK.
+/// Column definitions and ALTER COLUMN steps for the schema script renderer.
 /// </summary>
 internal static partial class SqlMigrationLowering
 {
@@ -189,17 +188,10 @@ internal static partial class SqlMigrationLowering
     }
 
     internal static void AppendColumn(StringBuilder builder, CompiledSchemaColumn column,
-        Func<string?, string?> canonicalDefault, CompiledSchemaKey? primaryKey = null, bool afterAlterColumn = false)
+        Func<string?, string?> canonicalDefault, bool afterAlterColumn = false)
     {
         builder.Append(Identifier(column.Name)).Append(' ').Append(TypeName(column, afterAlterColumn));
-
-        // Composite keys are declared at table level. Every key column is still required.
-        bool isPrimaryKey = primaryKey?.Columns.Contains(column.Name, StringComparer.OrdinalIgnoreCase) == true;
-        if (isPrimaryKey && primaryKey!.Columns.Count == 1)
-        {
-            builder.Append(" PRIMARY KEY");
-        }
-        builder.Append(column.IsNullable && !isPrimaryKey ? " NULL" : " NOT NULL");
+        builder.Append(column.IsNullable ? " NULL" : " NOT NULL");
         if (column.DefaultLiteral is not null)
         {
             builder.Append(" DEFAULT ").Append(canonicalDefault(column.DefaultLiteral) ?? "NULL");

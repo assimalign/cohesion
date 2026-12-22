@@ -42,8 +42,9 @@ public sealed class MigrationSharedSourceTests
                "sdks/Assimalign.Cohesion.Sdk.Database/Tasks/src/Assimalign.Cohesion.Sdk.Database.Tasks.csproj"];
         foreach (string consumer in consumers)
         {
-            XDocument.Load(Path.Combine(root, consumer)).Descendants("CohesionSharedSource").ShouldContain(item =>
+            bool linked = XDocument.Load(Path.Combine(root, consumer)).Descendants("CohesionSharedSource").Any(item =>
                 (string?)item.Attribute("Include") == owner && (string?)item.Attribute("Module") == module);
+            linked.ShouldBe(module != "MigrationLowering" || !consumer.StartsWith("sdks/", StringComparison.Ordinal), consumer);
         }
     }
 
@@ -169,7 +170,7 @@ public sealed class MigrationSharedSourceTests
             .ToDictionary(item => (string)item.Attribute("name")!, item => item.Element("value")!.Value);
 
         // Act: inspect both consumers so a new resource reference cannot escape the contract.
-        var bindingKeys = new[] { schema, sdk }.SelectMany(directory => new[] { "SqlMigrationLoweringErrorMessages", "SqlMigrationDefaultBindings", "SqlTypeModifierErrorMessages" }
+        var bindingKeys = new[] { schema, sdk }.SelectMany(directory => new[] { "SqlDefaultLiteralErrorMessages", "SqlTypeModifierErrorMessages" }
             .SelectMany(binding => Regex.Matches(File.ReadAllText(Path.Combine(directory, "Internal", binding + ".cs")),
                 @"ModelErrorMessages\.(\w+)").Select(match => match.Groups[1].Value)));
         var parse = Methods(Path.Combine(sdk, "Tasks/DatabaseTask.CreateMigration.cs"))

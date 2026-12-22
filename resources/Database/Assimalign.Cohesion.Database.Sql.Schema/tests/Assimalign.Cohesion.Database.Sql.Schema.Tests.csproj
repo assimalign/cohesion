@@ -4,6 +4,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Exercise the SDK's raw migration corpus inside the assembly that can inspect the lowering steps. -->
+    <Compile Include="$(CohesionRepositoryDirectory)sdks\Assimalign.Cohesion.Sdk.Database\Tasks\tests\TestObjects\MigrationAlterColumnCases.cs" Link="TestObjects\MigrationAlterColumnCases.cs" />
     <Compile Include="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Sql.Language\tests\TestObjects\SqlTypeModifierCases.cs" Link="TestObjects\SqlTypeModifierCases.cs" />
   </ItemGroup>
   <ItemGroup>

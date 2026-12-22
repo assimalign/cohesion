@@ -2007,7 +2007,7 @@ a residual filter after an equality-prefix seek; LIKE-prefix bounds are future w
 SQ-K3's ordered access. Matching ORDER BY can use forward or backward index scans without
 sorting (SQ-K3, below). Conservative floating predicate admission remains unchanged even though floating key equality/order now matches SQL
 comparison. Schema snapshots, migration
-comparison and runtime/SDK renderers preserve key order through replacement and recovery.
+comparison and the shared script renderer preserve key order through replacement and recovery.
 
 | Code | Condition | SQLSTATE |
 |---|---|---|
@@ -9436,8 +9436,8 @@ for every declared name and rejects evidence for undeclared names. OQL's
 ## Shared SQL rules
 
 The engine and the portable schema package use SQL language sources for built-in types,
-casts and expression classification. The portable schema package and SDK tasks share
-migration lowering. Database.Sql consumes neither migration lowering nor schema types.
+casts and expression classification. The portable schema package renders the migration
+statements used by the add-on and SDK. Database.Sql consumes neither migration lowering nor schema types.
 
 ## Error model
 

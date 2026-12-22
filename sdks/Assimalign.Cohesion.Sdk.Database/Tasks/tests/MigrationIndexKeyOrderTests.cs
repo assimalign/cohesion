@@ -43,7 +43,7 @@ public sealed class MigrationIndexKeyOrderTests
 
         // Act
         task.Execute().ShouldBeTrue(string.Join(Environment.NewLine, build.Errors.Select(error => error.Message)));
-        string[] statements = File.ReadAllLines(task.MigrationPath).Where(line => !line.StartsWith("--", StringComparison.Ordinal)).ToArray();
+        string[] statements = MigrationSql.Statements(task);
         foreach (string statement in statements) { await session.ExecuteAsync(statement, cancellationToken: CancellationToken.None); }
 
         // Assert: compare with runtime SQL, then rebuild the planner's index and
@@ -117,7 +117,7 @@ public sealed class MigrationIndexKeyOrderTests
 
         // Act
         task.Execute().ShouldBeTrue(string.Join(Environment.NewLine, build.Errors.Select(error => error.Message)));
-        string[] statements = File.ReadAllLines(task.MigrationPath).Where(line => !line.StartsWith("--", StringComparison.Ordinal)).ToArray();
+        string[] statements = MigrationSql.Statements(task);
         foreach (string statement in statements) { await session.ExecuteAsync(statement, cancellationToken: CancellationToken.None); }
 
         // Assert

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
-// Deviates from the repo RootNamespace rule per shared-source design: the engine and SDK
+// Deviates from the repo RootNamespace rule per shared-source design: the engine and schema renderer
 // walk persisted SQL expressions in the same order.
 namespace Assimalign.Cohesion.Database.Sql.Language.Internal;
 
@@ -16,7 +16,7 @@ internal static partial class SqlPersistedExpressionWalk
     {
         Func<string, bool>? isRegistered = null;
         BindTableFunctions(ref isRegistered);
-        // The SDK walks subqueries for sequence diagnostics without an engine catalog.
+        // The schema renderer walks subqueries for sequence diagnostics without an engine catalog.
         return isRegistered?.Invoke(name) ??
             name.ToUpperInvariant() is "GENERATE_SERIES" or "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE";
     }

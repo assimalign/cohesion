@@ -15,7 +15,9 @@ using static Assimalign.Cohesion.Database.Sql.Schema.Internal.SqlMigrationLoweri
 
 namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
-/// <summary>Forward-only DDL for receipt-backed scripts. SDK export retains its own statement policy.</summary>
+/// <summary>
+/// Renders the forward DDL used by both SDK migration files and receipt-backed schema scripts.
+/// </summary>
 internal static class SqlSchemaScriptRenderer
 {
     internal static void Render(SqlSchemaMigrationPlan plan, Action<Operation, string>? emit)
