@@ -16,6 +16,44 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sql] - Spilled collated partition and order keys preserve peers and encounter order (#1874)")]
+    public async Task ExecuteAsync_CollatedWindowKeys_ShouldMatchFittingRanks()
+    {
+        // Arrange. Each group of eight contains two partitions with two pairs of peers each.
+        const string sql = """
+            SELECT i, RANK() OVER w, ROW_NUMBER() OVER w
+            FROM generate_series(0,4095) t(i)
+            WINDOW w AS (
+                PARTITION BY i/8, (CASE i%4 WHEN 0 THEN 'É' WHEN 1 THEN 'é' WHEN 2 THEN 'A' ELSE 'a' END) COLLATE case_insensitive
+                ORDER BY (CASE WHEN i%8<4 THEN CASE WHEN i%2=0 THEN 'B' ELSE 'b' END
+                               ELSE CASE WHEN i%2=0 THEN 'A' ELSE 'a' END END) COLLATE case_insensitive)
+            """;
+        await using var reference = await CreateWindowAsync("collated-fit", 67108864);
+        await using var spilled = await CreateWindowAsync("collated-spill", 262144);
+        await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await using var b = await (await spilled.CreateDatabaseAsync("db")).CreateSessionAsync();
+        int sorts = 0;
+        SqlRowCollector.ObserveSpill = phase => { if (phase == "window-keys") { sorts++; } };
+        try
+        {
+            // Act
+            await using var fitting = (DatabaseResultSet)await a.ExecuteAsync(sql);
+            sorts.ShouldBe(0);
+            await using var result = (DatabaseResultSet)await b.ExecuteAsync(sql);
+            var rows = await Rows(result);
+
+            // Assert
+            sorts.ShouldBeGreaterThan(0);
+            rows.ShouldBe(await Rows(fitting));
+            rows.Length.ShouldBe(4096);
+            rows[0].Cells.ShouldBe(new object?[] { 0L, 3L, 3L });
+            rows[1].Cells.ShouldBe(new object?[] { 1L, 3L, 4L });
+            b.LastStatementMetrics!.WindowFrameWorkVisits.ShouldBe(a.LastStatementMetrics!.WindowFrameWorkVisits);
+            b.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
+        }
+        finally { SqlRowCollector.ObserveSpill = null; }
+    }
+
     private static readonly string[] _windowCorpus =
     [
         "SELECT id,ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY k),RANK() OVER(PARTITION BY id%100 ORDER BY k),DENSE_RANK() OVER(PARTITION BY id%100 ORDER BY k),PERCENT_RANK() OVER(PARTITION BY id%100 ORDER BY k),CUME_DIST() OVER(PARTITION BY id%100 ORDER BY k),NTILE(7) OVER(PARTITION BY id%100 ORDER BY k) FROM t",

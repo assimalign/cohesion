@@ -3,6 +3,7 @@
 // Reproduce with scripts/resources/Database/Generate-CollationUnicodeData.ps1; persisted IDs must never change meaning.
 using System;
 
+// Deviates from the repo RootNamespace rule per shared-source design. Types and SQL use the same pinned Unicode tables.
 namespace Assimalign.Cohesion.Database.Types.Internal;
 
 internal static partial class CollationUnicodeData

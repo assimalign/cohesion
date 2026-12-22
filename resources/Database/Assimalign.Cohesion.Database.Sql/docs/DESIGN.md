@@ -2547,8 +2547,24 @@ once-only. Application accumulator internals remain application-owned; the engin
 its fixed state handle, evaluated inputs and sort buffers without inspecting opaque user state.
 
 Window ownership uses a reference-identity ledger with exact power-of-two entry/bucket array
-charges, including simultaneous old/new arrays during growth. Aliased scalar, text, CHAR and
-binary payloads are charged once. Augmented rows replace consumed input rows, and the input
+charges, including simultaneous old/new arrays during growth. A pair of capacity N costs
+48 + 20N bytes. Between spilled partitions, reset clears the used entries, bucket heads
+and free list. It releases the pass's payload and scratch charges while keeping the
+1,024-byte operator reservation and the full charge for both arrays. The next pass
+reuses the pair and grows it only when it runs out of slots. Disposal drops the arrays
+and releases the remaining balance.
+
+Reuse must preserve the fresh ledger's admission decisions and peak. Until a pass uses
+more than half the retained capacity, its next reservation must still fit below the
+previous peak alongside the retained pair and the half-size pair that would overlap
+it during growth. The initial 16-slot pair has no predecessor. If that check fails,
+the window shrinks to the capacity this pass has reached, or drops an empty pair,
+before admitting the request. The overlap allowance guarantees room for that copy.
+Sizing a new sort arena also gives back spare capacity first. This keeps the same
+merge grant and the same refusal boundary for a later, wider partition.
+
+Aliased scalar, text, CHAR and binary payloads are charged once. Augmented rows replace
+consumed input rows, and the input
 list drops its capacity. Keys release before an incompatible sort; shared sorts retain their
 keys. Partition peer indexes, argument caches, monotonic queues, exact transition limbs and
 string-builder chunks reserve before retention and release at the partition boundary.
@@ -2683,9 +2699,26 @@ when the engine is built.
 
 Sequential stage writers grow reusable scratch only when needed. The sort arena
 uses the grant left after the active reader, fixed metadata and 32,768 bytes of
-construction space. Key encoding uses rune-local collation fragments and grows
-only within the two-way merge bound. Indexed partitions charge a reader page,
-the largest logical row, decoded overlap and a position reader on demand.
+construction space. The key buffer grows only within the two-way merge bound.
+It includes the eight-byte ordinal. The sorter copies the completed span into its
+arena before the next row reuses the buffer.
+
+The bounded writer shared with ordered DISTINCT decodes TEXT or space-trimmed CHAR
+one rune at a time. Binary preserves the scalar, simple case folding maps one scalar
+at a time, and accent removal discards all marks that canonical ordering could move.
+Concatenating their UTF-8 fragments therefore gives the same bytes as normalizing the
+whole string. Streaming stops at the first exhausted bound or invalid UTF-16 sequence,
+even for repeated wide keys. The pinned Unicode 17 tables in Database.Types write
+each fragment into the same 12-byte stack span. No rune cache is needed.
+
+Each non-NULL text component starts with `80` (hex), escapes each NUL as `00 FF`
+and ends with one `00 00`, including for empty text. These prefix-free components
+preserve byte order when concatenated with later keys and the ordinal. DESC complements
+the complete component. A lone surrogate makes the key incompatible without inserting a
+replacement character. A full buffer alone allows the window writer to retry.
+
+Indexed partitions charge a reader page, the largest logical row, decoded overlap
+and a position reader on demand.
 During-operation live-heap tests use
 G + 131,072 B plus a 65,536 B runtime allowance at two partition counts. Every execution
 uses the lower pre-run/post-disposal live baseline and must reach G - 131,072 B. Shared pool

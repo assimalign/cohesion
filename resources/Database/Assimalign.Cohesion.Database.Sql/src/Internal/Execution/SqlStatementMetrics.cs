@@ -390,8 +390,13 @@ internal sealed class SqlStatementMetrics
 
     internal static Action<SqlStatementMetrics, long>? AfterMemoryReservation { get; set; }
 
+    // A reset window owns its arrays until the next partition fills them or
+    // another grant needs their spare capacity. Size arenas from active demand.
+    internal bool ReusingWindowLedger { get; set; }
+
     internal void ReserveHashMemory(long bytes, long budget)
     {
+        if (ReusingWindowLedger) { SqlWindowMemory.For(this)?.CheckLedgerHeadroom(bytes); }
         if (bytes > budget - _memoryBytes) { SqlHashSpillMetrics.YieldOptionalMemory(this, bytes, budget); }
         if (bytes > budget - _memoryBytes)
         {
@@ -405,6 +410,7 @@ internal sealed class SqlStatementMetrics
 
     internal long RemainingHashMemory(long budget, long minimum)
     {
+        if (ReusingWindowLedger) { SqlWindowMemory.For(this)?.TrimLedger(); }
         if (minimum > budget - _memoryBytes) { SqlHashSpillMetrics.YieldOptionalMemory(this, minimum, budget); }
         return budget - _memoryBytes;
     }
@@ -413,6 +419,7 @@ internal sealed class SqlStatementMetrics
     // caller allocating metadata immediately must first make its minimum available.
     internal long AvailableWithSeenWorkspace(long budget, long minimum = 0)
     {
+        if (ReusingWindowLedger) { SqlWindowMemory.For(this)?.TrimLedger(); }
         long free = budget - _memoryBytes;
         long available = free + (SqlHashSpillMetrics.For(this)?.SeenFilterOwner?.OptionalMemoryBytes ?? 0);
         if (minimum > free && minimum <= available) { return RemainingHashMemory(budget, minimum); }

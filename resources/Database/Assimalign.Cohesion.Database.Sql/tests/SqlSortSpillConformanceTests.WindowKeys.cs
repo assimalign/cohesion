@@ -28,15 +28,16 @@ public sealed partial class SqlSortSpillConformanceTests
             {
                 var columns = values.Select(_ => new SqlTempSortKeyCodec.Column(descending,nullsFirst,Collation.FromName(collation))).ToArray();
                 var left = new byte[values.Length]; var right = new byte[values.Length];
+                var actual = new byte[16384];
                 // Act
                 SqlTempSortKeyCodec.TryEncode(values, columns, left, out var expected).ShouldBeTrue();
-                SqlPlanExecutor.TryEncodeWindowKeys(values, columns, right, new byte[16384], out var actual, out bool compatible).ShouldBeTrue();
+                SqlPlanExecutor.TryWriteSortKey(values, columns, right, actual, out int length, out bool compatible).ShouldBeTrue();
                 // Assert
-                compatible.ShouldBeTrue(); actual.ShouldBe(expected); right.ShouldBe(left);
+                compatible.ShouldBeTrue(); actual[..length].ShouldBe(expected); right.ShouldBe(left);
                 foreach (object? invalid in new object?[] { "\ud800", new object() })
                 {
                     SqlTempSortKeyCodec.TryEncode([invalid], columns.AsSpan(0,1), new byte[1], out _).ShouldBeFalse();
-                    SqlPlanExecutor.TryEncodeWindowKeys([invalid], columns.AsSpan(0,1), new byte[1], new byte[16384], out _, out compatible).ShouldBeFalse();
+                    SqlPlanExecutor.TryWriteSortKey([invalid], columns.AsSpan(0,1), new byte[1], actual, out _, out compatible).ShouldBeFalse();
                     compatible.ShouldBeFalse();
                 }
             }
@@ -52,8 +53,8 @@ public sealed partial class SqlSortSpillConformanceTests
         object?[] values = Enumerable.Repeat<object?>(new string('\uac01',8000),128).ToArray();
         var columns = Enumerable.Repeat(column,values.Length).ToArray();
         // Act
-        bool completed = SqlPlanExecutor.TryEncodeWindowKeys(values,columns,new byte[values.Length],new byte[16384],out var result,out bool compatible);
+        bool completed = SqlPlanExecutor.TryWriteSortKey(values,columns,new byte[values.Length],new byte[16384],out int length,out bool compatible);
         // Assert
-        completed.ShouldBeFalse(); compatible.ShouldBeTrue(); result.ShouldBeEmpty();
+        completed.ShouldBeFalse(); compatible.ShouldBeTrue(); length.ShouldBe(0);
     }
 }

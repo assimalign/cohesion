@@ -1,6 +1,7 @@
 using System;
-using System.Globalization;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -32,6 +33,7 @@ internal sealed class SqlWindowMemory : IDisposable
         _budget = budget;
         _statementBudgetOnly = statementBudgetOnly;
         _previous = _current.Value;
+        if (metrics.ReusingWindowLedger) { For(metrics)?.TrimLedger(); }
         Reserve(1024);
         _current.Value = this;
     }
@@ -47,6 +49,7 @@ internal sealed class SqlWindowMemory : IDisposable
 
     internal void Reserve(long bytes)
     {
+        if (_metrics.ReusingWindowLedger && bytes > _budget - _metrics.HashMemoryBytes) { TrimLedger(); }
         if (!_statementBudgetOnly && !_admittingChildren && bytes > _budget - (_metrics.HashMemoryBytes - _metrics.PlainSelectMemoryBytes))
         { throw new SqlExecutionException("CS05079", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WindowMemoryBudget, _budget)); }
         _metrics.ReserveHashMemory(bytes, _budget);
@@ -147,7 +150,11 @@ internal sealed class SqlWindowMemory : IDisposable
         catch { Release(bytes); throw; }
         int bucket = Bucket(value);
         if (_free >= 0) { at = _free; _free = _entries[at].Next; }
-        else { at = _count++; }
+        else
+        {
+            at = _count++;
+            if (_metrics.ReusingWindowLedger && _count > _entries.Length / 2) { _metrics.ReusingWindowLedger = false; }
+        }
         _entries[at] = new(value, _buckets[bucket], 1);
         _buckets[bucket] = at;
         if (value is SqlCharacter character)
@@ -196,12 +203,15 @@ internal sealed class SqlWindowMemory : IDisposable
         return -1;
     }
 
-    private void Grow()
+    // Entry is one reference and two Int32s (16 B), bucket is Int32 (4 B).
+    private static long LedgerBytes(int size) => size == 0 ? 0 : 48L + 20L * size;
+
+    private void Grow() => ResizeLedger(_entries.Length == 0 ? 16 : checked(_entries.Length * 2));
+
+    private void ResizeLedger(int size)
     {
-        int size = _entries.Length == 0 ? 16 : checked(_entries.Length * 2);
-        // Entry is one reference and two Int32s (16 B); bucket is Int32 (4 B).
-        // Both old and new arrays are charged during growth; free slots are reused.
-        Reserve(48L + 20L * size);
+        // Both old and new arrays are charged during the copy.
+        Reserve(LedgerBytes(size));
         var entries = new Entry[size];
         var buckets = new int[size];
         Array.Fill(buckets, -1);
@@ -213,7 +223,7 @@ internal sealed class SqlWindowMemory : IDisposable
             entries[i].Next = buckets[bucket];
             buckets[bucket] = i;
         }
-        long old = _entries.Length == 0 ? 0 : 48L + 20L * _entries.Length;
+        long old = LedgerBytes(_entries.Length);
         _entries = entries; _buckets = buckets;
         Release(old);
     }
@@ -233,6 +243,7 @@ internal sealed class SqlWindowMemory : IDisposable
     public void Dispose()
     {
         _metrics.Spill?.WindowRefusals?.Remove(this);
+        if (ReferenceEquals(Current, this)) { _metrics.ReusingWindowLedger = false; }
         _current.Value = _previous;
         _entries = []; _buckets = []; _partitionRows = null;
         _metrics.ReleaseHashMemory(_reserved);
@@ -241,10 +252,39 @@ internal sealed class SqlWindowMemory : IDisposable
 
     internal void Reset()
     {
-        _entries = []; _buckets = []; _partitionRows = null;
+        _partitionRows = null;
+        Array.Clear(_entries, 0, _count);
+        Array.Fill(_buckets, -1);
         _count = 0; _free = -1; _partitionRowBytes = 0; _partitionRowCapacity = 0;
-        _metrics.ReleaseHashMemory(_reserved); _reserved = 0;
-        Reserve(1024);
+        Release(_reserved - 1024 - LedgerBytes(_entries.Length));
+        _metrics.ReusingWindowLedger = _entries.Length != 0;
+        CheckLedgerHeadroom(0);
+    }
+
+    // Reuse cannot change admission or the statement peak. Until this pass needs
+    // the full pair, leave room below the previous peak for the largest old pair
+    // that a fresh ledger would overlap when growing to this size. This also
+    // guarantees space to downsize before a wider row or another owner needs it.
+    internal void CheckLedgerHeadroom(long bytes)
+    {
+        long overlap = _entries.Length <= 16 ? 0 : LedgerBytes(_entries.Length / 2);
+        if (bytes + overlap > _metrics.PeakHashMemoryBytes - _metrics.HashMemoryBytes) { TrimLedger(); }
+    }
+
+    internal void TrimLedger()
+    {
+        _metrics.ReusingWindowLedger = false;
+        if (_count == 0)
+        {
+            long bytes = LedgerBytes(_entries.Length);
+            _entries = []; _buckets = [];
+            Release(bytes);
+            return;
+        }
+
+        // _count includes free slots, just as it does on the growth path.
+        int size = Math.Max(16, (int)BitOperations.RoundUpToPowerOf2((uint)_count));
+        if (size < _entries.Length) { ResizeLedger(size); }
     }
 
     private record struct Entry(object? Value, int Next, int References);

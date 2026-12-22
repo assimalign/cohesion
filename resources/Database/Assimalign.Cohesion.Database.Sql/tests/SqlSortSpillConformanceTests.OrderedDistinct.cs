@@ -17,6 +17,25 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sql] - Ordered DISTINCT spill keeps the first spelling across mixed collations (#1874)")]
+    public async Task ExecuteAsync_CollatedDistinctKeys_ShouldMatchFittingRepresentatives()
+    {
+        // Arrange
+        const string sql = """
+            SELECT DISTINCT i/2 AS k,
+                (CASE WHEN i%2=0 THEN 'É' ELSE 'é' END) COLLATE case_insensitive AS c,
+                (CASE WHEN i%2=0 THEN 'É' ELSE 'e' END) COLLATE case_accent_insensitive AS d
+            FROM generate_series(0,5999) t(i) ORDER BY i DESC
+            """;
+
+        // Act. The helper checks the fitting result and observes the equality-key sort.
+        var rows = await OrderedDistinctRowsAsync(sql);
+
+        // Assert
+        rows.Length.ShouldBe(3000);
+        rows[0].Cells.ShouldBe(new object?[] { 2999L, "é", "e" });
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Ordered DISTINCT keys are prefix-free and match SQL equality in both directions (#1873)")]
     [InlineData("binary")]
     [InlineData("case_insensitive")]
