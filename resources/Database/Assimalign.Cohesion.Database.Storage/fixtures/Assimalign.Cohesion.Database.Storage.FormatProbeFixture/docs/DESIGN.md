@@ -1,13 +1,17 @@
 # Format-probe crash fixture design
 
-The executable creates a real database with the selected engine, closes its initial setup, then
+The harness creates a real database with the selected engine, closes its initial setup, then
 leaves committed catalog/root changes and stolen uncommitted physical pages in the journal.
 Environment.Exit skips unwinding the live brackets. Engine tests invoke this process, preserve
 all refused files byte for byte, or tear journal-covered pages and verify exact recovery.
 Graph cases include format-4 entities and physical registrations (CG06017), catalog versions
 (CG06019) and B-tree root stamps (CK06101).
 Graph catalog seeds use v9 as current and v3 as legacy. Graph entity format remains 6.
-The legacy-index2 and clean-legacy-index2 modes combine each model's older marker with
+KeyValuePair tests prepare their catalog before launching the child. They checkpoint
+its sentinel, capture any marker change in both the page and the committed journal
+before close, and pass the registered primary root to the child. The child still
+holds both live crash brackets. Only the model test assembly opens this catalog.
+The legacy-index2 and clean-legacy-index2 cases combine an older marker with
 B-tree page format 2, pinning the first refusal when both gates could reject the image.
 
 The fixture depends on the model assemblies, which use Storage:

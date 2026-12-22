@@ -47,10 +47,15 @@ internal static class FormatProbeCrash
         return output.Trim();
     }
 
-    internal static async Task SeedAsync(string model, string root, bool legacy, string? refusal = null)
+    internal static Task SeedAsync(string model, string root, bool legacy, string? refusal = null)
+        => SeedAsync(model, root, refusal ?? (legacy ? "legacy" : "current"), rootPageId: null);
+
+    internal static async Task SeedAsync(string model, string root, string mode, long? rootPageId)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        string output = await RunAsync(timeout.Token, model, root, refusal ?? (legacy ? "legacy" : "current"));
+        string output = rootPageId is { } page
+            ? await RunAsync(timeout.Token, model, root, mode, page.ToString(CultureInfo.InvariantCulture))
+            : await RunAsync(timeout.Token, model, root, mode);
         output.ShouldContain("SEEDED", Case.Sensitive);
         foreach (string path in Directory.GetFiles(root, "*.dat", SearchOption.AllDirectories))
         {

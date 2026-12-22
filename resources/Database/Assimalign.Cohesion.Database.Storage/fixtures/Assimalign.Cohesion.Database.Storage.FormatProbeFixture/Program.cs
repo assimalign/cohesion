@@ -14,8 +14,6 @@ using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Graph.Storage;
-using Assimalign.Cohesion.Database.KeyValuePair;
-using Assimalign.Cohesion.Database.KeyValuePair.Catalog;
 using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Catalog;
@@ -251,6 +249,7 @@ internal static class Program
         string mode = clean ? args[2][6..] : args[2];
         bool legacy = mode is "legacy" or "legacy-index2";
         string directory = Path.Combine(root, "probe");
+        long? preparedRoot = null;
         switch (model)
         {
             case "Graph":
@@ -279,29 +278,24 @@ internal static class Program
                   await session.ExecuteAsync("INSERT INTO items VALUES (1, 7)", cancellationToken: CancellationToken.None); }
                 break;
             case "KeyValuePair":
-                await using (var engine = KeyValueDatabaseEngine.Create("seed", new() { RootPath = root }))
-                { await engine.CreateDatabaseAsync("probe", CancellationToken.None); }
+                // The model tests supply a prepared catalog image and its registered root.
+                preparedRoot = long.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture);
                 break;
             default: throw new ArgumentOutOfRangeException(nameof(model));
         }
 
         StorageStream Open(string set, string extension) => StorageStream.FromFile(Path.Combine(directory, set + extension), FileMode.Open, FileShare.Read);
-        // A sentinel page is checkpointed before any crash workload. Its next first
-        // touch must journal an uncommitted full image, independently of later allocations.
-        foreach (string set in model is "Sql" or "KeyValuePair" ? new[] { "catalog", model == "Sql" ? "sql" : "keyvalue" }
-            : new[] { model == "Documents" ? "document" : model.ToLowerInvariant() })
+        string[] sets = model switch
+        {
+            "Sql" => ["catalog", "sql"],
+            "KeyValuePair" => ["keyvalue"],
+            "Documents" => ["document"],
+            _ => [model.ToLowerInvariant()],
+        };
+        foreach (string set in sets)
         {
             using var prepared = OpenSet(set);
-            var transaction = prepared.BeginTransaction();
-            using (var page = prepared.AllocatePageForWrite(transaction, PageType.Data, ulong.MaxValue))
-            {
-                new SlottedPage(page.Page).Initialize();
-                page.Page.AsSpan()[512] = 0x43;
-                page.MarkDirty();
-                File.WriteAllText(Path.Combine(directory, set + ".page"), ((long)page.Id).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            }
-            transaction.Commit();
-            prepared.Checkpoint();
+            FormatProbeSentinel.Prepare(prepared, Path.Combine(directory, set + ".page"));
         }
 
         Assimalign.Cohesion.Database.Storage.Storage OpenSet(string set) => model switch
@@ -336,7 +330,6 @@ internal static class Program
         else if (model == "KeyValuePair")
         {
             var catalog = KeyValueStorage.Open(Open("catalog", ".dat"), Open("catalog", ".log"), Open("catalog", ".bak"), checkpointOnOpen: false);
-            if (legacy || mode == "entry2-index2") { await KeyValueCatalog.Open(catalog).SetEntrySpaceFormatVersionAsync(legacy ? 1 : 2, CancellationToken.None); }
             LeaveUncommitted(catalog, "catalog");
             dataSet = "keyvalue";
             storage = KeyValueStorage.Open(Open(dataSet, ".dat"), Open(dataSet, ".log"), Open(dataSet, ".bak"), checkpointOnOpen: false);
@@ -375,12 +368,17 @@ internal static class Program
         }
         { // Journal each current root too, so a torn format stamp remains recoverable.
             var bracket = storage.BeginTransaction();
-            for (long id = 1; id < storage.Data.Length / Page.Size; id++)
+            long end = preparedRoot + 1 ?? storage.Data.Length / Page.Size;
+            for (long id = preparedRoot ?? 1; id < end; id++)
             {
                 using var read = storage.PageManager.GetPage((PageId)id);
-                if (read.Page.Type != PageType.Index) { continue; }
+                if (read.Page.Type != PageType.Index)
+                {
+                    if (preparedRoot.HasValue) { throw new InvalidDataException(); }
+                    continue;
+                }
                 using var write = storage.OpenPageForWrite(bracket, (PageId)id);
-                if (mode is "index" or "index2" or "legacy-index2" or "format37-index2" or "format38-index2" or "index3-index2" or "entry2-index2") { write.Page.AsBodySpan()[2] = mode == "index" ? (byte)1 : (byte)2; }
+                if (mode is "index" or "index2" or "legacy-index2" or "format37-index2" or "format38-index2" or "index3-index2") { write.Page.AsBodySpan()[2] = mode == "index" ? (byte)1 : (byte)2; }
                 write.MarkDirty();
             }
             bracket.Commit();
