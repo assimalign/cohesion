@@ -6802,14 +6802,17 @@ project reference or InternalsVisibleTo change is required.
   Tables use physical column layouts in extension 10 and stamped rows in per-object
   page chains. Index registrations use kind 3 and B-tree pages use format 3.
   Creation commits the optional default collation, then dbo, then the format marker.
-  Interrupted creation (#1158) uses the transient sql.create file: exactly UTF-8 COHSQLCREATE1 followed
+  <a id="sql-creation-claim"></a>
+  **SQL creation claim.** Each file-based create issues `sql.create`, including on a file
+  system or runtime without exclusive locks. Its content is UTF-8 `COHSQLCREATE1` followed
   by LF, durably flushed after the data file is claimed and before its first header write.
-  The claim must exist for a complete data header to qualify as interrupted creation. Without
+  The claim must exist for an initial two-page image to qualify for catalog adoption. Without
   it, a lost catalog is indistinguishable from acknowledged catalog-only DDL: data pages and
-  even the data journal can still be empty. Completion checkpoints data, then removes the claim
-  before publishing the database. The checkpoint also fences a stale claim directory entry
-  after a crash. The claim is consulted only for marker-free catalogs
-  (`RecordSpaceFormatVersion == 0`). Claim-file creation and deletion are not directory-fsynced.
+  even the data journal can still be empty. At publication the creator checkpoints the data
+  and directly deletes the claim while holding both storages. It returns the instance it
+  constructed. An open completing a pending creation follows the same sequence, including
+  for a complete database with a leftover claim. The checkpoint fences a stale claim after a
+  crash. Claim-file creation and deletion are not directory-fsynced.
   A lost create loses the proof and refuses adoption; a lost delete leaves a stale claim fenced
   by the checkpointed data header. Neither permits adopting committed data as creation.
   Create and open complete a marker-free catalog only when the catalog-owned internal
@@ -6824,16 +6827,22 @@ project reference or InternalsVisibleTo change is required.
   Transient probe I/O failures surface as retryable inspection failures, never as missing-catalog
   damage with backup advice. Storage header offsets remain local internal format constants in SQL;
   the owning storage constants are internal to another assembly, whose boundary is not widened.
-  A sub-header data file with no catalog content, or a sub-header catalog beside initial empty
-  data, is restartable only with empty journal and backup images. Plain open refuses this
-  unfinished claim with CS03401 and names CreateDatabaseAsync as the remedy; create
-  and declared application Build restart it with the requested collation. A short data file beside
-  existing catalog or journal state is instead preserved for investigation: retrying create cannot
-  safely restart it. A creation-only catalog beside non-empty data uses the missing-catalog
-  preserve/restore refusal, with no drop advice. A retried create
-  applies its requested collation to every proven interrupted create, including after dbo;
-  plain open keeps a committed collation or uses the declaration's collation, then Binary.
-  Drop explicitly deletes sql.dat, then other *.dat files, before recursive directory removal.
+  A declaration can restart any subset of the sql and catalog sets plus `sql.create`
+  when both data files are absent or at most one page and every journal and backup
+  is absent or empty. This includes claim-only and sidecar-only directories and every
+  step of an interrupted restart. Explicit calls get `CS03401` for an unfinished
+  primary or `CK06004` for its absence and name `DropDatabaseAsync` then
+  `CreateDatabaseAsync`. With no primary and surviving journal or backup bytes,
+  finish a known drop or preserve all files and restore the complete set from backup.
+  An unclaimed one-page file beside a durable set receives `CS03401` and preservation
+  advice before writable open. A claimed initial two-page primary can still resume
+  its catalog under the existing probes. A short catalog replacement checks the claim,
+  empty primary image and sidecar lengths again under exclusive handles. The primary
+  stays in place. A retried create applies its requested collation, including after dbo.
+  Plain open keeps a committed collation or uses the declaration's collation, then Binary.
+
+  See [file ownership during creation and drop](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
+  for busy checks, unrelated entries and the behavior when exclusive locks are unavailable.
   A missing marker on an existing database or a different format reports CS06041.
   **The format gate reads an existing catalog alone.** An unsupported marker is
   refused before the data set opens, preserving its files for the engine that wrote
@@ -7412,12 +7421,14 @@ the invariant lower case of its name:
   name and a `catalog` flag; the strategy picks the set (`sql` or `catalog`). The
   catalog used to be the storage named `<name>.catalog`, in the same namespace as
   database names, so a database named `sales.catalog` was the catalog of `sales`. A
-  drop deletes the database's directory, both sets at once. A database whose data set
-  exists without its catalog set is completed only when it has no allocated user pages;
-  otherwise it is refused with `SqlDataStorageFormatException`. A directory without the data set, which
-  an interrupted create or drop leaves, is no database: an open does not find it, a
-  create refuses it with a message that names the remedy (a stale catalog set must
-  never meet a new data set), and a drop deletes it.
+  drop deletes the database's directory, both sets at once. A missing catalog requires a durable creation
+  claim and proof of initial empty data before creation can resume. A directory without the
+  data set gets `CK06004` on explicit calls. A declared create checks the entire directory
+  before reclaiming an empty attempt.
+- **Startup names.** After startup version negotiation, a disposed engine or engine-wide failure gets
+  `Unavailable` first. The server then checks the shared `DatabaseFileNames` rule before
+  authentication. An invalid name gets `DatabaseNotFound` with the same reason as
+  `AddDatabase` and the SDK.
 - **The reported name.** A created database reports the name its create used; an
   opened one reports the spelling its data set's storage header kept from the create
   (`DatabaseFileNames.GetOpenedName`), whatever spelling opened it. The catalog set's

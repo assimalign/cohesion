@@ -3,6 +3,7 @@
     <RootNamespace>Assimalign.Cohesion.Database.Sql.Schema</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
     <CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Types" />
     <CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Schema" Module="Defaults" />
     <CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Schema" Module="MigrationLowering" />

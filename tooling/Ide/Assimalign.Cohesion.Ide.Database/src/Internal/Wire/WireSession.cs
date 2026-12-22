@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Connections.Tcp;
+using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Blob.Client;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Documents.Client;
@@ -50,6 +51,8 @@ internal sealed class WireSession : IAsyncDisposable
     public string TargetId => $"{Model}/{Uri.EscapeDataString(EndPoint.Host)}:{EndPoint.Port}/{Uri.EscapeDataString(Database)}/{Uri.EscapeDataString(_settings.Principal)}";
 
     public string Database => _settings.Database!;
+
+    internal string? NameRefusal => DatabaseFileNames.GetRefusalMessage(Database);
 
     private static DnsEndPoint ParseEndPoint(CommandArguments fields)
     {
@@ -105,6 +108,11 @@ internal sealed class WireSession : IAsyncDisposable
             _connection = null;
         }
 
+        // Saved connections and discovered targets can predate validation at the add command.
+        if (_client is null && NameRefusal is { } refusal)
+        {
+            throw new DatabaseClientException(ProtocolErrorCode.DatabaseNotFound, refusal);
+        }
         _client ??= CreateClient();
         _connection = _client switch
         {

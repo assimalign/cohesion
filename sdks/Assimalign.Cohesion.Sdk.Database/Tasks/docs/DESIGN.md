@@ -151,7 +151,10 @@ The task accepts only statically analyzable schema declarations: names and numer
 are compile-time constants, selectors are direct members, schema callbacks are inline lambdas,
 and a `database.Schema(...)` call is made on the `AddDatabase` callback's own parameter (a helper
 method that receives the `SqlDatabaseBuilder` works at run time but fails here; declare a reusable
-schema as a `SqlSchema.Create(name, ...)` value instead). Artifacts are keyed by database name
+schema as a `SqlSchema.Create(name, ...)` value instead). Both declaration forms and the migration
+database selector use the internal `Database.Types/shared/DatabaseNames` source module. This
+keeps their accepted names and refusal messages identical to the engines on every OS.
+Artifacts are keyed by database name
 alone, so a database name is unique across every engine of the project, although two engines may
 each own a database of one name at run time. A schema principal fails the build
 (`COHDBSDK108`). SQL lacks principal and grant DDL. The runtime add-on refuses
@@ -220,7 +223,7 @@ The diagnostics:
 | --- | --- |
 | `COHDBSDK100` | A source or reference could not be read, or the language version is unknown. |
 | `COHDBSDK101` | No schema declaration was found, or a database name (compared ignoring case, across every engine of the project) has more than one. |
-| `COHDBSDK102` | A name is not a non-empty constant (a CHECK's included); a `database.Schema(...)` call has no constant enclosing `AddDatabase` name; or a database name cannot name a file. |
+| `COHDBSDK102` | A name must be a non-empty constant, including a CHECK name. An inline schema needs a constant enclosing `AddDatabase` name. Declared database names and nonblank migration selectors must satisfy the engines’ `DatabaseFileNames` rule. An invalid selector names `CohesionDatabaseName`, quotes its trimmed value and gives the shared rule sentence and reason. |
 | `COHDBSDK103` | A schema, table, type or principal callback is not an inline lambda. |
 | `COHDBSDK104` | An operation the DSL does not support, or a CHECK's SQL text, column's SQL type, or DefaultSql literal that is not a non-empty constant. |
 | `COHDBSDK105` | A duplicate table, type, principal, column, index or primary key, a conflicting column type or DEFAULT literal, or a CHECK named as another of its table's constraints, its primary key or one of its indexes. |
@@ -263,7 +266,9 @@ reading a partial set. The artifacts and the manifest are `FileWrites`, and `Cle
 
 `CohesionDatabaseCreateMigration` first compiles the desired schemas, then works on one database,
 named by `CohesionDatabaseName` (compared ignoring case), which a project that declares exactly one
-database may omit. Without it in a project that declares more, the target fails with
+database may omit. The task trims the property, including line breaks, and treats a blank
+value as omitted. A value that still breaks the database name rule gets `COHDBSDK102`.
+Without a selector in a project that declares more, the target fails with
 `COHDBSDK207`, and with a name the manifest does not list with `COHDBSDK203`; both list the
 declared databases. Each database numbers its own migrations in `$(CohesionDatabaseMigrationsRoot)/<database>/`
 (default `Migrations/<database>/`), so two databases never share an ordinal sequence or a file

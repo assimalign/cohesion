@@ -302,6 +302,12 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
+            if (DatabaseFileNames.GetRefusalMessage(startup.Database) is { } refusal)
+            {
+                await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, refusal, startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
+
             BlobDatabase? database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
 
             if (database is null)
@@ -757,13 +763,6 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
     /// </summary>
     private async ValueTask<BlobDatabase?> ResolveDatabaseAsync(string name, CancellationToken cancellationToken)
     {
-        // A name that breaks the area's name rule names no database the engine can hold, so it is
-        // not found, instead of the open's ArgumentException faulting the session (#1392).
-        if (string.IsNullOrWhiteSpace(name) || DatabaseFileNames.GetRefusal(name) is not null)
-        {
-            return null;
-        }
-
         if (_engine.TryGetDatabase(name, out var open))
         {
             return open;

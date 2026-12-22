@@ -19,6 +19,51 @@ namespace Assimalign.Cohesion.Ide.Database.Tests;
 /// </summary>
 public sealed class ConnectionTests
 {
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Add connection rejects a reserved database name as an invalid field")]
+    public async Task AddConnection_InvalidName_ShouldRejectBeforePublishing()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var ide = new DatabaseIde(timeout.Token);
+        var root = await ide.InitializeAsync(cancellationToken: timeout.Token);
+        var command = new ToolCommand(ide.Tool.Descriptor.Id, "database.connection.add", JsonElement.Parse("""
+            {"name":"invalid","endpoint":"localhost","model":"Sql","database":"CON"}
+            """), root.Id);
+
+        // Act
+        var error = await Should.ThrowAsync<ToolException>(() => ide.Tool.InvokeAsync(command, cancellationToken: timeout.Token).AsTask());
+
+        // Assert
+        error.Code.ShouldBe(ToolErrorCode.InvalidParams);
+        error.Message.ShouldStartWith("A database name must be 1 to 128 ASCII", Case.Sensitive);
+        error.Message.ShouldEndWith("'CON' is a Windows device name.", Case.Sensitive);
+        (await ide.ChildrenAsync(root, timeout.Token)).ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - A saved invalid database gets an unavailable catalog and a handled query failure")]
+    public async Task Initialize_InvalidSavedName_ShouldShowUnavailable()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await using var ide = new DatabaseIde(token);
+        var root = await ide.InitializeAsync(JsonElement.Parse("""
+            {"connections":[{"name":"old","endpoint":"localhost","model":"Sql","database":"CON"}]}
+            """), token);
+        var connection = (await ide.ChildrenAsync(root, token)).ShouldHaveSingleItem();
+        var target = (await ide.ChildrenAsync(connection, token)).ShouldHaveSingleItem();
+
+        // Act
+        var catalog = (await ide.ChildrenAsync(target, token))[0];
+        var result = await ide.ExecuteAsync(new("sql", "SELECT 1;", target.Id), token);
+
+        // Assert
+        catalog.Label.ShouldBe("Catalog unavailable");
+        catalog.Description.ShouldNotBeNull().ShouldContain("'CON' is a Windows device name.", Case.Sensitive);
+        result.Views.OfType<MessagesView>().Single().Items.ShouldContain(
+            item => item.Severity == ToolMessageSeverity.Error && item.Text.Contains("'CON' is a Windows device name.", StringComparison.Ordinal));
+    }
+
     /// <summary>
     /// The server can report either DatabaseNotFound or a closed connection for the same
     /// missing database. Either outcome belongs on the panel and leaves the IDE responsive.

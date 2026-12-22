@@ -577,7 +577,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         // (SqlEngineContractTests pins the order).
         if (name.IsEmpty)
         {
-            throw new ArgumentException(ErrorMessages.EngineCreateDatabaseAsyncArgument, nameof(name));
+            DatabaseFileNames.ThrowIfInvalid(name);
         }
 
         ArgumentNullException.ThrowIfNull(defaultCollation);
@@ -689,6 +689,11 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
             if (_databases.ContainsKey(name))
             {
                 throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseAlreadyExists, name));
+            }
+
+            if (_strategy is FileSystemSqlStorageStrategy files)
+            {
+                files.CheckCreation(name, create: true, FindDeclaration(name) is not null);
             }
 
             if (_strategy.StorageExists(name, catalog: false))
@@ -803,6 +808,10 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
                 existing.Dispose();
             }
 
+            if (!creating && _strategy is FileSystemSqlStorageStrategy files)
+            {
+                files.CheckCreation(name, create: false, FindDeclaration(name) is not null);
+            }
             if (!_strategy.StorageExists(name, catalog: false))
             {
                 throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineOpenDatabaseFilesFailure, name));
@@ -826,6 +835,13 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
                 {
                     throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
                         ErrorMessages.CreationSidecarMissing, name), "CS03401");
+                }
+                // A truncated database also has a header. Only the durable creation claim and
+                // the initial, empty data image allow a one-page set through normal recovery.
+                if ((dataProbe is { Length: Page.Size } || catalogProbe is { Length: Page.Size })
+                    && (!creationPending || !IsEmptyDataProbe(name, dataProbe)))
+                {
+                    throw RefuseIncompleteState(name);
                 }
                 bool shortData = dataProbe is { Length: < Page.Size };
                 bool shortCatalog = catalogProbe is { Length: < Page.Size };
@@ -1001,7 +1017,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         }
     }
 
-    private static bool IsEmptyDataProbe(string name, SqlStorageProbe? probe)
+    internal static bool IsEmptyDataProbe(string name, SqlStorageProbe? probe)
     {
         if (probe is null || !probe.HasSidecars || !probe.IsSmall || probe.IsPreHeader
             || probe.JournalLength != 0 || probe.BackupLength != 0) { return false; }

@@ -294,6 +294,21 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
 
             SetNegotiatedVersion(negotiatedVersion);
 
+            var state = _engine.State;
+            if (state == EngineState.Disposed || state == EngineState.Faulted && _engine.HasEngineWideFailure)
+            {
+                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseServerEngineUnavailable, state),
+                    startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
+
+            if (DatabaseFileNames.GetRefusalMessage(startup.Database) is { } refusal)
+            {
+                await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, refusal, startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
+
             SqlDatabase? database;
 
             try
@@ -661,13 +676,6 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
     /// <exception cref="SqlDataStorageFormatException">The database is on a data-storage format the engine refuses.</exception>
     private async ValueTask<SqlDatabase?> ResolveDatabaseAsync(string name, CancellationToken cancellationToken)
     {
-        // A name that breaks the area's name rule names no database the engine can hold, so it is
-        // not found, instead of the open's ArgumentException faulting the session (#1392).
-        if (string.IsNullOrWhiteSpace(name) || DatabaseFileNames.GetRefusal(name) is not null)
-        {
-            return null;
-        }
-
         if (_engine.TryGetDatabase(name, out var open))
         {
             return open;

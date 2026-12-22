@@ -2846,8 +2846,8 @@ letters, digits, `_`, `-` and `.`; no leading, trailing or doubled dot; no Windo
 before the first dot. Enumeration takes each directory that is a lower-case valid name holding
 `document.dat`, so it skips a case-variant directory made outside the engine (outside the
 contract: on Windows and macOS the file system resolves an open's lower-case path to it). An open
-needs `document.dat` too, so a directory without it, left by an interrupted create or drop, is not
-found; a create refuses it with a message that names the leftover, and a drop removes it.
+needs `document.dat` too. A directory without it receives a coded `DatabaseNotFoundException`.
+Only a declared create can retry in an empty directory. An explicit drop removes the directory.
 `TryGetDatabase` is a lookup, so a name that breaks the rule is not found rather than refused. A
 database reports the spelling its storage header kept from its create, whatever spelling opened or
 listed it. In memory the engine's `DatabaseMemoryFiles` keys the file set by the same storage name.
@@ -2874,6 +2874,11 @@ Unhealthy component from DatabaseEngine.FailedOpens, including when GetDatabases
 it. Successful open/create/drop, absence or engine disposal clears that failure record (#1790).
 OpenDatabases retains offline open instances and excludes closing ones.
 
+After startup version negotiation, a disposed engine or engine-wide failure gets
+`Unavailable` first. The server then checks the shared `DatabaseFileNames` rule before
+authentication. An invalid name gets `DatabaseNotFound` with the same reason as
+`AddDatabase` and the SDK.
+
 ### Interrupted creation (#1421)
 
 Missing journals and backups are refused with CD06103 in DatabaseException.Diagnostics,
@@ -2883,10 +2888,18 @@ lost acknowledged commits. No sidecar is silently recreated, even beside an empt
 database. Preserve ambiguous files and restore a complete backup. This follows Neo4j's
 missing-log refusal (community/configuration/src/main/java/org/neo4j/configuration/GraphDatabaseSettings.java:697-698;
 community/kernel/src/main/java/org/neo4j/kernel/recovery/Recovery.java:1146-1153).
-Drop explicitly deletes the data file before recursively removing the remaining files.
-A file no larger than one page is incomplete creation: create flushes two pages before returning.
-Its refusal names DropDatabaseAsync followed by CreateDatabaseAsync, which can complete. A partial
-final data page proceeds through WAL recovery. Recovery may leave an uncommitted extension torn
+A declaration can restart with any subset of the three files when the data file is
+absent or at most one page and the journal and backup are absent or empty. This
+includes empty sidecars alone and every intermediate step of a stopped restart.
+Explicit open and create name `DropDatabaseAsync` then `CreateDatabaseAsync`.
+With surviving sidecar bytes and no data file, finish a known drop or preserve all
+files and restore the complete set from backup. A clean-close journal beside a
+truncated header also requires preservation.
+
+See [file ownership during creation and drop](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
+for busy checks, unrelated entries and the behavior when exclusive locks are unavailable.
+
+A partial final data page proceeds through WAL recovery. Recovery may leave an uncommitted extension torn
 at the tail; storage ignores that tail and overwrites it at the next allocation, preserving all
 committed data. Only corruption is classified as unrecoverable damage. Transient storage I/O
 failures, including a full pinned buffer pool, ask callers to retry open after the condition is

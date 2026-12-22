@@ -12,7 +12,6 @@
   <data name="TransactionResetInvalid" xml:space="preserve"><value>The server did not acknowledge transaction rollback with an empty successful result.</value></data>
   <data name="DatabaseClientCreateArgument" xml:space="preserve"><value>Connection settings are required.</value></data>
   <data name="DatabaseClientCreateArgument2" xml:space="preserve"><value>A connection factory is required.</value></data>
-  <data name="DatabaseClientCreateArgument3" xml:space="preserve"><value>The settings must name a database.</value></data>
   <data name="DatabaseClientCreateArgument4" xml:space="preserve"><value>The settings must carry an endpoint (an Endpoint=host[:port] connection string key, or a typed EndPoint).</value></data>
   <data name="DatabaseClientCreateArgument5" xml:space="preserve"><value>The pool size must be positive.</value></data>
   <data name="DatabaseClientCreateArgument6" xml:space="preserve"><value>A model message family is required.</value></data>

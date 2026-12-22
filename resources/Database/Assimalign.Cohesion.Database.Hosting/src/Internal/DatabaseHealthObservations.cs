@@ -12,8 +12,10 @@ internal sealed class DatabaseHealthObservations
 {
     internal const string JournalAdmissionPauseDescription = "CK06006: Write admission is paused for a pending journal checkpoint{0}. Reads retain their ordinary snapshot and locking rules.";
 
+    private static readonly IEqualityComparer<string> _componentComparer =
+        EqualityComparer<string>.Create(ComponentsEqual, ComponentHashCode);
     private readonly List<DatabaseHealthObservation> _engines = [];
-    private readonly Dictionary<string, DatabaseHealthObservation> _databases = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DatabaseHealthObservation> _databases = new(_componentComparer);
     private readonly List<string> _databaseNames = [];
     private readonly string? _componentName;
     private readonly bool _databaseComponent;
@@ -26,7 +28,7 @@ internal sealed class DatabaseHealthObservations
     }
 
     internal bool WantsDatabase(string engine, string name)
-        => _componentName is null || _databaseComponent && string.Equals(_componentName, DatabaseName(engine, name), StringComparison.Ordinal);
+        => _componentName is null || _databaseComponent && _componentComparer.Equals(_componentName, DatabaseName(engine, name));
 
     internal void Engine(string name, EngineState state, Dictionary<string, object> data, string prefix)
     {
@@ -157,6 +159,27 @@ internal sealed class DatabaseHealthObservations
         });
         return DatabasePrefix(engine) + Uri.EscapeDataString(folded);
     }
+
+    // Engine registration is ordinal. Only the database part of the escaped component name
+    // compares like DatabaseName, including custom engines whose names need URI escaping.
+    private static bool ComponentsEqual(string? left, string? right)
+    {
+        if (left == right) { return true; }
+        if (left is null || right is null) { return false; }
+        int prefix = left.LastIndexOf('/') + 1;
+        return prefix == right.LastIndexOf('/') + 1 && left.AsSpan(0, prefix).SequenceEqual(right.AsSpan(0, prefix))
+            && Decode(left.AsSpan(prefix)).Equals(Decode(right.AsSpan(prefix)), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int ComponentHashCode(string value)
+    {
+        int prefix = value.LastIndexOf('/') + 1;
+        return HashCode.Combine(string.GetHashCode(value.AsSpan(0, prefix), StringComparison.Ordinal),
+            string.GetHashCode(Decode(value.AsSpan(prefix)), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static ReadOnlySpan<char> Decode(ReadOnlySpan<char> value)
+        => value.Contains('%') ? Uri.UnescapeDataString(value) : value;
 
     private sealed class DebugView
     {

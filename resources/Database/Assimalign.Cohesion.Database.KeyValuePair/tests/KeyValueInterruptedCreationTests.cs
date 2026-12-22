@@ -52,10 +52,11 @@ public sealed class KeyValueInterruptedCreationTests : IDisposable
         strategy.StorageExists("kv", catalog: true).ShouldBeTrue();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: Creation-length data with no catalog names drop and recreate and leaves files unchanged (#1238)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Open_CreationLengthDataWithoutCatalog_ShouldRefuseWithDropAndRecreateRemedy(bool sidecars)
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - One-page data without a catalog: a checkpoint changes the remedy")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Open_CreationLengthDataWithoutCatalog_ShouldRespectCheckpoint(bool sidecars, bool checkpoint)
     {
         // Arrange: only the initial data page reached disk; optionally its sidecars did too.
         string directory = Path.Combine(_rootPath, "kv");
@@ -65,24 +66,24 @@ public sealed class KeyValueInterruptedCreationTests : IDisposable
             sidecars ? StorageStream.FromFile(Path.Combine(directory, "keyvalue.log"), FileMode.CreateNew, FileShare.Read) : StorageStream.FromInMemory(),
             sidecars ? StorageStream.FromFile(Path.Combine(directory, "keyvalue.bak"), FileMode.CreateNew, FileShare.Read) : StorageStream.FromInMemory(),
             "kv")) { }
-        // Creation stopped before the second initial page was flushed (Documents precedent).
+        // Remove the clean-close checkpoint to model a stop before the second initial page.
+        if (sidecars && !checkpoint) { File.WriteAllBytes(Path.Combine(directory, "keyvalue.log"), []); }
         using (var data = File.OpenWrite(Path.Combine(directory, "keyvalue.dat"))) { data.SetLength(Page.Size); }
         new FileInfo(Path.Combine(directory, "keyvalue.dat")).Length.ShouldBe(Page.Size);
         var before = Directory.GetFiles(directory).ToDictionary(path => path, File.ReadAllBytes);
         await using var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new() { RootPath = _rootPath });
 
         // Act / Assert
-        for (int attempt = 0; attempt < 2; attempt++)
-        {
-            var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("kv", CancellationToken.None));
-            failure.Message.ShouldContain("DropDatabaseAsync", Case.Sensitive);
-            failure.Message.ShouldContain("CreateDatabaseAsync", Case.Sensitive);
-            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06106");
-            engine.TryGetDatabase("kv", out _).ShouldBeFalse();
-            Directory.GetFiles(directory).ShouldBe(before.Keys, ignoreOrder: true);
-            foreach (var (path, bytes) in before) { File.ReadAllBytes(path).ShouldBe(bytes); }
-        }
-        await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("kv", CancellationToken.None));
+        if (checkpoint) { before[Path.Combine(directory, "keyvalue.log")].ShouldNotBeEmpty(); }
+        var open = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("kv", CancellationToken.None));
+        var create = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("kv", CancellationToken.None));
+        open.Message.ShouldBe(create.Message);
+        open.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(checkpoint ? "CV06104" : "CV06106");
+        create.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(checkpoint ? "CV06104" : "CV06106");
+        open.Message.ShouldContain(checkpoint ? "Preserve all files and restore the complete file set from backup"
+            : "DropDatabaseAsync, then call CreateDatabaseAsync again", Case.Sensitive);
+        open.Message.ShouldNotContain(checkpoint ? "DropDatabaseAsync" : "restore", Case.Sensitive);
+        engine.TryGetDatabase("kv", out _).ShouldBeFalse();
         Directory.GetFiles(directory).ShouldBe(before.Keys, ignoreOrder: true);
         foreach (var (path, bytes) in before) { File.ReadAllBytes(path).ShouldBe(bytes); }
         await engine.DropDatabaseAsync("kv", CancellationToken.None);

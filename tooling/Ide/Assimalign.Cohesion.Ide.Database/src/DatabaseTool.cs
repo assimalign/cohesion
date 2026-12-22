@@ -177,7 +177,7 @@ public sealed class DatabaseTool : ILanguageTool
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                Add(_connections, fields);
+                Add(_connections, fields, validateName: true);
             }
 
             return new ToolCommandResult(ChangedNodes: [_root.Id]);
@@ -279,10 +279,14 @@ public sealed class DatabaseTool : ILanguageTool
             .ConfigureAwait(false);
     }
 
-    private void Add(Dictionary<string, DatabaseWorkspace> connections, CommandArguments fields)
+    private void Add(Dictionary<string, DatabaseWorkspace> connections, CommandArguments fields, bool validateName = false)
     {
         string name = fields.Required("name").Trim();
         var session = new WireSession(fields);
+        if (validateName && session.NameRefusal is { } refusal)
+        {
+            throw ToolException.Create(ToolErrorCode.InvalidParams, refusal);
+        }
         var connection = new ToolNode($"connection:{Uri.EscapeDataString(name)}", name, DatabaseModelIcons.GetIcon(session.Model), true, "connection",
             [new("database.connection.remove", "Remove connection", "connection", InvokesCommand: true)], session.Model.ToString());
         // Reusing a connection name with another endpoint or principal must not rebind old documents.

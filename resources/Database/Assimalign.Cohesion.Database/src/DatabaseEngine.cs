@@ -534,7 +534,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// </remarks>
     public bool HasFailingWorker(DatabaseName name)
     {
-        ThrowIfEmpty(name);
+        if (name.IsEmpty) { DatabaseFileNames.ThrowIfInvalid(name); }
         var workers = Volatile.Read(ref _workerView);
         for (int index = 0; index < workers.Count; index++)
         {
@@ -611,7 +611,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// </remarks>
     protected ValueTask<DatabaseInstance> CreateDatabaseAsync(DatabaseName name, object? creationState, CancellationToken cancellationToken = default)
     {
-        ThrowIfEmpty(name);
+        if (name.IsEmpty) { DatabaseFileNames.ThrowIfInvalid(name); }
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -649,7 +649,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// </remarks>
     public ValueTask<DatabaseInstance> OpenDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
     {
-        ThrowIfEmpty(name);
+        if (name.IsEmpty) { DatabaseFileNames.ThrowIfInvalid(name); }
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
         if (!DatabaseEventSource.Log.IsEnabled(EventLevel.Error, EventKeywords.None))
@@ -671,7 +671,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the core ran.</exception>
     public ValueTask DropDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
     {
-        ThrowIfEmpty(name);
+        if (name.IsEmpty) { DatabaseFileNames.ThrowIfInvalid(name); }
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
         if (!DatabaseEventSource.Log.IsEnabled(EventLevel.Error, EventKeywords.None))
@@ -718,7 +718,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     public bool TryGetDatabase(DatabaseName name, [MaybeNullWhen(false)] out DatabaseInstance database)
     {
-        ThrowIfEmpty(name);
+        if (name.IsEmpty) { DatabaseFileNames.ThrowIfInvalid(name); }
         ThrowIfDisposed();
         if (TryGetDatabaseCore(name, out database) && !database.IsClosing)
         {
@@ -746,7 +746,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// </remarks>
     public StorageOfflineException? GetOfflineError(DatabaseName name)
     {
-        ThrowIfEmpty(name);
+        if (name.IsEmpty) { DatabaseFileNames.ThrowIfInvalid(name); }
         ThrowIfDisposed();
         return GetOfflineErrorCore(name);
     }
@@ -1875,14 +1875,6 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
         if (_composed)
         {
             throw new InvalidOperationException(ErrorMessages.DatabaseEngineThrowIfComposedFailure);
-        }
-    }
-
-    private static void ThrowIfEmpty(DatabaseName name)
-    {
-        if (name.IsEmpty)
-        {
-            throw new ArgumentException(ErrorMessages.DatabaseEngineThrowIfEmptyArgument, nameof(name));
         }
     }
 

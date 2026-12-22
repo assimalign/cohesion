@@ -1099,18 +1099,10 @@ the invariant lower case of its name:
   `<name>.catalog`, so a database named `sales.catalog` was the catalog of `sales`;
   now it is `catalog.*` inside the database's own directory, and a drop deletes the
   directory, both sets at once. An open whose data set exists without a catalog set
-  is refused with `CV06106` before either set is opened (#1238). Following Documents,
-  file-system data of at most one page means creation stopped before both initial
-  pages were flushed: the remedy is `DropDatabaseAsync`, then `CreateDatabaseAsync`.
-  Longer data with no catalog requires preserving storage and restoring the complete
-  backup. Messages name the data set and catalog without file-system-specific names,
-  including for in-memory storage. Surviving files remain byte-identical and no
-  replacement catalog is created. An existing catalog is decoded once, validated
-  before data recovery, and passed into the internal database constructor.
-  Create still creates both sets. A directory without the data set, which an
-  interrupted create or drop leaves, is no database: an open does not find it, a
-  create refuses it with a message that names the remedy (a stale catalog set must
-  never meet a new data set), and a drop deletes it.
+  is refused with `CV06106` before either set is opened (#1238). A declared create checks both
+  sets as one directory. A surviving catalog without its data set gets `CK06004` on
+  explicit calls. Longer data without a catalog requires restoring the complete backup.
+  An existing catalog is decoded once and validated before data recovery.
 - **The reported name.** A created database reports the name its create used; an
   opened one reports the spelling its data set's storage header kept from the create
   (`DatabaseFileNames.GetOpenedName`), whatever spelling opened or declared it. The
@@ -1558,16 +1550,27 @@ available on every connection.
 
 ## Interrupted drop and missing sidecars (#1158)
 
-Drop explicitly deletes keyvalue.dat, then the remaining *.dat files, before recursively
-removing the directory. Open requires each existing file set's original journal and backup;
-missing sidecars receive structured CV06104 and no replacement files are created. Preserve
-all files and restore the complete backup, since a lost journal may hold acknowledged commits.
-An entirely missing catalog receives `CV06106` at the engine's earlier existence gate (#1238).
-Before either storage opens, file-system data of at most one page also receives `CV06106`,
-with `DropDatabaseAsync` then `CreateDatabaseAsync` as the interrupted-creation remedy
-(Documents' `DocumentDatabaseEngine` creation check). Longer data with a missing catalog
-retains the restore-from-backup remedy; a missing journal or backup on longer data retains
-`CV06104`. The messages are storage-neutral, including on in-memory engines.
+Create and open check both sets before opening either for writes. A missing sidecar
+beside potentially durable data gets `CV06104`, as does a short primary with a
+nonempty journal or backup. Preserve and restore the complete set. When the primary
+is longer than one page, a missing or incomplete catalog gets `CV06106`.
+A declaration can restart with any subset of `keyvalue.*` and `catalog.*` where
+both data files are absent or at most one page and all journals and backups are
+absent or empty. Each removal leaves another restartable subset. Explicit calls
+give `CV06106` for an unfinished primary or `CK06004` for its absence, with
+`DropDatabaseAsync` then `CreateDatabaseAsync` as the remedy. With no primary
+and surviving journal or backup bytes, finish a known drop or preserve the files
+and restore the complete set from backup.
+
+See [file ownership during creation and drop](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
+for busy checks, unrelated entries and the behavior when exclusive locks are unavailable.
+
+
+After startup version negotiation, a disposed engine or engine-wide failure gets
+`Unavailable` first. The server then checks the shared `DatabaseFileNames` rule before
+authentication. An invalid name gets `DatabaseNotFound` with the same reason as
+`AddDatabase` and the SDK.
+
 As with PostgreSQL's refusal of a missing database directory
 (`src/backend/utils/init/postinit.c:1198-1212`), open reports the missing durable identity
 instead of creating it. The model-specific two-file-set gate follows SQL's catalog-first open.

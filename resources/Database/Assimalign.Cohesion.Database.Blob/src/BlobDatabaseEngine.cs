@@ -14,7 +14,6 @@ using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Blob.Internal;
 using Assimalign.Cohesion.Database.Blob.Storage;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Blob;
@@ -465,12 +464,7 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
             }
             else if (directory is not null)
             {
-                if (Directory.Exists(directory))
-                {
-                    // Remove the database identity before deleting sidecars: no partial drop may reopen.
-                    File.Delete(DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
-                    Directory.Delete(directory, recursive: true);
-                }
+                DatabaseFileLease.Drop(name, directory, DataFileSet);
             }
             else
             {
@@ -618,30 +612,11 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
                 RebuildSnapshot();
                 existing.Dispose();
             }
-            // Every spelling of the name maps to the one directory, so a case-variant of an existing
-            // database is that database on a case-sensitive file system too (#1392). A create claims
-            // the directory, so one already there refuses it; an open needs the data file, as
-            // listing does, so a directory an interrupted create or drop left is not found.
             var directory = GetDirectory(name);
-            if (_options.StorageStrategy is null && directory is not null && Directory.Exists(directory))
+            if (_options.StorageStrategy is null && directory is not null)
             {
-                var files = DatabaseFileNames.GetFiles(directory, DataFileSet);
-                if (!HasDataFile(directory))
-                {
-                    var refusal = RefuseInterruptedCreation(name);
-                    if (!create)
-                    {
-                        // Preserve absence semantics for a directory without its data file.
-                        throw new DatabaseNotFoundException(refusal.Message, refusal.Diagnostics, refusal);
-                    }
-                    throw refusal;
-                }
-                long dataLength = new FileInfo(files.Data).Length;
-                if (!File.Exists(files.Journal) || !File.Exists(files.Backup)
-                    || dataLength <= Page.Size)
-                {
-                    throw RefuseInterruptedCreation(name, preserve: dataLength > Page.Size);
-                }
+                DatabaseCreation.CheckFiles(name, directory, DataFileSet, create,
+                    DatabaseDeclarations.TryFind(DeclaredDatabases, name, out _), RefuseInterruptedCreation);
             }
             if (create && StorageExists(name, directory))
             {

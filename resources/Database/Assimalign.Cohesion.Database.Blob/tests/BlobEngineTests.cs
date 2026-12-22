@@ -434,7 +434,7 @@ public sealed class BlobEngineTests
         canceledOpen.CancellationToken.ShouldBe(canceled.Token);
         canceledComponent.CancellationToken.ShouldBe(canceled.Token);
         component.Message.ShouldStartWith("A database name must be 1 to 128 ASCII letters, digits, underscores, hyphens and dots,", Case.Sensitive);
-        unnamedLookup.Message.ShouldStartWith("A database name is required.", Case.Sensitive);
+        unnamedLookup.Message.ShouldContain("The name is empty.", Case.Sensitive);
         unnamedCreate.ParamName.ShouldBe("name");
         disposedCreate.ShouldNotBeNull();
         disposedComponent.ShouldNotBeNull();

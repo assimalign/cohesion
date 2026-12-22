@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
 using Assimalign.Cohesion.Database;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 
@@ -91,8 +90,7 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
         if (!File.Exists(files.Journal) || !File.Exists(files.Backup)
             || (!catalog && (!File.Exists(catalogFiles.Data) || !File.Exists(catalogFiles.Journal) || !File.Exists(catalogFiles.Backup))))
         {
-            string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreationSidecarMissing, databaseName);
-            throw new DatabaseException(message, [new Diagnostic { Code = "CV06104", Message = message, Severity = DiagnosticSeverity.Error }]);
+            throw RefuseInterruptedCreation(databaseName, preserve: true);
         }
         var dataStream = readOnly ? new StorageStream(new FileStream(files.Data, FileMode.Open, FileAccess.Read, FileShare.Read)) : StorageStream.FromFile(files.Data, FileMode.Open, FileShare.Read);
 
@@ -118,17 +116,7 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
 
     /// <inheritdoc />
     public override void DropStorage(string databaseName)
-    {
-        var directory = DatabaseFileNames.GetDirectory(_rootPath, databaseName);
-
-        if (Directory.Exists(directory))
-        {
-            // The primary data file is the database identity; delete it before either sidecar.
-            File.Delete(DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
-            foreach (string dataFile in Directory.EnumerateFiles(directory, "*.dat")) { File.Delete(dataFile); }
-            Directory.Delete(directory, recursive: true);
-        }
-    }
+        => DatabaseFileLease.Drop(databaseName, DatabaseFileNames.GetDirectory(_rootPath, databaseName), DataFileSet);
 
     /// <inheritdoc />
     public override bool StorageExists(string databaseName, bool catalog)
@@ -146,10 +134,31 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
         }
     }
 
-    // As in Documents, at most one page means creation stopped before both initial pages
-    // reached disk. Inspect only the length: a refused open must not recover either set.
-    internal bool HasIncompleteCreation(string databaseName)
-        => new FileInfo(DatabaseFileNames.GetFiles(DatabaseFileNames.GetDirectory(_rootPath, databaseName), DataFileSet).Data).Length <= Page.Size;
+    // Check both sets before opening either. A missing catalog beside complete data may hold
+    // the only copy of the index metadata, even if no user rows have been written.
+    internal void CheckCreation(string name, bool create, IReadOnlyList<DatabaseName> declarations)
+    {
+        string directory = DatabaseFileNames.GetDirectory(_rootPath, name);
+        DatabaseCreation.CheckFiles(name, directory, DataFileSet, create,
+            DatabaseDeclarations.TryFind(declarations, name, out _), RefuseInterruptedCreation, hasCatalog: true);
+        if (!Directory.Exists(directory)) { return; } // A declared create is restarting.
+
+        var catalog = DatabaseFileNames.GetFiles(directory, DatabaseFileNames.CatalogFileSet);
+        if (!File.Exists(catalog.Data) || new FileInfo(catalog.Data).Length <= Page.Size)
+        {
+            throw DatabaseException.CreateEngineFailure("CV06106",
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseCatalogMissing, name));
+        }
+        if (!File.Exists(catalog.Journal) || !File.Exists(catalog.Backup))
+        {
+            throw RefuseInterruptedCreation(name, preserve: true);
+        }
+    }
+
+    private static DatabaseException RefuseInterruptedCreation(string name, bool preserve)
+        => DatabaseException.CreateEngineFailure(preserve ? "CV06104" : "CV06106",
+            string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                preserve ? ErrorMessages.CreationSidecarMissing : ErrorMessages.DatabaseCreationIncomplete, name));
 
     private sealed class DebugView
     {

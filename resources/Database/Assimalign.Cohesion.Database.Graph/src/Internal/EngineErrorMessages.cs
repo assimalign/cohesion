@@ -7,6 +7,10 @@ namespace Assimalign.Cohesion.Database;
 // Forward only to this assembly's build-generated accessor; no cross-assembly internal access.
 internal static class EngineErrorMessages
 {
+    internal static string DatabaseFilesBusy => ModelErrorMessages.DatabaseFilesBusy;
+    internal static string DatabaseFilesNoExclusiveLocks => ModelErrorMessages.DatabaseFilesNoExclusiveLocks;
+    internal static string DatabaseFilesInspectionFailed => ModelErrorMessages.DatabaseFilesInspectionFailed;
+    internal static string DatabaseFilesWithoutData => ModelErrorMessages.DatabaseFilesWithoutData;
     internal static string RootForeignEntry => ModelErrorMessages.RootForeignEntry;
     internal static string RootInspectionFailed => ModelErrorMessages.RootInspectionFailed;
     internal static string RootModeChangeFailed => ModelErrorMessages.RootModeChangeFailed;
@@ -22,7 +26,6 @@ internal static class EngineErrorMessages
     internal static string EngineBuilderStateProduceFailure => ModelErrorMessages.EngineBuilderStateProduceFailure;
     internal static string EngineBuilderStateProduceFailure2 => ModelErrorMessages.EngineBuilderStateProduceFailure2;
     internal static string EngineOptionChecksRefuseFailure => ModelErrorMessages.EngineOptionChecksRefuseFailure;
-    internal static string FileNamesThrowIfInvalidArgument => ModelErrorMessages.FileNamesThrowIfInvalidArgument;
     internal static string StateThrowIfPendingUnattachedFailure => ModelErrorMessages.StateThrowIfPendingUnattachedFailure;
     internal static string EngineDescription => ModelErrorMessages.EngineDescription;
     internal static string OptionPositiveRequirement => ModelErrorMessages.OptionPositiveRequirement;
@@ -30,13 +33,5 @@ internal static class EngineErrorMessages
     internal static string OptionMaximumRequirement => ModelErrorMessages.OptionMaximumRequirement;
     internal static string BufferPoolCapacityRequirement => ModelErrorMessages.BufferPoolCapacityRequirement;
     internal static string JournalCheckpointMinimum => ModelErrorMessages.JournalCheckpointMinimum;
-    internal static string DatabaseNameRule => ModelErrorMessages.DatabaseNameRule;
-    internal static string DatabaseNameEmpty => ModelErrorMessages.DatabaseNameEmpty;
-    internal static string DatabaseNameTooLong => ModelErrorMessages.DatabaseNameTooLong;
-    internal static string DatabaseNameCharacterInvalid => ModelErrorMessages.DatabaseNameCharacterInvalid;
-    internal static string DatabaseNameLeadingDot => ModelErrorMessages.DatabaseNameLeadingDot;
-    internal static string DatabaseNameTrailingDot => ModelErrorMessages.DatabaseNameTrailingDot;
-    internal static string DatabaseNameConsecutiveDots => ModelErrorMessages.DatabaseNameConsecutiveDots;
-    internal static string DatabaseNameDeviceReserved => ModelErrorMessages.DatabaseNameDeviceReserved;
     internal static string FileNamesOrphanDirectory => ModelErrorMessages.FileNamesOrphanDirectory;
 }
