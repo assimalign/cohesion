@@ -70,27 +70,79 @@ public sealed class KeyValueRecoveryFenceTests
             offline.Message.ShouldContain("Database 'kv' could not finish opening during recovery or the checks that follow it.", Case.Sensitive);
             await AssertCoordinatorReleasedAsync(files.Data);
 
-            var recovered = await engine.OpenDatabaseAsync("kv", token);
-            recovered.Catalog.EntrySpaceFormatVersion.ShouldBe(5);
-            recovered.Catalog.GetIndexRegistrations().ShouldHaveSingleItem().RootPageId.ShouldBe(leaf);
-            var restored = ReadCatalogRecords(recovered);
-            restored[0].ShouldBe(records[0]);
-            restored[1].ShouldBe(records[1]);
-            await using var reader = await recovered.CreateSessionAsync(token);
-            (await recovered.GetAsync(reader, new byte[] { 1 }, token)).ShouldNotBeNull();
-            (await recovered.GetAsync(reader, new byte[] { 2 }, token)).ShouldBeNull();
-            using (var rows = recovered.DataStorage.GetUnitIterator(1))
+            await AssertRecoveredAsync(engine, writer, leaf, records, token);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Neither attempt to fence the failed purge can construct its offline error.
+    /// The engine must leave the storage open so shutdown cannot checkpoint the partial recovery.
+    /// </summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: Two failed recovery fences leave the journal and handles intact")]
+    public async Task OpenDatabaseAsync_BothRecoveryFencesFail_ShouldLeaveStorageOpenForSafeCleanupAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var (writer, leaf, records) = await CaptureCrashAsync(root.FullName, token);
+            string journal = Path.Combine(root.FullName, "kv", "keyvalue.log");
+            var evidence = File.ReadAllBytes(journal);
+            evidence.ShouldNotBeEmpty();
+            var lastFault = new InvalidOperationException();
+            var files = new FailingIndexPurgeStorageStrategy(root.FullName, leaf)
             {
-                rows.MoveNext().ShouldBeTrue();
-                RecordVersionStamp.ReadStamps(rows.Current.Data.Span).Writer.ShouldNotBe(writer);
-                rows.MoveNext().ShouldBeFalse();
+                Failure = new UnreadablePurgeException(new UnreadablePurgeException(lastFault)),
+            };
+            await using var engine = KeyValueDatabaseEngine.Create("recovery", new()
+            {
+                StorageStrategy = files,
+                Durability = StorageCommitDurability.Synchronous,
+            });
+
+            try
+            {
+                // Act
+                var failure = await Should.ThrowAsync<InvalidOperationException>(async () =>
+                    await engine.OpenDatabaseAsync("kv", token));
+
+                // Assert
+                failure.ShouldBeSameAs(lastFault);
+                engine.TryGetDatabase("kv", out _).ShouldBeFalse();
+                engine.GetInstanceSnapshot().ShouldBeEmpty();
+                engine.GetStorageSnapshot().ShouldBeEmpty();
+                var storage = files.Data.ShouldNotBeNull();
+                storage.IsOffline.ShouldBeFalse();
+                storage.OfflineError.ShouldBeNull();
+                storage.Data.CanRead.ShouldBeTrue();
+                storage.Journal.CanRead.ShouldBeTrue();
+                storage.Backup.CanRead.ShouldBeTrue();
+
+                // The engine still has a write handle. Share it while inspecting the file on Windows.
+                using var input = File.Open(journal, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                var retained = new byte[checked((int)input.Length)];
+                await input.ReadExactlyAsync(retained, token);
+                retained.AsSpan().StartsWith(evidence).ShouldBeTrue();
+                JournalFrames.Carries(retained.AsSpan(evidence.Length), JournalRecordType.CommitTransaction).ShouldBeTrue();
+                JournalFrames.Carries(retained.AsSpan(evidence.Length), JournalRecordType.Checkpoint).ShouldBeFalse();
+            }
+            finally
+            {
+                if (files.Data is { } storage)
+                {
+                    storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, "Primary index recovery failed.", lastFault);
+                    storage.Dispose();
+                }
             }
 
-            // A point lookup could hide a dangling leaf entry. A second physical purge
-            // for precisely this writer must find neither an entry nor a tombstone.
-            using var check = recovered.DataStorage.BeginTransaction();
-            (await recovered.IndexManager.PurgeWritersAsync(check, new HashSet<TransactionSequence> { writer }, token))
-                .ShouldBe(0L);
+            await AssertRecoveredAsync(engine, writer, leaf, records, token);
         }
         finally
         {
@@ -178,21 +230,37 @@ public sealed class KeyValueRecoveryFenceTests
         reopened.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
     }
 
+    private static async Task AssertRecoveredAsync(KeyValueDatabaseEngine engine, TransactionSequence writer,
+        long leaf, IReadOnlyList<byte[]> records, CancellationToken token)
+    {
+        var recovered = await engine.OpenDatabaseAsync("kv", token);
+        recovered.Catalog.EntrySpaceFormatVersion.ShouldBe(5);
+        recovered.Catalog.GetIndexRegistrations().ShouldHaveSingleItem().RootPageId.ShouldBe(leaf);
+        var restored = ReadCatalogRecords(recovered);
+        restored[0].ShouldBe(records[0]);
+        restored[1].ShouldBe(records[1]);
+        await using var reader = await recovered.CreateSessionAsync(token);
+        (await recovered.GetAsync(reader, new byte[] { 1 }, token)).ShouldNotBeNull();
+        (await recovered.GetAsync(reader, new byte[] { 2 }, token)).ShouldBeNull();
+        using (var rows = recovered.DataStorage.GetUnitIterator(1))
+        {
+            rows.MoveNext().ShouldBeTrue();
+            RecordVersionStamp.ReadStamps(rows.Current.Data.Span).Writer.ShouldNotBe(writer);
+            rows.MoveNext().ShouldBeFalse();
+        }
+
+        // A point lookup could hide a dangling leaf entry. A second physical purge
+        // for precisely this writer must find neither an entry nor a tombstone.
+        using var check = recovered.DataStorage.BeginTransaction();
+        (await recovered.IndexManager.PurgeWritersAsync(check, new HashSet<TransactionSequence> { writer }, token))
+            .ShouldBe(0L);
+    }
+
     private static async Task AssertCoordinatorReleasedAsync(KeyValueStorage storage)
     {
         // A second live binding is refused. Binding and unbinding alone perform no file I/O.
         var records = new KeyValueTransactionRecordSpace(storage, static (_, _, _, _, _) => { });
         await using var probe = new TransactionCoordinator(storage, storage.WriteAheadJournal, records);
-    }
-
-    // Storage reads the failure message before latching its offline exception.
-    private sealed class UnreadablePurgeException : InvalidOperationException
-    {
-        private readonly Exception _secondFault;
-
-        internal UnreadablePurgeException(Exception secondFault) => _secondFault = secondFault;
-
-        public override string Message => throw _secondFault;
     }
 
     private static List<byte[]> ReadCatalogRecords(KeyValueDatabase database)

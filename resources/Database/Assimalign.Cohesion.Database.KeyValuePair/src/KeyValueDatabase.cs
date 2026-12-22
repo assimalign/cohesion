@@ -69,8 +69,8 @@ public sealed class KeyValueDatabase : DatabaseInstance
     // reachable even when index attachment or the first attempt to go offline throws.
     internal ref struct ConstructionState
     {
-        internal TransactionCoordinator? Coordinator;
-        internal string? InterruptionReason;
+        public TransactionCoordinator? Coordinator;
+        public string? InterruptionReason;
     }
 
     internal KeyValueDatabase(DatabaseName name, KeyValueDatabaseEngine engine, KeyValueStorage storage,

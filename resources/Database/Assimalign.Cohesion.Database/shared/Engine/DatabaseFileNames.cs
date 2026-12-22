@@ -51,10 +51,9 @@ namespace Assimalign.Cohesion.Database;
 /// <b>File sets.</b> A database's file sets live in its directory, each as <c>{set}.dat</c>,
 /// <c>{set}.log</c> and <c>{set}.bak</c> (<see cref="GetFiles"/>): the model's data set, named for
 /// the model, and for SQL the <see cref="CatalogFileSet"/> set. No file set is named
-/// from the database name, so a file set of one database is never the directory of another. Until
-/// #1392 the SQL catalog of <c>sales</c> was the directory <c>sales.catalog</c>, the
-/// directory of a database by that name. In memory, an engine keys each file set by storage name and
-/// set name (<see cref="DatabaseMemoryFiles"/>).
+/// from the database name, so a file set of one database is never the directory of another.
+/// In memory, an engine keys each file set by storage name and set name
+/// (<see cref="DatabaseMemoryFiles"/>).
 /// </para>
 /// <para>
 /// <b>The reported name.</b> A created database reports the name it was created with. An opened one

@@ -22,11 +22,18 @@ public sealed partial class DatabaseContractTests
     private static DatabaseServer CreateServer(KeyValueDatabaseEngine engine, InMemoryConnectionListener listener)
         => KeyValueDatabaseServer.Create(engine, new() { Listener = listener });
 
-    private sealed class PausedStrategy(CreatePause pause) : KeyValueStorageStrategy
+    private sealed class PausedStrategy : KeyValueStorageStrategy
     {
+        private readonly CreatePause _pause;
+
+        internal PausedStrategy(CreatePause pause)
+        {
+            _pause = pause;
+        }
+
         public override KeyValueStorage CreateStorage(string databaseName)
         {
-            var files = pause.OpenFiles(false);
+            var files = _pause.OpenFiles(false);
             return KeyValueStorage.Create(files.Data, files.Journal, files.Backup, databaseName, StorageCommitDurability.None);
         }
 
