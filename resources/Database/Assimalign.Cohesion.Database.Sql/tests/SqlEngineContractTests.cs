@@ -106,7 +106,7 @@ public sealed class SqlEngineContractTests
         keptAfterTheCanceledDrop.ShouldBeTrue();
         canceledCollated.CancellationToken.ShouldBe(canceled.Token);
         collatedCreated.ShouldBeFalse();
-        unnamedLookup.Message.ShouldStartWith("A database name is required.", Case.Sensitive);
+        unnamedLookup.Message.ShouldContain("The name is empty.", Case.Sensitive);
         unnamedCreate.ParamName.ShouldBe("name");
         unnamedOpen.ParamName.ShouldBe("name");
         unnamedCollated.ParamName.ShouldBe("name");

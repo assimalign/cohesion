@@ -65,7 +65,7 @@ public sealed class DatabaseConnectionSettings
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="endpoint"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
     /// Thrown when <paramref name="endpoint"/> is not an endpoint URI or
-    /// <paramref name="principal"/> is null or whitespace.
+    /// <paramref name="principal"/> is null or whitespace, or a supplied database name is invalid.
     /// </exception>
     /// <remarks>
     /// The socket-facing host uses <see cref="Uri.IdnHost"/> by convention, which removes IPv6
@@ -78,6 +78,7 @@ public sealed class DatabaseConnectionSettings
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(principal);
         Uri.ThrowIfNotEndpoint(endpoint);
+        if (database is not null) { DatabaseFileNames.ThrowIfInvalid(database, nameof(database)); }
 
         EndPoint endPoint = new DnsEndPoint(endpoint.IdnHost, endpoint.Port);
 
@@ -104,21 +105,29 @@ public sealed class DatabaseConnectionSettings
 
         var settings = new DatabaseConnectionSettings();
 
-        foreach (string segment in connectionString.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (string segment in connectionString.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
+            if (string.IsNullOrWhiteSpace(segment)) { continue; }
             int separator = segment.IndexOf('=');
-
-            if (separator <= 0 || separator == segment.Length - 1)
+            if (separator <= 0)
             {
                 throw new DatabaseClientException(ProtocolErrorCode.Internal, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient, segment));
             }
 
             string key = segment[..separator].Trim();
             string value = segment[(separator + 1)..].Trim();
+            if (value.Length == 0 && !key.Equals("Database", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DatabaseClientException(ProtocolErrorCode.Internal, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient, segment));
+            }
 
             switch (key.ToLowerInvariant())
             {
                 case "database":
+                    if (DatabaseFileNames.GetRefusalMessage(value) is { } refusal)
+                    {
+                        throw new DatabaseClientException(ProtocolErrorCode.Internal, refusal);
+                    }
                     settings.Database = value;
                     break;
 

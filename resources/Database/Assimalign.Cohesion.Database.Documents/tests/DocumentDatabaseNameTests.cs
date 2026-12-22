@@ -342,10 +342,10 @@ public sealed class DocumentDatabaseNameTests : IDisposable
             .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06103");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Documents] - Interrupted create: truncated data and leftover directories have coded, actionable refusals (#1421)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Documents] - Open reports an interrupted create and a declaration retries the empty attempt (#1421)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task BuildAsync_IncompleteFiles_ShouldReportCodedRecoveryAction(bool truncatedData)
+    public async Task BuildAsync_IncompleteFiles_ShouldRetryAfterCodedOpen(bool truncatedData)
     {
         // Arrange
         string directory = Path.Combine(_rootPath, "sales");
@@ -356,23 +356,15 @@ public sealed class DocumentDatabaseNameTests : IDisposable
         builder.AddDatabase("sales");
 
         // Act
-        var refusal = await Should.ThrowAsync<DatabaseException>(() => builder.BuildAsync(CancellationToken.None).AsTask());
+        await using var engine = CreateEngine(onDisk: true);
+        var refusal = await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("sales", CancellationToken.None).AsTask());
+        await using var built = await builder.BuildAsync(CancellationToken.None);
 
         // Assert
         refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06103");
         refusal.Message.ShouldContain("DropDatabaseAsync", Case.Sensitive);
-        File.Exists(Path.Combine(directory, "document.log")).ShouldBeFalse();
-        await using var engine = CreateEngine(onDisk: true);
-        if (truncatedData)
-        {
-            var open = await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("sales", CancellationToken.None).AsTask());
-            open.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06103");
-        }
-        else
-        {
-            var open = await Should.ThrowAsync<DatabaseNotFoundException>(() => engine.OpenDatabaseAsync("sales", CancellationToken.None).AsTask());
-            open.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06103");
-        }
+        built.TryGetDatabase("sales", out _).ShouldBeTrue();
+        File.Exists(Path.Combine(directory, "document.log")).ShouldBeTrue();
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Documents] - Partial drop: no subset of removed files can reopen (#1158)")]
@@ -534,26 +526,34 @@ public sealed class DocumentDatabaseNameTests : IDisposable
         (await ReadAsync(reopened, identity)).ShouldBe("acknowledged");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents] - One-page creation: the suggested drop and create completes (#1158)")]
-    public async Task CreateDatabaseAsync_OnePageFile_ShouldReportIncompleteAndAllowRecreation()
+    [Theory(DisplayName = "Cohesion Test [Database.Documents] - One-page file: a checkpoint changes the remedy and explicit drop permits recreation")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateDatabaseAsync_OnePageFile_ShouldRespectCheckpoint(bool checkpoint)
     {
         // Arrange
         await using (var first = CreateEngine(onDisk: true)) { await first.CreateDatabaseAsync("sales", CancellationToken.None); }
         string path = Path.Combine(_rootPath, "sales", "document.dat");
         using (var data = new FileStream(path, FileMode.Open, FileAccess.Write)) { data.SetLength(Page.Size); }
-        var before = File.ReadAllBytes(path);
+        if (!checkpoint) { File.WriteAllBytes(Path.ChangeExtension(path, ".log"), []); }
+        (new FileInfo(Path.ChangeExtension(path, ".log")).Length > 0).ShouldBe(checkpoint);
+        string directory = Path.GetDirectoryName(path)!;
+        var before = Directory.GetFiles(directory).ToDictionary(file => file, File.ReadAllBytes);
         await using var engine = CreateEngine(onDisk: true);
 
         // Act
         var refusal = await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("sales", CancellationToken.None).AsTask());
         var createRefusal = await Should.ThrowAsync<DatabaseException>(() => engine.CreateDatabaseAsync("sales", CancellationToken.None).AsTask());
 
-        // Assert: both operations agree, and the recommended action completes.
+        // Assert
+        CheckDiagnostic(refusal, "CD06103");
+        CheckDiagnostic(createRefusal, "CD06103");
         refusal.Message.ShouldBe(createRefusal.Message);
-        refusal.Message.ShouldContain("Creation never completed", Case.Sensitive);
-        refusal.Message.ShouldContain("DropDatabaseAsync", Case.Sensitive);
-        refusal.Message.ShouldNotContain("restore");
-        File.ReadAllBytes(path).ShouldBe(before);
+        refusal.Message.ShouldContain(checkpoint ? "Preserve all files and restore the complete file set from backup"
+            : "DropDatabaseAsync, then call CreateDatabaseAsync again", Case.Sensitive);
+        refusal.Message.ShouldNotContain(checkpoint ? "DropDatabaseAsync" : "restore", Case.Sensitive);
+        Directory.GetFiles(directory).ShouldBe(before.Keys, ignoreOrder: true);
+        foreach (var (file, bytes) in before) { File.ReadAllBytes(file).ShouldBe(bytes); }
         await engine.DropDatabaseAsync("sales", CancellationToken.None);
         await engine.CreateDatabaseAsync("sales", CancellationToken.None);
     }

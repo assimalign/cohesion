@@ -1,5 +1,21 @@
 # Assimalign.Cohesion.Database.Types — Design
 
+## Linking the database name rule
+
+`shared/DatabaseNames` supplies the internal rule and its diagnostic sentences. It is the
+first shared module that needs both a source item and a resource import. The item links
+C# only. `DatabaseNames.targets` also embeds the module's `.resx` in the consuming
+assembly and generates the internal message accessor. Within `resources/Database`,
+`Directory.Build.targets` imports it for consumers. Outside that area, the SDK task,
+IDE database tool and any future consumer need both entries below.
+
+```xml
+<ItemGroup>
+    <CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
+</ItemGroup>
+<Import Project="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Types\shared\DatabaseNames\DatabaseNames.targets" />
+```
+
 ## Spatial values and interchange
 
 `DatabaseGeometry` is one sealed value with a `DatabaseGeometryKind`. It owns

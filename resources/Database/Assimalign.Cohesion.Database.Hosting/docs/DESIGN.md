@@ -102,6 +102,9 @@ a failed stored open, including manual reopen with ReopenOfflineDatabases=false,
 Each record supplies reason, failureCode when present, reopenFault (exception type only), failedAt
 (invariant UTC round-trip string) and reopenAttempts (consecutive failures). Exception messages
 never enter health detail. Successful open/create/drop, absence or disposal clears the record.
+A component key uses ordinal comparison for the engine segment and ordinal ignore-case
+comparison for the decoded database name, matching `DatabaseName`. Thus a declaration of
+`Sales` answers both `database/Store/sales` and `database/Store/SALES` for engine `Store`.
 Open instances outrank pending reopens, which outrank failed-open records: one component per name.
 An offline instance keeps its cause and merges pending reopen attempts and fault; an online
 instance stays Healthy despite a stale pending entry.

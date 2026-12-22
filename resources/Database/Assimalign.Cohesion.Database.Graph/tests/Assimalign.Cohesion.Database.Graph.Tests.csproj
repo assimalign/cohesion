@@ -5,6 +5,8 @@
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="DatabaseNameTests" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EngineTests" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EventThrottleTests" />
 	</ItemGroup>
 	<ItemGroup>

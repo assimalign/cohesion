@@ -1,5 +1,8 @@
 # Assimalign.Cohesion.Database.Sql.Schema — Design
 
+`SqlSchema.Create` checks the shared `DatabaseFileNames` rule before invoking the declaration
+callback. Compiled schemas validate the database name with the same rule and refusal text.
+
 Compiled columns and domains with vector storage fail validation with `UnsupportedType`.
 
 ## Planning a forward-only script

@@ -319,7 +319,7 @@ public sealed class EngineRootDirectoryTests : IDisposable
         secondEvents.Events.ShouldNotContain(e => e.EventName == "EngineRootPermissionsTightened" || e.EventId == 0);
     }
 
-    [UnixTheory(DisplayName = "Cohesion Test [Database] - Engine root: interrupted create and drop directories reach the existing coded action after tightening")]
+    [UnixTheory(DisplayName = "Cohesion Test [Database] - Engine root: interrupted create and drop directories get the appropriate coded remedy after tightening")]
     [InlineData("Sql", false)]
     [InlineData("KeyValuePair", false)]
     [InlineData("Documents", false)]
@@ -359,9 +359,40 @@ public sealed class EngineRootDirectoryTests : IDisposable
         CheckWarning(events, model, 493);
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(model switch
         { "Documents" => "CD06103", "Graph" => "CG06018", "Blob" => "CB06004", _ => "CK06004" });
-        error.Message.ShouldContain(model is "Sql" or "KeyValuePair" ? "without a database in it" : "DropDatabaseAsync", Case.Sensitive);
+        error.Message.ShouldContain("DropDatabaseAsync", Case.Sensitive);
+        if (model is "Sql" or "KeyValuePair") { error.Message.ShouldContain("without a database in it", Case.Sensitive); }
         await engine.DropDatabaseAsync("sales", CancellationToken.None);
         Directory.Exists(directory).ShouldBeFalse();
+    }
+
+    [UnixTheory(DisplayName = "Cohesion Test [Database] - A link in an unfinished database prevents create and drop")]
+    [InlineData("Sql")]
+    [InlineData("KeyValuePair")]
+    [InlineData("Documents")]
+    [InlineData("Graph")]
+    [InlineData("Blob")]
+    [UnsupportedOSPlatform("windows")]
+    public async Task Create_UnixLinkedSidecar_ShouldLeaveBothFilesInPlace(string model)
+    {
+        // Arrange
+        Directory.CreateDirectory(_root, ownerMode);
+        string directory = Directory.CreateDirectory(Path.Combine(_root, "sales")).FullName;
+        string data = Path.Combine(directory, DataFileSet(model) + ".dat");
+        string journal = Path.ChangeExtension(data, ".log");
+        File.WriteAllBytes(data, []);
+        File.CreateSymbolicLink(journal, data);
+        await using var engine = Create(model, _root);
+
+        // Act
+        var create = await Should.ThrowAsync<DatabaseException>(() => engine.CreateDatabaseAsync("sales", CancellationToken.None).AsTask());
+        var drop = await Should.ThrowAsync<DatabaseException>(() => engine.DropDatabaseAsync("sales", CancellationToken.None).AsTask());
+
+        // Assert
+        create.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06004");
+        create.Message.ShouldContain("Preserve the files", Case.Sensitive);
+        drop.Message.ShouldBe(create.Message);
+        File.ReadAllBytes(data).ShouldBeEmpty();
+        new FileInfo(journal).LinkTarget.ShouldBe(data);
     }
 
     [UnixTheory(DisplayName = "Cohesion Test [Database] - Engine root: Sql recognizes default and configured temp space beside an existing database")]

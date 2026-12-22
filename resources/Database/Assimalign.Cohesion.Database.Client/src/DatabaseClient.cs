@@ -58,7 +58,7 @@ public sealed class DatabaseClient : IAsyncDisposable
     /// <param name="options">The composition options. Requires settings with a database and endpoint, a connection factory, and the model's message family.</param>
     /// <returns>The client.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is null.</exception>
-    /// <exception cref="ArgumentException">Thrown when the options carry no settings, no connection factory, no family, no database name, no endpoint, or a non-positive pool size.</exception>
+    /// <exception cref="ArgumentException">Thrown when the options carry no settings, no connection factory, no family, an invalid database name, no endpoint, or a non-positive pool size.</exception>
     public static DatabaseClient Create(DatabaseClientOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -71,9 +71,9 @@ public sealed class DatabaseClient : IAsyncDisposable
         {
             throw new ArgumentException(ErrorMessages.DatabaseClientCreateArgument2, nameof(options));
         }
-        if (string.IsNullOrWhiteSpace(options.Settings.Database))
+        if (DatabaseFileNames.GetRefusalMessage(options.Settings.Database) is { } refusal)
         {
-            throw new ArgumentException(ErrorMessages.DatabaseClientCreateArgument3, nameof(options));
+            throw new ArgumentException(refusal, nameof(options));
         }
         if (options.Settings.EndPoint is null)
         {
@@ -106,7 +106,7 @@ public sealed class DatabaseClient : IAsyncDisposable
     /// <returns>A new lease over an open authenticated session; dispose it to return the session to the pool. The lease remains disposed even if the session is rented again.</returns>
     /// <exception cref="ObjectDisposedException">Thrown when the client, or an object its connection factory needs, is disposed.</exception>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> cancels the wait for a slot, the dial or the handshake; a dial failure the transport reports after the cancellation is its inner exception.</exception>
-    /// <exception cref="DatabaseClientException">Thrown when the dial fails, with <see cref="ProtocolErrorCode.ConnectionFailure"/>, the endpoint in the message and the transport's exception (for example a <see cref="System.Net.Sockets.SocketException"/>, a TLS handshake failure or a connect timeout) as the inner exception; when the transport breaks during the handshake (the peer resets or closes the connection), with <see cref="ProtocolErrorCode.Internal"/> and the transport's exception, if any, as the inner exception; or when the server rejects the handshake, with the server's wire code, or breaks the protocol, with <see cref="ProtocolErrorCode.ProtocolViolation"/>.</exception>
+    /// <exception cref="DatabaseClientException">A changed database name that breaks the name rule gives <see cref="ProtocolErrorCode.DatabaseNotFound"/> before reuse or dialing. Thrown when the dial fails, with <see cref="ProtocolErrorCode.ConnectionFailure"/>, the endpoint in the message and the transport's exception (for example a <see cref="System.Net.Sockets.SocketException"/>, a TLS handshake failure or a connect timeout) as the inner exception; when the transport breaks during the handshake (the peer resets or closes the connection), with <see cref="ProtocolErrorCode.Internal"/> and the transport's exception, if any, as the inner exception; or when the server rejects the handshake, with the server's wire code, or breaks the protocol, with <see cref="ProtocolErrorCode.ProtocolViolation"/>.</exception>
     public async ValueTask<DatabaseConnection> RentAsync(CancellationToken cancellationToken = default)
     {
         long waitStartTimestamp = DatabaseClientEventSource.Log.GetPoolTimestamp();
@@ -144,6 +144,13 @@ public sealed class DatabaseClient : IAsyncDisposable
 
         try
         {
+            // Settings are mutable. Check one snapshot before returning an idle lease or dialing.
+            string database = Settings.Database ?? string.Empty;
+            if (DatabaseFileNames.GetRefusalMessage(database) is { } refusal)
+            {
+                throw new DatabaseClientException(ProtocolErrorCode.DatabaseNotFound, refusal);
+            }
+
             // Prefer an idle, still-healthy connection — this is the session
             // reuse the pool exists for.
             while (true)
@@ -167,7 +174,7 @@ public sealed class DatabaseClient : IAsyncDisposable
                 await idle.CloseAsync().ConfigureAwait(false);
             }
 
-            var connection = new DatabaseConnector(_connectionFactory, Settings, _family);
+            var connection = new DatabaseConnector(_connectionFactory, Settings, _family, database);
 
             try
             {

@@ -138,7 +138,7 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
 
         // Assert
         canceledOpen.ShouldNotBeNull();
-        unnamedLookup.Message.ShouldStartWith("A database name is required.", Case.Sensitive);
+        unnamedLookup.Message.ShouldContain("The name is empty.", Case.Sensitive);
         unnamedCreate.ParamName.ShouldBe("name");
         disposedCreate.ShouldNotBeNull();
         disposedEnumeration.ShouldNotBeNull();

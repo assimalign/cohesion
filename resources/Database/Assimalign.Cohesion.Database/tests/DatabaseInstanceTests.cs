@@ -28,7 +28,9 @@ public class DatabaseInstanceTests
         // Assert
         database.Name.ShouldBe(new DatabaseName("appdb"));
         database.Engine.ShouldBeSameAs(engine);
-        Should.Throw<ArgumentException>(() => new TestDatabase(default, engine));
+        var empty = Should.Throw<ArgumentException>(() => new TestDatabase(default, engine));
+        empty.Message.ShouldBe(Should.Throw<ArgumentException>(() => engine.HasFailingWorker(default)).Message);
+        empty.Message.ShouldContain("The name is empty.", Case.Sensitive);
         Should.Throw<ArgumentNullException>(() => new TestDatabase("appdb", null!));
     }
 

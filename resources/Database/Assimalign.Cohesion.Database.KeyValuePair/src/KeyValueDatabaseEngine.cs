@@ -383,7 +383,10 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was created.</exception>
-    /// <exception cref="DatabaseException">A database with the same name already exists.</exception>
+    /// <exception cref="DatabaseException">
+    /// The database already exists, a sidecar may hold durable state (CV06104), creation or the
+    /// catalog is incomplete (CV06106), or another engine holds the files (CK06008).
+    /// </exception>
     public new async ValueTask<KeyValueDatabase> CreateDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (KeyValueDatabase)await base.CreateDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
 
@@ -491,6 +494,11 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
                 throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineCreateDatabaseFilesDatabase, name));
             }
 
+            if (_strategy is FileSystemKeyValueStorageStrategy files)
+            {
+                files.CheckCreation(name, create: true, DeclaredDatabases);
+            }
+
             // The data set claims the database: the strategy refuses it when the database exists in
             // any spelling, open or not (#1392).
             var storage = _strategy.CreateStorage(name, catalog: false);
@@ -587,17 +595,21 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
                 existing.Dispose();
             }
 
+            if (_strategy is FileSystemKeyValueStorageStrategy files)
+            {
+                files.CheckCreation(name, create: false, DeclaredDatabases);
+            }
+
             if (!_strategy.StorageExists(name, catalog: false))
             {
                 throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseEngineOpenDatabaseFailure, name));
             }
 
             string catalogLabel = KeyValueStorageStrategy.GetLabel(name, catalog: true);
-            bool incompleteCreation = _strategy is FileSystemKeyValueStorageStrategy files && files.HasIncompleteCreation(name);
-            if (incompleteCreation || !_strategy.StorageExists(name, catalog: true))
+            if (!_strategy.StorageExists(name, catalog: true))
             {
                 string message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    incompleteCreation ? ErrorMessages.DatabaseCreationIncomplete : ErrorMessages.DatabaseCatalogMissing, name);
+                    ErrorMessages.DatabaseCatalogMissing, name);
                 throw new DatabaseException(message, [new Types.Diagnostic
                 { Code = "CV06106", Message = message, Severity = Types.DiagnosticSeverity.Error }]);
             }

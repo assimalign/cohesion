@@ -9,13 +9,48 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlCreateRecoveryTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - File creation publishes the original instance and both storages without reopening")]
+    public async Task CreateDatabaseAsync_FileStorage_ShouldPublishTheConstructedInstance()
+    {
+        // Arrange
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            await using var engine = SqlDatabaseEngine.Create("publish", new() { RootPath = root });
+            SqlDatabase? constructed = null;
+            SqlStorage? data = null;
+            SqlStorage? catalog = null;
+            int constructions = 0;
+            engine.BeforeProvisioning = instance =>
+            {
+                constructed ??= instance;
+                data ??= instance.DataStorage;
+                catalog ??= instance.CatalogStorage;
+                constructions++;
+            };
+
+            // Act
+            var created = await engine.CreateDatabaseAsync("sales", CancellationToken.None);
+
+            // Assert. This hook runs after both storages have been attached on create and on open.
+            constructions.ShouldBe(1);
+            created.ShouldBeSameAs(constructed);
+            created.DataStorage.ShouldBeSameAs(data);
+            created.CatalogStorage.ShouldBeSameAs(catalog);
+            File.Exists(Path.Combine(root, "sales", "sql.create")).ShouldBeFalse();
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - Interrupted create: a record in the initial data page is never adopted (#1158)")]
     [InlineData(false)]
     [InlineData(true)]
@@ -205,6 +240,122 @@ public sealed class SqlCreateRecoveryTests
         interrupted.IsCreationPending("sales").ShouldBeFalse();
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Declared creation recovers a claimed initial header on disk")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BuildAsync_ClaimedInitialHeader_ShouldCompleteCreation(bool catalog)
+    {
+        // Arrange
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var image = await CaptureCreationAsync(catalog ? 1 : 0);
+            string directory = Directory.CreateDirectory(Path.Combine(root, "sales")).FullName;
+            File.WriteAllText(Path.Combine(directory, "sql.create"), "COHSQLCREATE1\n");
+            foreach (string set in catalog ? new[] { "sql", "catalog" } : new[] { "sql" })
+            {
+                var bytes = image.GetDurableImage("sales", catalog: set == "catalog");
+                string path = Path.Combine(directory, set);
+                File.WriteAllBytes(path + ".dat", bytes.Data);
+                File.WriteAllBytes(path + ".log", bytes.Journal);
+                File.WriteAllBytes(path + ".bak", bytes.Backup);
+            }
+            using (var partial = File.OpenWrite(Path.Combine(directory, catalog ? "catalog.dat" : "sql.dat")))
+            {
+                partial.SetLength(Page.Size);
+            }
+            var builder = SqlDatabaseEngine.CreateBuilder("claimed");
+            builder.Options.RootPath = root;
+            builder.AddDatabase("sales");
+
+            // Act
+            await using var engine = await builder.BuildAsync(CancellationToken.None);
+
+            // Assert
+            engine.TryGetDatabase("sales", out SqlDatabase? database).ShouldBeTrue();
+            database!.Catalog.Namespaces.ShouldHaveSingleItem().Name.ShouldBe("dbo");
+            File.Exists(Path.Combine(directory, "sql.create")).ShouldBeFalse();
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - A stopped catalog restart leaves the claimed two-page primary usable")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task BuildAsync_PartiallyRemovedCatalog_ShouldResumeClaim(int removed)
+    {
+        // Arrange. The primary has already flushed both pages and cannot be deleted.
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string directory = await WriteInterruptedCatalogAsync(root, removed);
+            var builder = SqlDatabaseEngine.CreateBuilder("retry");
+            builder.Options.RootPath = root;
+            builder.AddDatabase("sales");
+
+            // Act
+            await using var engine = await builder.BuildAsync(CancellationToken.None);
+
+            // Assert
+            engine.TryGetDatabase("sales", out SqlDatabase? database).ShouldBeTrue();
+            database!.Catalog.Namespaces.ShouldHaveSingleItem().Name.ShouldBe("dbo");
+            File.Exists(Path.Combine(directory, "sql.create")).ShouldBeFalse();
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [LinkFact(DisplayName = "Cohesion Test [Database.Sql] - A linked catalog journal prevents restart of a claimed initial image")]
+    public async Task BuildAsync_LinkedCatalogJournal_ShouldKeepTheClaimAndBothSets()
+    {
+        // Arrange
+        string parent = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string root = Path.Combine(parent, "root");
+            string directory = await WriteInterruptedCatalogAsync(root, removed: 0);
+            string journal = Path.Combine(directory, "catalog.log");
+            string target = Path.Combine(parent, "target");
+            File.Move(journal, target);
+            File.CreateSymbolicLink(journal, target);
+            var before = Directory.GetFiles(directory).ToDictionary(path => path, File.ReadAllBytes);
+            var builder = SqlDatabaseEngine.CreateBuilder("retry");
+            builder.Options.RootPath = root;
+            builder.AddDatabase("sales");
+
+            // Act
+            var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+            {
+                await using var unexpected = await builder.BuildAsync(CancellationToken.None);
+            });
+
+            // Assert
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06004");
+            new FileInfo(journal).LinkTarget.ShouldBe(target);
+            Directory.GetFileSystemEntries(directory).ShouldBe(before.Keys, ignoreOrder: true);
+            foreach (var (path, bytes) in before) { File.ReadAllBytes(path).ShouldBe(bytes); }
+        }
+        finally { Directory.Delete(parent, recursive: true); }
+    }
+
+    private static async Task<string> WriteInterruptedCatalogAsync(string root, int removed)
+    {
+        var image = await CaptureCreationAsync(0);
+        var primary = image.GetDurableImage("sales");
+        primary.Data.Length.ShouldBe(2 * Page.Size);
+        string directory = Directory.CreateDirectory(Path.Combine(root, "sales")).FullName;
+        File.WriteAllBytes(Path.Combine(directory, "sql.dat"), primary.Data);
+        File.WriteAllBytes(Path.Combine(directory, "sql.log"), primary.Journal);
+        File.WriteAllBytes(Path.Combine(directory, "sql.bak"), primary.Backup);
+        File.WriteAllText(Path.Combine(directory, "sql.create"), "COHSQLCREATE1\n");
+        foreach (string extension in new[] { "bak", "log", "dat" }.Skip(removed))
+        {
+            File.WriteAllBytes(Path.Combine(directory, "catalog." + extension), []);
+        }
+        return directory;
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - Interrupted create: pre-header files recover only through create or application Build (#1158)")]
     [InlineData(0, false)]
     [InlineData(1, false)]
@@ -235,15 +386,32 @@ public sealed class SqlCreateRecoveryTests
             File.WriteAllBytes(partial, new byte[length]);
             await using var engine = SqlDatabaseEngine.Create("preheader", new() { RootPath = root });
 
-            // Act
-            var refusal = await Should.ThrowAsync<DatabaseNotFoundException>(() => engine.OpenDatabaseAsync("sales", CancellationToken.None).AsTask());
-            File.ReadAllBytes(partial).Length.ShouldBe(length);
-            var database = await engine.CreateDatabaseAsync("sales", Collation.CaseInsensitive, CancellationToken.None);
-
-            // Assert
+            // Act / Assert. A claimed two-page primary can finish its original catalog.
+            var refusal = await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("sales", CancellationToken.None).AsTask());
             refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
-            refusal.Message.ShouldContain("CreateDatabaseAsync", Case.Sensitive);
-            database.Catalog.DefaultCollation.ShouldBe(Collation.CaseInsensitive);
+            File.ReadAllBytes(partial).ShouldBe(new byte[length]);
+            if (catalog)
+            {
+                refusal.ShouldBeOfType<DatabaseNotFoundException>();
+                refusal.Message.ShouldContain("Retry CreateDatabaseAsync", Case.Sensitive);
+                var completed = await engine.CreateDatabaseAsync("sales", Collation.CaseInsensitive, CancellationToken.None);
+                completed.Catalog.DefaultCollation.ShouldBe(Collation.CaseInsensitive);
+                completed.Catalog.Namespaces.ShouldHaveSingleItem().Name.ShouldBe("dbo");
+                return;
+            }
+
+            var create = await Should.ThrowAsync<DatabaseException>(() => engine.CreateDatabaseAsync("sales", CancellationToken.None).AsTask());
+            create.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
+            create.Message.ShouldBe(refusal.Message);
+            create.Message.ShouldContain("DropDatabaseAsync, then CreateDatabaseAsync", Case.Sensitive);
+            Directory.GetFiles(directory).ShouldBe([partial]);
+            File.ReadAllBytes(partial).ShouldBe(new byte[length]);
+            var builder = SqlDatabaseEngine.CreateBuilder("preheader");
+            builder.Options.RootPath = root;
+            builder.AddDatabase("sales", declaration => declaration.DefaultCollation = Collation.CaseInsensitive);
+            await using var built = await builder.BuildAsync(CancellationToken.None);
+            built.TryGetDatabase("sales", out SqlDatabase? database).ShouldBeTrue();
+            database!.Catalog.DefaultCollation.ShouldBe(Collation.CaseInsensitive);
             database.Catalog.Namespaces.ShouldHaveSingleItem().Name.ShouldBe("dbo");
         }
         finally { Directory.Delete(root, recursive: true); }
@@ -303,7 +471,7 @@ public sealed class SqlCreateRecoveryTests
         try
         {
             File.WriteAllBytes(Path.Combine(directory, "sql.dat"), [1]);
-            if (catalogExists) { File.WriteAllBytes(Path.Combine(directory, "catalog.dat"), [2]); }
+            if (catalogExists) { File.WriteAllBytes(Path.Combine(directory, "catalog.dat"), new byte[Page.Size + 1]); }
             else { File.WriteAllBytes(Path.Combine(directory, "sql.log"), [3]); }
             var before = Directory.GetFiles(directory).ToDictionary(path => Path.GetFileName(path)!, File.ReadAllBytes);
             await using var engine = SqlDatabaseEngine.Create("conflict", new() { RootPath = root });

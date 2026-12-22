@@ -18,6 +18,7 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Indexing" />
 	</ItemGroup>
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Execution" Module="Parameters" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Types" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="Engine" />

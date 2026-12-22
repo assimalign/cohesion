@@ -96,7 +96,7 @@ public abstract class DatabaseInstance : IAsyncDisposable, IDisposable
     {
         if (name.IsEmpty)
         {
-            throw new ArgumentException(ErrorMessages.DatabaseEngineThrowIfEmptyArgument, nameof(name));
+            DatabaseFileNames.ThrowIfInvalid(name);
         }
 
         ArgumentNullException.ThrowIfNull(engine);

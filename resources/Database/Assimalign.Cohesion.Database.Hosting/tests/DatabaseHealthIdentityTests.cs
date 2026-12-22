@@ -9,6 +9,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Hosting.Internal;
+using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Web.Health;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
@@ -16,6 +17,45 @@ namespace Assimalign.Cohesion.Database.Hosting.Tests;
 [Collection(DatabaseProvisioningHealthCollection.Name)]
 public sealed class DatabaseHealthIdentityTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - A declared Sales and pending sales share one database identity")]
+    public async Task GetHealthAsync_DatabaseNameContract_ShouldAddressDeclaredDatabaseIgnoringCase()
+    {
+        // Arrange
+        var builder = DatabaseApplication.CreateBuilder();
+        builder.AddSqlEngine("Store", sql => sql.AddDatabase("Sales"));
+        await using var application = builder.Build();
+        var context = application.Context;
+        var engine = context.GetEngine("Store");
+        PendingReopens(context.ReopenService.ShouldNotBeNull()) =
+            [new ReopenState(engine, "sales", null, 1, new InvalidOperationException(), TimeSpan.Zero)];
+
+        // Act
+        var health = await context.GetHealthAsync("database/Store/sales", CancellationToken.None);
+
+        // Assert
+        engine.TryGetDatabase("sales", out var database).ShouldBeTrue();
+        database!.Name.ToString().ShouldBe("Sales");
+        context.HealthComponentNames.ShouldBe(["engine/Store", "database/Store/sales", "database.accepting"]);
+        health.Status.ShouldBe(DatabaseHealthStatus.Healthy);
+        (await context.GetHealthAsync("database/Store/SALES", CancellationToken.None)).Status.ShouldBe(health.Status);
+        (await context.GetHealthAsync("database/store/sales", CancellationToken.None)).Status.ShouldBe(DatabaseHealthStatus.Unhealthy);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Deferred database declarations preserve the engine refusal")]
+    public void Build_DatabaseNameContract_ShouldRefuseBeforeProvisioning()
+    {
+        // Arrange
+        var builder = DatabaseApplication.CreateBuilder();
+        builder.AddSqlEngine("Store", sql => sql.AddDatabase("nul.txt"));
+        var expected = Should.Throw<ArgumentException>(() => SqlDatabaseEngine.CreateBuilder("Store").AddDatabase("nul.txt"));
+
+        // Act
+        var failure = Should.Throw<ArgumentException>(() => builder.Build());
+
+        // Assert
+        failure.Message.ShouldBe(expected.Message);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Out of memory escapes discovery and both component evaluation forms (#1790)")]
     [InlineData(0)]
     [InlineData(1)]
@@ -97,6 +137,24 @@ public sealed class DatabaseHealthIdentityTests
         name.ShouldBe("database/custom/tenant%201");
         single.Status.ShouldBe(DatabaseHealthStatus.Healthy);
         ((int)single.Status).ShouldBe((int)aggregate.Status);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Escaped database names use ordinal ignore-case equality")]
+    public async Task GetHealthAsync_EscapedDatabaseName_ShouldMatchDecodedCase()
+    {
+        // Arrange
+        await using var engine = new RecordingEngine("custom", EngineModel.Custom);
+        await using var database = new IdentityDatabase(engine, "Été");
+        engine.Instances = [database];
+        var builder = DatabaseApplication.CreateBuilder();
+        builder.AddEngine(engine);
+        await using var application = builder.Build();
+
+        // Act
+        var health = await application.Context.GetHealthAsync("database/custom/%C3%A9t%C3%A9", CancellationToken.None);
+
+        // Assert
+        health.Status.ShouldBe(DatabaseHealthStatus.Healthy);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - ASCII storage folding preserves distinct Kelvin and K database names (#1790)")]

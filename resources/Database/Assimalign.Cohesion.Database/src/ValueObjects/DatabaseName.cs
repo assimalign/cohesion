@@ -20,7 +20,7 @@ public readonly struct DatabaseName : IEquatable<DatabaseName>
     {
         if (string.IsNullOrWhiteSpace(value))
         {
-            throw new ArgumentException(ErrorMessages.DatabaseNameArgument, nameof(value));
+            throw new ArgumentException(DatabaseFileNames.GetRefusalMessage(value), nameof(value));
         }
 
         _value = value;

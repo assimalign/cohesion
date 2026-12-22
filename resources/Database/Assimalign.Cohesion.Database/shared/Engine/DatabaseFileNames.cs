@@ -71,93 +71,12 @@ namespace Assimalign.Cohesion.Database;
 /// declared, so a declaration the engine would refuse fails at the call, before anything is created.
 /// </para>
 /// </remarks>
-internal static class DatabaseFileNames
+internal static partial class DatabaseFileNames
 {
-    /// <summary>
-    /// The longest database name, in characters: RavenDB's limit, and the name capacity of a storage
-    /// header, in bytes, which an ASCII name fills one byte per character.
-    /// </summary>
-    internal const int MaximumLength = 128;
-
-    /// <summary>
-    /// The rule, as every refusal of a name starts, the same on every model and operating system.
-    /// </summary>
-    internal static string Rule => EngineErrorMessages.DatabaseNameRule;
-
     /// <summary>
     /// The file set that holds a SQL or key-value database's catalog, in the database's directory.
     /// </summary>
     internal const string CatalogFileSet = "catalog";
-
-    /// <summary>
-    /// Says why a name breaks the rule.
-    /// </summary>
-    /// <param name="name">The database name.</param>
-    /// <returns>The reason, or null when the name follows the rule.</returns>
-    internal static string? GetRefusal(string? name)
-    {
-        if (string.IsNullOrEmpty(name))
-        {
-            return EngineErrorMessages.DatabaseNameEmpty;
-        }
-
-        if (name.Length > MaximumLength)
-        {
-            return string.Format(System.Globalization.CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseNameTooLong, name.Length);
-        }
-
-        for (int index = 0; index < name.Length; index++)
-        {
-            char character = name[index];
-            if (!char.IsAsciiLetterOrDigit(character) && character is not ('_' or '-' or '.'))
-            {
-                return string.Format(System.Globalization.CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseNameCharacterInvalid, Describe(character), index);
-            }
-        }
-
-        if (name[0] == '.')
-        {
-            return EngineErrorMessages.DatabaseNameLeadingDot;
-        }
-
-        if (name[^1] == '.')
-        {
-            return EngineErrorMessages.DatabaseNameTrailingDot;
-        }
-
-        if (name.Contains("..", StringComparison.Ordinal))
-        {
-            return EngineErrorMessages.DatabaseNameConsecutiveDots;
-        }
-
-        int dot = name.IndexOf('.');
-        var stem = dot < 0 ? name.AsSpan() : name.AsSpan(0, dot);
-        if (IsDeviceName(stem))
-        {
-            return string.Format(System.Globalization.CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseNameDeviceReserved, stem.ToString());
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Refuses a database name that is null, blank, or breaks the rule.
-    /// </summary>
-    /// <param name="name">The database name.</param>
-    /// <param name="paramName">The parameter the name was passed as.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="name"/> is empty or white space, or breaks the rule; the message starts with
-    /// <see cref="Rule"/> and ends with the reason.
-    /// </exception>
-    internal static void ThrowIfInvalid(string name, string paramName = "name")
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name, paramName);
-        if (GetRefusal(name) is { } reason)
-        {
-            throw new ArgumentException(string.Format(System.Globalization.CultureInfo.CurrentCulture, EngineErrorMessages.FileNamesThrowIfInvalidArgument, Rule, reason), paramName);
-        }
-    }
 
     /// <summary>
     /// Gets a database's storage name: the invariant lower case of its name, which names its
@@ -260,27 +179,6 @@ internal static class DatabaseFileNames
             ? stored
             : storageName;
     }
-
-    // A Windows device name: CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9, in any case. The
-    // superscript COM¹ and LPT¹ forms are not ASCII, so the rule refuses them already.
-    private static bool IsDeviceName(ReadOnlySpan<char> stem)
-    {
-        if (stem.Length == 3)
-        {
-            return stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
-                || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
-                || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
-                || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return stem.Length == 4
-            && char.IsAsciiDigit(stem[3])
-            && (stem[..3].Equals("COM", StringComparison.OrdinalIgnoreCase) || stem[..3].Equals("LPT", StringComparison.OrdinalIgnoreCase));
-    }
-
-    // A refused character as a message shows it: itself when it is printable ASCII, else its code point.
-    private static string Describe(char character)
-        => character is >= '!' and <= '~' ? $"'{character}'" : $"U+{(int)character:X4}";
 
     /// <summary>
     /// The files of one file set: its data, journal and backup files.

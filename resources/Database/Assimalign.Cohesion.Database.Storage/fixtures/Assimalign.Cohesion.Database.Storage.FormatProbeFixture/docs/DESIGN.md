@@ -52,3 +52,7 @@ destination assignment respectively. A registered projection stops after 3,000 i
 a domain constraint stops at destination row 65, after the first bounded copy bracket.
 The parent kills the process, then verifies temp sweeping, unpublished-owner reclamation,
 the unchanged source and successful retry. Neither stop introduces durable state (#1789).
+
+The `database-lease-probe` mode exercises the [file ownership rules](../../../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
+in a child process with Unix file locking disabled. It verifies all five models and observes
+SQL claim issuance, publication and catalog restart separately.

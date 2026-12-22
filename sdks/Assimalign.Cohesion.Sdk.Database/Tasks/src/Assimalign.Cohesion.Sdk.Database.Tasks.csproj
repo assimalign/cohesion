@@ -7,6 +7,7 @@
 		<IsAotCompatible>true</IsAotCompatible>
 	</PropertyGroup>
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Types" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Schema" Module="Defaults" />
 	</ItemGroup>
@@ -24,4 +25,7 @@
 		<None Include="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Types.Text\docs\SNOWBALL_LICENSE.txt" Pack="true" PackagePath="licenses/Database.Types.Text/SNOWBALL_LICENSE.txt" />
 		<None Include="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Types.Text\docs\POSTGRESQL_LICENSE.txt" Pack="true" PackagePath="licenses/Database.Types.Text/POSTGRESQL_LICENSE.txt" />
 	</ItemGroup>
+	<!-- Consumers outside resources/Database need both the DatabaseNames CohesionSharedSource item
+	     and this import to embed the shared messages and generate their internal accessor. -->
+	<Import Project="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Types\shared\DatabaseNames\DatabaseNames.targets" />
 </Project>

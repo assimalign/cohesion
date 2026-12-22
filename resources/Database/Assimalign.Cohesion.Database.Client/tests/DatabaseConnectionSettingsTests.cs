@@ -5,6 +5,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Tests;
 
 namespace Assimalign.Cohesion.Database.Client.Tests;
 
@@ -13,6 +14,41 @@ namespace Assimalign.Cohesion.Database.Client.Tests;
 /// </summary>
 public class DatabaseConnectionSettingsTests
 {
+    [Theory(DisplayName = "Cohesion Test [Database.Client] - Settings factories validate supplied database names")]
+    [MemberData(nameof(DatabaseNameCases.Names), MemberType = typeof(DatabaseNameCases))]
+    public void Settings_DatabaseNameContract_ShouldMatchEngine(string name, string? reason)
+    {
+        // Arrange
+        var endpoint = new Uri("tcp://database.internal:5740");
+
+        // Act
+        var typed = Record.Exception(() => DatabaseConnectionSettings.For(endpoint, name));
+        var parsed = Record.Exception(() => DatabaseConnectionSettings.Parse($"Database={name}"));
+
+        // Assert
+        if (reason is null)
+        {
+            typed.ShouldBeNull();
+            parsed.ShouldBeNull();
+            return;
+        }
+        string message = $"{DatabaseNameCases.Rule} {reason}";
+        typed.ShouldBeOfType<ArgumentException>().Message.ShouldStartWith(message, Case.Sensitive);
+        if (name.Trim() != name && name.Trim().Length != 0) { parsed.ShouldBeNull(); }
+        else
+        {
+            string expected = name.Trim().Length == 0 ? $"{DatabaseNameCases.Rule} The name is empty." : message;
+            parsed.ShouldBeOfType<DatabaseClientException>().Message.ShouldBe(expected);
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Client] - Database connection string values trim surrounding space")]
+    [InlineData("Endpoint=db.internal:5740;Database=app\n")]
+    [InlineData("Database = app;Endpoint=h")]
+    [InlineData("Database=app ;Endpoint=h")]
+    public void Parse_PaddedDatabase_ShouldTrimBeforeChecking(string text)
+        => DatabaseConnectionSettings.Parse(text).Database.ShouldBe("app");
+
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Settings: resource endpoints create typed connection settings")]
     public void For_ResourceEndpoint_ShouldPopulateSettings()
     {

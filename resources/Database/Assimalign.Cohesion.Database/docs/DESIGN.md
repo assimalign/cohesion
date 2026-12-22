@@ -261,7 +261,7 @@ surface. Child roots never reference the root.
 
 The approved [hosting composition](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md) supersedes the historical builder/worker descriptions below. `IDatabaseApplicationBuilder` exposes exactly borrowed `AddEngine(DatabaseEngine)`, owned and named `AddEngine(string name, Func<IDatabaseApplicationContext, DatabaseEngine>)`, and one-shot `Build()`. The owned overload names the engine as its first argument, so the hosting layer reserves the name, and refuses a duplicate, when a model verb registers the engine, before any factory runs (owner decision 52 of 2026-10-09): a model's factory can open and provision databases, which a duplicate engine must never reach. The nameless factory overload is deleted. There is no builder engine enumeration, application-level AddServer, or Use stage. `IDatabaseApplication` inherits `IAsyncDisposable`; its context observes every engine (`IReadOnlyList<DatabaseEngine> Engines`), nested servers (`IReadOnlyList<DatabaseServer> Servers`), and ordinal `GetEngine(name)` lookup, which returns the root base; the static extension `GetEngine<TEngine>(name) where TEngine : DatabaseEngine` (`Extensions/DatabaseApplicationContextExtensions.cs`) returns a model's engine typed, refusing an engine of another type with `InvalidOperationException`. These three application interfaces and the Database.Testing factory are the area's four public interfaces. All four named engine operations use the existing `DatabaseName` value object; its implicit string conversions preserve straightforward callers while implementations use the typed contract.
 
-Each model ships a sealed engine builder (`SqlDatabaseEngineBuilder` and its siblings) with typed `AddWorker(Func<TEngine, DatabaseEngineWorker>)` and `AddServer(Func<TEngine, DatabaseServer>)`. Shared construction/rollback source is owned in this project's `shared/Engine/` (`DatabaseEngineBuilderState<TEngine>`) and compiled by each model through `CohesionSharedSource`. Since B3 of the engine extensibility design the state also holds the databases a non-SQL builder declares (`AddDatabase(name)`), hands them to the built engine and opens or creates each before the build returns, disposing the engine on a failure; `shared/Engine/DatabaseDeclarations.cs` words the duplicate-declaration and drop refusals for all five models (the SQL builder keeps its richer declarations), `shared/Engine/DatabaseEngineOptionChecks.cs` makes each model's option checks name the engine (`{Model} engine '{name}': {Option} …`), and `shared/Engine/DatabaseFileNames.cs` is the one name rule every model applies to a database it stores and the one mapping from a name to its directory and file sets (the rule is checked in each engine's create, open and drop cores and by each builder's `AddDatabase`; see "A database's name maps to its files", below). No model options type carries an engine name: the name is the builder's, or `Create(name, options)`'s. No separate generic application composition algorithm consumes arbitrary model options. The 2026-10-02 ruling that omitted typed worker/server factory overloads is superseded (D5): since step P4.0 the shared build state is typed over each model's engine, and since phase 4 each model's sealed builder offers typed `AddWorker` and `AddServer` ("Root bases", below).
+Each model ships a sealed engine builder (`SqlDatabaseEngineBuilder` and its siblings) with typed `AddWorker(Func<TEngine, DatabaseEngineWorker>)` and `AddServer(Func<TEngine, DatabaseServer>)`. Shared construction/rollback source is owned in this project's `shared/Engine/` (`DatabaseEngineBuilderState<TEngine>`) and compiled by each model through `CohesionSharedSource`. Since B3 of the engine extensibility design the state also holds the databases a non-SQL builder declares (`AddDatabase(name)`), hands them to the built engine and opens or creates each before the build returns, disposing the engine on a failure; `shared/Engine/DatabaseDeclarations.cs` words the duplicate-declaration and drop refusals for all five models (the SQL builder keeps its richer declarations), `shared/Engine/DatabaseEngineOptionChecks.cs` makes each model's option checks name the engine (`{Model} engine '{name}': {Option} …`), and `shared/Engine/DatabaseFileNames.cs` maps validated names to directories and file sets. The rule itself lives in `Database.Types/shared/DatabaseNames` (see "A database's name maps to its files", below). No model options type carries an engine name: the name is the builder's, or `Create(name, options)`'s. No separate generic application composition algorithm consumes arbitrary model options. The 2026-10-02 ruling that omitted typed worker/server factory overloads is superseded (D5): since step P4.0 the shared build state is typed over each model's engine, and since phase 4 each model's sealed builder offers typed `AddWorker` and `AddServer` ("Root bases", below).
 
 Workers remain scheduled and quiesced by their engine. Every worker derives from `DatabaseEngineWorker`, whose non-virtual `Run(CancellationToken)` is the pump the engine runs on the thread it owns. `DatabaseEngine.Servers` enables hosting to discover nested servers. Engines own factory-produced workers and servers; hosting snapshots servers for lifecycle only. Application-created engines are disposed by the application; instance-registered engines remain caller-owned.
 
@@ -476,9 +476,15 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     doubled dot; no Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`,
     `LPT0`–`LPT9`) before the first dot. It is a fixed set, not `Path.GetInvalidFileNameChars`,
     which holds only NUL and `/` on Linux, so a name valid on one OS is valid on every one.
-    `GetRefusal` returns the reason; `ThrowIfInvalid` throws an `ArgumentException` whose message
-    starts with `Rule`. Every engine's create, open and drop core and every builder's
-    `AddDatabase` call it.
+    The engines compile the storage mapping alongside the internal rule and messages in
+    `Database.Types/shared/DatabaseNames`. The SDK, IDE database tool, SQL schema library and client link only
+    the rule module. `GetRefusalMessage` joins the rule and the specific reason for a refusal.
+    Create, open, drop, builder declarations, typed schemas and client settings all report
+    that sentence. The SDK reports it under `COHDBSDK102`. Servers send it in the existing
+    `DatabaseNotFound` startup error before authentication. After version negotiation,
+    engine-wide unavailability takes precedence over this check. A default or empty name
+    gets the shared empty-name sentence on instance construction and all engine entry
+    points. A `TryGetDatabase` lookup returns false for other invalid names.
   - **The directory.** `GetStorageName` is the invariant lower case of the name, and
     `GetDirectory(root, name)` is that under the engine's root. The rule admits ASCII only, so
     lower-case equality is `DatabaseName` equality, with no culture or Unicode folding in play.
@@ -491,11 +497,19 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   - **The reported name.** `GetOpenedName` returns the spelling the data set's storage header
     kept from the create, whatever spelling opened the database, so the name a database reports
     never depends on its caller. The header holds 128 bytes of name, which every valid name fits.
-  - **A leftover directory.** A directory without its data set's data file, which an interrupted
-    create or drop leaves, is no database: an open does not find it. A create claims the
-    directory, so every model refuses that one with `GetLeftoverRefusal`, which names the remedy,
-    and a drop deletes it. A lookup (`TryGetDatabase`) and a server handshake treat a name that
-    breaks the rule as not found (`GetRefusal`), since no such database can exist.
+  - **An interrupted create.** A declared build can start over in a directory containing
+    any subset of its own files. Each data file, including the catalog, must be absent or
+    at most one page. Each journal and backup must be absent or empty. Only SQL admits
+    `sql.create`. Links, subdirectories and other entries prevent automatic removal.
+    Every removal leaves another subset that the next build can retry. Open signals
+    absence to the builder and create checks the whole directory again. An explicit open
+    or create gives the model's coded instruction to call `DropDatabaseAsync` then
+    `CreateDatabaseAsync`. With surviving journal or backup bytes and no data file,
+    finish a known drop with `DropDatabaseAsync`, otherwise preserve everything and
+    restore the complete set from backup. SQL can also resume its claimed initial image
+    in place under its separate catalog and data probes.
+    The [file ownership rules](#file-ownership-during-creation-and-drop) govern
+    whether a restart may remove files.
 
   A case-variant directory made outside the engine (`Sales` for `sales`) is outside the contract:
   Linux ignores it, while Windows and macOS resolve the lower-case path to it, so an open finds it
@@ -536,6 +550,48 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     Documents and Blob named them `{engine}/{kind}`.
 
   Each model's PR runs its #1188, #1225 and #1226 suites in process and over the wire.
+
+### File ownership during creation and drop
+
+`DatabaseFileLease` checks for another owner during declared provisioning,
+classification of an incomplete directory, SQL open or create with a claim,
+automatic restart and explicit drop. A conflict reports `CK06008`, names the
+database and asks the caller to close the other engine or process and retry.
+A complete database can coexist with unrelated files, subdirectories and file
+links. Its busy check covers only this model's files and the SQL claim where
+applicable. An ordinary open of a complete, unclaimed database keeps the
+engine's normal `FileShare.Read` sharing.
+
+A symbolic link or junction has both the `ReparsePoint` attribute and a
+non-null `LinkTarget`. Other reparse points behave as ordinary files or
+directories. A complete database opens through a linked database directory,
+journal or backup, with or without a declaration. A busy check locks the
+targets through those paths. A linked data file in either set gives
+`CK06004`. Classification of an incomplete directory, automatic restart
+(including SQL catalog replacement) and drop refuse a linked directory or
+any link inside it with `CK06004` before removing anything.
+
+On Windows the lease requests read access with `FileShare.Read | FileShare.Delete`.
+A reader sharing all access can coexist. Denying write sharing conflicts with
+existing writers and excludes new ones while allowing deletion by path. On Unix
+the lease requests read/write access and `FileShare.None`. A second exclusive
+open must conflict on each file. The decision is local to that directory and call.
+If any probe cannot establish exclusion, the engine releases the handles and
+classifies a fresh listing without a busy check. A complete database can open.
+
+Only automatic removal requires verified exclusion. The engine rechecks the
+whole directory and uses the locked lengths before deleting any file. Without
+proof, a declared restart or SQL catalog replacement refuses with `CK06004`
+and keeps every file. The message explains the missing locks and directs
+the caller who has ruled out other users to call `DropDatabaseAsync`, then
+`CreateDatabaseAsync`. The [SQL creation claim](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#sql-creation-claim)
+has its own publication rule.
+
+Explicit drop proceeds even if locking is unavailable. Both drop and restart
+refuse non-file entries before the first delete. Drop removes the
+primary data file, the catalog data file if present and then the remaining
+files. After closing handles, removal of the directory is nonrecursive, so
+a new entry survives. A failure to inspect or clear it safely gives `CK06004`.
 
 ## Why-this-not-that decisions
 
@@ -1661,8 +1717,8 @@ internal to each model assembly.
 All models attach CK03001 to duplicate logical database/storage creation and CK03002 to ordinary
 logical absence. SQL and KeyValuePair attach CK06004 to orphan-directory creation refusal and
 CK06005 to a missing physical data/catalog set. Existing coded interrupted-creation paths in
-Documents, Graph and Blob remain model-specific. Messages and pre-I/O/file-preservation behavior
-are unchanged. Code identities belong to the carrier, never a second message prefix. Protocol
+Documents, Graph and Blob remain model-specific. See [file ownership](#file-ownership-during-creation-and-drop)
+for CK06008 and the cleanup uses of CK06004. Code identities belong to the carrier, never a second message prefix. Protocol
 message kinds and layouts, SQLSTATEs, public interface count and on-disk formats do not change.
 Existing statement writers may now deliver these previously missing codes through their existing
 structured diagnostic and single-prefix paths; absence handshakes retain their existing mapping.

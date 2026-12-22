@@ -9,6 +9,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Units;
 
 /// <summary>
 /// File-based storage strategy: each database is one directory under the root path, named for its
@@ -35,21 +36,26 @@ internal sealed class FileSystemSqlStorageStrategy : SqlStorageStrategy
         _durability = durability;
     }
 
+    internal void CheckCreation(string name, bool create, bool declared)
+        => DatabaseCreation.CheckFiles(name, DatabaseFileNames.GetDirectory(_rootPath, name), DataFileSet, create, declared,
+            RefuseCreation, hasCatalog: true, claim: CreationFileName);
+
+    private static DatabaseException RefuseCreation(string name, bool preserve)
+        => new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+            preserve ? ErrorMessages.CreationStateIncomplete : ErrorMessages.CreationNotPublished, name), "CS03401");
+
     internal override bool RequiresRecovery(string databaseName, bool catalog, CancellationToken cancellationToken = default)
         => DatabaseRecoveryPreflight.Required(DatabaseFileNames.GetDirectory(_rootPath, databaseName), null, databaseName, GetFileSet(catalog), cancellationToken);
 
     /// <inheritdoc />
     public override SqlStorage CreateStorage(string databaseName, bool catalog)
-        => CreateStorage(databaseName, catalog, restarting: false);
-
-    private SqlStorage CreateStorage(string databaseName, bool catalog, bool restarting)
     {
         var directory = DatabaseFileNames.GetDirectory(_rootPath, databaseName);
 
         // The data set comes first and claims the database's directory. One already there is the
         // database, or, without the data file, what an interrupted create or drop left, which a
         // drop deletes; a create takes over neither, so a stale catalog set never meets new data.
-        if (!catalog && !restarting && Directory.Exists(directory))
+        if (!catalog && Directory.Exists(directory))
         {
             bool exists = File.Exists(DatabaseFileNames.GetFiles(directory, GetFileSet(catalog)).Data);
             string message = exists
@@ -121,17 +127,7 @@ internal sealed class FileSystemSqlStorageStrategy : SqlStorageStrategy
 
     /// <inheritdoc />
     public override void DropStorage(string databaseName)
-    {
-        var directory = DatabaseFileNames.GetDirectory(_rootPath, databaseName);
-
-        if (Directory.Exists(directory))
-        {
-            // The primary data file is the database identity; delete it before either sidecar.
-            File.Delete(DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
-            foreach (string dataFile in Directory.EnumerateFiles(directory, "*.dat")) { File.Delete(dataFile); }
-            Directory.Delete(directory, recursive: true);
-        }
-    }
+        => DatabaseFileLease.Drop(databaseName, DatabaseFileNames.GetDirectory(_rootPath, databaseName), DataFileSet);
 
     /// <inheritdoc />
     public override bool StorageExists(string databaseName, bool catalog)
@@ -195,14 +191,47 @@ internal sealed class FileSystemSqlStorageStrategy : SqlStorageStrategy
 
     internal override SqlStorage RestartStorage(string databaseName, bool catalog)
     {
-        var files = DatabaseFileNames.GetFiles(DatabaseFileNames.GetDirectory(_rootPath, databaseName), GetFileSet(catalog));
-        // The engine has proved this set contains no header or committed content.
-        if (!catalog) { File.Delete(CreationPath(databaseName)); }
-        File.Delete(files.Data);
-        File.Delete(files.Journal);
-        File.Delete(files.Backup);
-        return CreateStorage(databaseName, catalog, restarting: true);
+        // Whole-directory retries are handled by CheckCreation. Only a missing first
+        // catalog header beside a claimed, initial two-page data image can reach here.
+        if (!catalog) { throw RefuseCreation(databaseName, true); }
+        string directory = DatabaseFileNames.GetDirectory(_rootPath, databaseName);
+        DatabaseFileLease.WithFiles(databaseName, directory, lease =>
+        {
+            var data = DatabaseFileNames.GetFiles(string.Empty, DataFileSet);
+            var target = DatabaseFileNames.GetFiles(string.Empty, DatabaseFileNames.CatalogFileSet);
+            foreach (var key in lease.Names)
+            {
+                if (key != CreationFileName && key != data.Data && key != data.Journal && key != data.Backup
+                    && key != target.Data && key != target.Journal && key != target.Backup)
+                {
+                    throw RefuseCreation(databaseName, true);
+                }
+            }
+            var files = lease.RequireExclusive();
+            if (!files.TryGetValue(CreationFileName, out var claim) || !HasSignature(claim)
+                || !files.TryGetValue(data.Data, out var primary) || primary.Length != 2 * Page.Size
+                || files.GetValueOrDefault(data.Journal)?.Length != 0 || files.GetValueOrDefault(data.Backup)?.Length != 0
+                || files.GetValueOrDefault(target.Data)?.Length >= Page.Size
+                || files.GetValueOrDefault(target.Journal)?.Length > 0 || files.GetValueOrDefault(target.Backup)?.Length > 0)
+            {
+                throw RefuseCreation(databaseName, true);
+            }
+
+            var image = new byte[2 * Page.Size];
+            primary.ReadExactly(image);
+            if (!SqlDatabaseEngine.IsEmptyDataProbe(databaseName, new SqlStorageProbe(image.Length, image, [], [])))
+            {
+                throw RefuseCreation(databaseName, true);
+            }
+
+            foreach (string key in new[] { target.Backup, target.Journal, target.Data })
+            {
+                if (files.TryGetValue(key, out var file)) { File.Delete(file.Name); }
+            }
+        });
+        return CreateStorage(databaseName, catalog: true);
     }
+
     internal override bool IsCreationPending(string databaseName)
     {
         string path = CreationPath(databaseName);
@@ -219,6 +248,14 @@ internal sealed class FileSystemSqlStorageStrategy : SqlStorageStrategy
     }
 
     internal override void CompleteCreation(string databaseName) => File.Delete(CreationPath(databaseName));
+
+    private static bool HasSignature(FileStream claim)
+    {
+        if (claim.Length != CreationSignature.Length) { return false; }
+        Span<byte> signature = stackalloc byte[CreationSignature.Length];
+        claim.ReadExactly(signature);
+        return Encoding.UTF8.GetString(signature) == CreationSignature;
+    }
 
     private string CreationPath(string databaseName)
         => Path.Combine(DatabaseFileNames.GetDirectory(_rootPath, databaseName), CreationFileName);

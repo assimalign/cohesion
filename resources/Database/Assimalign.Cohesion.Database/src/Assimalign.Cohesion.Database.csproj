@@ -3,6 +3,7 @@
 		<RootNamespace>Assimalign.Cohesion.Database</RootNamespace>
 	</PropertyGroup>
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EventThrottle" />
 	</ItemGroup>
 	<ItemGroup>

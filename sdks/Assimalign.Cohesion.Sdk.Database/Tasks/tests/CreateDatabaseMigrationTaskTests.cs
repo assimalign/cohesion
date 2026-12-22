@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Sdk.Database.Tasks;
 
@@ -13,6 +14,48 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
 public class CreateDatabaseMigrationTaskTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - A supplied database selector uses the engine name rule")]
+    [InlineData("  or ders\n", "The name holds U+0020 at position 2.")]
+    [InlineData("CON", "'CON' is a Windows device name.")]
+    public void Execute_DatabaseNameContract_ShouldRejectInvalidSelector(string name, string reason)
+    {
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        WriteSchema(directory.File("schemas"), CreateSchema(includeDescription: false));
+        var engine = new RecordingBuildEngine();
+        var task = CreateTask(directory, engine, "initial", name);
+
+        // Act
+        bool created = task.Execute();
+
+        // Assert
+        created.ShouldBeFalse();
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("COHDBSDK102");
+        error.Message.ShouldBe($"CohesionDatabaseName '{name.Trim()}' is invalid. {DatabaseNameCases.Rule} {reason}");
+        Directory.Exists(directory.File("Migrations")).ShouldBeFalse();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Padded and unset migration selectors resolve the declared database")]
+    [InlineData(" orders")]
+    [InlineData("\n orders \r\n")]
+    [InlineData("  \n ")]
+    public void Execute_DatabaseNameContract_ShouldTrimMigrationSelector(string name)
+    {
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        WriteSchema(directory.File("schemas"), CreateSchema(includeDescription: false));
+        var engine = new RecordingBuildEngine();
+        var task = CreateTask(directory, engine, "initial", name);
+
+        // Act
+        bool created = task.Execute();
+
+        // Assert
+        created.ShouldBeTrue();
+        Path.GetRelativePath(directory.Path, task.MigrationPath).Replace('\\', '/').ShouldBe("Migrations/orders/0001_initial.sql");
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Create migration: v8 FK artifacts and baselines require rebuilding (#1723)")]
     [InlineData(false)]
     [InlineData(true)]

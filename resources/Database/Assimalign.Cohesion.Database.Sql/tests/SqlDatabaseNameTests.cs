@@ -400,10 +400,11 @@ public sealed class SqlDatabaseNameTests : IDisposable
 
         // Assert: not found, refused with the remedy and without touching the stale catalog set,
         // then cleared by the drop.
-        open.Message.ShouldBe("Database 'SALES' does not exist.");
+        CheckDiagnostic(open, "CK06004");
+        open.Message.ShouldBe($"Database 'SALES' has a directory without a database in it at '{directory}'. Call DropDatabaseAsync, then CreateDatabaseAsync.");
         create.ShouldNotBeOfType<DatabaseNotFoundException>();
         CheckDiagnostic(create, "CK06004");
-        create.Message.ShouldContain("without a database in it", Case.Sensitive);
+        create.Message.ShouldBe($"Database 'sales' has a directory without a database in it at '{directory}'. Call DropDatabaseAsync, then CreateDatabaseAsync.");
         afterCreate.ShouldBe(["catalog.dat"]);
         afterDrop.ShouldBeEmpty();
         created.Name.ToString().ShouldBe("Sales");
