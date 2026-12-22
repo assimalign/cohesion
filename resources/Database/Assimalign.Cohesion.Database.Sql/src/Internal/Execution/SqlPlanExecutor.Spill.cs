@@ -28,6 +28,8 @@ internal sealed partial class SqlPlanExecutor
         }
         return (_expressionFlags & functionStatement) != 0
             ? ExecuteFunctionStatementAsync(plan, statement, cancellationToken, spillOwner, location)
+            : spillOwner is not null && StatementInput(plan) is SqlInsertSelectPlan { StreamSource: true }
+            ? ExecuteAsync(plan, statement.WithSession(spillOwner).WithoutSession(), cancellationToken)
             : plan is SqlCreateTableAsPlan tableAs && spillOwner?.Database.Engine.TempSpace is not null
             && !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken) && CanSpillTableAs(tableAs, cancellationToken)
             ? ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner, location)
@@ -84,7 +86,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private bool CanExecuteSpillSelect(SqlPlan plan, SqlDatabaseSession? spillOwner, CancellationToken cancellationToken)
-        => spillOwner?.Database.Engine.TempSpace is not null && !_isDml && RecursiveState is null
+        => spillOwner?.Database.Engine.TempSpace is not null && CanPipelineSource && RecursiveState is null
             && SqlWindowMemory.For(_metrics) is null
             && _subqueryValues is not { HasCorrelatedQueries: true }
             && plan is SqlDistinctOnPlan or SqlSelectPlan or SqlJoinPlan or SqlGroupPlan or SqlSystemViewPlan or SqlConstantPlan or SqlWithPlan or SqlSubqueryPlan or SqlWindowAggregatePlan or SqlSetOperationPlan
@@ -284,7 +286,7 @@ internal sealed partial class SqlPlanExecutor
         SqlExpressionEvaluator evaluator, IReadOnlyDictionary<SqlExpression, int>? outputSlots,
         CancellationToken token, bool deferProjection)
     {
-        if (!deferProjection && !distinct && limit?.Count == 0) { return MaterializeProjected(projections, []); }
+        if (!deferProjection && !distinct && limit?.Count == 0) { return FinishOutput(projections, []); }
         source.Seal(token);
         long budget = _definitions.StatementMemoryBudget;
         System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_metrics!)?.HasOptionalArenas != true);

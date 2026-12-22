@@ -844,7 +844,9 @@ A correlated subquery over a spilled CTE re-reads and decodes its run for each o
 Each rescan opens a reader workspace; CHAR and binary conversion repeats on each read.
 Root completion, error and cancellation close cached runs. Excluded window stages, joined DML
 and correlated inputs outside membership evaluation keep their existing operator paths.
-INSERT SELECT charges its source in memory. CREATE TABLE AS is the only table-writing statement whose source spools.
+A target-independent INSERT SELECT consumes its source directly (#1880). Its SELECT operators
+may spool. Other INSERT SELECT statements retain their in-memory handoff. CREATE TABLE AS
+can spool a retained source result.
 The context's unused UTC-tick sign bit suppresses inherited permission for excluded
 owners without enlarging the context or cloning a provisioning name pair. Reading the
 transaction timestamp masks that bit; schema, database identity and lock timeout survive
@@ -1467,7 +1469,8 @@ input path. Callers can specify a final unique tie-breaker to select a particula
 
 A root plain SELECT may spill ORDER BY, its bounded OFFSET + LIMIT heap, and ordered
 DISTINCT when the existing reservation refuses CS05067. A fitting collector keeps its existing representation; application-binary provenance
-accounting is described below. Permission starts with an explicit root argument and independent nested SELECT bodies inherit it. Grouping sets and non-membership correlated/deferred frames retain their existing operator paths. CTAS grants permission to its source as described below. DML sources
+accounting is described below. Permission starts with an explicit root argument and independent nested SELECT bodies inherit it. Grouping sets and non-membership correlated/deferred frames retain their existing operator paths. CTAS grants permission to its source as described below.
+Proven independent INSERT SELECT sources use SELECT operator spill (#1880). Other DML sources
 reserve the statement grant for sort entries and retained output. They execute in memory,
 including when temporary space is available (#1828).
 An ordered index scan omits sorting and can spool its output through retained SELECT output spooling.
@@ -2654,7 +2657,8 @@ An ordinary memory/quota/floor fallback
 which cannot complete preserves the original memory refusal and message, with the temp cause
 in exception data. No diagnostic, persistent format, journal or MVCC contract changes.
 Non-membership correlated/deferred frames and SQL/JSON keep their existing paths.
-DML sources use the in-memory window path and charge additional SELECT buffers to the same grant.
+An independent INSERT SELECT can use SELECT window spill (#1880). Other DML sources use
+the in-memory window path and charge additional SELECT buffers to the same grant.
 Grouped input uses hash aggregation's existing eligibility; grouping sets, ordered or opaque
 group state and unproved hash expressions keep refusing rather than replaying expressions.
 Application callbacks can observe CLR reference identity even for immutable TEXT.
@@ -11279,7 +11283,7 @@ unchanged; a BEGIN queued there does not block admission of ordinary statements.
 survives reopen, so no persisted creation marker or format change is needed.
 
 Eligible CTAS source-root sorts may spill as described above. Other query operators keep
-their existing materialization policy, as INSERT SELECT does. Before copying a fitting source,
+their existing materialization policy. Before CTAS copies a fitting source,
 the retained child result (row arrays, scalar/text/binary payloads and a fixed slot per kept row) is
 charged to the statement memory grant. The encoded batch and its reference buffer share that
 grant. CS05067 refuses an over-budget build before publication. Source disposal, flush completion
@@ -12895,18 +12899,62 @@ sufficient grant they each admit 136 B of kept output.
 
 INSERT SELECT and subquery bodies in DML share the statement grant (#1828). A plain SELECT
 buffer reserves before adding its next row. Recursive state, window state and joined DML
-keep their own reservation owners. INSERT SELECT also admits the materialized child result
-and the input rows it copies for insertion. Both lists can be live at once. Their row arrays
-charge separately and shared wide payloads charge once at this handoff. For two non-null INT
-columns, a plain INSERT SELECT charges about 272 bytes per source row (about 246,700 rows at
-64 MiB), while a grouped or scalar aggregate that materializes the same input charges about
-136 bytes per source row (about 493,400 rows before group and output state). With two INT columns
-and a separately allocated 1,024-character TEXT value per row, a plain INSERT SELECT peaks at
-2,424 bytes per row during the copy, or 3,878,400 bytes for 1,600 rows. A failed plain-buffer
-reservation refuses CS05067 before the target changes. Increasing StatementMemoryBudget
-allows a larger source to run. Source evaluation keeps its existing order, including any
-sequence values consumed before refusal. The common VALUES/SELECT insert write set
-(coerced values and encoded records) falls outside this source reservation.
+keep their own reservation owners. A grouped or scalar aggregate that materializes two
+non-null INT input columns charges about 136 bytes per input row before group and output state.
+
+INSERT SELECT can skip the finished source result (#1880). Synchronous binding extends the
+window dependency summary with qualified table identities. It includes reachable CTEs,
+views, derived and lateral inputs, set operands, subqueries, SQL scalar and table functions,
+conversions, RETURNING and the inserted rows' applicable defaults, generated columns and
+checks. The binder records calls before constant folding. Cached bodies contribute their
+summaries on reuse. A function can survive TRUNCATE, so its table identities use the
+catalog's case-insensitive schema and table names. The decision belongs to the bound INSERT
+plan and follows its binding generation. Replacing a view or function forces a fresh decision.
+
+The binder requires a supported relational source with no path to the target. Direct and
+indirect target reads retain the #1828 handoff. So do application functions, aggregates
+and casts, checked or unresolved domains, deferred or failed bindings, unresolved projections
+and unknown conversions. The existing conservative callback rules also cover nonstandard
+functions with reference or pseudo-type parameters, checks on parameters or results,
+unprepared or collation-dependent SQL bodies, scalar SQL queries through replaceable views
+and SQL/JSON path evaluation. Stored expressions with unproved dependencies, cold definitions
+that could run a default, generation or check, partial indexes, ON CONFLICT branches,
+row-locking queries and unrecognized operators stay on the materialized path.
+
+For an independent source the executor reads the outer projection directly into the insert
+input, takes ownership of fitting operator output or drains the operator's reader. The
+finished source gets no separate result buffer, grant reservation or temp run. Intermediate
+relations, recursive frontiers, ORDER BY, hash joins, grouping, DISTINCT, sets and windows
+retain their SELECT accounting and spill eligibility. The source finishes before the writer
+takes reference and unique locks or assigns destination identities and defaults. The writer
+still validates all rows and publishes one write set. A failed statement preserves earlier
+work in an explicit transaction.
+
+The materialized path admits the child result and the copied input in that order. It charges
+row arrays separately and shared wide cells once. A failed reservation reports CS05067
+before the target changes, preserving any earlier source sequence effects. Temporary space
+does not extend the #1828 handoff in this implementation.
+
+Release measurements used a plain scan with LIMIT, non-null INT values and a separate
+1,024-character TEXT value per row from RPAD(CAST(i AS TEXT),1024,'x'). The default grant
+is 67,108,864 bytes. Each old maximum succeeded and one more row refused CS05067.
+Peaks in parentheses are bytes at the largest successful old source. Direct self-reads
+reproduced all six limits, refusal codes, peaks and scan counts on both builds.
+
+| Source columns | Old bytes/row | Old peak at 1,600 rows, default | Old rows at default (peak) | Old rows at 262,144 (peak) | Largest tested independent source at each grant |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| INT, INT | 272 | 435,200 | 246,723 (67,108,656) | 963 (261,936) | 500,000 |
+| INT, TEXT | 2,344 | 3,750,400 | 28,630 (67,108,720) | 111 (260,184) | 64,000 |
+| INT, INT, TEXT | 2,424 | 3,878,400 | 27,685 (67,108,440) | 108 (261,792) | 64,000 |
+
+The independent scans charged **0 bytes per source row** and peaked at **0 bytes** at
+both grants. Temp page writes totaled **0 bytes** before and after. The final column gives
+tested lower bounds. The source grant no longer sets a row ceiling for these scans.
+INSERT still holds all input rows, coerced values, encoded records, constraint and lock
+state and any RETURNING rows. These allocations grow with the batch outside the source
+grant. Available memory, transaction undo capacity and any source operator limits still
+bound a large insert.
+
 Parameterized LATERAL frames and retained rows use the loop reservations described above.
 Planning, traversal stacks, ordinary current row/evaluated frames, collation arrays and storage-level
 scan/seek/system-view scratch remain outside the grant. COUNT(*) and low-cardinality GROUP BY

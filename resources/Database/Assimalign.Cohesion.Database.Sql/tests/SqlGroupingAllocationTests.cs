@@ -21,8 +21,8 @@ public sealed class SqlGroupingAllocationTests
     public SqlGroupingAllocationTests(ITestOutputHelper output) { _output = output; }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Grouping: plain keys and expression keys retain their base allocations (#1720)")]
-    [InlineData("SELECT a,COUNT(*),SUM(b) FROM t GROUP BY a ORDER BY a", 55_960_000L)]
-    [InlineData("SELECT a+1,COUNT(*),SUM(b) FROM t GROUP BY a+1 HAVING COUNT(*)>0 ORDER BY a+1", 80_400_000L)]
+    [InlineData("SELECT a,COUNT(*),SUM(b) FROM t GROUP BY a ORDER BY a", 55_760_000L)]
+    [InlineData("SELECT a+1,COUNT(*),SUM(b) FROM t GROUP BY a+1 HAVING COUNT(*)>0 ORDER BY a+1", 80_200_000L)]
     public async Task ExecuteAsync_PlainGrouping_ShouldRetainBaseAllocations(string sql, long baseBytes)
     {
         // Arrange. The direct aggregate slots (#1849) lower both budgets.

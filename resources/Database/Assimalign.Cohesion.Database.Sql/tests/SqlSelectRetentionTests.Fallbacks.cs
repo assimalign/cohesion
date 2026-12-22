@@ -32,11 +32,19 @@ public sealed partial class SqlSelectRetentionTests
         (await Rows(session, "SELECT EXISTS(SELECT a.k FROM t a JOIN u b ON a.k=b.k)")).ShouldBe([[true]]);
         observed.ShouldContain(("subquery-body", true));
         observed.ShouldContain(("join-matches", true));
+
+        // The independent INSERT now uses the SELECT group pipeline. The
+        // target-reading variant below must retain the original DML collector.
+        observed.Clear();
+        var inserted = await session.ExecuteAsync("INSERT INTO u SELECT COUNT(*) FROM t", cancellationToken: CancellationToken.None);
+        inserted.AffectedCount.ShouldBe(1);
+        observed.ShouldContain(("group-input", true));
+        observed.ShouldNotContain(("group-input", false));
         foreach (var shape in new[]
         {
             // Recursive scratch, DML, window owner, correlated frame, own subquery, both call sides.
             ("group-input", "WITH RECURSIVE r(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM r WHERE k<3) SELECT COUNT(*) FROM r"),
-            ("group-input", "INSERT INTO u SELECT COUNT(*) FROM t"),
+            ("group-input", "INSERT INTO u SELECT COUNT(*) FROM t WHERE NOT EXISTS (SELECT 1 FROM u WHERE k<0)"),
             ("group-input", "SELECT COUNT(*) OVER() FROM (SELECT k,COUNT(*) FROM t GROUP BY k) d"),
             ("group-input", "SELECT k,COUNT(*) FROM t GROUP BY k HAVING EXISTS(SELECT 1 FROM u WHERE u.k=t.k)"),
             ("group-input", "SELECT k,COUNT(*) FROM t GROUP BY k HAVING EXISTS(SELECT 1 FROM u)"),

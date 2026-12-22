@@ -118,7 +118,7 @@ public sealed partial class SqlSortSpillConformanceTests
             "index" => "SELECT id,k,note FROM t WHERE id>=0 ORDER BY id",
             "ctas" => "CREATE TABLE target AS SELECT id,k,note FROM t",
             "copy" => "CREATE TABLE target AS SELECT id,k,note FROM t ORDER BY k,id",
-            "insert" => "INSERT INTO target SELECT id,k,note FROM t",
+            "insert" => "INSERT INTO target SELECT id,k,note FROM t WHERE NOT EXISTS (SELECT 1 FROM target)",
             "nested" => "SELECT COUNT(*) FROM (SELECT id,MIN(k) AS n FROM t GROUP BY id) d",
             _ => "SELECT id,MIN(k) FROM t GROUP BY id",
         };

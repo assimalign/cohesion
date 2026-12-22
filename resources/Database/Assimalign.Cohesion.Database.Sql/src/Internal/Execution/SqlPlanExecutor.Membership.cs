@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlPlanExecutor
 {
     private bool CanSpillMembership(SqlSubqueryBinding query, SqlStatementContext statement)
-        => !_isDml && query.Kind == SqlSubqueryKind.Set && query.UseSite.Comparison is not null &&
+        => CanPipelineSource && query.Kind == SqlSubqueryKind.Set && query.UseSite.Comparison is not null &&
             ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions && !_definitions.ForceSelectRetentionBasePath &&
             statement.ExecutionSession?.Database.Engine.TempSpace is not null &&
             !SqlJsonPathExecution.IsStatement(statement.Metrics);

@@ -188,7 +188,7 @@ public sealed partial class SqlSortSpillConformanceTests : IDisposable
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync("INSERT INTO c SELECT id,k FROM t ORDER BY k"));
+            await session.ExecuteAsync("INSERT INTO c SELECT id,k FROM t WHERE NOT EXISTS (SELECT 1 FROM c) ORDER BY k"));
 
         // Assert
         error.Diagnostics[0].Code.ShouldBe("CS05067");

@@ -8,7 +8,7 @@ using Assimalign.Cohesion.Database.Types;
 /// <summary>
 /// Represents the result of a SQL DML operation (INSERT, UPDATE, DELETE).
 /// </summary>
-internal sealed class SqlQueryResult : DatabaseResult
+internal class SqlQueryResult : DatabaseResult
 {
     internal SqlQueryResult(DatabaseResultStatus status, long affectedCount, IReadOnlyList<Diagnostic>? diagnostics = null)
     {

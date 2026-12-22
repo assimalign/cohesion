@@ -5,8 +5,8 @@ using Assimalign.Cohesion.Database.Sql.Catalog;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// Inserts a complete query result into a bound target. The executor materializes
-/// the source with the statement snapshot before applying any destination write.
+/// Binding can prove that the source and inserted expressions cannot read the
+/// target. Both paths finish their input before applying any destination write.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlInsertSelectPlan")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlInsertSelectPlan.DebugView))]
@@ -15,6 +15,7 @@ internal record SqlInsertSelectPlan(
     IReadOnlyList<int> TargetOrdinals,
     SqlPlan Source) : SqlPlan
 {
+    internal bool StreamSource { get; set; }
     internal Assimalign.Cohesion.Database.Sql.Language.SqlIdentityOverride Overriding
         => this is SqlIdentityInsertSelectPlan identity ? identity.IdentityOverride : default;
     public IReadOnlyList<SqlProjection>? Returning { get; init; }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -16,7 +17,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
 {
     // The overload graph binds in dependency order. Each edge combines its
     // callee's completed summary, so a shared subtree is visited only once.
-    internal sealed record BoundBody(SqlBoundExpression Expression, SqlWindowUsage WindowUsage);
+    internal sealed record BoundBody(SqlBoundExpression Expression, SqlWindowUsage WindowUsage, HashSet<string>? Tables = null);
 
     private readonly SqlBoundExpression? _body;
     private readonly SqlBindingEntry<BoundBody>? _defaultBody;
@@ -66,8 +67,12 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
         => ReferenceEquals(collation, _bodyCollation) ? _defaultBody?.Value
             : _bodies.TryGetValue(collation, out var entry) ? entry.Value : null;
 
-    internal SqlWindowUsage WindowUsage(Collation collation)
-        => Query?.WindowUsage ?? PreparedBinding(collation)?.WindowUsage ?? SqlWindowUsage.KeepBase;
+    internal void IncludeBinding(Collation collation)
+    {
+        if (Query is { } query) { SqlWindowBinding.Include(query.WindowUsage, query.Tables); }
+        else if (PreparedBinding(collation) is { } body) { SqlWindowBinding.Include(body.WindowUsage, body.Tables); }
+        else { SqlWindowBinding.Include(SqlWindowUsage.KeepBase); }
+    }
 
     // Fixed call collations prepare this during binding. Deferred collations use the same cache.
     // Coordinate only this collation. Other variants never wait on its application callbacks.

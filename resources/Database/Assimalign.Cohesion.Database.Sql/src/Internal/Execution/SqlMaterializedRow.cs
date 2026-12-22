@@ -24,13 +24,16 @@ internal sealed class SqlMaterializedRow : DatabaseRow
     // The public row accessor gives each caller an independently mutable byte array.
     internal static object? ReadValue(DatabaseRow row, int ordinal, DatabaseType type)
     {
-        if (row is SqlMaterializedRow source && (type == DatabaseType.Array || source._values[ordinal] is SqlEnumValue)) { return source._values[ordinal]; }
-        if (type == DatabaseType.JsonBinary)
-        {
-            object? value = row is SqlMaterializedRow materialized ? materialized._values[ordinal] : row.GetValue(ordinal);
-            return value is null ? null : SqlJsonbValue.Normalize(value);
-        }
-        return SqlCharacter.Input(row.GetValue(ordinal), type);
+        if (row is SqlMaterializedRow source) { return ReadValue(source._values[ordinal], type); }
+        object? value = row.GetValue(ordinal);
+        return type == DatabaseType.JsonBinary && value is not null ? SqlJsonbValue.Normalize(value) : SqlCharacter.Input(value, type);
+    }
+
+    internal static object? ReadValue(object? value, DatabaseType type)
+    {
+        if (type == DatabaseType.Array || value is SqlEnumValue) { return value; }
+        if (type == DatabaseType.JsonBinary) { return value is null ? null : SqlJsonbValue.Normalize(value); }
+        return SqlCharacter.Input(Output(value), type);
     }
 
     /// <inheritdoc />
@@ -71,9 +74,12 @@ internal sealed class SqlMaterializedRow : DatabaseRow
 
     /// <inheritdoc />
     protected override object? GetValueCore(int ordinal)
-        => _values[ordinal] is SqlEnumValue label ? label.Label.Text
-            : _values[ordinal] is SqlArray array ? array.ToClr()
-            : _values[ordinal] is SqlJsonbValue jsonb ? (byte[])jsonb.Text.Clone() : SqlCharacter.Output(_values[ordinal]);
+        => Output(_values[ordinal]);
+
+    private static object? Output(object? value)
+        => value is SqlEnumValue label ? label.Label.Text
+            : value is SqlArray array ? array.ToClr()
+            : value is SqlJsonbValue jsonb ? (byte[])jsonb.Text.Clone() : SqlCharacter.Output(value);
 
     private object RequireValue(int ordinal)
         => SqlCharacter.Output(_values[ordinal]) ?? throw DatabaseException.CreateEngineFailure("CK02002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MaterializedRowRequireValueDatabase, ordinal));

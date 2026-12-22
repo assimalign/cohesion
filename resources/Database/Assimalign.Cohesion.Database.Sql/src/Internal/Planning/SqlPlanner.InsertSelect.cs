@@ -48,6 +48,7 @@ internal sealed partial class SqlPlanner
             {
                 throw SqlPlanningException.IdentityViolation(target.Name, ErrorMessages.IdentityInsertForbidden);
             }
+            if (projections[i].HasUnresolvedResult) { SqlWindowBinding.Include(SqlWindowUsage.UnknownRead); }
             var sourceType = projections[i].Type;
             SqlWindowBinding.Assignment(target, sourceType, projections[i].Metadata?.DomainName);
             if (target.Enum is { } enumeration && sourceType != DatabaseType.Null &&

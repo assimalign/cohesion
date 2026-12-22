@@ -16,6 +16,7 @@ internal enum SqlWindowUsage : byte
     SqlFunction = 2,
     KeepBase = 4,
     View = 8,
+    UnknownRead = 16,
 }
 
 /// <summary>
@@ -30,11 +31,21 @@ internal readonly struct SqlWindowBinding : IDisposable
 {
     [ThreadStatic] private static SqlWindowUsage _usage;
     [ThreadStatic] private static SqlFunctionEnvironment? _environment;
+    // Only INSERT SELECT and reusable bodies need table identities. A nested
+    // binding contributes its reads when the caller actually reaches it.
+    [ThreadStatic] private static HashSet<string>? _tables;
+    [ThreadStatic] private static bool _collectTables;
+    private readonly HashSet<string>? _previousTables;
+    private readonly bool _previousCollectTables;
     private readonly SqlWindowUsage _previous;
     private readonly SqlFunctionEnvironment? _previousEnvironment;
 
-    internal SqlWindowBinding(SqlFunctionEnvironment? functions)
+    internal SqlWindowBinding(SqlFunctionEnvironment? functions, bool collectTables = false)
     {
+        _previousTables = _tables;
+        _previousCollectTables = _collectTables;
+        _tables = null;
+        _collectTables = collectTables;
         _previous = _usage;
         _previousEnvironment = _environment;
         _usage = default;
@@ -49,8 +60,28 @@ internal readonly struct SqlWindowBinding : IDisposable
         if (_environment is not null) { _usage |= usage; }
     }
 
+    internal HashSet<string>? Tables => _tables;
+    internal static bool CollectTables => _collectTables;
+
+    // A cached SQL function can outlive a physical owner change on TRUNCATE.
+    // Match the catalog's qualified logical identity across such rewrites.
+    internal static void Read(SqlCatalogTable table)
+    {
+        if (_collectTables) { (_tables ??= new(StringComparer.OrdinalIgnoreCase)).Add(SqlObjectIdentity.Table(table.Schema, table.Name)); }
+    }
+
+    internal static void Include(SqlWindowUsage usage, HashSet<string>? tables)
+    {
+        Include(usage);
+        if (tables is null) { return; }
+        if (_collectTables) { (_tables ??= new(StringComparer.OrdinalIgnoreCase)).UnionWith(tables); }
+        else { Include(SqlWindowUsage.UnknownRead); }
+    }
+
     public void Dispose()
     {
+        _tables = _previousTables;
+        _collectTables = _previousCollectTables;
         _usage = _previous;
         _environment = _previousEnvironment;
     }
@@ -67,6 +98,7 @@ internal readonly struct SqlWindowBinding : IDisposable
     {
         if (_environment is not { Catalog.HasApplicationFunctions: true } || SqlStandardLibrary.Contains(function)) { return; }
         if (function is SqlExpressionFunction) { Include(SqlWindowUsage.SqlFunction); }
+        else { Include(SqlWindowUsage.UnknownRead); } // Native callbacks can issue SQL, even with no arguments.
         if (function.ReturnType.Check is not null ||
             function.VariadicParameter is { } variadic && (ReferenceParameter(variadic) || variadic.Check is not null))
         { Include(SqlWindowUsage.KeepBase); }
@@ -128,6 +160,12 @@ internal readonly struct SqlWindowBinding : IDisposable
         { Include(SqlWindowUsage.KeepBase); }
     }
 
+    internal bool CanStream(SqlInsertSelectPlan insert)
+        => _collectTables && (_usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.UnknownRead)) == 0
+            && _tables?.Contains(SqlObjectIdentity.Table(insert.Table.Schema, insert.Table.Name)) != true
+            && SqlPlanExecutor.StatementInput(insert.Source) is SqlSelectPlan or SqlSystemViewPlan or SqlConstantPlan
+                or SqlJoinPlan or SqlGroupPlan or SqlSetOperationPlan or SqlWindowAggregatePlan or SqlDistinctOnPlan;
+
     // Stored expressions belong to a table version, not the SELECT's expression
     // scopes. Include only defaults and domain checks that the write can evaluate.
     internal static void Write(SqlPlan plan, SqlBoundTableCache? definitions, SqlCatalog catalog)
@@ -150,8 +188,17 @@ internal readonly struct SqlWindowBinding : IDisposable
                 Include(SqlWindowUsage.KeepBase);
                 return;
         }
-        if (definitions?.PreparedTable(table) is not { } bound || catalog.ContainsPartialIndex(table.ObjectId))
-        { Include(SqlWindowUsage.KeepBase); return; }
+        if (catalog.ContainsPartialIndex(table.ObjectId)) { Include(SqlWindowUsage.KeepBase); return; }
+        if (definitions?.PreparedTable(table) is not { } bound)
+        {
+            // Never force a lazy stored expression to bind earlier for this optimization.
+            if (inserted is null || table.HasGeneratedColumns) { Include(SqlWindowUsage.KeepBase); return; }
+            foreach (var constraint in table.Constraints)
+            { if (constraint.Kind == SqlCatalogConstraintKind.Check) { Include(SqlWindowUsage.KeepBase); return; } }
+            foreach (var column in table.Columns)
+            { if (column.DomainName is not null || column.DefaultLiteral is not null) { Include(SqlWindowUsage.KeepBase); return; } }
+            return;
+        }
         for (int i = 0; i < bound.Checks.Count; i++)
         {
             var check = bound.Checks[i];
