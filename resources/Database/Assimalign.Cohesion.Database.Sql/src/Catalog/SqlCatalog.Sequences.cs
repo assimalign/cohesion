@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Transactions;
@@ -336,7 +335,7 @@ public sealed partial class SqlCatalog
             .AppendInt32((int)options.Type).AppendInt64(options.Start).AppendInt64(options.Increment)
             .AppendInt64(options.Minimum).AppendInt64(options.Maximum).AppendInt64(options.Cache).AppendBoolean(options.Cycle)
             .AppendInt64((long)sequence.OwnerTableId).AppendString(sequence.OwnerColumn ?? "", Collation.Binary).AppendBoolean(sequence.IsIdentity).ToArray();
-        if (record.Length > SlottedPage.MaxRecordSize) { throw new SqlCatalogException("CS03072", ErrorMessages.SequenceRecordTooLarge); }
+        if (record.Length > maximumPayloadSize) { throw new SqlCatalogException("CS03072", SizeRefusal(ErrorMessages.SequenceRecordTooLarge)); }
         return record;
     }
 

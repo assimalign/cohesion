@@ -29,7 +29,7 @@ public sealed class FormatProbeFixTests
         try
         {
             // Act.
-            await FormatProbeCrash.SeedAsync("KeyValuePair", root, legacy: false);
+            await KeyValueFormatProbe.SeedAsync(root);
 
             // Assert.
             FormatProbeCrash.AssertUncommittedImages(root);
@@ -44,10 +44,8 @@ public sealed class FormatProbeFixTests
         string root = Path.Combine(Path.GetTempPath(), "cohesion-KeyValuePair-telemetry-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("KeyValuePair", root, legacy: false);
+            await KeyValueFormatProbe.SeedAsync(root);
             await using var engine = KeyValueDatabaseEngine.Create("probe", new() { RootPath = root });
-            // Bootstrap the parent process's source; the seeder is a separate process.
-            using (var warm = KeyValueStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "telemetry-bootstrap")) { }
             var eventSource = EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Storage");
             using var recorder = new EventSourceRecorder(eventSource, EventLevel.Verbose);
             EmitUnrelatedStorageEvents();
@@ -71,11 +69,9 @@ public sealed class FormatProbeFixTests
         string root = Path.Combine(Path.GetTempPath(), "cohesion-KeyValuePair-clean-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("KeyValuePair", root, legacy: true, mode);
+            await KeyValueFormatProbe.SeedAsync(root, mode);
             var before = FormatProbeCrash.Snapshot(root);
             await using var engine = KeyValueDatabaseEngine.Create("probe", new() { RootPath = root });
-            // Bootstrap the parent process's source; the seeder is a separate process.
-            using (var warm = KeyValueStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "telemetry-bootstrap")) { }
             var eventSource = EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Storage");
             using var recorder = new EventSourceRecorder(eventSource, EventLevel.Verbose);
             EmitUnrelatedStorageEvents();
@@ -100,7 +96,7 @@ public sealed class FormatProbeFixTests
         string root = Path.Combine(Path.GetTempPath(), "cohesion-KeyValuePair-invariant-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("KeyValuePair", root, legacy: false);
+            await KeyValueFormatProbe.SeedAsync(root);
             await using var engine = KeyValueDatabaseEngine.Create("probe", new() { RootPath = root, StorageStrategy = new IgnoringProbeStrategy(root) });
 
             // Act.

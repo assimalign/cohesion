@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -242,7 +241,7 @@ public sealed partial class SqlCatalog
                     view.Owner, view.OwningSchema);
                 var record = new DatabaseKeyWriter().AppendInt32(viewRecordKind)
                     .AppendString(JsonSerializer.Serialize(SqlViewRecord.From(replacement), SqlCatalogJsonContext.Default.SqlViewRecord), Collation.Binary).ToArray();
-                if (record.Length > SlottedPage.MaxRecordSize) { throw new SqlCatalogException("CS03033", ErrorMessages.ViewRecordTooLarge); }
+                if (record.Length > maximumPayloadSize) { throw new SqlCatalogException("CS03033", SizeRefusal(ErrorMessages.ViewRecordTooLarge)); }
                 return (pair.Key, Old: pair.Value, View: replacement, Record: record);
             }).ToArray();
             var before = new SqlCatalogSnapshot(expected, ids.SelectMany(GetIndexes),

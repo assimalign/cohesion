@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Transactions;
@@ -336,9 +335,9 @@ public sealed partial class SqlCatalog
     private static byte[] EncodeDefinition<T>(string key, T value, int kind, JsonTypeInfo<T> typeInfo)
     {
         byte[] record = new DatabaseKeyWriter().AppendInt32(kind).AppendString(JsonSerializer.Serialize(value, typeInfo), Collation.Binary).ToArray();
-        if (record.Length > SlottedPage.MaxRecordSize)
+        if (record.Length > maximumPayloadSize)
         {
-            throw new SqlCatalogException("CS05042", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreateDefinitionAsyncSqlCatalog, key, SlottedPage.MaxRecordSize));
+            throw new SqlCatalogException("CS05042", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreateDefinitionAsyncSqlCatalog, key, maximumPayloadSize));
         }
         return record;
     }
