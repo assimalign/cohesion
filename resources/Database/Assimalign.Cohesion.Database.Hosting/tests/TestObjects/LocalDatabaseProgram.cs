@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 
 using Assimalign.Cohesion.Connections.Tcp;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Sql;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
@@ -24,8 +25,15 @@ internal sealed class LocalDatabaseProgram : IDisposable
         builder.AddSqlEngine("orders", sql =>
         {
             sql.AddDatabase("store");
-            sql.AddServer(options => options.Listener = TcpConnectionListener.Create(tcp =>
-                tcp.EndPoint = new IPEndPoint(address ?? IPAddress.Loopback, 0)));
+            sql.AddServer(options =>
+            {
+                options.Listener = TcpConnectionListener.Create(tcp =>
+                    tcp.EndPoint = new IPEndPoint(address ?? IPAddress.Loopback, 0));
+                if (address is not null)
+                {
+                    options.Authenticator = DatabaseAuthenticator.AllowAll;
+                }
+            });
         });
         return builder;
     }

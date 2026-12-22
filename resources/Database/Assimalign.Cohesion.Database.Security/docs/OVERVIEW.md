@@ -24,7 +24,9 @@ None — a leaf contract project.
 
 ## Consumers
 
-The per-model wire servers drive `DatabaseAuthenticator` from their session
-handshake; each server's options take one (`Authenticator`, `AllowAll` when unset).
+The model servers call `DatabaseAuthenticator` during the session handshake.
+An unset `Authenticator` selects `AllowAll` on loopback and on listeners without
+an IP endpoint. For other TCP addresses, including wildcards, set an authenticator
+explicitly before creating the server.
 
 See [DESIGN.md](DESIGN.md) for the seam decisions and the MVP posture.

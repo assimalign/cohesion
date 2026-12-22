@@ -114,6 +114,7 @@ public sealed class BlobDatabaseServer : DatabaseServer
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="engine"/> or <paramref name="options"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An authentication or idle timer is invalid, or the drain timeout or peer-close linger is not positive and finite within the runtime timer range.</exception>
     /// <exception cref="ArgumentException">Thrown when the options carry no listener or a non-positive session limit.</exception>
+    /// <exception cref="DatabaseException">A non-loopback TCP listener has no authenticator (CK07103).</exception>
     public static BlobDatabaseServer Create(BlobDatabaseEngine engine, BlobDatabaseServerOptions options)
     {
         ArgumentNullException.ThrowIfNull(engine);
@@ -145,6 +146,8 @@ public sealed class BlobDatabaseServer : DatabaseServer
 
         try
         {
+            // The snapshot retains the listener, whose IP address can change before bind.
+            _options.ValidateFor(_engine.Name);
             await _listener.BindAsync(cancellationToken).ConfigureAwait(false);
             SetEndPoint(_listener.EndPoint);
         }

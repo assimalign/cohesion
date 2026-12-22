@@ -9,8 +9,10 @@ or supply a compatible listener directly.
 Two servers need distinct bind addresses. A duplicate bind fails startup with
 `AddressAlreadyInUse` and the host rolls back the first bind.
 
-Use an absolute resolved endpoint URI with an explicit positive port. IP literals, localhost and
-wildcards bind directly; DNS hosts and port zero are refused. The server owns the listener after
+Use an absolute endpoint URI with an explicit positive port. `Listen` accepts IP literals,
+`localhost` and wildcards. It rejects DNS names and port zero. A wildcard or other
+non-loopback address requires an explicit `Authenticator` by the time the server is
+created, or creation fails with `CK07103`. The server owns the listener after
 successful composition. Stop disposes it terminally. See DESIGN.md for validation and ownership.
 
 Listener extension containers are partial and compiler/AOT defaults are inherited from the shared build. The generic Listen signature, returned concrete option type, URI checks and listener lifecycle are unchanged.

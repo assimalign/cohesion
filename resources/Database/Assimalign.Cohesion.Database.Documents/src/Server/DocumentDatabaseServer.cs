@@ -82,6 +82,7 @@ public sealed class DocumentDatabaseServer : DatabaseServer
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="engine"/> or <paramref name="options"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The drain timeout or peer-close linger is not positive and finite within the runtime timer range.</exception>
     /// <exception cref="ArgumentException">Thrown when the options carry no listener or a non-positive session limit or an invalid timer duration.</exception>
+    /// <exception cref="DatabaseException">A non-loopback TCP listener has no authenticator (CK07103).</exception>
     public static DocumentDatabaseServer Create(DocumentDatabaseEngine engine, DocumentDatabaseServerOptions options)
     {
         ArgumentNullException.ThrowIfNull(engine);
@@ -98,6 +99,8 @@ public sealed class DocumentDatabaseServer : DatabaseServer
 
         try
         {
+            // The snapshot retains the listener, whose IP address can change before bind.
+            _options.ValidateFor(_engine.Name);
             await _listener.BindAsync(cancellationToken).ConfigureAwait(false);
             SetEndPoint(_listener.EndPoint);
         }

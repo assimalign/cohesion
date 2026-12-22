@@ -13,4 +13,8 @@ dotnet run
 dotnet run -- --Database:Endpoint=cohesion-db://localhost:5741 --Database:DataPath=./data
 ```
 
+The default listener accepts any claimed principal on loopback. If you set
+`Database:Endpoint` to a wildcard or another non-loopback address, set
+`server.Authenticator` in `Program.cs` as well. Otherwise `Build()` fails with `CK07103`.
+
 Set the organization feed owner in `nuget.config`.

@@ -3,7 +3,11 @@
 Five independent Cohesion database engines — **SQL**, **Documents**, **Graph**, **Blob**, and **KeyValuePair** — share one durable OLTP kernel (storage, write-ahead logging, transactions, indexing). A hosted database is an ordinary customer-owned `Sdk.Database` executable whose `Program.cs` composes its engines, code-first schema, servers, and provisioning. See the [area design](../../docs/resources/Database/DESIGN.md) for the architecture, requirements, and decision log.
 
 A model server requires a configured listener. For TCP, configure it with Database.Tcp's
-`Listen(Uri)`. Enable HTTP health with `builder.AddHealthEndpoint(uri)`.
+`Listen(Uri)`. Without an authenticator, TCP servers accept every caller on loopback
+only. Set `server.Authenticator` for any other address, including wildcards, or
+`Build()` fails with [CK07103](Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel).
+
+Enable HTTP health with `builder.AddHealthEndpoint(uri)`.
 Hosting's health observations cover each engine and database, plus the database.accepting host
 accept gate. Offline databases are Unhealthy. Active maintenance can report Degraded with
 progress details. Each check evaluates only its engine, or the host accept gate,

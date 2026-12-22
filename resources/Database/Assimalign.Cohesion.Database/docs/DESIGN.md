@@ -1567,6 +1567,15 @@ and terminal disposal of the listener. Multiple servers on the same host need di
 addresses. A duplicate bind reports `AddressAlreadyInUse`, and host startup rolls back the bind
 that succeeded.
 
+All five constructors call `DatabaseServerOptions.ValidateCommon` on the snapshot
+before resolving a null authenticator to `DatabaseAuthenticator.AllowAll`. A duplex
+listener exposes its configured address before binding, including through a connection
+layer. When that address is an `IPEndPoint`, `IPAddress.IsLoopback` determines whether
+the default is allowed. A wildcard or any other non-loopback IP without an explicit
+authenticator raises `DatabaseException` with [CK07103](ERROR-CODES.md#kernel).
+Non-IP endpoints retain the default. The snapshot keeps the original listener,
+so each server revalidates it immediately before binding in case the address changed.
+
 `DatabaseServer.EndPoint` is null until the listener binds. Each model calls the protected,
 non-virtual `SetEndPoint` once after `BindAsync` succeeds and before accepting connections.
 Hosting can then read the actual address, including the port the OS assigned to a TCP listener
