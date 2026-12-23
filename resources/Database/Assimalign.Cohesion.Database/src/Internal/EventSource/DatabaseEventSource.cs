@@ -377,7 +377,7 @@ internal sealed class DatabaseEventSource : EventSource
 
     /// <summary>
     /// Writes that a database's first close ended, whoever closed it: a holder, a drop, a reopen
-    /// after it went offline, or the engine's disposal.
+    /// after it went offline, the engine's disposal, or cleanup when the engine fails to publish the instance.
     /// </summary>
     /// <param name="engine">The database's engine.</param>
     /// <param name="database">The database's name.</param>

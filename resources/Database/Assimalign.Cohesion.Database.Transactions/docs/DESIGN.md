@@ -1476,9 +1476,10 @@ B+Tree entries retain their own physical layout and existing stamp implementatio
 **Raw bracket admission (#1283, EN-C1).** TransactionCheckpointInterlock is one sealed concrete
 coordination primitive per storage, shared by the coordinator and synchronous catalog or
 reclamation scopes. SQL's ReserveIndexTreeOwner uses the catalog monitor, catalog interlock and
-attributed SqlCatalog bracket, just like publication and intent discard. Its weak-key registry does not retain closed storages. Catalog file sets use
-independent instances with a plain storage checkpoint; data storage binds the coordinator's
-writer-anchor checkpoint. All gate releases, including undo and pruning, service deferred work.
+attributed SqlCatalog bracket, just like publication and intent discard. The weak-key registry
+does not retain closed storages. SQL's catalog has an independent interlock with a plain
+storage checkpoint. Data storage binds the coordinator's writer-anchor checkpoint.
+All gate releases, including undo and pruning, service deferred work.
 Synchronous nested scopes share their entering thread's acquisition; the outermost disposal
 runs any deferred checkpoint after its brackets and page latches ended. Canceled acquisition
 owns nothing, and a scope cannot checkpoint its own gate. Disposal is inert when its entering
@@ -1528,11 +1529,13 @@ failed-wait handoff race; it is never held across model or storage work. A check
 a bracket exit publishes Checkpoint as its holder, so it cannot misattribute later deferrals to
 the ended bracket.
 
-Lock/latch order is model grants before the data gate; catalog publication takes its metadata
-monitor, its independent catalog interlock, then storage/page latches. Catalog checkpoint bodies
-never acquire the data gate. Deferred catalog checkpoints run at the writer's lease disposal
-while its catalog metadata monitor is still held, so catalog readers wait for the flush and fsync. Reclamation takes its run monitor, the data
-interlock, accounting monitor, then storage/page latches, releasing the interlock before catalog
+Model grants precede the data gate. KeyValuePair catalog writers take the writer permit,
+then the data gate, then storage and page latches. After releasing the gate and awaiting
+durability they take the catalog monitor to publish. Readers take only that monitor.
+SQL catalog publication takes the metadata monitor, SQL catalog interlock and storage/page
+latches. Deferred SQL catalog checkpoints run at lease disposal under that monitor without
+acquiring the data gate. SQL reclamation takes its run monitor, the data interlock, accounting
+monitor, then storage/page latches, releasing the interlock before catalog
 retirement. No raw body waits for a model lock inside the gate. The uncontended synchronous and asynchronous internal gate
 paths allocate zero bytes in the minimum of three warmed rounds, as does its SemaphoreSlim
 control. Ordinary `Enter` allocates no bytes after warming the nesting-identity set.
@@ -1572,8 +1575,8 @@ when the ordinary size trigger is disabled. The completed checkpoint record is e
 JournalLength includes that record and would immediately repause small positive limits after
 successful checkpoints, so JournalBytesSinceCheckpoint remains necessary. IsAdmissionPaused
 is a pure volatile read; ObserveAdmissionPause is the named observation/request operation.
-Engine composition arms every data/catalog interlock after open-time provisioning and before
-publication. A live pause is due in both the worker predicate and its checkpoint body.
+After provisioning, the engine arms the data interlock and, for SQL, the catalog interlock
+before publication. A live pause is due in both the worker predicate and its checkpoint body.
 
 A pending, non-failing checkpoint may pause indefinitely without going offline. An operational
 failure inside the window leaves admission paused and health Degraded (CK06006); checkpoint
@@ -1599,9 +1602,10 @@ lease, and a script also excludes ordinary DDL through its apply lease. In a ses
 CREATE VIEW reaches SQL metadata admission before journal admission and refuses because of the
 metadata lease (CS03066), even while the journal pause is active. A plain unrelated CREATE TABLE
 uses the independent catalog journal and succeeds during a data-journal pause; DDL that must
-build a data index refuses CK04014 at data admission. SQL and key/value catalog mutations and
-other SQL DDL/copy paths use non-waiting admission while guards
-retain validated metadata; a pause refuses with TransactionAdmissionCanceledException / CK04014
+build a data index refuses CK04014 at data admission. KeyValuePair catalog writers may
+wait outside their metadata monitor. SQL catalog mutations and other SQL DDL/copy paths
+use non-waiting admission while guards retain validated metadata. A pause there refuses
+with TransactionAdmissionCanceledException / CK04014
 (57014). Ordinary physical semaphore exclusion remains cancellable; a lazy cancellation notice
 interrupts every guarded acquisition when a pause begins, before it can wait on the pause task.
 The _sync and _runLock transition regressions record physical wait entry, publish a pause and
@@ -1661,7 +1665,7 @@ engine pruning invokes the latter under the data gate. No Blob normal-operation 
 Graph graph-type kinds 6-8 reuse GraphCatalog SaveAsync/DeleteAsync and their coordinated statement
 applies, as do the existing Graph and Blob catalog writes; Documents catalog mutations use its
 coordinator too. SQ-K4 adds no raw bracket or catalog-write bypass (#1787, #1806).
-The ordering is deliberately the same as in both original engines:
+The recovery sequence preserves the journal until all its consumers finish.
 
 1. Open storage with its automatic open-time checkpoint deferred, allowing
    physical WAL recovery without discarding logical transaction classification.
@@ -1674,8 +1678,12 @@ The ordering is deliberately the same as in both original engines:
    recovered floor, above every pre-restart stamp.
 4. The engine scrubs its attached indexes with that same plan in a durable
    storage bracket.
-5. `CompleteRecovery` checkpoints last, before sessions can begin. Truncating
-   earlier would erase the lifecycle records needed to classify index entries.
+5. `CompleteRecovery` checkpoints after both purges, before sessions can begin.
+   Earlier truncation would erase the lifecycle records needed to classify index entries.
+   KeyValuePair can then honor checkpoints between orphan reclamation batches on
+   established databases. A declared create resuming bootstrap defers the checkpoint
+   through reclamation, primary build and catalog commits, then forces a coordinated
+   checkpoint to record completion.
 
 **Classification from the verification pass (#1669).** `TransactionRecovery.Analyze`
 asks the journal for its immutable `StorageJournalSummary`. Storage records the

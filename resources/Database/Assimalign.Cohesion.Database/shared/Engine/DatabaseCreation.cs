@@ -12,7 +12,7 @@ internal static class DatabaseCreation
     // An ordinary open of a complete database keeps the model's existing sharing policy.
     // Provisioning a declaration also checks for a live creator before opening either set.
     internal static void CheckFiles(string name, string directory, string set, bool create, bool declared,
-        Func<string, bool, DatabaseException> refuse, bool hasCatalog = false, string? claim = null)
+        Func<string, bool, DatabaseException> refuse, bool hasCatalog = false, string? claim = null, bool reportMissingPrimary = false)
     {
         try
         {
@@ -27,7 +27,7 @@ internal static class DatabaseCreation
             }
 
             var primary = DatabaseFileNames.GetFiles(string.Empty, set);
-            var catalog = DatabaseFileNames.GetFiles(string.Empty, DatabaseFileNames.CatalogFileSet);
+            var catalog = hasCatalog ? DatabaseFileNames.GetFiles(string.Empty, DatabaseFileNames.CatalogFileSet) : default;
             // Only a declaration, or an engine that finds a creation claim, removes files or
             // continues a creation. Every other caller can only be refused.
             bool acts = declared || claim is not null && File.Exists(Path.Combine(directory, claim));
@@ -72,7 +72,7 @@ internal static class DatabaseCreation
                 }
 
                 var failure = refuse(name, !safe);
-                if (!hasData && hasCatalog)
+                if (!hasData && (hasCatalog || reportMissingPrimary))
                 {
                     failure = DatabaseException.CreateEngineFailure("CK06004", DatabaseFileNames.GetLeftoverRefusal(name, directory));
                 }
@@ -118,7 +118,7 @@ internal static class DatabaseCreation
     private static bool CanRestart(DatabaseFileLease lease, DatabaseFileNames.FileSetPaths primary,
         bool hasCatalog, string? claim)
     {
-        var catalog = DatabaseFileNames.GetFiles(string.Empty, DatabaseFileNames.CatalogFileSet);
+        var catalog = hasCatalog ? DatabaseFileNames.GetFiles(string.Empty, DatabaseFileNames.CatalogFileSet) : default;
         foreach (string key in lease.Names)
         {
             if (key == claim) { continue; }

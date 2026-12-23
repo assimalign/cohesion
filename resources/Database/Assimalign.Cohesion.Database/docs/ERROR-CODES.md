@@ -696,9 +696,9 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CV04019 | Transactions/locking |
 | CV04101 | Transactions/locking |
 | CV06102 | Storage/durability |
-| CV06104 | Storage/durability |
-| CV06105 | Storage/durability |
-| CV06106 | Storage/durability |
+| CV06104 | Storage/durability — unsafe creation state, missing sidecars or incomplete durable data |
+| CV06105 | Storage/durability — storage I/O, malformed catalog records or index corruption |
+| CV06106 | Storage/durability — interrupted creation, including an unfinished primary-index bootstrap |
 
 ## Rules-audit condition additions
 
@@ -742,7 +742,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
 | CK04014 | Journal checkpoint admission wait canceled by a statement deadline, or refused while retaining metadata/gates (#1283) | 57014 |
 | CK06004 | Interrupted creation/drop left an orphan directory | — |
-| CK06005 | Physical data or catalog file set is absent | — |
+| CK06005 | Physical storage is absent, including SQL's catalog | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
 | CK07003 | Session operations overlap | — |
 | CK07004 | Session is closed | — |
@@ -775,7 +775,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CB09002 | Engine cannot start the requested server | — |
 | CV05001 | Put execution produced no outcome row | — |
 | CV05002 | Executor request kind is unsupported | — |
-| CV06107 | Entry-space format is unsupported | — |
+| CV06107 | Entry-space marker is unsupported or missing from a registered primary | — |
 | CV07001 | Session belongs to another database | — |
 
 ## Developer function conditions

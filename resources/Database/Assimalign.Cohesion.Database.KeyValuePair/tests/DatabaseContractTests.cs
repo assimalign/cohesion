@@ -22,17 +22,24 @@ public sealed partial class DatabaseContractTests
     private static DatabaseServer CreateServer(KeyValueDatabaseEngine engine, InMemoryConnectionListener listener)
         => KeyValueDatabaseServer.Create(engine, new() { Listener = listener });
 
-    private sealed class PausedStrategy(CreatePause pause) : KeyValueStorageStrategy
+    private sealed class PausedStrategy : KeyValueStorageStrategy
     {
-        public override KeyValueStorage CreateStorage(string databaseName, bool catalog)
+        private readonly CreatePause _pause;
+
+        internal PausedStrategy(CreatePause pause)
         {
-            var files = pause.OpenFiles(catalog);
-            return KeyValueStorage.Create(files.Data, files.Journal, files.Backup, GetLabel(databaseName, catalog), StorageCommitDurability.None);
+            _pause = pause;
         }
 
-        public override KeyValueStorage OpenStorage(string databaseName, bool catalog, bool readOnly = false) => throw new NotSupportedException();
+        public override KeyValueStorage CreateStorage(string databaseName)
+        {
+            var files = _pause.OpenFiles(false);
+            return KeyValueStorage.Create(files.Data, files.Journal, files.Backup, databaseName, StorageCommitDurability.None);
+        }
+
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false) => throw new NotSupportedException();
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
-        public override bool StorageExists(string databaseName, bool catalog) => false;
+        public override bool StorageExists(string databaseName) => false;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => [];
     }
 }

@@ -278,7 +278,7 @@ internal static class Program
                   await session.ExecuteAsync("INSERT INTO items VALUES (1, 7)", cancellationToken: CancellationToken.None); }
                 break;
             case "KeyValuePair":
-                // The model tests supply a prepared catalog image and its registered root.
+                // The model tests supply a checkpointed sentinel, marker and registered root.
                 preparedRoot = long.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture);
                 break;
             default: throw new ArgumentOutOfRangeException(nameof(model));
@@ -288,7 +288,7 @@ internal static class Program
         string[] sets = model switch
         {
             "Sql" => ["catalog", "sql"],
-            "KeyValuePair" => ["keyvalue"],
+            "KeyValuePair" => [],
             "Documents" => ["document"],
             _ => [model.ToLowerInvariant()],
         };
@@ -304,7 +304,6 @@ internal static class Program
             "Documents" => DocumentStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
             "Blob" => BlobStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
             "Sql" => SqlStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
-            "KeyValuePair" => KeyValueStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
             _ => throw new ArgumentOutOfRangeException(nameof(model)),
         };
 
@@ -329,8 +328,6 @@ internal static class Program
         }
         else if (model == "KeyValuePair")
         {
-            var catalog = KeyValueStorage.Open(Open("catalog", ".dat"), Open("catalog", ".log"), Open("catalog", ".bak"), checkpointOnOpen: false);
-            LeaveUncommitted(catalog, "catalog");
             dataSet = "keyvalue";
             storage = KeyValueStorage.Open(Open(dataSet, ".dat"), Open(dataSet, ".log"), Open(dataSet, ".bak"), checkpointOnOpen: false);
         }

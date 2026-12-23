@@ -1,8 +1,10 @@
 using System;
-
-namespace Assimalign.Cohesion.Database.KeyValuePair.Storage;
+using System.Globalization;
 
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
+
+namespace Assimalign.Cohesion.Database.KeyValuePair.Storage;
 
 /// <summary>
 /// The key-value model's storage binding: an entry-record space on the shared
@@ -23,6 +25,11 @@ using Assimalign.Cohesion.Database.Storage;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.KeyValuePair.Storage.KeyValueStorage.DebugView))]
 public sealed class KeyValueStorage : Assimalign.Cohesion.Database.Storage.Storage
 {
+    internal const ulong KeySpaceOwner = 1;
+
+    // Storage sequences are positive signed integers. This owner cannot be allocated to a tree.
+    internal const ulong CatalogOwner = 1UL << 63;
+
     private KeyValueStorage(StorageStream data, StorageStream journal, StorageStream backup)
         : base(StorageModel.KeyValue, data, journal, backup) { }
 
@@ -37,7 +44,9 @@ public sealed class KeyValueStorage : Assimalign.Cohesion.Database.Storage.Stora
     public static KeyValueStorage Create(StorageStream data, StorageStream journal, StorageStream backup, string name)
         => Create(data, journal, backup, name, null);
 
-    /// <summary>Creates storage with an explicit or backing-derived durability policy.</summary>
+    /// <summary>
+    /// Creates storage with an explicit or backing-derived durability policy.
+    /// </summary>
     /// <param name="data">The data storage stream.</param>
     /// <param name="journal">The journal storage stream.</param>
     /// <param name="backup">The backup storage stream.</param>
@@ -90,7 +99,9 @@ public sealed class KeyValueStorage : Assimalign.Cohesion.Database.Storage.Stora
     public static KeyValueStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen = true)
         => Open(data, journal, backup, checkpointOnOpen, null);
 
-    /// <summary>Opens storage after resolving durability, before recovery performs any flush.</summary>
+    /// <summary>
+    /// Opens storage after resolving durability, before recovery performs any flush.
+    /// </summary>
     /// <param name="data">The data storage stream.</param>
     /// <param name="journal">The journal storage stream.</param>
     /// <param name="backup">The backup storage stream.</param>
@@ -147,14 +158,18 @@ public sealed class KeyValueStorage : Assimalign.Cohesion.Database.Storage.Stora
     /// <param name="ownerId">The owning key space's object id; zero is the shared space.</param>
     /// <param name="entry">The serialized entry bytes.</param>
     /// <returns>The page and slot location where the entry was written.</returns>
+    /// <exception cref="ArgumentException">The owner is reserved for catalog records.</exception>
     public (PageId PageId, int SlotIndex) InsertEntry(StorageTransaction transaction, ulong ownerId, ReadOnlySpan<byte> entry)
     {
+        if (ownerId == CatalogOwner)
+        {
+            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogOwnerReserved, ownerId), nameof(ownerId));
+        }
         return InsertRecord(transaction, ownerId, entry);
     }
 
     /// <summary>
-    /// Inserts an entry record within a storage transaction, into the shared
-    /// (owner-zero) space — the catalog file set's record path.
+    /// Inserts a record in the shared space (owner zero), used by database statistics.
     /// </summary>
     /// <param name="transaction">The owning storage transaction.</param>
     /// <param name="entry">The serialized entry bytes.</param>
@@ -179,12 +194,23 @@ public sealed class KeyValueStorage : Assimalign.Cohesion.Database.Storage.Stora
     /// Updates an entry record at the specified page and slot within a storage
     /// transaction (the same-length tombstone-stamp write path).
     /// </summary>
+    /// <remarks>
+    /// The owner check catches a caller's mistake before taking the page for writing.
+    /// It provides no isolation. The engine writes catalog records only before publishing
+    /// the database or after disposing its coordinator.
+    /// </remarks>
     /// <param name="transaction">The owning storage transaction.</param>
     /// <param name="pageId">The page containing the entry.</param>
     /// <param name="slotIndex">The slot index within the page.</param>
     /// <param name="entry">The new entry bytes.</param>
+    /// <exception cref="ArgumentException">The page belongs to the catalog.</exception>
+    /// <exception cref="StorageException">The page cannot be read or changed.</exception>
     public void UpdateEntry(StorageTransaction transaction, PageId pageId, int slotIndex, ReadOnlySpan<byte> entry)
     {
+        if (PageManager.GetPageOwner(pageId) == CatalogOwner)
+        {
+            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogOwnerReserved, CatalogOwner), nameof(pageId));
+        }
         UpdateRecord(transaction, pageId, slotIndex, entry);
     }
 
@@ -192,12 +218,50 @@ public sealed class KeyValueStorage : Assimalign.Cohesion.Database.Storage.Stora
     /// Deletes an entry record at the specified page and slot within a storage
     /// transaction (version reclamation and recovery scrub).
     /// </summary>
+    /// <remarks>
+    /// The owner check catches a caller's mistake before taking the page for writing.
+    /// It provides no isolation. The engine writes catalog records only before publishing
+    /// the database or after disposing its coordinator.
+    /// </remarks>
     /// <param name="transaction">The owning storage transaction.</param>
     /// <param name="pageId">The page containing the entry.</param>
     /// <param name="slotIndex">The slot index within the page.</param>
+    /// <exception cref="ArgumentException">The page belongs to the catalog.</exception>
+    /// <exception cref="StorageException">The page cannot be read or changed.</exception>
     public void DeleteEntry(StorageTransaction transaction, PageId pageId, int slotIndex)
     {
+        if (PageManager.GetPageOwner(pageId) == CatalogOwner)
+        {
+            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogOwnerReserved, CatalogOwner), nameof(pageId));
+        }
         DeleteRecord(transaction, pageId, slotIndex);
+    }
+
+    // Sole catalog write adapter. A raw bracket never adopts a logical writer. The zero
+    // prefix tells the version store there is neither a writer nor a deleter to undo.
+    internal (PageId PageId, int SlotIndex) WriteCatalogRecord(
+        StorageTransaction transaction, (PageId PageId, int SlotIndex)? location, ReadOnlySpan<byte> payload)
+    {
+        byte[] record = new byte[RecordVersionStamp.HeaderSize + payload.Length];
+        payload.CopyTo(record.AsSpan(RecordVersionStamp.HeaderSize));
+        if (location is { } existing)
+        {
+            if (!TryReadRecord(existing.PageId, existing.SlotIndex, CatalogOwner, out _))
+            {
+                throw new StorageCorruptionException(existing.PageId, existing.SlotIndex, ErrorMessages.CatalogLocationInvalid);
+            }
+            try
+            {
+                UpdateRecord(transaction, existing.PageId, existing.SlotIndex, record);
+            }
+            catch (SlottedPageException)
+            {
+                DeleteRecord(transaction, existing.PageId, existing.SlotIndex);
+                location = null;
+            }
+        }
+        location ??= InsertRecord(transaction, CatalogOwner, record);
+        return location.Value;
     }
 
     private sealed class DebugView

@@ -1,108 +1,107 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+
+using Assimalign.Cohesion.Database.KeyValuePair.Storage;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Internal;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 
-using Assimalign.Cohesion.Database.KeyValuePair.Storage;
-
 /// <summary>
-/// Creates, opens and drops the storage file sets of a key-value engine's databases: each
-/// database's data set and its catalog set are two storages created through it.
+/// Owns the three streams of a database, either on disk under its lower-case storage
+/// name or in memory. The header retains the name's display spelling.
 /// </summary>
-/// <remarks>
-/// <para>
-/// The variants are the file-based strategy (under <see cref="KeyValueDatabaseEngineOptions.RootPath"/>)
-/// and the in-memory one, both in this assembly, plus the durability and fault-injecting doubles
-/// of this assembly's own tests, which derive through its test-only grant.
-/// </para>
-/// <para>
-/// <b>A file set is a database and a set, never a derived name (#1392).</b> Each member takes the
-/// database's name, in whatever spelling the caller used, and whether it means the catalog set.
-/// Every variant maps the pair through <see cref="DatabaseFileNames"/>: one directory per database,
-/// named for its lower-case storage name, holding <see cref="DataFileSet"/> and
-/// <see cref="DatabaseFileNames.CatalogFileSet"/>. Until #1392 the catalog was the storage named
-/// <c>{name}.catalog</c>, in the same namespace as database names, so a database named
-/// <c>sales.catalog</c> was the catalog of <c>sales</c>.
-/// </para>
-/// <para>
-/// <b>Internal (concrete-types plan, D9, phase 4, #1260).</b> Until phase 4 this was the public
-/// <c>IKeyValueStorageStrategy</c> and an option property an application could set. No shipped
-/// code outside this assembly implemented it, so it is an <c>internal abstract</c> base, and
-/// <see cref="KeyValueDatabaseEngineOptions.StorageStrategy"/> and
-/// <see cref="KeyValueDatabaseEngineBuilder.StorageStrategy"/> are internal with it.
-/// </para>
-/// </remarks>
 internal abstract class KeyValueStorageStrategy
 {
-    /// <summary>
-    /// The name of a key-value database's data file set in its directory: <c>keyvalue.dat</c>,
-    /// <c>keyvalue.log</c> and <c>keyvalue.bak</c>.
-    /// </summary>
     internal const string DataFileSet = "keyvalue";
 
     /// <summary>
-    /// Gets the name of one of a database's file sets in its directory.
+    /// Claims the database name and initializes its files.
     /// </summary>
-    /// <param name="catalog">True for the catalog set; false for the data set.</param>
-    /// <returns><see cref="DatabaseFileNames.CatalogFileSet"/> or <see cref="DataFileSet"/>.</returns>
-    internal static string GetFileSet(bool catalog) => catalog ? DatabaseFileNames.CatalogFileSet : DataFileSet;
+    public abstract KeyValueStorage CreateStorage(string databaseName);
 
     /// <summary>
-    /// Gets how a file set is named in messages and in its storage header: the database's name for
-    /// its data set, which the header keeps as the spelling the database was created with
-    /// (<see cref="DatabaseFileNames.GetOpenedName"/>), and <c>{name}/catalog</c> for its catalog set.
-    /// </summary>
-    /// <param name="databaseName">The database name.</param>
-    /// <param name="catalog">True for the catalog set; false for the data set.</param>
-    /// <returns>The label.</returns>
-    internal static string GetLabel(string databaseName, bool catalog)
-        => catalog ? DatabaseFileNames.GetCatalogLabel(databaseName) : databaseName;
-
-    /// <summary>
-    /// Creates one new file set of a database. The data set is created first, and claims the
-    /// database: a create of it fails when the database exists in any spelling.
+    /// Opens the database with checkpointing deferred until the coordinator finishes recovery.
     /// </summary>
     /// <param name="databaseName">The database name, in any spelling.</param>
-    /// <param name="catalog">True for the catalog set; false for the data set.</param>
-    /// <returns>A new <see cref="KeyValueStorage"/> instance.</returns>
-    /// <exception cref="DatabaseException">Thrown when the file set, or for the data set the database, already exists.</exception>
-    public abstract KeyValueStorage CreateStorage(string databaseName, bool catalog);
+    /// <param name="resume">Only the create path of a declaration may complete bootstrap.</param>
+    /// <returns>The opened storage.</returns>
+    public abstract KeyValueStorage OpenStorage(string databaseName, bool resume = false);
 
     /// <summary>
-    /// Opens one existing file set of a database.
+    /// Drops the database and its files.
     /// </summary>
-    /// <param name="databaseName">The database name, in any spelling.</param>
-    /// <param name="catalog">True for the catalog set; false for the data set.</param>
-    /// <returns>An existing <see cref="KeyValueStorage"/> instance.</returns>
-    /// <exception cref="DatabaseException">Thrown when the file set does not exist.</exception>
-    /// <remarks>
-    /// Implementations that reopen persisted state must open with the open-time checkpoint
-    /// deferred (<c>KeyValueStorage.Open(..., checkpointOnOpen: false)</c>): the engine runs
-    /// transaction-recovery analysis over the recovered journal (classification reads lifecycle
-    /// records an eager truncation would destroy) and checkpoints the storage itself once analysis
-    /// completes.
-    /// </remarks>
-    /// <param name="readOnly">True to open only read-only source streams for the recovered format preflight; false for normal recovery.</param>
-    public abstract KeyValueStorage OpenStorage(string databaseName, bool catalog, bool readOnly = false);
-
-    internal virtual bool RequiresRecovery(string databaseName, bool catalog) => true;
-
-    /// <summary>
-    /// Drops every file set of a database: on disk, its directory.
-    /// </summary>
-    /// <param name="databaseName">The database name, in any spelling.</param>
     public abstract void DropStorage(string databaseName);
 
     /// <summary>
-    /// Returns whether one file set of a database exists.
+    /// Reports whether the database's data file exists.
     /// </summary>
-    /// <param name="databaseName">The database name, in any spelling.</param>
-    /// <param name="catalog">True for the catalog set; false for the data set.</param>
-    /// <returns><c>true</c> if the file set exists; otherwise <c>false</c>.</returns>
-    public abstract bool StorageExists(string databaseName, bool catalog);
+    public abstract bool StorageExists(string databaseName);
 
-    /// <summary>
-    /// Enumerates the names with a data file set.
-    /// </summary>
-    /// <returns>The stored database names.</returns>
     internal abstract IEnumerable<DatabaseName> GetDatabaseNames();
+
+    // Both passes use the same handles. A probe is needed only if replay may change
+    // pages or a generation-one header may belong to an unfinished creation.
+    internal static KeyValueStorage OpenExisting(string name, StorageStream data, StorageStream journal,
+        StorageStream backup, StorageCommitDurability? durability, bool resume)
+    {
+        if (resume || KeyValueCreation.NeedsValidation(data) || StorageRecoveryJournal.RequiresRecovery(journal, data.Length))
+        {
+            using var view = KeyValueStorage.Open(Borrow(data), Borrow(journal), Borrow(backup), checkpointOnOpen: false);
+            KeyValueCreation.Validate(name, view, resume);
+        }
+        return KeyValueStorage.Open(data, journal, backup, checkpointOnOpen: false, durability);
+    }
+
+    private static StorageStream Borrow(StorageStream source) => new(new ProbeStream(source));
+
+    // Independent cursors keep journal scans and recovered page reads from moving
+    // the underlying streams. Disposing the view leaves ownership with the strategy.
+    [System.Diagnostics.DebuggerDisplay("ProbeStream {Position}")]
+    [System.Diagnostics.DebuggerTypeProxy(typeof(ProbeStream.DebugView))]
+    private sealed class ProbeStream : Stream
+    {
+        private readonly StorageStream _source;
+
+        internal ProbeStream(StorageStream source) => _source = source;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => _source.Length;
+        public override long Position { get; set; }
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override int Read(Span<byte> buffer)
+        {
+            int count = _source.Read(buffer, Position);
+            Position += count;
+            return count;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => Position = origin switch
+        {
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => checked(Position + offset),
+            SeekOrigin.End => checked(Length + offset),
+            _ => throw new ArgumentOutOfRangeException(nameof(origin))
+        };
+
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        // Inspecting Length would access the borrowed handle.
+        private sealed class DebugView
+        {
+            private readonly ProbeStream _target;
+
+            public DebugView(ProbeStream target) => _target = target;
+
+            public long Position => _target.Position;
+            public bool CanRead => _target.CanRead;
+            public bool CanWrite => _target.CanWrite;
+            public bool CanSeek => _target.CanSeek;
+        }
+    }
 }
