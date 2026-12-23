@@ -28,9 +28,9 @@ public sealed class DocumentIndexPruneTests
         await using (var session = await database.CreateSessionAsync())
         {
             await session.CreateCollectionAsync("items");
-            await session.ExecuteAsync("CREATE INDEX probe ON items(k)");
-            // Publishing a full-text index reattaches the managers to their registered roots.
+            // Publishing the full-text index replaces the index manager. Only the new one knows the probe.
             await session.ExecuteAsync("CREATE INDEX words ON items(title) USING FTS");
+            await session.ExecuteAsync("CREATE INDEX probe ON items(k)");
         }
         var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         var collection = database.Catalog.FindCollection("items", reader.Snapshot).ShouldNotBeNull();
