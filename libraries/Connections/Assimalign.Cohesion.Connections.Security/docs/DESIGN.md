@@ -67,6 +67,8 @@ listener").
 
 ## Lifecycle and Error Model
 
+- When the peer closes the connection between TLS records, input ends with or without a
+  TLS `close_notify`. If the connection closes inside a record, the read fails with an `IOException`.
 - Disposing the secured connection disposes the `SslStream`, then the inner connection, then the
   peer's certificate. The inner connection and certificate are released even when stream disposal
   throws. The wrapped `ConnectionClosed` token fires on abort, peer closure, and before disposal
