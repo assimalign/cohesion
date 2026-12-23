@@ -543,12 +543,12 @@ public sealed partial class GraphDatabase : DatabaseInstance
             operation.Updates.Charge(32L + 8L * labels.Count);
             labels = labels.ToArray();
             properties = CopyClosedProperties(operation, properties);
-            properties = operation.AssignNumbers(labels, null, properties);
+            properties = GraphNumberAssignment.Assign(operation, labels, null, properties);
             ValidateClosedNodeWrite(operation, labels, properties, false, token);
         }
         else
         {
-            properties = operation.AssignNumbers(labels, null, properties);
+            properties = GraphNumberAssignment.Assign(operation, labels, null, properties);
             await ValidateOpenNodeAsync(operation, labels, properties, token).ConfigureAwait(false);
         }
         if (Store.HasBudgetedIndexes)
@@ -628,12 +628,12 @@ public sealed partial class GraphDatabase : DatabaseInstance
         if (Catalog.ClosedEndpoints is not null)
         {
             properties = CopyClosedProperties(operation, properties);
-            properties = operation.AssignNumbers(null, type, properties);
+            properties = GraphNumberAssignment.Assign(operation, null, type, properties);
             typeId = ValidateClosedEdgeWrite(operation, type, properties, false, null, null, token, out edgeType, from, to);
         }
         else
         {
-            properties = operation.AssignNumbers(null, type, properties);
+            properties = GraphNumberAssignment.Assign(operation, null, type, properties);
             edgeType = Catalog.GetEdgeTypeForWrite(type, operation.Context.Snapshot, LatestSnapshot(operation.Context));
             if (edgeType is not null)
             {

@@ -260,9 +260,9 @@ fails with CG02009 and preserves the session (#1235).
 ### Numeric store assignment
 
 Graph types, named constraints and typed property keys use store assignment for numbers
-(ISO/IEC 39075). Neo4j property type constraints check the supplied type without converting
-the value. In Cohesion, INSERT, SET, MERGE and the typed API store a number in its declared
-type. Adding a label applies its rules to the node's properties.
+(ISO/IEC 39075, 22.10). Neo4j property type constraints check the supplied type without
+converting the value. In Cohesion, INSERT, SET, MERGE and the typed API store a number in
+its declared type. Adding a label applies its rules to the node's properties.
 Later stages and RETURN see the assigned value. Assigning the same stored value counts no change.
 All declarations on the entity must agree.
 

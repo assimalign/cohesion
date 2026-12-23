@@ -10,53 +10,47 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static class GraphNumberAssignment
 {
-    extension(GraphOperation operation)
+    // Returns the same map when nothing needs a conversion. A statement accounts for the
+    // maps of the entities it keeps, so the copy carries no charge of its own.
+    [return: NotNullIfNotNull(nameof(properties))]
+    internal static IReadOnlyDictionary<string, object?>? Assign(GraphOperation operation, IReadOnlyList<string>? labels,
+        string? relationship, IReadOnlyDictionary<string, object?>? properties)
     {
-        [return: NotNullIfNotNull(nameof(properties))]
-        internal IReadOnlyDictionary<string, object?>? AssignNumbers(IReadOnlyList<string>? labels,
-            string? relationship, IReadOnlyDictionary<string, object?>? properties)
+        var declarations = operation.NumberRules;
+        if (declarations.IsEmpty || properties is null || properties.Count == 0) { return properties; }
+        Dictionary<string, object?>? copy = null;
+        for (int i = 0; i < (labels?.Count ?? 1); i++)
         {
-            var declarations = operation.NumberRules;
-            if (declarations.IsEmpty || properties is null || properties.Count == 0) { return properties; }
-            Dictionary<string, object?>? copy = null;
-            for (int i = 0; i < (labels?.Count ?? 1); i++)
+            string owner = relationship ?? labels![i];
+            foreach (var rule in declarations.For(relationship is not null, owner))
             {
-                string owner = relationship ?? labels![i];
-                foreach (var rule in declarations.For(relationship is not null, owner))
+                if (!properties.TryGetValue(rule.Property, out var value) || value is null || !GraphValueComparer.IsNumber(value)) { continue; }
+                if (GraphDatabase.TypeOf(value) == rule.Type) { continue; }
+                copy ??= new Dictionary<string, object?>(properties, StringComparer.Ordinal);
+                // Never round through two types. Check every other label against
+                // the first assignment, including one already satisfied on input.
+                if (GraphDatabase.TypeOf(copy[rule.Property]) != GraphDatabase.TypeOf(value)) { continue; }
+                try { copy[rule.Property] = GraphExpressionEvaluator.ConvertNumber(value, rule.Type); }
+                catch (Exception error) when (error is ArithmeticException or FormatException or InvalidCastException)
                 {
-                    if (!properties.TryGetValue(rule.Property, out var value) || value is null || !GraphValueComparer.IsNumber(value)) { continue; }
-                    if (GraphDatabase.TypeOf(value) == rule.Type) { continue; }
-                    if (copy is null)
-                    {
-                        operation.EnsureQueryBudget();
-                        operation.Updates.Charge(128L + 96L * properties.Count);
-                        copy = new Dictionary<string, object?>(properties, StringComparer.Ordinal);
-                    }
-                    // Never round through two types. Check every other label against
-                    // the first assignment, including one already satisfied on input.
-                    if (!copy.TryGetValue(rule.Property, out var original) || GraphDatabase.TypeOf(original) != GraphDatabase.TypeOf(value)) { continue; }
-                    try { copy[rule.Property] = GraphExpressionEvaluator.ConvertNumber(value, rule.Type); }
-                    catch (Exception error) when (error is ArithmeticException or FormatException or InvalidCastException)
-                    {
-                        throw DatabaseException.CreateGraphFailure("CG03003", string.Format(CultureInfo.InvariantCulture,
-                            ErrorMessages.GraphNumberOutOfRange, rule.Property, owner, Name(rule.Type), value));
-                    }
+                    throw DatabaseException.CreateGraphFailure("CG03003", string.Format(CultureInfo.InvariantCulture,
+                        ErrorMessages.GraphNumberOutOfRange, rule.Property, owner, Name(rule.Type), value));
                 }
             }
-            if (copy is null) { return properties; }
-            if (labels is { Count: > 1 })
-            {
-                for (int i = 0; i < labels.Count; i++)
-                {
-                    foreach (var rule in declarations.For(false, labels[i]))
-                    {
-                        if (copy.TryGetValue(rule.Property, out var value) && value is not null && GraphValueComparer.IsNumber(value))
-                        { Validate(copy, labels[i], rule.Property, rule.Type, false); }
-                    }
-                }
-            }
-            return new ReadOnlyDictionary<string, object?>(copy);
         }
+        if (copy is null) { return properties; }
+        if (labels is { Count: > 1 })
+        {
+            for (int i = 0; i < labels.Count; i++)
+            {
+                foreach (var rule in declarations.For(false, labels[i]))
+                {
+                    if (copy.TryGetValue(rule.Property, out var value) && value is not null && GraphValueComparer.IsNumber(value))
+                    { Validate(copy, labels[i], rule.Property, rule.Type, false); }
+                }
+            }
+        }
+        return new ReadOnlyDictionary<string, object?>(copy);
     }
 
     internal static void Validate(IReadOnlyDictionary<string, object?>? properties, string owner, string name,

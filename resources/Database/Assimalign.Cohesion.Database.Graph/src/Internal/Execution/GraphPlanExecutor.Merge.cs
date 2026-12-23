@@ -40,14 +40,14 @@ internal static partial class GraphPlanExecutor
             var nodes = stage.Path.Nodes.Select(node =>
             {
                 var labels = GraphLabelEvaluator.InsertLabels(node);
-                var properties = operation.AssignNumbers(labels, null, Values(node.Properties));
+                var properties = GraphNumberAssignment.Assign(operation, labels, null, Values(node.Properties));
                 nodeKeys.Add(new(Bound(node.Variable), labels, properties));
                 return node with { Variable = node.Variable ?? Hidden(), Properties = Literals(properties) };
             }).ToArray();
             var edges = stage.Path.Relationships.Select((edge, index) =>
             {
                 var type = GraphLabelEvaluator.InsertType(edge);
-                var properties = operation.AssignNumbers(null, type, Values(edge.Properties));
+                var properties = GraphNumberAssignment.Assign(operation, null, type, Values(edge.Properties));
                 bool incomingEdge = edge.Direction == GqlPatternDirection.Incoming;
                 edgeKeys.Add(new(incomingEdge ? index + 1 : index, incomingEdge ? index : index + 1,
                     type, edge.Direction is GqlPatternDirection.Undirected or GqlPatternDirection.LeftOrRight,

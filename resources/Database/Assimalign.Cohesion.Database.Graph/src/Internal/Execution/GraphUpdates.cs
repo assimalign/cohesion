@@ -54,7 +54,7 @@ internal sealed class GraphUpdates : IDisposable
     internal async ValueTask<GraphNode> CreateNodeAsync(IReadOnlyList<string> labels,
         IReadOnlyDictionary<string, object?> properties, CancellationToken token, bool deferRequired = false)
     {
-        properties = _operation.AssignNumbers(labels, null, properties);
+        properties = GraphNumberAssignment.Assign(_operation, labels, null, properties);
         await _database.ValidateNodeAsync(_operation, labels, properties, token, deferRequired).ConfigureAwait(false);
         var node = new GraphNode(new GraphNodeId((ulong)_database.DataStorage.ReserveTransactionSequence()),
             Array.AsReadOnly(labels.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()),
@@ -68,7 +68,7 @@ internal sealed class GraphUpdates : IDisposable
     internal async ValueTask<GraphRelationship> CreateRelationshipAsync(GraphNode source, GraphNode target, string type,
         IReadOnlyDictionary<string, object?> properties, CancellationToken token, bool deferRequired = false)
     {
-        properties = _operation.AssignNumbers(null, type, properties);
+        properties = GraphNumberAssignment.Assign(_operation, null, type, properties);
         var typeId = await _database.ValidateRelationshipAsync(_operation, type, properties, token, deferRequired,
             ((GraphNode)Current(source)!).Labels, ((GraphNode)Current(target)!).Labels).ConfigureAwait(false);
         var from = source.Id;
@@ -664,7 +664,7 @@ internal sealed class GraphUpdates : IDisposable
                     if (FindNode(node.Id.Value) is null)
                     { throw new GraphPlanningException("CG03003", ErrorMessages.EntityBindingRequired, location); }
                     var replacement = (GraphNode)update(value);
-                    var assigned = _operation.AssignNumbers(replacement.Labels, null, replacement.Properties);
+                    var assigned = GraphNumberAssignment.Assign(_operation, replacement.Labels, null, replacement.Properties);
                     if (!ReferenceEquals(assigned, replacement.Properties)) { replacement = replacement with { Properties = assigned }; }
                     if (!node.Labels.SequenceEqual(replacement.Labels) || !Identical(node.Properties, replacement.Properties))
                     {
@@ -680,7 +680,7 @@ internal sealed class GraphUpdates : IDisposable
                     if (FindRelationship(relationship.Id.Value) is null)
                     { throw new GraphPlanningException("CG03003", ErrorMessages.EntityBindingRequired, location); }
                     var replacement = (GraphRelationship)update(value);
-                    var assigned = _operation.AssignNumbers(null, replacement.Type, replacement.Properties);
+                    var assigned = GraphNumberAssignment.Assign(_operation, null, replacement.Type, replacement.Properties);
                     if (!ReferenceEquals(assigned, replacement.Properties)) { replacement = replacement with { Properties = assigned }; }
                     if (!Identical(relationship.Properties, replacement.Properties))
                     {
@@ -859,7 +859,7 @@ internal sealed class GraphUpdates : IDisposable
     internal IReadOnlyDictionary<string, object?> AssignExisting(StoredGraphNode node, CancellationToken token)
     {
         if (_nodes.TryGetValue(node.Id, out var pending)) { return pending.Properties; }
-        var properties = _operation.AssignNumbers(node.Labels, null, node.Properties);
+        var properties = GraphNumberAssignment.Assign(_operation, node.Labels, null, node.Properties);
         if (!ReferenceEquals(node.Properties, properties))
         {
             _operation.QueryBudget!.Consume();
@@ -873,7 +873,7 @@ internal sealed class GraphUpdates : IDisposable
     internal IReadOnlyDictionary<string, object?> AssignExisting(StoredGraphRelationship edge, CancellationToken token)
     {
         if (_relationships.TryGetValue(edge.Id, out var pending)) { return pending.Properties; }
-        var properties = _operation.AssignNumbers(null, edge.Type, edge.Properties);
+        var properties = GraphNumberAssignment.Assign(_operation, null, edge.Type, edge.Properties);
         if (!ReferenceEquals(edge.Properties, properties))
         {
             _operation.QueryBudget!.Consume();
