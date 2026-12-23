@@ -340,7 +340,7 @@ public sealed class EngineRootDirectoryTests : IDisposable
         {
             foreach (string file in new[] { DataFileSet(model) + ".log", DataFileSet(model) + ".bak" })
             { File.WriteAllBytes(Path.Combine(directory, file), []); }
-            if (model is "Sql" or "KeyValuePair")
+            if (model == "Sql")
             {
                 foreach (string file in new[] { "catalog.dat", "catalog.log", "catalog.bak" })
                 { File.WriteAllBytes(Path.Combine(directory, file), []); }

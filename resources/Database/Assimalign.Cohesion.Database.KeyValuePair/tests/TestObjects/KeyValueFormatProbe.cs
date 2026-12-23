@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 
 using Shouldly;
 
-using Assimalign.Cohesion.Database.KeyValuePair.Catalog;
+using Assimalign.Cohesion.Database.KeyValuePair.Internal;
 using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.FormatProbeFixture;
@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 
 /// <summary>
 /// Prepares the catalog and identifies the primary root in the model's own test assembly.
-/// The crash child still exits with the two live uncommitted brackets.
+/// The crash child still exits with a live uncommitted bracket.
 /// </summary>
 internal static class KeyValueFormatProbe
 {
@@ -31,7 +31,7 @@ internal static class KeyValueFormatProbe
             await engine.CreateDatabaseAsync("probe", CancellationToken.None);
         }
 
-        long rootPageId = await PrepareCatalogAsync(Path.Combine(root, "probe", "catalog"), entryFormat);
+        long rootPageId = await PrepareCatalogAsync(Path.Combine(root, "probe", "keyvalue"), entryFormat);
         await FormatProbeCrash.SeedAsync("KeyValuePair", root, mode, rootPageId);
     }
 

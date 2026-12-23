@@ -19,7 +19,7 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
-    private static bool HasCatalog => DataSet is "sql" or "keyvalue";
+    private static bool HasCatalog => DataSet == "sql";
 
     [Fact(DisplayName = "Cohesion Test [Database] - A default database name receives the same refusal as an empty string")]
     public async Task DatabaseOperations_DefaultName_ShouldReportEmptyName()
@@ -216,7 +216,6 @@ public sealed partial class DatabaseContractTests
     {
         bool absent = state is "directory" or "empty-sidecars" or "orphan-backup" or "orphan-journal"
             or "sidecars-only" or "no-data-set" or "foreign";
-        bool catalog = state is "catalog-sidecars-only" or "catalog-header" or "no-catalog-set";
         string code = DataSet switch
         {
             "graph" => "CG06018",
@@ -224,7 +223,7 @@ public sealed partial class DatabaseContractTests
             "blob" => "CB06004",
             _ when absent => "CK06004",
             "sql" => "CS03401",
-            "keyvalue" when catalog || Restartable(state) => "CV06106",
+            "keyvalue" when Restartable(state) => "CV06106",
             "keyvalue" => "CV06104",
             _ => throw new InvalidOperationException()
         };
@@ -234,7 +233,7 @@ public sealed partial class DatabaseContractTests
         refusal.Message.ShouldContain("Sales", Case.Sensitive);
         if (Restartable(state))
         {
-            refusal.Message.ShouldContain(DataSet == "sql" || HasCatalog && absent
+            refusal.Message.ShouldContain(DataSet == "sql" || DataSet == "keyvalue" && absent
                 ? "DropDatabaseAsync, then CreateDatabaseAsync" : "DropDatabaseAsync, then call CreateDatabaseAsync again", Case.Sensitive);
         }
         else if (absent)
@@ -246,7 +245,6 @@ public sealed partial class DatabaseContractTests
             refusal.Message.ShouldNotContain("DropDatabaseAsync", Case.Sensitive);
             string remedy = (DataSet, state) switch
             {
-                ("keyvalue", _) when catalog => "Preserve all storage and restore the complete database from backup",
                 ("sql", "no-catalog-set") => "Preserve all files and restore the complete database from backup",
                 ("sql", "header" or "header-only" or "catalog-header" or "catalog-sidecars-only" or "claimed-checkpoint" or "nonempty") => "Preserve all files for investigation",
                 _ => "Preserve all files and restore the complete file set from backup",

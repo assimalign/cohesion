@@ -56,8 +56,9 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized: those five sets' .dat/.log/.bak files,
-catalog.dat/catalog.log/catalog.bak and sql.create. The default .cohesion-temp directory is
+one holding only interrupted file sets is also recognized. The names include the five sets'
+.dat/.log/.bak files and SQL's catalog.dat/catalog.log/catalog.bak and sql.create.
+The default .cohesion-temp directory is
 recognized by name in every model. Sql also recognizes its configured temp directory and
 ancestors under the root, using Path.GetRelativePath's platform comparison; the other four
 models have no configurable temp directory.
@@ -175,7 +176,7 @@ column names, types, order, nullability and SQL's measured SELECT/TableScan coun
 
 Each `CohesionSharedSource` declaration names its owner and required `Module`. Database's engine
 helpers live in `shared/Engine/`, with the model projects selecting `Module="Engine"`. Other
-Database owners expose `Diagnostics`, `Parameters`, `Encoding`, `Types`, `Defaults` and Storage's `JournalFormat` modules. JournalFormat owns the only journal frame codec and analysis; its conservative pre-scan stops at the first in-file full image before delegating to a recovered probe.
+Database owners expose `Diagnostics`, `Parameters`, `Encoding`, `Types`, `Defaults` and Storage's `JournalFormat` modules. `JournalFormat` owns the journal frame codec and analysis as well as the header slot layout and verifier. Its conservative pre-scan stops at the first in-file full image before delegating to a recovered probe.
 The move preserves helper contents and their internal, assembly-local type identities. Test-only
 linked support remains ordinary Compile items. Every project ItemGroup contains one item type,
 preserving declaration metadata and evaluation order when groups split during integration.
@@ -490,15 +491,14 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     lower-case equality is `DatabaseName` equality, with no culture or Unicode folding in play.
     Nothing scans the root to find a database; `IsStorageName` is what a listing accepts as one.
   - **The file sets.** `GetFiles(directory, set)` gives `{set}.dat`, `{set}.log` and `{set}.bak`
-    inside the directory: the model's data set and, for SQL and key-value, `CatalogFileSet`. A
-    file set is never named from a database name, so a catalog is never another database's
-    directory (before #1392 the catalog of `sales` was the directory `sales.catalog`).
+    inside the directory. Each model has one data set. SQL also uses `CatalogFileSet`.
+    KeyValuePair stores entries, statistics, catalog and index in `keyvalue.dat`.
     `DatabaseMemoryFiles` keys its in-memory sets the same way, by storage name and set.
   - **The reported name.** `GetOpenedName` returns the spelling the data set's storage header
     kept from the create, whatever spelling opened the database, so the name a database reports
     never depends on its caller. The header holds 128 bytes of name, which every valid name fits.
   - **An interrupted create.** A declared build can start over in a directory containing
-    any subset of its own files. Each data file, including the catalog, must be absent or
+    any subset of its own files. Each data file, including SQL's catalog, must be absent or
     at most one page. Each journal and backup must be absent or empty. Only SQL admits
     `sql.create`. Links, subdirectories and other entries prevent automatic removal.
     Every removal leaves another subset that the next build can retry. Open signals
@@ -507,7 +507,9 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     `CreateDatabaseAsync`. With surviving journal or backup bytes and no data file,
     finish a known drop with `DropDatabaseAsync`, otherwise preserve everything and
     restore the complete set from backup. SQL can also resume its claimed initial image
-    in place under its separate catalog and data probes.
+    in place under its separate catalog and data probes. Only a declared create can
+    resume a verified KeyValuePair bootstrap. Its first coordinated checkpoint writes
+    a later header generation that proves completion.
     The [file ownership rules](#file-ownership-during-creation-and-drop) govern
     whether a restart may remove files.
 
@@ -589,7 +591,7 @@ has its own publication rule.
 
 Explicit drop proceeds even if locking is unavailable. Both drop and restart
 refuse non-file entries before the first delete. Drop removes the
-primary data file, the catalog data file if present and then the remaining
+primary data file, SQL's catalog data file if present and then the remaining
 files. After closing handles, removal of the directory is nonrecursive, so
 a new entry survives. A failure to inspect or clear it safely gives `CK06004`.
 
@@ -762,8 +764,8 @@ ordinary storage transaction contention is retried as busy.
   `SettlePass` failure settlement. `PassThrew` means non-cancellation pass work threw; a database
   failure is recorded on its visit. Typed visit reasons distinguish interruption from cancellation. Due evidence retains
   the closed flag and the storage due flags used by the model predicate, plus journal lengths
-  and size thresholds sampled there (lengths can change concurrently). SQL and KeyValuePair
-  short-circuit the catalog due check when data is due. An attempted due visit and a collected
+  and size thresholds sampled there (lengths can change concurrently). SQL
+  short-circuits the catalog due check when data is due. An attempted due visit and a collected
   lane outcome are explicit; a statement's checkpoint header write is not worker progress.
   When a pass collects a detached checkpoint and finds no further work due, the visit keeps
   the collected reason (`Completed` or `Deferred`). The due flags describe the recheck.
@@ -855,8 +857,8 @@ ordinary storage transaction contention is retried as busy.
     `protected abstract TakeDatabaseOfflineCore`). The leaf finds the database in its
     lock-free published snapshot, never waiting for its registry lock, and takes its data
     storage offline with `Storage.TakeOffline(StorageOfflineCause, string, Exception)`;
-    the storage's `OnOffline` hook takes a second file set offline and ends the database's
-    lock waits, exactly as after a failed fsync. The cause names the worker:
+    the storage's `OnOffline` hook ends the database's lock waits. SQL also takes the other
+    file set offline, exactly as after a failed fsync. The cause names the worker:
     `CheckpointFailures`, `PageWriteBackFailures`, `WriteAheadFlushFailures` or
     `VersionPurgeFailures`, and the storage's message names the worker instance, the passes and
     how long they lasted ("… on 3 passes in a row over 100 s, at least the engine's window of
@@ -919,8 +921,9 @@ ordinary storage transaction contention is retried as busy.
     server refuses only the failing database meanwhile ("A failing worker refuses its database
     alone", below).
   - *Journal admission (#1283).* The limit still defaults to 4x CheckpointJournalSize
-    (1 GiB at the default trigger, or with the trigger off). Each model attaches every data
-    and catalog interlock through ConfigureJournalAdmission after open-time provisioning and before publishing DatabaseInstance.
+    (1 GiB at the default trigger, or with the trigger off). After provisioning and before
+    publishing a database, each model calls `ConfigureJournalAdmission` for the data
+    interlock. SQL also supplies the catalog storage.
     IsJournalAdmissionPaused folds pure live-state reads for health. Reaching half the limit
     requests a checkpoint even with the size trigger off; while it is pending, new physical brackets wait for a successful checkpoint. Undo
     and nested scopes drain; readers retain ordinary snapshot and locking rules. The root disables
@@ -1308,9 +1311,9 @@ index stubs dispatch only through their internal test hook until a real maintena
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
-share one critical section. Provisional and published SQL/Key-Value data file sets keep the same
-lane identity; a published database waits for an outstanding provisional catalog flush before
-flushing that catalog itself. The provisional collection path also rechecks later registrations.
+share one critical section. Provisional and published storage share a flush lane in SQL and
+KeyValuePair. SQL also waits for any outstanding provisional catalog flush before flushing
+that catalog itself. The provisional collection path rechecks later registrations.
 
 Disposal continues joining every lane before storage closes. Root event 36 names each database
 and worker kind still running, once per second while disposal waits. **Open owner question:
@@ -1383,7 +1386,7 @@ forwards, so keywords scope out-of-process tools only.
 | 9 | `DatabaseCreated` | Informational | — | `engineName`, `model`, `database`, `durationMilliseconds` | `CreateDatabaseAsync`, including SQL's collation overload through this same NVI; event 13 follows the same path, with no model-side duplicate writer |
 | 10 | `DatabaseOpened` | Informational | — | `engineName`, `model`, `database`, `waitedForClose`, `durationMilliseconds` | `OpenDatabaseAsync`, once per instance an open made: an open that returns the instance the leaf already held writes nothing, and concurrent first opens of a closed database, which share one instance, write it once |
 | 11 | `DatabaseDropped` | Informational | — | `engineName`, `model`, `database` | `DropDatabaseAsync` |
-| 12 | `DatabaseClosed` | Informational | — | `engineName`, `model`, `database` | `ForgetClosedDatabase`, which every first close reaches: a holder's, a drop's, a reopen's after the database went offline, the engine's disposal |
+| 12 | `DatabaseClosed` | Informational | — | `engineName`, `model`, `database` | `ForgetClosedDatabase`, which every first close reaches: a holder's, a drop's, a reopen's after the database went offline, the engine's disposal, or cleanup when the engine fails to publish the instance |
 | 13 | `DatabaseOperationFailed` | Error | — | `engineName`, `model`, `database`, `operation` (`Create`, `Open`, `Drop`), `exceptionType`, `exceptionMessage` | the three members above; never for a cancellation, nor for `DatabaseNotFoundException` on open, which a server's database resolution expects |
 | 14 | `WorkerPassStart` | Verbose | `Workers` | `workerName`, `workerKind`, `pass` | `DatabaseEngineWorker`, every pass |
 | 15 | `WorkerPassStop` | Verbose | `Workers` | `workerName`, `workerKind`, `pass`, `status` (`Success`; `Error` for a pass that threw, reported a failure or escaped; `Cancelled` for a pass the engine's stop cancelled, whether it threw the cancellation or saw the stop and returned, which `SettlePass` reads the same way), `durationMilliseconds` | the same pass, on every path, from a `finally` |
@@ -1716,7 +1719,7 @@ internal to each model assembly.
 
 All models attach CK03001 to duplicate logical database/storage creation and CK03002 to ordinary
 logical absence. SQL and KeyValuePair attach CK06004 to orphan-directory creation refusal and
-CK06005 to a missing physical data/catalog set. Existing coded interrupted-creation paths in
+CK06005 to absent physical storage, including SQL's catalog. Interrupted-creation paths in
 Documents, Graph and Blob remain model-specific. See [file ownership](#file-ownership-during-creation-and-drop)
 for CK06008 and the cleanup uses of CK06004. Code identities belong to the carrier, never a second message prefix. Protocol
 message kinds and layouts, SQLSTATEs, public interface count and on-disk formats do not change.

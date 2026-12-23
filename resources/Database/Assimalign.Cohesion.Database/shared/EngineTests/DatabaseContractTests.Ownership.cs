@@ -9,6 +9,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Units;
 
 // Deviates from RootNamespace because each model supplies its own storage strategy.
@@ -76,6 +77,7 @@ public sealed partial class DatabaseContractTests
     {
         yield return ["data"];
         if (HasCatalog) { yield return ["catalog"]; }
+        if (DataSet == "keyvalue") { yield return ["journal"]; }
         yield return ["open"];
     }
 
@@ -88,7 +90,7 @@ public sealed partial class DatabaseContractTests
         var token = timeout.Token;
         try
         {
-            // Arrange. The model's storage writes a real header, then waits before allocating page one.
+            // Arrange. Pause a real creator after a header write or the first journal drain.
             var pause = new CreatePause(Path.Combine(root, "sales"), stop, token);
             var first = CreateBuilder();
             first.Options.RootPath = root;
@@ -105,7 +107,15 @@ public sealed partial class DatabaseContractTests
                     pause.Reached.Task.IsCompletedSuccessfully.ShouldBeTrue();
                 }
                 var before = Snapshot(pause.DirectoryPath);
-                if (stop != "open")
+                if (stop == "journal")
+                {
+                    // Header, statistics and the primary root. Registration has not started.
+                    before[Path.Combine(pause.DirectoryPath, DataSet + ".dat")].Length.ShouldBe(3 * Page.Size);
+                    var journal = before[Path.Combine(pause.DirectoryPath, DataSet + ".log")];
+                    JournalFrames.Carries(journal, JournalRecordType.CommitTransaction).ShouldBeTrue();
+                    before[Path.Combine(pause.DirectoryPath, DataSet + ".bak")].ShouldBeEmpty();
+                }
+                else if (stop != "open")
                 {
                     string set = stop == "catalog" ? "catalog" : DataSet;
                     before[Path.Combine(pause.DirectoryPath, set + ".dat")].Length.ShouldBe(Page.Size);
@@ -213,36 +223,59 @@ public sealed partial class DatabaseContractTests
         foreach (var (path, bytes) in before) { after[path].ShouldBe(bytes); }
     }
 
-    private sealed class CreatePause(string directory, string stop, CancellationToken token)
+    private sealed class CreatePause
     {
-        internal string DirectoryPath => directory;
+        private readonly string _directory;
+        private readonly string _stop;
+        private readonly CancellationToken _token;
+
+        internal CreatePause(string directory, string stop, CancellationToken token)
+        {
+            _directory = directory;
+            _stop = stop;
+            _token = token;
+        }
+
+        internal string DirectoryPath => _directory;
         internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal (StorageStream Data, StorageStream Journal, StorageStream Backup) OpenFiles(bool catalog)
         {
-            Directory.CreateDirectory(directory);
-            string path = Path.Combine(directory, catalog ? "catalog" : DataSet);
-            var data = new HeaderStream(path + ".dat", () =>
+            Directory.CreateDirectory(_directory);
+            string path = Path.Combine(_directory, catalog ? "catalog" : DataSet);
+            var data = new PauseStream(path + ".dat", () =>
             {
-                if (catalog != (stop == "catalog")) { return; }
-                Reached.TrySetResult();
-                Resume.Task.Wait(token);
+                if (_stop != "journal" && catalog == (_stop == "catalog")) { Pause(); }
             });
-            var journal = StorageStream.FromFile(path + ".log", FileMode.CreateNew, FileShare.Read);
+            var journal = _stop == "journal"
+                ? new StorageStream(new PauseStream(path + ".log", Pause))
+                : StorageStream.FromFile(path + ".log", FileMode.CreateNew, FileShare.Read);
             var backup = StorageStream.FromFile(path + ".bak", FileMode.CreateNew, FileShare.Read);
-            if (DataSet == "sql" && !catalog) { File.WriteAllText(Path.Combine(directory, "sql.create"), "COHSQLCREATE1\n"); }
+            if (DataSet == "sql" && !catalog) { File.WriteAllText(Path.Combine(_directory, "sql.create"), "COHSQLCREATE1\n"); }
             return (new StorageStream(data), journal, backup);
+        }
+
+        private void Pause()
+        {
+            if (Reached.TrySetResult()) { Resume.Task.Wait(_token); }
         }
     }
 
-    private sealed class HeaderStream(string path, Action written)
-        : FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, bufferSize: 1)
+    private sealed class PauseStream : FileStream
     {
+        private readonly Action _written;
+
+        internal PauseStream(string path, Action written)
+            : base(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, bufferSize: 1)
+        {
+            _written = written;
+        }
+
         public override void Write(ReadOnlySpan<byte> buffer)
         {
             base.Write(buffer);
-            if (Length == Page.Size) { written(); }
+            _written();
         }
     }
 }

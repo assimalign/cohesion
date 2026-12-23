@@ -18,7 +18,7 @@ public sealed class SavepointMatrixTests
 {
     public static IEnumerable<object[]> UndoFailures => SavepointUndoFault.Cases();
 
-    [Theory(DisplayName = "Cohesion Test [KeyValuePair] - Every undo stage retains the real adapter's prefix and permits a later exact commit (#1726)")]
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Every undo stage retains the real adapter's prefix and permits a later exact commit (#1726)")]
     [MemberData(nameof(UndoFailures))]
     public async Task RollbackToSavepointAsync_EachUndoStage_ShouldRecoverExactCommit(int stage, int recovery)
     {
@@ -82,7 +82,7 @@ public sealed class SavepointMatrixTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [KeyValuePair] - A crash between physical undo brackets scrubs the uncommitted adapter prefix (#1726)")]
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - A crash between physical undo brackets scrubs the uncommitted adapter prefix (#1726)")]
     public async Task OpenDatabaseAsync_MidUndoCrash_ShouldRecoverCommittedPredecessor()
     {
         // Arrange
@@ -103,11 +103,8 @@ public sealed class SavepointMatrixTests
         Assimalign.Cohesion.Database.Transactions.Tests.TestObjects.UndoMarkerDriver.SetBatchObserver(database.Coordinator, () =>
         {
             if (++batches != 2) { return; }
-            foreach (var storage in new[] { database.DataStorage, database.CatalogStorage })
-            {
-                storage.WriteBackDirtyPages(int.MaxValue);
-                storage.WriteAheadJournal.Flush(forceDurable: false);
-            }
+            database.DataStorage.WriteBackDirtyPages(int.MaxValue);
+            database.DataStorage.WriteAheadJournal.Flush(forceDurable: false);
             strategy.CopyDatabase("source", "image");
             captured++;
             throw new IOException("Crash image captured inside second undo bracket");

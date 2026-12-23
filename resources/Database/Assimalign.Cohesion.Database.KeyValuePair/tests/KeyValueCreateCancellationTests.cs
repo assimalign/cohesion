@@ -10,15 +10,15 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 [Collection(nameof(KeyValueDatabaseEventSourceCollection))]
 public sealed class KeyValueCreateCancellationTests
 {
-    [Fact(DisplayName = "Cohesion Test [KeyValuePair] - Cancellation after file creation leaves a complete reopenable database (#1808)")]
-    public async Task CreateDatabaseAsync_CancelAfterBothFileSets_ShouldCompleteAndReopen()
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Cancellation after file creation leaves a complete reopenable database (#1808)")]
+    public async Task CreateDatabaseAsync_CancelAfterFileCreation_ShouldCompleteAndReopenAsync()
     {
         // Arrange.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(guard.Token);
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
-        int sets = 0;
-        strategy.StorageCreated = _ => { if (++sets == 2) { cancellation.Cancel(); } };
+        int creations = 0;
+        strategy.StorageCreated = () => { creations++; cancellation.Cancel(); };
         await using var engine = KeyValueDatabaseEngine.Create("create-cancellation", new() { StorageStrategy = strategy });
 
         // Act.
@@ -27,12 +27,11 @@ public sealed class KeyValueCreateCancellationTests
         var reopened = await engine.OpenDatabaseAsync("test", guard.Token);
 
         // Assert.
-        sets.ShouldBe(2);
+        creations.ShouldBe(1);
         cancellation.IsCancellationRequested.ShouldBeTrue();
         reopened.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
         await reopened.DisposeAsync();
         await engine.DropDatabaseAsync("test", guard.Token);
-        strategy.StorageExists("test", false).ShouldBeFalse();
-        strategy.StorageExists("test", true).ShouldBeFalse();
+        strategy.StorageExists("test").ShouldBeFalse();
     }
 }

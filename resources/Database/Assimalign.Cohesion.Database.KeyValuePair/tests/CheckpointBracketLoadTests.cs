@@ -25,10 +25,12 @@ public sealed class CheckpointBracketLoadTests
     [InlineData(true)]
     public async Task TryCheckpoint_CatalogWriteHeld_ShouldAttributeAndCollectBeforeRelease(bool format)
     {
-        // Arrange: prime the data coordinator, then park a real catalog append on its own gate.
+        // Arrange: prime the coordinator, then park a catalog append inside its gate.
         using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
+        using var checkpointEntered = new ManualResetEventSlim();
+        using var finishCheckpoint = new ManualResetEventSlim();
         await using var engine = KeyValueDatabaseEngine.Create("catalog-brackets", new()
         {
             CheckpointJournalSize = 0,
@@ -43,11 +45,16 @@ public sealed class CheckpointBracketLoadTests
         int version = database.Catalog.EntrySpaceFormatVersion;
         var source = EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Transactions");
         using var recorder = new EventSourceRecorder(source, EventLevel.Verbose);
-        var gate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
+        var gate = TransactionCheckpointInterlock.ForStorage(database.DataStorage);
         gate.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeTrue();
-        Action? original = database.CatalogStorage.OnCheckpointNeeded;
-        database.CatalogStorage.OnCheckpointNeeded = () => { entered.Set(); release.Wait(ceiling.Token); };
-        database.CatalogStorage.CheckpointJournalSize = 1;
+        Action? original = database.DataStorage.OnCheckpointNeeded;
+        database.DataStorage.OnCheckpointNeeded = () => { entered.Set(); release.Wait(ceiling.Token); };
+        database.DataStorage.CheckpointJournalSize = 1;
+        CheckpointLoad.SetBeforeCheckpoint(database.Coordinator, _ =>
+        {
+            checkpointEntered.Set();
+            finishCheckpoint.Wait(ceiling.Token);
+        });
         var writing = Task.Factory.StartNew(() =>
         {
             if (format) { database.Catalog.SetEntrySpaceFormatVersionAsync(version, ceiling.Token).GetAwaiter().GetResult(); }
@@ -56,14 +63,21 @@ public sealed class CheckpointBracketLoadTests
         try
         {
             entered.Wait(ceiling.Token);
-            // Act: a catalog scope cannot block the independent data gate.
-            database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeTrue();
+            // Act: both requests defer to this same catalog writer.
+            database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeFalse();
             gate.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeFalse();
             release.Set();
+            checkpointEntered.Wait(ceiling.Token);
+
+            // Assert: the lease services the request without retaining the metadata monitor.
+            var snapshot = await Task.Run(database.Catalog.CaptureSnapshot, ceiling.Token).WaitAsync(ceiling.Token);
+            snapshot.EntrySpaceFormatVersion.ShouldBe(version);
+            snapshot.IndexRegistrations.ShouldBe(registrations);
+            writing.IsCompleted.ShouldBeFalse();
+            finishCheckpoint.Set();
             await writing.WaitAsync(ceiling.Token);
-            // Assert: scope disposal collected the request, leaving no catalog checkpoint due.
-            database.CatalogStorage.IsCheckpointDue(TimeSpan.FromHours(1)).ShouldBeFalse();
-            var blocked = recorder.Events.Where(e => e.EventId == 21 && Equals(e.Payload![0], (string)database.CatalogStorage.Name)).ToArray();
+            database.DataStorage.IsCheckpointDue(TimeSpan.FromHours(1)).ShouldBeFalse();
+            var blocked = recorder.Events.Where(e => e.EventId == 21 && Equals(e.Payload![0], (string)database.DataStorage.Name)).ToArray();
             blocked.ShouldNotBeEmpty();
             blocked.ShouldAllBe(e => Equals(e.Payload![1], "KeyValuePairCatalog") && Equals(e.Payload![2], 0L));
             recorder.Events.ShouldNotContain(e => e.EventId == 0);
@@ -71,11 +85,13 @@ public sealed class CheckpointBracketLoadTests
         finally
         {
             release.Set();
+            finishCheckpoint.Set();
             try { await writing.WaitAsync(ceiling.Token); }
             finally
             {
-                database.CatalogStorage.CheckpointJournalSize = 0;
-                database.CatalogStorage.OnCheckpointNeeded = original;
+                CheckpointLoad.SetBeforeCheckpoint(database.Coordinator, null);
+                database.DataStorage.CheckpointJournalSize = 0;
+                database.DataStorage.OnCheckpointNeeded = original;
             }
         }
     }

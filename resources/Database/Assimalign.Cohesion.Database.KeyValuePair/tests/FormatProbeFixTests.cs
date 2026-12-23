@@ -21,7 +21,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 [Collection(nameof(FormatProbeFixTests))]
 public sealed class FormatProbeFixTests
 {
-    [Fact(DisplayName = "Cohesion Test [KeyValuePair] - Probe fixture: uncommitted brackets journal their own full page image (#1744)")]
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Probe fixture: uncommitted brackets journal their own full page image (#1744)")]
     public async Task Seed_UncommittedFirstTouch_ShouldContainUncommittedImage()
     {
         // Arrange.
@@ -32,13 +32,14 @@ public sealed class FormatProbeFixTests
             await KeyValueFormatProbe.SeedAsync(root);
 
             // Assert.
+            Directory.GetFiles(root, "*.page", SearchOption.AllDirectories).ShouldHaveSingleItem();
             FormatProbeCrash.AssertUncommittedImages(root);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
-    [Fact(DisplayName = "Cohesion Test [KeyValuePair] - Open: a crash restart emits one physical recovery per set (#1744)")]
-    public async Task Open_CrashRestart_ShouldEmitOneRecoveryPerSet()
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: a crash restart emits one physical recovery (#1744)")]
+    public async Task Open_CrashRestart_ShouldEmitOneRecovery()
     {
         // Arrange.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-KeyValuePair-telemetry-" + Guid.NewGuid().ToString("N"));
@@ -54,13 +55,13 @@ public sealed class FormatProbeFixTests
             await engine.OpenDatabaseAsync("probe", CancellationToken.None);
 
             // Assert.
-            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe(2);
-            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe(2);
+            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe(1);
+            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe(1);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
-    [Theory(DisplayName = "Cohesion Test [KeyValuePair] - Open: a clean older format is refused unchanged through writable storage (#1744)")]
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: a clean older format is refused unchanged through writable storage (#1744)")]
     [InlineData("clean-legacy")]
     [InlineData("clean-index")]
     public async Task Open_CleanOlderFormat_ShouldRefuseUnchangedThroughWritablePath(string mode)
@@ -77,30 +78,34 @@ public sealed class FormatProbeFixTests
             EmitUnrelatedStorageEvents();
 
             // Act.
-            await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("probe", CancellationToken.None));
+            var refusal = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("probe", CancellationToken.None));
             await engine.DisposeAsync();
 
             // Assert: a real recovery pair proves the writable open ran before refusal.
-            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe((mode == "clean-index" ? 2 : 1));
-            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe((mode == "clean-index" ? 2 : 1));
-            ForDatabase(recorder).Count(e => e.EventName == "StorageClosed").ShouldBe((mode == "clean-index" ? 2 : 1));
+            refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(mode == "clean-index" ? "CK06101" : "CV06107");
+            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe(1);
+            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe(1);
+            ForDatabase(recorder).Count(e => e.EventName == "StorageClosed").ShouldBe(1);
+            // StorageOffline and ShutdownFlushSkipped belong to failed writes, not a clean refusal.
+            ForDatabase(recorder).Where(e => e.EventId is 10 or 12).ShouldBeEmpty();
             FormatProbeCrash.AssertUnchanged(root, before);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
-    [Fact(DisplayName = "Cohesion Test [KeyValuePair] - Open: a strategy ignoring probe mode fails the invariant (#1744)")]
-    public async Task Open_StrategyIgnoresReadOnly_ShouldFailInvariant()
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Validate: a writable recovery view fails the invariant (#1744)")]
+    public async Task Validate_WritableStorage_ShouldFailInvariant()
     {
         // Arrange.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-KeyValuePair-invariant-" + Guid.NewGuid().ToString("N"));
         try
         {
             await KeyValueFormatProbe.SeedAsync(root);
-            await using var engine = KeyValueDatabaseEngine.Create("probe", new() { RootPath = root, StorageStrategy = new IgnoringProbeStrategy(root) });
+            var strategy = new FileSystemKeyValueStorageStrategy(root);
+            using var writable = strategy.OpenStorage("probe");
 
-            // Act.
-            var failure = await Should.ThrowAsync<InvalidOperationException>(async () => await engine.OpenDatabaseAsync("probe", CancellationToken.None));
+            // Act
+            var failure = Should.Throw<InvalidOperationException>(() => KeyValueCreation.Validate("probe", writable, false));
 
             // Assert.
             failure.Message.ShouldBe("The storage strategy did not return a recovered read-only probe.");
@@ -111,7 +116,7 @@ public sealed class FormatProbeFixTests
     private static IEnumerable<EventWrittenEventArgs> ForDatabase(EventSourceRecorder recorder)
         => recorder.Events.Where(e => e.PayloadNames?.IndexOf("database") is >= 0
             && e.Payload![e.PayloadNames.IndexOf("database")] is string database
-            && (database == "probe" || database == "probe/catalog"));
+            && database == "probe");
 
     private static void EmitUnrelatedStorageEvents()
     {
@@ -120,18 +125,5 @@ public sealed class FormatProbeFixTests
         using var backup = new MemoryStream();
         using (var seed = KeyValueStorage.Create(data, journal, backup, "telemetry-unrelated")) { }
         using var unrelated = KeyValueStorage.Open(new MemoryStream(data.ToArray()), new MemoryStream(journal.ToArray()), new MemoryStream(backup.ToArray()));
-    }
-
-    private sealed class IgnoringProbeStrategy : KeyValueStorageStrategy
-    {
-        private readonly string _root;
-        internal IgnoringProbeStrategy(string root) => _root = root;
-        public override KeyValueStorage CreateStorage(string databaseName, bool catalog) => throw new NotSupportedException();
-        public override KeyValueStorage OpenStorage(string databaseName, bool catalog, bool readOnly = false)
-            => KeyValueStorage.Open(Open(catalog, "dat"), Open(catalog, "log"), Open(catalog, "bak"), checkpointOnOpen: false);
-        private StorageStream Open(bool catalog, string extension) => StorageStream.FromFile(Path.Combine(_root, "probe", (catalog ? "catalog" : "keyvalue") + "." + extension), FileMode.Open, FileShare.Read);
-        public override void DropStorage(string databaseName) => throw new NotSupportedException();
-        public override bool StorageExists(string databaseName, bool catalog) => true;
-        internal override IEnumerable<DatabaseName> GetDatabaseNames() => ["probe"];
     }
 }

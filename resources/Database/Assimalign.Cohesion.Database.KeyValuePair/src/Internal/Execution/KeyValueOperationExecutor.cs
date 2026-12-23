@@ -8,7 +8,6 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.KeyValuePair.Catalog;
 using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -70,7 +69,7 @@ internal sealed class KeyValueOperationExecutor
     /// entry record chain, the object the primary index registers under, and the
     /// object component of every key lock.
     /// </summary>
-    internal const ulong KeySpaceObjectId = 1;
+    internal const ulong KeySpaceObjectId = KeyValueStorage.KeySpaceOwner;
 
     /// <summary>
     /// The primary key index's name in the index directory and the catalog's

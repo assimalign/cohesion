@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Indexing;
 
-namespace Assimalign.Cohesion.Database.KeyValuePair.Catalog;
+namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 
 /// <summary>
 /// A consistent, read-only capture of a key-value catalog's format and index registrations,
@@ -10,10 +10,9 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Catalog;
 /// </summary>
 /// <remarks>
 /// Both values are captured together and remain unchanged by later catalog writes. The capture
-/// owns no storage or disposal lifetime. Not a record: a public positional record would expose a
-/// public constructor and a <c>with</c> clone (concrete-types plan, phase 4, #1260).
+/// owns no storage or disposal lifetime.
 /// </remarks>
-public sealed class KeyValueCatalogSnapshot
+internal sealed class KeyValueCatalogSnapshot
 {
     internal KeyValueCatalogSnapshot(int entrySpaceFormatVersion, IReadOnlyList<BTreeIndexRegistration> indexRegistrations)
     {
@@ -21,9 +20,13 @@ public sealed class KeyValueCatalogSnapshot
         IndexRegistrations = indexRegistrations;
     }
 
-    /// <summary>Gets the entry-space format version at capture time.</summary>
+    /// <summary>
+    /// Gets the entry-space format version at capture time.
+    /// </summary>
     public int EntrySpaceFormatVersion { get; }
 
-    /// <summary>Gets the physical index registrations at capture time.</summary>
+    /// <summary>
+    /// Gets the physical index registrations at capture time.
+    /// </summary>
     public IReadOnlyList<BTreeIndexRegistration> IndexRegistrations { get; }
 }

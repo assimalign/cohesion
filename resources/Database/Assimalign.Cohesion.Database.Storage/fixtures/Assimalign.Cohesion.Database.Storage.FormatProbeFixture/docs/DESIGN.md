@@ -7,12 +7,11 @@ all refused files byte for byte, or tear journal-covered pages and verify exact 
 Graph cases include format-4 entities and physical registrations (CG06017), catalog versions
 (CG06019) and B-tree root stamps (CK06101).
 Graph catalog seeds use v9 as current and v3 as legacy. Graph entity format remains 6.
-KeyValuePair tests prepare their catalog before launching the child. They checkpoint
-its sentinel, capture any marker change in both the page and the committed journal
-before close, and pass the registered primary root to the child. The child still
-holds both live crash brackets. Only the model test assembly opens this catalog.
-The legacy-index2 and clean-legacy-index2 cases combine an older marker with
-B-tree page format 2, pinning the first refusal when both gates could reject the image.
+KeyValuePair tests prepare one image before launching the child. They checkpoint the sentinel,
+capture any marker change in both the page and committed journal and pass the registered
+primary root to the child. The child journals that root and exits with one live uncommitted
+bracket in a crash case. The marker and B-tree format 2 cases pin the first refusal
+when both checks could reject the image.
 
 The fixture depends on the model assemblies, which use Storage:
 

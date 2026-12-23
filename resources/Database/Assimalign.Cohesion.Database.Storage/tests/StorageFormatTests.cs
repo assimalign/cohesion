@@ -411,6 +411,47 @@ public sealed class StorageFormatTests
 
     // ---------------------------------------------------------------- header slots
 
+    /// <summary>
+    /// A generation is usable only when the slot also describes valid floors and a consistent anchor.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: a valid checksum cannot hide an impossible generation, floor or anchor")]
+    public void TryReadSlot_ChecksummedInvalidFields_ShouldReturnNoState()
+    {
+        // Arrange
+        var page = new byte[Page.Size];
+        var identity = new byte[StorageFileHeader.ByteSize];
+        var slot = page.AsSpan(StorageHeaderSlotFormat.Slot1Offset, StorageHeaderSlotFormat.SlotSize);
+        var complete = new StorageHeaderSlot(2, 3, 4, 5, 0, 6, 0, 0, 0, 0);
+        StorageHeaderPage.WriteSlot(slot, complete, identity, []);
+        StorageHeaderPage.TryReadSlot(page, 1, out var valid).ShouldBeTrue();
+        valid.ShouldBe(complete);
+        StorageHeaderSlotFormat.TryReadSlot(page.AsSpan(0, page.Length - 1), 1, out _).ShouldBeFalse();
+
+        foreach (var invalid in new[]
+        {
+            complete with { Generation = 0 },
+            complete with { LsnFloor = -1 },
+            complete with { SequenceFloor = -1 },
+            complete with { AnchorCount = -1 },
+            complete with { AnchorChainHead = 1 },
+            complete with { AnchorChainPageCount = 1 },
+            complete with { AnchorCount = 1, AnchorChainHead = 1, AnchorChainPageCount = 1 },
+        })
+        {
+            StorageHeaderPage.WriteSlot(slot, invalid, identity, []);
+
+            // Act
+            bool accepted = StorageHeaderSlotFormat.TryReadSlot(page, 1, out var fields);
+            bool opened = StorageHeaderPage.TryReadSlot(page, 1, out var state);
+
+            // Assert
+            accepted.ShouldBeFalse();
+            fields.Generation.ShouldBe(0L);
+            opened.ShouldBeFalse();
+            state.ShouldBeNull();
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: header writes alternate slots with increasing generations")]
     public void HeaderWrites_ConsecutiveCheckpoints_ShouldAlternateSlots()
     {
@@ -924,7 +965,7 @@ public sealed class StorageFormatTests
         var slots = new StorageHeaderSlot?[2];
         for (int slot = 0; slot < 2; slot++)
         {
-            StorageHeaderPage.TryReadSlot(data.AsSpan(StorageHeaderPage.SlotOffset(slot), StorageHeaderPage.SlotSize), out slots[slot]);
+            StorageHeaderPage.TryReadSlot(data, slot, out slots[slot]);
         }
 
         return slots;

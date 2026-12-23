@@ -1113,7 +1113,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// Hands a database whose close has ended to the leaf (<see cref="ForgetClosedDatabaseCore"/>),
     /// and ends every worker's failure record of it: the entry <see cref="DatabaseInstance"/> calls
     /// once its close ran, whoever closed it (a holder, a drop, a reopen after it went offline, the
-    /// engine's disposal).
+    /// engine's disposal, or cleanup when the engine fails to publish the instance).
     /// </summary>
     /// <param name="database">A database of this engine whose close has ended.</param>
     /// <remarks>
