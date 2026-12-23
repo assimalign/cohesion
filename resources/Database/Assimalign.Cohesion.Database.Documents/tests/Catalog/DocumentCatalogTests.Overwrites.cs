@@ -179,7 +179,7 @@ public sealed partial class DocumentCatalogTests
         // Assert
         fixture.Catalog.FindDocument(fixture.Collection.Id, "item", oldReader.Snapshot).ShouldBe(oldVersion);
         selected.ShouldBe(expected);
-        fixture.Storage.ReadContent(new Storage.DocumentContentReference(selected!.Value.HeadLocation, selected.Value.Length, selected.Value.Checksum))
+        fixture.Storage.ReadContent(new DocumentContentReference(selected!.Value.HeadLocation, selected.Value.Length, selected.Value.Checksum))
             .Span.SequenceEqual(System.Text.Encoding.UTF8.GetBytes("{\"n\":1}")).ShouldBeTrue();
         own!.Value.Version.ShouldBeGreaterThan(expected!.Value.Version);
         fixture.Catalog.FindDocument(fixture.Collection.Id, "item", reader.Snapshot).ShouldBe(expected);

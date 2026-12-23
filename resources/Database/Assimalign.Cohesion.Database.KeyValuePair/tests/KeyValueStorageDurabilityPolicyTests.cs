@@ -9,7 +9,7 @@ using Xunit;
 namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
-using Assimalign.Cohesion.Database.KeyValuePair.Storage;
+using Assimalign.Cohesion.Database.KeyValuePair.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 
 /// <summary>

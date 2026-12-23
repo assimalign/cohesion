@@ -9,7 +9,6 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.KeyValuePair;
 using Assimalign.Cohesion.Database.KeyValuePair.Protocol;
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
-using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Storage;
 

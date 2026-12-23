@@ -9,7 +9,7 @@ The internal catalog in `src/Internal/Catalog/` owns versioned container and blo
 
 ## Storage component
 
-`src/Storage/` binds chunked blob streams to the shared page, journal and transaction kernel.
+The internal storage component in `src/Internal/Storage/` binds chunked blob streams to the shared page, journal and transaction kernel.
 
 - [Overview](docs/OVERVIEW.md)
 - [Design and on-disk format](docs/DESIGN.md)

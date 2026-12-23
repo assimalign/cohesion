@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Graph.Internal;
-using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -21,20 +20,13 @@ namespace Assimalign.Cohesion.Database.Graph;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A database composes its graph storage, the transaction coordinator every session binds to,
-/// the catalog of labels, relationship types, property keys and indexes
-/// (<see cref="GraphCatalog"/>), and the store of nodes, relationships, adjacency and property
-/// indexes (<see cref="GraphStore"/>). The typed node and relationship members run as statements
-/// of the given session, so they follow its transaction exactly as GQL does: a failure inside an
-/// explicit transaction aborts it (#1188).
+/// The catalog describes labels, relationship types, property keys and indexes. The transaction
+/// coordinator binds each session to the database. Typed node and relationship operations run
+/// as statements of that session, so a failure inside an explicit transaction aborts it (#1188).
 /// </para>
 /// <para>
-/// <b>Shape (concrete-types plan, phase 4, #1260).</b> A public sealed leaf of
-/// <see cref="DatabaseInstance"/> with an internal constructor, replacing the former
-/// <c>IGraphDatabase</c> interface and its internal implementation; the engine creates and opens
-/// it. The base owns the name, the owning engine (re-exposed typed with <c>new</c>) and the
-/// disposed flag. Disposing it outside the engine closes it for every session; once the close
-/// ends the engine forgets it (owner decision 33 of 2026-10-06, #1289), and
+/// Disposing the database outside the engine closes it for every session. The engine forgets
+/// the instance when the close ends (#1289). A call to
 /// <see cref="GraphDatabaseEngine.OpenDatabaseAsync(DatabaseName, System.Threading.CancellationToken)"/>
 /// opens it again from its files, with its nodes and relationships, as a new instance. Until then
 /// its workers skip it, so the engine stays <see cref="EngineState.Running"/>.
@@ -365,7 +357,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
                 using var memory = new GraphMemoryOwner(budget.Memory);
                 await Store.DeleteNodeAsync(id.Value, true, operation.Context, cancellationToken, budget.Consume, memory.Add).ConfigureAwait(false);
             }
-            else { await Store.DeleteNodeAsync(id.Value, true, operation.Context, cancellationToken).ConfigureAwait(false); }
+            else { await Store.DeleteNodeAsync(id.Value, true, operation.Context, cancellationToken, visit: null, reserve: null).ConfigureAwait(false); }
             return found;
         }, cancellationToken);
 
@@ -429,7 +421,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
                 using var memory = new GraphMemoryOwner(budget.Memory);
                 await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken, budget.Consume, memory.Add).ConfigureAwait(false);
             }
-            else { await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken).ConfigureAwait(false); }
+            else { await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken, visit: null, reserve: null).ConfigureAwait(false); }
             return found;
         }, cancellationToken);
 
@@ -562,7 +554,8 @@ public sealed partial class GraphDatabase : DatabaseInstance
             return Materialize(await Store.CreateNodeAsync(new StoredGraphNode((ulong)DataStorage.ReserveTransactionSequence(), labels, properties ?? new Dictionary<string, object?>()),
                 NodeLabelIds(labels, operation), operation.Context, token, budget.Consume, memory.Add).ConfigureAwait(false));
         }
-        return Materialize(await Store.CreateNodeAsync(new StoredGraphNode((ulong)DataStorage.ReserveTransactionSequence(), labels, properties ?? new Dictionary<string, object?>()), NodeLabelIds(labels, operation), operation.Context, token).ConfigureAwait(false));
+        return Materialize(await Store.CreateNodeAsync(new StoredGraphNode((ulong)DataStorage.ReserveTransactionSequence(), labels, properties ?? new Dictionary<string, object?>()),
+            NodeLabelIds(labels, operation), operation.Context, token, visit: null, reserve: null).ConfigureAwait(false));
     }
 
     internal IReadOnlyDictionary<string, Guid> NodeLabelIds(IReadOnlyList<string> labels, GraphOperation operation)

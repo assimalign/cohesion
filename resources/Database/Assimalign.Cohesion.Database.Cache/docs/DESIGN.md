@@ -2,9 +2,8 @@
 
 ## Model component boundaries
 
-Cache is deferred. The catalog belongs in `src/Internal/Catalog/`, storage helpers in
-`src/Internal/Storage/` and public storage types in `src/Storage/`. Internal components
-use `Assimalign.Cohesion.Database.CacheDb.Internal`.
+Cache is deferred. Its catalog and storage components belong in `src/Internal/Catalog/`
+and `src/Internal/Storage/` under `Assimalign.Cohesion.Database.CacheDb.Internal`.
 
 The future dependency direction is engine → Catalog → Storage → shared kernel. Cache currently has only a Class1 placeholder, so the architecture test and compiler-input export are removed: a successful check would enforce no component boundary. Restore both when Cache gains implementation, using the implemented models' folder and external-assembly rules in the area README. Build-generated resource accessors and assembly metadata are shared infrastructure, outside the three layers. No shipped-assembly visibility grant, wire or disk format, diagnostic code, or behavior is introduced.
 

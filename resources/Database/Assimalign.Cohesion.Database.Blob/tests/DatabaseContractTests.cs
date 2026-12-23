@@ -7,7 +7,6 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Blob;
 using Assimalign.Cohesion.Database.Blob.Protocol;
 using Assimalign.Cohesion.Database.Blob.Internal;
-using Assimalign.Cohesion.Database.Blob.Storage;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Storage;
 

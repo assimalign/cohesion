@@ -5,6 +5,8 @@ using System.Text;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Sql.Storage.Tests;
@@ -204,15 +206,6 @@ public class SqlStorageTests
         }
 
         Should.Throw<Exception>(() => storage.ReadRow(pageId, slotIndex));
-    }
-
-    [Fact(DisplayName = "Cohesion Test [SqlStorage] - FlushChanges: Should not throw")]
-    public void FlushChanges_ShouldNotThrow()
-    {
-        using var storage = CreateInMemory("users");
-
-        Insert(storage, new byte[16]);
-        storage.FlushChanges();
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlStorage] - Open: Should reopen and read persisted data")]

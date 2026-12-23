@@ -156,21 +156,22 @@ Subsequent alteration, drop, property change, or index change throws
 `DatabaseObjectLockedException` naming the definition, schema, and operation. Compiled graph
 schema provisioning remains a separate feature.
 
-The implementation depends on the Database root for ownership contracts, Graph.Storage for
+The implementation depends on the Database root for ownership contracts, `GraphStorage` for
 the file-set facade, and the shared Storage, Transactions, and Types packages. It has no
 reference to the Graph engine or Hosting. Physical B+Trees and their
-maintenance belong to Graph.Storage. See [DESIGN.md](DESIGN.md) for the binary format,
+maintenance belong to `GraphStore`. See [DESIGN.md](DESIGN.md) for the binary format,
 MVCC behavior, and division of responsibilities.
 
 
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Graph`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Graph storage component
 
-The `src/Storage/` component stores property-graph nodes, relationships,
+The component stores property-graph nodes, relationships,
 endpoint adjacency, MVCC label and relationship-type postings, secondary node-property indexes,
 full-text posting trees, vector graphs and point cell indexes. Filtered incident reads seek by
 node, direction and catalog type GUID before decoding relationships; self-loops appear once. It targets .NET 11, is AOT
@@ -188,13 +189,12 @@ format fails with CG06017 before logical recovery scrub writes; recreate the dat
 this engine. There is no upgrade path.
 
 `GraphStorage` owns the data, journal and backup streams and delegates page allocation,
-checksums and physical recovery to `Database.Storage`. Construct a `TransactionCoordinator`
-from its `WriteAheadJournal` and `Records`, then use `GraphStore.Open` to obtain the sealed
-`GraphStore`. Every mutation takes the caller's `TransactionContext` and leaves commit
-or rollback to that caller. Reads take an immutable `TransactionSnapshot`.
+checksums and physical recovery to `Database.Storage`. The engine binds a `TransactionCoordinator` to
+`WriteAheadJournal` and `Records` and opens `GraphStore` with that coordinator.
+Each mutation joins a transaction whose owner decides whether to commit or roll back.
+Reads take an immutable snapshot.
 
-The store exposes creation, MVCC replacement through `UpdateNodeAsync` and `UpdateRelationshipAsync`, lookup, restricted or cascading deletion, incident-edge
-lookup, and exact node-property index creation/search/drop/listing. An incident-edge lookup is
+An incident-edge lookup is
 a B+Tree range seek and does not scan every relationship. Property index searches return
 scalar-verified candidates in identity order. Label scans seek catalog-ID/node-ID ranges and
 decode only matching visible nodes; node create/update calls take the caller-resolved label IDs. The graph root maps storage DTO identities
@@ -360,4 +360,4 @@ while native error behavior and infrastructure exception identity remain intact.
 are engine-local composition only; disk and wire formats are unchanged. Named-call planning
 maps are allocated lazily; native enum-only statements share immutable empty binding maps.
 
-Direct GraphStore index builds keep caller-owned accounting without fixed work or memory caps. GQL builds retain their configured grants. Both use bounded chunks. Full-text publication confirms the remaining build records. Open discovers orphan owners from Storage's recovered directory without scanning all allocated pages again.
+Index builds use bounded chunks and charge the session’s work and memory grants. Full-text publication confirms the remaining build records. Open discovers orphan owners from Storage's recovered directory without scanning all allocated pages again.

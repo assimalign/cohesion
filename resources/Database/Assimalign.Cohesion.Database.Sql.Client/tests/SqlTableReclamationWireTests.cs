@@ -2,13 +2,14 @@ using System;
 using System.Diagnostics.Tracing;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Testing;
 
 namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
@@ -69,13 +70,21 @@ public sealed class SqlTableReclamationWireTests
                 completed.Select(entry => entry.Payload![2]).Distinct().Count().ShouldBe(2);
                 completed.Sum(entry => (long)entry.Payload![3]!).ShouldBe(reclaimed);
             }
-            using var storage = SqlStorage.Open(File.Open(dataFile, FileMode.Open, FileAccess.ReadWrite),
-                File.Open(Path.Combine(path, "app", "sql.log"), FileMode.Open, FileAccess.ReadWrite),
-                File.Open(Path.Combine(path, "app", "sql.bak"), FileMode.Open, FileAccess.ReadWrite));
+            StorageStream Open(string file) => new(File.Open(Path.Combine(path, "app", file), FileMode.Open, FileAccess.ReadWrite));
+            using var storage = (Storage.Storage)OpenSql(null, Open("sql.dat"), Open("sql.log"), Open("sql.bak"),
+                checkpointOnOpen: true, durability: null, CancellationToken.None);
             storage.FreeSpaceMap.FreePageCount.ShouldBe(reclaimed);
         }
         finally { if (Directory.Exists(path)) { Directory.Delete(path, recursive: true); } }
     }
+
+    private const string sqlStorageType = "Assimalign.Cohesion.Database.Sql.Internal.SqlStorage, Assimalign.Cohesion.Database.Sql";
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
+    [return: UnsafeAccessorType(sqlStorageType)]
+    private static extern object OpenSql([UnsafeAccessorType(sqlStorageType)] object? type,
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen,
+        StorageCommitDurability? durability, CancellationToken cancellationToken);
 
     private static async Task FillAsync(SqlConnection connection, CancellationToken cancellationToken)
     {

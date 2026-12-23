@@ -5,7 +5,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Graph.Language;
-using Assimalign.Cohesion.Database.Graph.Storage;
+using Assimalign.Cohesion.Database.Graph.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -50,7 +50,7 @@ public sealed class GraphEnumAdmissionTests
             ("Internal/Planning/GraphPlanner.cs", "relationship.Direction is >= GqlPatternDirection.Outgoing and <= GqlPatternDirection.LeftOrRight", 1),
             ("Internal/Planning/GraphPlanner.Composite.cs", "composite.Operator is >= GqlCompositeOperator.Union and <= GqlCompositeOperator.Otherwise", 2),
             ("Internal/Planning/GraphPathShape.cs", "selector.Kind is >= GqlPathSelectorKind.Any and <= GqlPathSelectorKind.ShortestGroups", 1),
-            ("Storage/GraphStore.cs", "direction is GraphIncidentDirection.Both or GraphIncidentDirection.Outgoing or GraphIncidentDirection.Incoming", 1),
+            ("Internal/Storage/GraphStore.cs", "direction is GraphIncidentDirection.Both or GraphIncidentDirection.Outgoing or GraphIncidentDirection.Incoming", 1),
         })
         {
             File.ReadAllText(Path.Combine(source, file)).Split(expression, StringSplitOptions.None).Length.ShouldBe(count + 1);

@@ -355,7 +355,7 @@ physical index registrations exported by `Database.Indexing`.
 
 #### Catalog: Dependencies
 
-`Database` (root), `Database.Storage`, the local `src/Storage/` record facade
+`Database` (root), `Database.Storage`, the local `src/Internal/Storage/` record facade
 its records persist through, `Database.Types` (type identities + the record
 codec), `Database.Indexing` (registration types). Deliberately language-free:
 translating parsed DDL (`SqlCreateTableExpression`) into catalog calls is the
@@ -379,13 +379,13 @@ caches. See DESIGN for option defaults, incarnation checks and the lock order.
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Sql`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Sql storage overview
 
-The SQL model's storage facade: `SqlStorage` is the concrete `Storage` implementation
-(model `StorageModel.Sql`) the SQL engine composes per database. It exposes
-row operations for nonzero table owners and internal operations for catalog records.
+The engine binds each database to a `SqlStorage` instance. It stores rows under
+nonzero table owners and catalog records under owner zero.
 An insert takes a table id and returns a `(PageId, SlotIndex)` location for reads,
 updates and deletes. Each row mutation takes a storage transaction. The engine's
 strategies use the `Create` and `Open` factories.

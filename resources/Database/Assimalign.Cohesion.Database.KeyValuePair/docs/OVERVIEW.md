@@ -78,7 +78,7 @@ keys order by unsigned lexicographic byte comparison.
 - `Assimalign.Cohesion.Database` — the area root (contracts + child-root rollup).
 - `Assimalign.Cohesion.Database.KeyValuePair.Protocol` — independently shared wire contracts.
 - `Assimalign.Cohesion.Connections` — the transport abstraction for the model server.
-- This assembly includes the `KeyValueStorage` binding in `src/Storage/` and the catalog
+- This assembly includes the `KeyValueStorage` binding in `src/Internal/Storage/` and the catalog
   for index registrations and the entry-space format marker in `src/Internal/Catalog/`.
 - `Assimalign.Cohesion.Database.Storage` / `.Types` / `.Indexing` — durability options,
   the shared tuple codec and B+Tree (direct references; the rest of the kernel arrives
@@ -147,7 +147,7 @@ named key spaces, per-entry expiration (TTL) metadata.
 #### Catalog: Dependencies
 
 - `Assimalign.Cohesion.Database` — the area root (`DatabaseException` ancestry).
-- `Assimalign.Cohesion.Database.Storage` through the local `src/Storage/` component
+- `Assimalign.Cohesion.Database.Storage` through the local `src/Internal/Storage/` component
   for owner-scoped records and self-committing writes.
 - `Assimalign.Cohesion.Database.Types` — the shared tuple codec records encode with.
 - `Assimalign.Cohesion.Database.Indexing` — `BTreeIndexRegistration`.
@@ -160,7 +160,8 @@ of the implicit key space.
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.KeyValuePair`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: KeyValuePair storage overview
 
@@ -188,9 +189,7 @@ adapter writes records with zero writer and deleter stamps under owner `1UL << 6
 
 #### Storage: Usage
 
-The engine's storage strategies (`Assimalign.Cohesion.Database.KeyValuePair`'s
-in-memory and file-system strategies) create and open instances; consumers never
-compose this type directly.
+The engine's in-memory and file-system strategies create and open `KeyValueStorage`.
 
 Offline refusals and unconfirmed commits expose their existing model code through Diagnostics,
 with unprefixed exception detail and the original cause. Failure tracing reads that carrier;

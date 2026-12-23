@@ -554,7 +554,7 @@ added. Existing CG02009, CG05004, CG05020, CG06006 and CG06019 keep their condit
 
 ## Shared index substrate (#1808)
 
-Direct GraphStore builds retain caller-owned accounting and impose no fixed work or memory cap. Session builds use their configured work and retained-memory grants; refusal precedes root allocation.
+Index builds charge the session’s configured work and retained-memory grants before root allocation.
 
 Exact and trigram text builds use IndexBuildLoop's 64-entry durable chunks. Session builds retain
 their existing work and memory preflight. The writer reservation and logical creator span the root bracket,
@@ -1081,8 +1081,8 @@ after the explicit-transaction refusal and before writer-lock acquisition. Text 
 their lower GraphQueryLimits; typed writes use engine ceilings. Validation and definition-drop
 scans charge the same owner-posting work and cursor-memory callbacks as ordinary statements.
 Index backfill reserves growing entry-buffer capacity and owned keys before retaining them,
-stores only source references and keys, and charges both scans and tree insertions. An internal
-callback overload preserves the public storage boundary. All memory grants unwind with the
+stores only source references and keys, and charges both scans and tree insertions. Callbacks charge work and
+memory to the schema operation. All memory grants unwind with the
 schema operation; CG05004/CG05020 exhaustion rolls back rules, name reservations, physical
 index writes and discovered tokens through the normal failed-statement path. Invalid limits
 retain CG08021. No diagnostic identity or persisted format changes.
@@ -1227,15 +1227,14 @@ to the original failed statement.
 
 ## Model component boundaries
 
-The catalog is internal to `Assimalign.Cohesion.Database.Graph`. Its implementation in
-`src/Internal/Catalog/` and the storage helpers in `src/Internal/Storage/` use the
-`Assimalign.Cohesion.Database.Graph.Internal` namespace. Public storage types live in `src/Storage/`.
+The engine's catalog and storage components are internal. Both `src/Internal/Catalog/`
+and `src/Internal/Storage/` use the `Assimalign.Cohesion.Database.Graph.Internal` namespace.
 `GraphSchema` uses public label, relationship type, property key, index and constraint metadata
 in the model namespace. These definitions and the index enums live in `src/ValueObjects/`.
 
 The engine owns storage strategies, entry codecs and catalog-aware persistence in
 `src/Internal/Engine/Storage/`. Record spaces and physical location packing belong to
-the storage layer, either under `src/Internal/Storage/` or within a public storage type.
+the storage layer in `src/Internal/Storage/`.
 
 The architecture test checks engine → catalog → storage → shared kernel by resolving symbols
 against the compiler's actual sources and references, including partial and generated types.
@@ -1321,7 +1320,7 @@ an identity. Database-local IDs must always be paired with the correct session.
 Counts and fixed integers are little-endian. Strings use BinaryWriter's UTF-8 encoding with a
 7-bit encoded byte-length prefix. Property maps are ordered by ordinal key and preserve scalar
 type tags. The exact tag table and index tuple encodings live in
-[Graph.Storage DESIGN.md](DESIGN.md#storage-component), which
+[Graph storage design](DESIGN.md#storage-component), which
 is the format reference for another reader. Properties support null, Boolean, string, integral,
 decimal, finite floating point, point and vector values. Large entity payloads use the
 overflow chain described in the storage component.
@@ -3281,7 +3280,7 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG02017` | Composite operand result shapes are incompatible |
 | `CG02018` | Unsupported or malformed Lucene query string with a UTF-16 offset |
 | `CG02019` | Full-text prefix expansion exceeded its dictionary bound |
-| `CG06017` | Unsupported graph record or tree-registration format, including formats 1–5: opening is refused before logical recovery scrub with the remedy to recreate the database. Graph.Storage retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
+| `CG06017` | Unsupported graph record or tree-registration format, including formats 1–5: opening is refused before logical recovery scrub with the remedy to recreate the database. `GraphStorage` retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
 | `CG06018` | Unfinished creation or missing or unrecoverable database files. Follow the remedy in the diagnostic. |
 | `CG09019` | The database or a resource used by a statement was disposed. ExecutionFailure on the wire; the session remains ready. Pre-statement direct-API lifetime guards retain ObjectDisposedException |
 | `CG05020` | Accounted retained execution memory exceeds the statement limit; no partial result escapes and every owned cursor/lease is released |
@@ -4211,9 +4210,9 @@ metadata references the stable identity, so dropping and recreating the same nam
 reuse old child metadata. Identities cannot be reused across definitions or renamed.
 Label names and relationship-type names occupy separate namespaces.
 
-The Graph engine depends on this catalog. The catalog depends on Graph.Storage's raw metadata
+The Graph engine depends on this catalog. The catalog depends on `GraphStorage`'s raw metadata
 record operations and on the shared transaction kernel; it does not reference the engine.
-Graph.Storage owns physical node-property B+Trees, while catalog index records supply names
+`GraphStore` owns physical node-property B+Trees, while catalog index records supply names
 and object discovery. The engine coordinates both through the same logical transaction.
 
 Catalog and Storage live within `Database.Graph`; the diagram shows their internal
@@ -4254,12 +4253,12 @@ uses these declarations for schema checks; the catalog does not inspect node con
 Indexes are nonunique. Exact and trigram indexes name one label and one property.
 Full-text indexes name one or more labels or relationship types and one or more properties.
 Vector indexes name one label or type and one property, with a fixed dimension and metric.
-The physical tree identity and registration stay entirely in Graph.Storage. A catalog
+The physical tree identity and registration stay entirely in `GraphStorage`. A catalog
 index save cannot silently retarget an existing name to another property or index kind.
 
 #### Catalog: On-disk format
 
-Catalog records occupy Graph.Storage owner 0 pages. Graph data, adjacency, and physical index
+Catalog records occupy owner 0 pages in `GraphStorage`. Graph data, adjacency, and physical index
 registrations occupy other owners. Each record begins with the shared 16-byte stamp prefix:
 an unsigned 64-bit little-endian creator sequence at offset 0, and an unsigned 64-bit
 little-endian deleter sequence at offset 8. Zero means no deleter. The shared record-space
@@ -4358,17 +4357,16 @@ the corresponding physical store change; publishing only one side is not an engi
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Graph`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Graph storage design
 
 #### Storage: Ownership and composition
 
-The store is one public sealed type, `GraphStore`, with a private constructor behind
-`GraphStore.Open` (concrete-types plan, phase 4, #1260): the former `IGraphStore` interface,
-`GraphStore` static factory and internal `DefaultGraphStore` collapsed into it, so the Graph
-engine's calls are non-virtual. `GraphStorage` is the thin shared-kernel storage subclass.
-The engine owns its storage streams and coordinator; the store owns neither and has
+The engine creates the transaction coordinator over `GraphStorage`, the model's
+storage subclass, and binds `GraphStore` to both. The engine owns the streams
+and coordinator. The store has
 no independent disposal or background workers. All identities are reserved from the
 kernel's durable transaction-sequence namespace, so rollback and restart do not reuse
 an identity.
@@ -4658,7 +4656,7 @@ value encodes past that prefix fails with `GraphElementTooLargeException` before
 is written. No entry can therefore hold such a value, so a search for one matches nothing
 instead of failing. Missing properties have no entry; a present null has a null key.
 
-`GetIndexes` lists the definitions a snapshot sees in one pass, so a planner matching many
+`GetIndexIdentities` lists the definitions a snapshot sees in one pass, so a planner matching many
 labels and property keys reads them once rather than once per pair. The store keeps the
 definition identities apart from its node and relationship directory, so listing them costs
 the definition count, not a pass over every record.
@@ -4711,7 +4709,7 @@ available to older snapshots until the shared version-purge worker's safe bound 
 Opening follows this order:
 
 1. `GraphStorage.Open(..., checkpointOnOpen: false)` runs shared physical recovery.
-2. Construct the coordinator and call `GraphStore.EnsureIndexFormat` before logical recovery writes.
+2. The engine constructs the coordinator and calls `GraphStore.EnsureIndexFormat` before logical recovery writes.
 3. `AnalyzeAndScrub()` undoes unproven record writers.
 4. `GraphStore.Open` loads owner-two record directories and owner-one registrations.
 5. `RecoverIndexesAsync(plan.Aborted)` scrubs aborted index writers and deleters.
