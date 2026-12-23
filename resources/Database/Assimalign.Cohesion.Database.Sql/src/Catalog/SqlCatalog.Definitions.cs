@@ -38,7 +38,7 @@ public sealed partial class SqlCatalog
             { throw new SqlCatalogException("CS04064", ErrorMessages.FunctionReplacementConflict); }
             Write(0, cancellationToken, transaction =>
             {
-                var location = _storage.Upsert(transaction, metadataOwner, slot.Location, record);
+                var location = _storage.WriteCatalogRecord(transaction, slot.Location, record);
                 var next = new DefinitionSlot<SqlCatalogFunction>(replacement, location);
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: "F:" + key,
                     parameterTypes: replacement.ParameterTypes);
@@ -318,7 +318,7 @@ public sealed partial class SqlCatalog
             }
             Write(0, cancellationToken, transaction =>
             {
-                var next = record is null ? slot : new DefinitionSlot<SqlCatalogDomain>(replacement, _storage.Upsert(transaction, metadataOwner, slot.Location, record));
+                var next = record is null ? slot : new DefinitionSlot<SqlCatalogDomain>(replacement, _storage.WriteCatalogRecord(transaction, slot.Location, record));
                 // Joined readers check the identity of their table descriptors.
                 // These versions still describe the same physical owners and layout.
                 var before = changed ? CaptureSnapshot() : null;
@@ -355,7 +355,7 @@ public sealed partial class SqlCatalog
                         throw new SqlCatalogException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                             ErrorMessages.EnumTypeMissing, name));
                     }
-                    _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
+                    _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex);
                 }
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: target);
                 return () =>
@@ -396,7 +396,7 @@ public sealed partial class SqlCatalog
             }
             Write(0, cancellationToken, transaction =>
             {
-                var location = _storage.Insert(transaction, metadataOwner, record);
+                var location = _storage.WriteCatalogRecord(transaction, null, record);
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: actualObject,
                     createsObject: value is SqlCatalogNamespace,
                     parameterTypes: value is SqlCatalogFunction function ? function.ParameterTypes : null);
@@ -438,7 +438,7 @@ public sealed partial class SqlCatalog
             if (dependentView is not null) { RefuseViewDependency(dependentView); }
             Write(0, cancellationToken, transaction =>
             {
-                _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
+                _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex);
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: actualObject,
                     parameterTypes: requestedParameterTypes);
                 return () =>

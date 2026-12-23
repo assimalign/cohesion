@@ -48,7 +48,7 @@ public sealed class SqlExecutionDiagnosticWireTests
                 DialectEntry(diagnostic.Code!).ShouldContain("SQLSTATE 54000", Case.Sensitive);
                 failure.Message.ShouldBe(diagnostic.Message);
                 failure.Message.ShouldContain("table 'dbo.t'", Case.Sensitive);
-                failure.Message.ShouldContain("8092 bytes", Case.Sensitive);
+                failure.Message.ShouldContain("8076 bytes", Case.Sensitive);
                 failure.ConnectionUsable.ShouldBeTrue();
                 connection.IsOpen.ShouldBeTrue();
                 (await connection.QueryAsync(lookup, cancellationToken: token)).ShouldBeEmpty();

@@ -107,7 +107,7 @@ public sealed partial class SqlCatalog
             Write(0, cancellationToken, transaction =>
             {
                 var orphan = StageOrphanSequenceName(transaction, view.Schema, view.Name);
-                var location = _storage.Upsert(transaction, metadataOwner, previous?.Location, record);
+                var location = _storage.WriteCatalogRecord(transaction, previous?.Location, record);
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: key, createsObject: true);
                 return () =>
                 {
@@ -205,7 +205,7 @@ public sealed partial class SqlCatalog
             }
             Write(0, cancellationToken, transaction =>
             {
-                foreach (var pair in dropped) { _storage.Delete(transaction, metadataOwner, pair.Value.Location.PageId, pair.Value.Location.SlotIndex); }
+                foreach (var pair in dropped) { _storage.DeleteCatalogRecord(transaction, pair.Value.Location.PageId, pair.Value.Location.SlotIndex); }
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.View(slot.Value.Schema, slot.Value.Name));
                 return () =>
                 {

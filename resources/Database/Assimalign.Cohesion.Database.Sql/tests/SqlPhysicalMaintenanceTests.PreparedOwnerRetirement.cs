@@ -58,7 +58,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
                     using var admission = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database))
                         .Enter("RepublishReclamation", cancellationToken: guard.Token, waitForAdmission: false);
                     using var bracket = SqlTestCatalog.Storage(database).BeginTransaction();
-                    var location = SqlTestCatalog.Insert(SqlTestCatalog.Storage(database), bracket, owner, SqlReclamationRecord.Encode(owner, table.Schema, table.Name));
+                    var location = SqlTestCatalog.Insert(SqlTestCatalog.Storage(database), bracket, SqlReclamationRecord.Encode(owner, table.Schema, table.Name));
                     SqlTestCatalog.Delete(SqlTestCatalog.Storage(database), bracket, old.PageId, old.SlotIndex);
                     bracket.Commit();
                     current = new SqlReclamationIntent(location.PageId, location.SlotIndex);

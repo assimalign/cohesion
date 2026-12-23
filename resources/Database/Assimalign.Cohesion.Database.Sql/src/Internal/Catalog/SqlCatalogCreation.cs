@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Linq;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Types;
@@ -16,10 +18,13 @@ internal static class SqlCatalogCreation
     internal static bool IsCreationOnly(SqlStorage storage, SqlCatalog catalog, string defaultNamespace)
     {
         if (catalog.RecordSpaceFormatVersion != 0 || catalog.Namespaces.Any(schema => schema.Name != defaultNamespace || schema.Owner != DatabaseObjectOwner.Adhoc || schema.OwningSchema is not null)) { return false; }
-        using var iterator = storage.GetUnitIterator();
+        using var iterator = storage.GetUnitIterator(SqlStorage.CatalogOwner);
         while (iterator.MoveNext())
         {
-            var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
+            ReadOnlyMemory<byte> payload;
+            try { payload = SqlStorage.CatalogPayload(iterator.Current.Data); }
+            catch (InvalidDataException) { return false; }
+            var reader = new DatabaseKeyReader(payload.Span);
             int kind = reader.ReadInt32();
             if (kind == CounterRecordKind)
             {

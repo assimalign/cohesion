@@ -363,7 +363,7 @@ public sealed partial class SqlViewTests
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session, "CREATE VIEW v AS SELECT '" + new string('x', 9000) + "' AS n FROM t"));
         // Assert
-        error.Message.ShouldContain("8,092", Case.Sensitive);
+        error.Message.ShouldContain("8,076", Case.Sensitive);
         error.Diagnostics[0].Code.ShouldBe("CS03033");
         database.Catalog.DdlGeneration.ShouldBe(before);
         database.Catalog.Views.ShouldBeEmpty();

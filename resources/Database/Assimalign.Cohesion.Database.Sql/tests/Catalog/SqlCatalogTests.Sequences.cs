@@ -109,7 +109,7 @@ public partial class SqlCatalogTests
         }
         using (var transaction = storage.BeginTransaction())
         {
-            SqlTestCatalog.Insert(storage, transaction, pendingOwner, SqlReclamationRecord.Encode(pendingOwner, "dbo", "prepared"));
+            SqlTestCatalog.Insert(storage, transaction, SqlReclamationRecord.Encode(pendingOwner, "dbo", "prepared"));
             byte[] orphan = new DatabaseKeyWriter().AppendInt32(9).AppendInt64((long)(collision ? sequence.ObjectId : sequence.ObjectId + 1))
                 .AppendString("dbo", Collation.Binary).AppendString("orphan", Collation.Binary)
                 .AppendInt32((int)DatabaseType.Int64).AppendInt64(1).AppendInt64(1)

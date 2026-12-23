@@ -246,12 +246,12 @@ public sealed partial class SqlCatalog
             }).ToArray();
             Write(unchecked((long)expected.ObjectId), cancellationToken, transaction =>
             {
-                var tableSlots = tables.Select(item => new TableSlot(item.Table, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
-                var indexSlots = indexes.Select(item => new IndexSlot(item.Index, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
+                var tableSlots = tables.Select(item => new TableSlot(item.Table, _storage.WriteCatalogRecord(transaction, item.Old.Location, item.Record))).ToArray();
+                var indexSlots = indexes.Select(item => new IndexSlot(item.Index, _storage.WriteCatalogRecord(transaction, item.Old.Location, item.Record))).ToArray();
                 var viewSlots = views.Select(item => (item.Key, Slot: new DefinitionSlot<SqlCatalogView>(item.View,
-                    _storage.Upsert(transaction, metadataOwner, _views[item.Key].Location, item.Record)))).ToArray();
+                    _storage.WriteCatalogRecord(transaction, _views[item.Key].Location, item.Record)))).ToArray();
                 var functionSlots = functions.Select(item => (item.Key, Slot: new DefinitionSlot<SqlCatalogFunction>(item.Function,
-                    _storage.Upsert(transaction, metadataOwner, _functions[item.Key].Location, item.Record)))).ToArray();
+                    _storage.WriteCatalogRecord(transaction, _functions[item.Key].Location, item.Record)))).ToArray();
                 ulong next = _nextObjectId;
                 var owned = StageOwnedSequences(transaction, expected, tableSlots.Single(slot => slot.Table.ObjectId == expected.ObjectId).Table,
                     ref next, renamedColumn: columnName, newColumn: newName);

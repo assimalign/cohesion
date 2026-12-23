@@ -32,14 +32,20 @@ public sealed class VersionPurgeRefusalTests
         await PutAsync(session, 1, timeout.Token);
         var storage = database.DataStorage;
         var location = default((PageId PageId, int SlotIndex));
-        using (var iterator = storage.GetUnitIterator())
+        using (var iterator = storage.GetUnitIterator(database.Catalog.Tables.Single().ObjectId))
         {
             iterator.MoveNext().ShouldBeTrue();
             location = (iterator.Current.PageId, iterator.Current.SlotIndex);
         }
         await session.ExecuteAsync("UPDATE items SET id=2", cancellationToken: timeout.Token);
         var original = storage.ReadRow(location.PageId, location.SlotIndex).ToArray();
-        storage.UpdateRow(location.PageId, location.SlotIndex, new byte[1]);
+        void WriteVersion(ReadOnlySpan<byte> bytes)
+        {
+            using var bracket = storage.BeginTransaction();
+            storage.UpdateRow(bracket, location.PageId, location.SlotIndex, bytes);
+            bracket.Commit();
+        }
+        WriteVersion([0]);
         var worker = new SqlVersionPurgeWorker(engine);
         await using var lifetime = CheckpointPace.Own(worker);
         database.DataStorage.RowVersionLinks.Count.ShouldBe(1);
@@ -57,7 +63,7 @@ public sealed class VersionPurgeRefusalTests
             // Assert
             database.DataStorage.RowVersionLinks.Count.ShouldBe(0);
         }
-        finally { storage.UpdateRow(location.PageId, location.SlotIndex, original); }
+        finally { WriteVersion(original); }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Purge: refused undo reports once per episode without taking the database offline")]

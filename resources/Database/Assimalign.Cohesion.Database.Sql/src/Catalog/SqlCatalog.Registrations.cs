@@ -68,7 +68,7 @@ public sealed partial class SqlCatalog
         {
             var old = _registrations[(slot.Index.TableObjectId, slot.Index.Name)];
             if (retained!.Contains(old.Registration.RootPageId)) { continue; }
-            _storage.Delete(transaction, metadataOwner, old.Location.PageId, old.Location.SlotIndex);
+            _storage.DeleteCatalogRecord(transaction, old.Location.PageId, old.Location.SlotIndex);
             removed.Add(old.Registration);
         }
 
@@ -86,7 +86,7 @@ public sealed partial class SqlCatalog
                 .AppendString(tree.Definition.Name, Collation.Binary)
                 .AppendInt8((sbyte)tree.Definition.Kind).AppendBoolean(tree.Definition.IsUnique)
                 .AppendInt64(tree.RootPageId).AppendInt64((long)owner).ToArray();
-            var location = _storage.Insert(transaction, metadataOwner, EnsureStorable(record,
+            var location = _storage.WriteCatalogRecord(transaction, null, EnsureStorable(record,
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogIndexSubject, tree.Definition.Name)));
             additions.Add(new RegistrationSlot(tree, owner, order, location));
         }

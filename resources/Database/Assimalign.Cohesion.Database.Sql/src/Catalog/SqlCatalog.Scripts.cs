@@ -149,7 +149,7 @@ public sealed partial class SqlCatalog
             Write(0, cancellationToken, transaction =>
             {
                 var record = new DatabaseKeyWriter().AppendInt32(scriptStateRecordKind).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
-                var location = _storage.Upsert(transaction, metadataOwner, _scriptStateLocation, record);
+                var location = _storage.WriteCatalogRecord(transaction, _scriptStateLocation, record);
                 return () =>
                 {
                     _scriptStateLocation = location;
@@ -216,18 +216,18 @@ public sealed partial class SqlCatalog
             {
                 var prior = previous[old++];
                 next[i] = prior.Data.AsSpan().SequenceEqual(data) ? prior :
-                    new ScriptRecord(data, _storage.Upsert(transaction, metadataOwner, prior.Location, data));
+                    new ScriptRecord(data, _storage.WriteCatalogRecord(transaction, prior.Location, data));
             }
             else
             {
-                next[i] = new ScriptRecord(data, _storage.Insert(transaction, metadataOwner, data));
+                next[i] = new ScriptRecord(data, _storage.WriteCatalogRecord(transaction, null, data));
             }
         }
         while (old < previous.Length) { Delete(previous[old++]); }
         return next;
 
         void Delete(ScriptRecord record)
-            => _storage.Delete(transaction, metadataOwner, record.Location.PageId, record.Location.SlotIndex);
+            => _storage.DeleteCatalogRecord(transaction, record.Location.PageId, record.Location.SlotIndex);
     }
 
     // Check the generation and encoding before any independently committed effect.

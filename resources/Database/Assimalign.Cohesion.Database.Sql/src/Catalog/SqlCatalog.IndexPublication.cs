@@ -90,7 +90,7 @@ public sealed partial class SqlCatalog
             ulong owner = _nextObjectId;
             Write(unchecked((long)owner), token, transaction =>
             {
-                var location = _storage.Insert(transaction, owner, SqlReclamationRecord.Encode(owner, schema, name));
+                var location = _storage.WriteCatalogRecord(transaction, null, SqlReclamationRecord.Encode(owner, schema, name));
                 var counter = PersistCounter(transaction, checked(owner + 1), _ddlGeneration);
                 var intent = new SqlReclamationIntent(location.PageId, location.SlotIndex);
                 lock (_sync)
@@ -120,7 +120,7 @@ public sealed partial class SqlCatalog
         foreach (ulong owner in owners)
         {
             var intent = _pendingReclamations[owner];
-            _storage.Delete(transaction, owner, intent.PageId, intent.SlotIndex);
+            _storage.DeleteCatalogRecord(transaction, intent.PageId, intent.SlotIndex);
         }
         return () =>
         {
@@ -141,7 +141,7 @@ public sealed partial class SqlCatalog
         {
             var table = FindTableByObjectId(tree.ObjectId)!;
             ulong owner = PhysicalIndexOwner(tree);
-            var location = _storage.Insert(transaction, owner, SqlReclamationRecord.Encode(owner, table.Schema, table.Name));
+            var location = _storage.WriteCatalogRecord(transaction, null, SqlReclamationRecord.Encode(owner, table.Schema, table.Name));
             return (Owner: owner, Intent: new SqlReclamationIntent(location.PageId, location.SlotIndex));
         }).ToArray();
         lock (_sync)

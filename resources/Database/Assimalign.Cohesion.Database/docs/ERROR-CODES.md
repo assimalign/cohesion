@@ -374,7 +374,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05017 | Execution/budgets |
 | CS05032 | Execution/budgets |
 | CS05036 | Repeated target modification by ON CONFLICT or MERGE |
-| CS05042 | An execution limit is exceeded, including an 8,092-byte catalog definition limit or a 1,024-byte encoded index payload limit per row version (54000) |
+| CS05042 | An execution limit is exceeded, including an 8,076-byte catalog definition limit or a 1,024-byte encoded index payload limit per row version (54000) |
 | CS05043 | Execution/budgets |
 | CS05045 | Execution/budgets |
 | CS05057 | Execution/budgets, including an aggregate in a CHECK |

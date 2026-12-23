@@ -277,7 +277,7 @@ public sealed partial class SqlTableRewriteTests
                 {
                     // This boundary is inside reclamation, after durable frees and before
                     // the catalog removes the intent. Checkpoint both stores here too.
-                    SqlTestCatalog.IntentPages(database, owner).ShouldNotBeEmpty();
+                    SqlTestCatalog.IntentCount(database, owner).ShouldBe(1);
                     database.Coordinator.Checkpoint(timeout.Token);
                     SqlTestCatalog.Checkpoint(database);
                     Interlocked.Increment(ref freedBeforeIntentRemoval);

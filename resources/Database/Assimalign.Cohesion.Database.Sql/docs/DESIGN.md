@@ -3703,12 +3703,12 @@ whole text-to-refusal allocation tests cover 16 MiB qualified, explicit, view an
 Backing capacities are also capped at 1,664; bounded scalar lists and set operands allocate
 their known count, and star/name lists grow only after admission with clamped capacity.
 
-The table catalog independently admits only one 8,092-byte record (SqlCatalog.cs,
-EncodeTableRecord/EnsureStorable). Its widest minimal-name table has 193 columns:
-193 shortest printable names encode to 8,090 bytes; 194 encode to 8,132 and fail CS05042.
-Even all 95 distinct non-whitespace, nonzero one-byte names cannot fit a 194th column
-(8,105 bytes with two-byte names thereafter). Defaults, constraints, longer identifiers
-and dropped ordinals only reduce this width, so a stored table alone cannot reach 1,664.
+The table definition must fit an 8,076-byte catalog payload (SqlCatalog.cs,
+EncodeTableRecord/EnsureStorable). With the shortest printable names, 192 columns
+encode to 8,048 bytes and 193 to 8,090 bytes, which fails CS05042. Even with
+95 distinct non-whitespace, nonzero one-byte names and two-byte names thereafter,
+194 columns need 8,105 bytes. Defaults, constraints, longer identifiers and dropped
+ordinals only reduce this width, so a stored table alone cannot reach 1,664.
 
 | Code | Condition | SQLSTATE |
 | --- | --- | --- |
@@ -5848,7 +5848,7 @@ allocator/directory/journal critical sections retain the storage kernel's normal
 no shared SQL apply gate, live table lock or catalog lock covers batch I/O. Every free is WAL-covered,
 removes its owner tag and enters the FSM only after commit. Recovery rebuilds owner directories
 and the FSM from recovered headers, so an interrupted batch is either undone or absent from the
-next batch. The worker deletes its dedicated catalog intent page only after all data commits are
+next batch. The worker deletes the catalog intent record only after all data commits are
 durable; a crash before this deletion merely discovers zero remaining pages. There is no separate
 progress cursor to commit incorrectly. Object identities are never reused, so CREATE with the same
 name is independent, including after a reopen. Closing cancels and joins a batch before closing
@@ -5888,7 +5888,7 @@ check exact FSM accounting and physical file-length stability when the freed pag
 The purge worker uses `HasWork` as a scheduling hint. An observer can read an idle worker
 just before discovery consumes its request, then read zero pending owners before discovery
 publishes the first fence. `SqlTableReclamationTests` waits for the retired identities to
-lose their data, index and catalog pages, for the catalog intents to clear and for the purge
+lose their data and index pages, for the catalog intents to clear and for the purge
 lane to finish its visit. The lane can be idle between visits, and the TRUNCATE visibility
 marker can temporarily hide an intent while the old owner still holds pages.
 
@@ -6305,7 +6305,7 @@ closure. Dependency errors name the view and use CS03302 (PostgreSQL
 Views join TABLES, COLUMNS, OBJECT_OWNERSHIP and INFORMATION_SCHEMA.VIEWS; catalog snapshots
 contain their immutable descriptions. Session DDL creates Adhoc views; declared scripts use
 Schema ownership and atomic V: publication and absence receipts. View CREATE/DROP is
-self-committing and returns CS04003 in explicit transactions. The catalog stores views in kind 6. The encoded record is limited to **8,092 bytes** and rejected before
+self-committing and returns CS04003 in explicit transactions. The catalog stores views in kind 6. The encoded payload is limited to **8,076 bytes** and rejected before
 publication if larger. MATERIALIZED, recursive, temporary and updatable views, options and CHECK
 OPTION remain excluded. The dialect records the complete executable surface.
 
@@ -7011,7 +7011,7 @@ project reference or InternalsVisibleTo change is required.
     table with dropped columns the refusal counts them and names the remedy,
     calling RewriteTableAsync (or recreating the table and copying its rows), since a fresh owner starts
     without dropped ordinals (`SqlCatalogDroppedColumnTests`: a two-column table
-    reaches the bound after 1,588 ADD/DROP cycles, where PostgreSQL stops at
+    reaches the bound after about 1,580 ADD/DROP cycles, where PostgreSQL stops at
     "tables can have at most 1600 columns", `tablecmds.c:7445-7452`).
     Compacting the layout would need a rewrite that moves every version to the
     new layout and rebuilds every index and version-store location, which is
@@ -9328,7 +9328,7 @@ and add it again" as the only remedy.
   `Check_LongConjunction_ShouldDeclareOpenAndEnforceInLinearTime` declares, reopens
   and enforces a 400-term AND. An AND chain is one n-ary node (#1151), so its
   length costs no nesting; what bounds it is the catalog record that holds the
-  table's definition, 8,092 bytes with the CHECK text included, and a larger
+  table's definition, 8,076 bytes with the CHECK text included, and a larger
   definition fails its DDL with a `SqlCatalogException` and stores nothing.
 - **The nesting limit cannot strand a definition (#1151).** The DDL parses with the
   engine's configured expression limit, and `Canonicalize` re-parses the canonical
@@ -11688,10 +11688,10 @@ the stored table definition. A case-insensitive lookup can match a spelling with
 UTF-8 bytes, but the intent always fits within the size of the definition it retires.
 In one commit, DROP writes the intent, removes table and index descriptions and
 registrations, advances the DDL generation and records the statement receipt for
-declared scripts. Its work is constant in data-page count. The retired id owns the
-intent page in the catalog file set. Normal metadata uses owner zero.
-Maintenance can therefore remove the intent without modifying a live
-catalog page. Load rejects duplicate retired identities and an identity both live and retired,
+declared scripts. Its work is constant in data-page count. The worker finds the
+retired object or tree by the id in the intent payload. The record can share a
+page with live metadata and survives the release of every page of that id.
+Load rejects duplicate retired identities and an identity both live and retired,
 and advances the identity allocator past every pending id. Reusing a name never reuses its id.
 
 The catalog loads each intent's identity and record location at open. It adds the intent
@@ -11717,6 +11717,15 @@ pages is harmless and completes on retry. Catalog itself never walks or frees th
 The #1443 review kept record-space format 11 unchanged. #1437 advances it to 12 for CHAR, as described above.
 
 #### Catalog: Record admission
+
+Every catalog record occupies a slot on a Data page of owner 0, including each
+reclamation intent. `SqlStorage.WriteCatalogRecord` prefixes the encoded payload
+with 16 zero bytes (`RecordVersionStamp.HeaderSize`). Catalog changes commit in
+their own brackets, so recovery finds no writer to undo and purge finds no
+deleter to prune. The payload limit is 8,076 bytes
+(`SlottedPage.MaxRecordSize - RecordVersionStamp.HeaderSize`). On load,
+`SqlStorage.CatalogPayload` checks and strips the prefix. A short or nonzero
+prefix reports `CS06059` with the page and slot.
 
 The current record-space format is 51. Kinds 3, 6 and 9 store index registrations,
 views and sequences. The read-only probe locates kind 8 before decoding the rest of
@@ -11802,7 +11811,7 @@ dropped list.
   below. When a table that has dropped columns outgrows the record, the refusal
   counts them and recommends RewriteTableAsync or recreating and copying the table;
   both publish a fresh physical owner without dropped ordinals (`EncodeTable`; a
-  two-column table reaches the limit after 1,588 ADD/DROP cycles).
+  two-column table reaches the limit after about 1,580 ADD/DROP cycles).
   RewriteTableAsync compacts the layout through the recoverable replacement described
   below; older snapshots retain the original physical owner and layout.
 - **Every alteration carries the layout.** ADD/DROP COLUMN and ADD/DROP CONSTRAINT
@@ -11869,16 +11878,12 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
 - **A dedicated catalog storage file set.** Each database uses a separate
   `SqlStorage` for the catalog so that metadata has its own journal and checkpoint.
   [Catalog publication](#catalog-publication) controls admission, transaction lifetime
-  and confirmation. `SqlCatalog` holds an internal `SqlCatalogStorage` adapter that
-  keeps the storage private.
-  All catalog writes pass the physical owner explicitly. Ordinary metadata uses
-  owner zero. A reservation or retirement intent uses the object or tree owner it
-  names. Before updating or deleting a slot, the adapter checks the page header's
-  owner against the supplied owner. A mismatch raises a corruption error with the
-  page and slot. The adapter stores each encoded tuple verbatim, updating in place
-  when it fits. A growing tuple that needs relocation uses that same check for
-  the delete and reinsertion in the same transaction. Storage schedules empty-page
-  release on the last deletion.
+  and confirmation. `SqlCatalog` holds its `SqlStorage` directly and uses the
+  record operations described in [Record admission](#catalog-record-admission).
+  Updates and deletes check the page header's owner before mutation. A mismatch
+  raises a corruption error with the page and slot. An update that outgrows its
+  slot deletes and reinserts the record in the same transaction. Storage schedules
+  empty-page release on the last deletion.
 - **Self-committing DDL.** Each publication commits its own storage transaction
   before the call returns. The engine holds grants on affected tables through
   publication. A replacement function staged in a user transaction publishes
@@ -11892,11 +11897,9 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   delete + insert — when it grows). Per-column records would buy nothing at this
   scale and cost multi-record consistency. A record lives in one slotted-page slot,
   so each table definition, index description and index registration is limited to
-  `SlottedPage.MaxRecordSize` (8,092 bytes) encoded. The encoders check that limit
-  before storage is touched and throw `SqlCatalogException` naming the object and both
-  sizes; the definition in memory and on disk stays the last one that fit (#1157
-  review — it used to surface as a raw `SlottedPageException` from the relocation's
-  insert). Definitions larger than a page wait for overflow records.
+  an encoded payload of 8,076 bytes. Before touching storage the encoders check
+  that limit and throw `SqlCatalogException` naming the object and both sizes.
+  The definition in memory and on disk stays the last one that fit.
 - **Object identities are catalog-assigned `ulong`s** persisted with a counter
   record, monotonic across reopen (the loader also raises the counter past every
   loaded table, so a torn counter update can never recycle an id). Data rows,
@@ -12254,9 +12257,9 @@ Each nonempty list is a source-generated UTF-8 JSON array. The codec splits its
 bytes across records, even within a value. Each continuation carries a zero-based
 Int32 ordinal within the section and one binary chunk. Empty lists need no records.
 For a name of N encoded bytes, including escaping of zero bytes, the header uses
-125 + N bytes. Continuations use 90 + N bytes plus at most 8,002 − N bytes of payload.
-Only the last chunk of each list can be short. The 8,092-byte limit applies to
-each record. Builders limit script names to 128 UTF-16 code units.
+125 + N bytes. Continuations use 90 + N bytes plus at most 7,986 − N bytes of payload.
+Only the last chunk of each list can be short. The 8,076-byte limit applies to
+each encoded payload. Builders limit script names to 128 UTF-16 code units.
 
 One catalog transaction stages the header, changes to the three lists and any
 associated DDL. The writer reuses unchanged chunks, relocates growing tails when
@@ -12313,8 +12316,8 @@ immutable descriptions; tables retain their own stored-only shape. View columns 
 in catalog metadata, following PostgreSQL's unconstrained view attributes
 (`src/backend/catalog/information_schema.sql:674-676`). The new format-23 record stores no nullability
 flag, and COLUMNS never needs to bind a view body. No interface, friend grant or language reference
-was added. The catalog stores views in kind 6. The encoded record must fit one page
-(**8,092 bytes**); oversized definitions fail CREATE with CS03033.
+was added. The catalog stores views in kind 6. The encoded payload must fit one slot with its prefix
+(**8,076 bytes**); oversized definitions fail CREATE with CS03033.
 View refusals carry structured diagnostics on SqlCatalogException, including CS03033 for
 incompatible replacement and oversized records, so the wire preserves the same code.
 
@@ -12379,15 +12382,12 @@ by — `Assimalign.Cohesion.Database.Storage`.
   giving each table page locality: table scans (`GetUnitIterator(objectId)`) touch
   only that table's pages. `DROP TABLE` durably retires the identity in the catalog;
   SQL's version-purge worker releases at most 32 owned data/index pages per batch after
-  Build and the old-reader horizon. The ownerless
-  overloads write the shared (owner-zero) space — the catalog file set's layout,
-  where kind-discriminated metadata records are few and scanned as a whole.
-  Reclamation intents (catalog kind 14, SQL format 11) instead use a private page owned
-  by the retired table id, so completing cleanup never edits live metadata. The existing
-  transactional `FreeOwnerPages` accepts a positive batch bound; recovered page headers
-  rebuild both directories and the FSM, making repeated batches crash-safe. Data frees
-  are durable before the intent is removed from the separate catalog file set. No SQL
-  storage layout/header version changes; the SQL engine's format gate moved from 10 to 11.
+  Build and the old-reader horizon. The public row operations that write refuse
+  owner zero, which belongs to the catalog. An update or a delete checks the owner
+  of the target page before it takes the page. The transactional
+  `FreeOwnerPages` accepts a positive batch bound. Recovered page headers rebuild
+  both directories and the FSM, making repeated batches crash-safe. Data frees
+  are durable before the intent is removed from the separate catalog file set.
   The catalog owns intent retirement. The worker copies pending identities under
   `_sync` and releases it before any data-page batch. Review crash tests cover
   active-batch interruption and final retirement in synchronous/grouped modes,

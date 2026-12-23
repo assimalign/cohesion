@@ -88,6 +88,14 @@ public sealed class SqlScriptReceiptBoundaryTests
             ReadChunk(records[3 + i].Data, i).Length.ShouldBe(capacity);
         }
         if (extra > 0) { ReadChunk(records[^1].Data, 2).Length.ShouldBe(1); }
+        using var stored = SqlTestCatalog.Scan(storage);
+        int full = 0;
+        while (stored.MoveNext())
+        {
+            stored.Current.Kind.ShouldBe(12);
+            if (stored.Current.Bytes.Length == SqlTestCatalog.PrefixLength + SqlTestCatalog.PayloadLimit) { full++; }
+        }
+        full.ShouldBe(2);
         loaded.StatementParameterTypes.ShouldHaveSingleItem().ShouldHaveSingleItem().ShouldBe(parameter);
         _output.WriteLine($"Name {nameLength}, envelope {envelope}, capacity {capacity}, parameter bytes {2 * capacity + extra}, record lengths {string.Join(", ", records.Select(record => record.Data.Length))}.");
     }

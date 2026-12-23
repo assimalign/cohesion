@@ -1,9 +1,12 @@
 using System;
+using System.Globalization;
+using System.IO;
 using System.Threading;
 
-namespace Assimalign.Cohesion.Database.Sql.Storage;
-
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
+
+namespace Assimalign.Cohesion.Database.Sql.Storage;
 
 /// <summary>
 /// Provides a row-oriented storage engine built on the shared page-based storage layer.
@@ -13,7 +16,7 @@ using Assimalign.Cohesion.Database.Storage;
 /// Each <see cref="SqlStorage"/> instance manages three file assets: data (<c>.dat</c>),
 /// journal (<c>.log</c>), and backup (<c>.bak</c>). Use the static factory methods
 /// <see cref="Create(StorageStream, StorageStream, StorageStream, string)"/> and
-/// <see cref="Open(StorageStream, StorageStream, StorageStream)"/> to create or open
+/// <see cref="Open(StorageStream, StorageStream, StorageStream, bool)"/> to create or open
 /// storage instances.
 /// </remarks>
 /// <example>
@@ -29,7 +32,9 @@ using Assimalign.Cohesion.Database.Storage;
 /// BitConverter.TryWriteBytes(row1, 1);
 /// System.Text.Encoding.UTF8.GetBytes("Alice").CopyTo(row1.AsSpan(4));
 ///
-/// var (page1, slot1) = storage.InsertRow(row1);
+/// using var transaction = storage.BeginTransaction();
+/// var (page1, slot1) = storage.InsertRow(transaction, 1, row1);
+/// transaction.Commit();
 ///
 /// // Read a row back
 /// ReadOnlyMemory&lt;byte&gt; rowData = storage.ReadRow(page1, slot1);
@@ -43,6 +48,8 @@ using Assimalign.Cohesion.Database.Storage;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Storage.SqlStorage.DebugView))]
 public sealed class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
 {
+    internal const ulong CatalogOwner = 0;
+
     internal Internal.SqlRowVersionLinks RowVersionLinks { get; } = new();
 
     private SqlStorage(StorageStream data, StorageStream journal, StorageStream backup)
@@ -164,38 +171,22 @@ public sealed class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
     public StorageJournal WriteAheadJournal => WriteAheadLog;
 
     /// <summary>
-    /// Inserts a row with auto-commit semantics using the selected durability policy.
-    /// </summary>
-    /// <param name="row">The serialized row bytes.</param>
-    /// <returns>The page and slot location where the row was written.</returns>
-    public (PageId PageId, int SlotIndex) InsertRow(ReadOnlySpan<byte> row)
-    {
-        return InsertRecord(row);
-    }
-
-    /// <summary>
-    /// Inserts a row within a storage transaction.
-    /// </summary>
-    /// <param name="transaction">The owning storage transaction.</param>
-    /// <param name="row">The serialized row bytes.</param>
-    /// <returns>The page and slot location where the row was written.</returns>
-    public (PageId PageId, int SlotIndex) InsertRow(StorageTransaction transaction, ReadOnlySpan<byte> row)
-    {
-        return InsertRecord(transaction, row);
-    }
-
-    /// <summary>
     /// Inserts a row into the specified owner's record chain within a storage
     /// transaction. The SQL engine passes the owning table's object id, giving each
     /// table per-object page locality: scans scoped to the table touch only its own
     /// pages.
     /// </summary>
     /// <param name="transaction">The owning storage transaction.</param>
-    /// <param name="ownerId">The owning table's object id; zero is the shared space.</param>
+    /// <param name="ownerId">The owning table's nonzero object id.</param>
     /// <param name="row">The serialized row bytes.</param>
     /// <returns>The page and slot location where the row was written.</returns>
+    /// <exception cref="ArgumentException"><paramref name="ownerId"/> is reserved for the catalog.</exception>
     public (PageId PageId, int SlotIndex) InsertRow(StorageTransaction transaction, ulong ownerId, ReadOnlySpan<byte> row)
     {
+        if (ownerId == CatalogOwner)
+        {
+            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogOwnerReserved, ownerId), nameof(ownerId));
+        }
         return InsertRecord(transaction, ownerId, row);
     }
 
@@ -205,20 +196,10 @@ public sealed class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
     /// <param name="pageId">The page containing the row.</param>
     /// <param name="slotIndex">The slot index within the page.</param>
     /// <returns>A copy of the row bytes.</returns>
+    /// <exception cref="StorageException">The page cannot be read.</exception>
     public ReadOnlyMemory<byte> ReadRow(PageId pageId, int slotIndex)
     {
         return ReadRecord(pageId, slotIndex);
-    }
-
-    /// <summary>
-    /// Updates a row at the specified page and slot with auto-commit semantics.
-    /// </summary>
-    /// <param name="pageId">The page containing the row.</param>
-    /// <param name="slotIndex">The slot index within the page.</param>
-    /// <param name="row">The new row bytes.</param>
-    public void UpdateRow(PageId pageId, int slotIndex, ReadOnlySpan<byte> row)
-    {
-        UpdateRecord(pageId, slotIndex, row);
     }
 
     /// <summary>
@@ -228,19 +209,12 @@ public sealed class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
     /// <param name="pageId">The page containing the row.</param>
     /// <param name="slotIndex">The slot index within the page.</param>
     /// <param name="row">The new row bytes.</param>
+    /// <exception cref="ArgumentException">The page belongs to the catalog.</exception>
+    /// <exception cref="StorageException">The page cannot be read or changed.</exception>
     public void UpdateRow(StorageTransaction transaction, PageId pageId, int slotIndex, ReadOnlySpan<byte> row)
     {
+        VerifyRowPage(pageId);
         UpdateRecord(transaction, pageId, slotIndex, row);
-    }
-
-    /// <summary>
-    /// Deletes a row at the specified page and slot with auto-commit semantics.
-    /// </summary>
-    /// <param name="pageId">The page containing the row.</param>
-    /// <param name="slotIndex">The slot index within the page.</param>
-    public void DeleteRow(PageId pageId, int slotIndex)
-    {
-        DeleteRecord(pageId, slotIndex);
     }
 
     /// <summary>
@@ -249,9 +223,74 @@ public sealed class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
     /// <param name="transaction">The owning storage transaction.</param>
     /// <param name="pageId">The page containing the row.</param>
     /// <param name="slotIndex">The slot index within the page.</param>
+    /// <exception cref="ArgumentException">The page belongs to the catalog.</exception>
+    /// <exception cref="StorageException">The page cannot be read or changed.</exception>
     public void DeleteRow(StorageTransaction transaction, PageId pageId, int slotIndex)
     {
+        VerifyRowPage(pageId);
         DeleteRecord(transaction, pageId, slotIndex);
+    }
+
+    // Catch an incorrect row location before taking the page for writing.
+    // The caller still owns concurrency control for the row.
+    private void VerifyRowPage(PageId pageId)
+    {
+        if (PageManager.GetPageOwner(pageId) == CatalogOwner)
+        {
+            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogOwnerReserved, CatalogOwner), nameof(pageId));
+        }
+    }
+
+    // Catalog writes are self-committing. The zero stamp gives recovery and
+    // pruning neither a writer to undo nor a deleter to prune.
+    internal (PageId PageId, int SlotIndex) WriteCatalogRecord(StorageTransaction transaction,
+        (PageId PageId, int SlotIndex)? location, ReadOnlySpan<byte> payload)
+    {
+        int length = checked(RecordVersionStamp.HeaderSize + payload.Length);
+        Span<byte> record = length <= 512 ? stackalloc byte[length] : new byte[length];
+        record[..RecordVersionStamp.HeaderSize].Clear();
+        payload.CopyTo(record[RecordVersionStamp.HeaderSize..]);
+        if (location is { } existing)
+        {
+            VerifyOwner(existing.PageId, existing.SlotIndex);
+            try
+            {
+                UpdateRecord(transaction, existing.PageId, existing.SlotIndex, record);
+                return existing;
+            }
+            catch (SlottedPageException)
+            {
+                // The same bracket still owns the checked location.
+                DeleteRecord(transaction, existing.PageId, existing.SlotIndex);
+            }
+        }
+        return InsertRecord(transaction, CatalogOwner, record);
+    }
+
+    internal void DeleteCatalogRecord(StorageTransaction transaction, PageId pageId, int slotIndex)
+    {
+        VerifyOwner(pageId, slotIndex);
+        DeleteRecord(transaction, pageId, slotIndex);
+    }
+
+    private void VerifyOwner(PageId pageId, int slotIndex)
+    {
+        ulong actual = PageManager.GetPageOwner(pageId);
+        if (actual != CatalogOwner)
+        {
+            throw new StorageCorruptionException(pageId, slotIndex,
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogOwnerMismatch, CatalogOwner, actual));
+        }
+    }
+
+    internal static ReadOnlyMemory<byte> CatalogPayload(ReadOnlyMemory<byte> record)
+    {
+        if (record.Length < RecordVersionStamp.HeaderSize ||
+            record.Span[..RecordVersionStamp.HeaderSize].ContainsAnyExcept((byte)0))
+        {
+            throw new InvalidDataException(ErrorMessages.CatalogRecordStampInvalid);
+        }
+        return record[RecordVersionStamp.HeaderSize..];
     }
 
     /// <summary>
