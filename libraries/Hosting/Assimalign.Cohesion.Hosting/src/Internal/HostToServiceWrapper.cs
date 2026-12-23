@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -37,12 +38,12 @@ internal sealed class HostToServiceWrapper : IHostService
         {
             if (_startCompletionTask is { IsCompleted: false })
             {
-                throw new InvalidOperationException("The nested host is still starting.");
+                throw new InvalidOperationException(ErrorMessages.NestedHostStarting);
             }
 
             if (_stopTask is { IsCompleted: false })
             {
-                throw new InvalidOperationException("The nested host is still stopping.");
+                throw new InvalidOperationException(ErrorMessages.NestedHostStopping);
             }
 
             previousStopCancellationSource = _stopCancellationSource;
@@ -96,7 +97,7 @@ internal sealed class HostToServiceWrapper : IHostService
         if (_host.Context.State is not HostState.Started)
         {
             throw new HostStartupException(
-                $"Nested host '{_host.Id}' completed startup without reaching the Started state.");
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.NestedHostNotStarted, _host.Id));
         }
 
         // A nested host owns its shutdown request, but no RunAsync waits on it. Observe the

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="HostNotStarted" xml:space="preserve"><value>Host has not started.</value></data>
+  <data name="HostStopping" xml:space="preserve"><value>The host is stopping.</value></data>
+  <data name="HostStartupTimeout" xml:space="preserve"><value>Host '{0}' exceeded its startup readiness budget of {1}.</value></data>
+  <data name="HostRunActive" xml:space="preserve"><value>A host run is already active.</value></data>
+  <data name="ServiceStartFailures" xml:space="preserve"><value>One or more hosted services failed to start.</value></data>
+  <data name="ServiceStopFailures" xml:space="preserve"><value>One or more hosted services failed to stop.</value></data>
+  <data name="NestedHostStarting" xml:space="preserve"><value>The nested host is still starting.</value></data>
+  <data name="NestedHostStopping" xml:space="preserve"><value>The nested host is still stopping.</value></data>
+  <data name="NestedHostNotStarted" xml:space="preserve"><value>Nested host '{0}' completed startup without reaching the Started state.</value></data>
+</root>

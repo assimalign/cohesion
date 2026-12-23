@@ -431,7 +431,18 @@ finish. See the [SQL engine build phases](../../Assimalign.Cohesion.Database.Sql
 
 `DatabaseApplication` remains `Host<DatabaseApplicationContext>` and its context remains `HostContext`. `Run`, `RunAsync`, and `AsService` use the Hosting extensions. Embedded applications can use engines immediately after Build, or Run to wait for host shutdown without a listener.
 
-The application permits one start lifecycle. Repeated Start while started is a host no-op; restart after Stop or a failed start is rejected through the protected start hook, including interface/Run paths. Stop before first Start does not consume the attempt. Concurrent Start/Stop/Dispose is unsupported; concurrent Dispose calls alone share one cleanup task. Dispose is idempotent, stops if needed, and attempts all application-owned roots after failures. Provider/configuration outlive products that depend on them. Sessions remain caller-owned and must finish before application disposal. Borrowed SQL/KeyValue servers may terminally close their listeners during Stop despite remaining caller-owned for disposal.
+The application permits one start lifecycle. Concurrent starts enter that lifecycle once.
+A start while running returns immediately. The start hook rejects a restart after a stop or a
+failed start, including calls through the interface and `RunAsync`. A stop before the first
+start or during startup has no effect.
+
+Repeated and concurrent disposals share one cleanup task. The [host](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/docs/DESIGN.md#concurrent-lifecycle-calls)
+cancels a start in progress and waits for rollback and failure reporting. It waits for the
+started hook before stopping a running application. It also waits for a stop another caller
+began. Engines stay open until these operations finish. Disposal attempts every owned root
+even after failures. The provider and configuration outlive the products that depend on them.
+Callers must finish their sessions before disposal. Borrowed SQL and KeyValue servers may
+close their listeners permanently during stop. Their callers still own disposal.
 
 Health observes distinct engines, states and workers from the frozen runtime registry.
 

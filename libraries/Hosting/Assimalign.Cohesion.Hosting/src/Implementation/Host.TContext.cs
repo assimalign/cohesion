@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -28,20 +29,17 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
     private static readonly TimeSpan _startFailureReportingTimeout = TimeSpan.FromSeconds(1);
     private readonly HostOptions<TContext> _options;
 
-    // Execution Context Info
-    private CancellationTokenSource? _cancellationTokenSource;
-    private TaskCompletionSource<Host<TContext>>? _taskCompletionSource;
+    private readonly Lock _lifecycle = new();
+    private CancellationTokenSource? _shutdown;
     private HostRun? _hostRun;
+    private Task _starting = Task.CompletedTask;
+    private Task _stopping = Task.CompletedTask;
     private Exception? _startFailureHookException;
-
-    // State Flags
+    private bool _disposing;
     private bool _isDisposed;
-    private bool _isInit;
-
 
     protected Host(HostOptions<TContext> options)
     {
-        // Set Options
         _options = ArgumentNullException.ThrowIfNull<HostOptions<TContext>>(options);
     }
 
@@ -51,65 +49,101 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
 
     internal Exception? StartFailureHookException => _startFailureHookException;
 
-
     Task IHost.StartAsync(CancellationToken cancellationToken)
-    {
-        return StartAsyncCore(cancellationToken);
-    }
+        => StartOrJoinAsync(cancellationToken);
 
-    private async Task StartAsyncCore(CancellationToken callerCancellationToken)
+    private async Task StartOrJoinAsync(CancellationToken token, HostRun? run = null)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, this);
-
-        if (Context.State is HostState.Starting or HostState.Started)
+        TContext context = Context;
+        TaskCompletionSource? owner = null;
+        Task starting;
+        Task? shutdownRequested;
+        CancellationTokenSource shutdown;
+        // A pre-cancelled run still starts once and drains immediately.
+        CancellationToken startToken = run is not null && token.IsCancellationRequested ? CancellationToken.None : token;
+        lock (_lifecycle)
         {
-            return;
+            // The lifetime this run joined can end before the run gets here.
+            if (run is not null && (run != _hostRun || run.HasBegunStopping)) { return; }
+            ObjectDisposedException.ThrowIf(_disposing, this);
+
+            switch (context.State)
+            {
+                case HostState.Stopping:
+                    throw new InvalidOperationException(ErrorMessages.HostStopping);
+                case HostState.Starting:
+                case HostState.Started:
+                    if (run is null) { return; }
+                    shutdown = _shutdown!;
+                    break;
+                default:
+                    startToken.ThrowIfCancellationRequested();
+                    owner = Track(ref _starting);
+                    _shutdown = shutdown = new CancellationTokenSource();
+                    context.BeginStart(() => HostShutdownSignals.RequestShutdown(shutdown));
+                    break;
+            }
+            starting = _starting;
+            shutdownRequested = run is null ? null : context.WaitForShutdownAsync();
         }
 
-        // A start the caller cancelled before it began is refused without a state change, a
-        // rollback or the start-failure hook.
-        callerCancellationToken.ThrowIfCancellationRequested();
+        if (owner is not null)
+        {
+            try
+            {
+                await StartServicesAsync(startToken, shutdown, starting).ConfigureAwait(false);
+            }
+            finally
+            {
+                owner.SetResult();
+            }
+        }
+        else
+        {
+            // A run joining someone else's start can cancel that start, even while a
+            // service is waiting for cancellation. Target only the captured lifetime.
+            using var registration = token.Register(() => HostShutdownSignals.RequestShutdown(shutdown));
+            await starting.ConfigureAwait(false);
+        }
 
+        if (shutdownRequested is not null)
+        {
+            try
+            {
+                await shutdownRequested.WaitAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                // Cancellation after readiness asks the run to drain with a fresh budget.
+            }
+        }
+    }
+
+    private async Task StartServicesAsync(
+        CancellationToken callerCancellationToken,
+        CancellationTokenSource shutdown,
+        Task attempt)
+    {
         using var startupTimeoutSource = new CancellationTokenSource();
         bool serviceStartupEntered = false;
         try
         {
-            Init(callerCancellationToken);
-
-            CancellationTokenSource runCancellationTokenSource = _cancellationTokenSource!;
-            Action shutdownCallback = () =>
-            {
-                try
-                {
-                    runCancellationTokenSource.Cancel();
-                }
-                catch (ObjectDisposedException)
-                {
-                    // The host already stopped and reset this run's state.
-                }
-            };
-
-            // Publish the shutdown callback and the Starting state atomically. Once callers can
-            // observe Starting, Shutdown must be accepted for this run and must not be erased by
-            // a later state transition.
-            Context.BeginStart(shutdownCallback);
-
             if (_options.StartupTimeout != Timeout.InfiniteTimeSpan)
             {
                 startupTimeoutSource.CancelAfter(_options.StartupTimeout);
             }
 
             using var cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(
-                runCancellationTokenSource.Token,
+                callerCancellationToken,
+                shutdown.Token,
                 startupTimeoutSource.Token);
 
             CancellationToken cancellationToken = cancellationTokenSource.Token;
 
-            // A cancelled start (caller token or StartupTimeout) signals shutdown so a parked
-            // RunAsync can unwind. Init has always run by this point, so the shutdown callback
-            // is set; the registration dies with the startup token source.
+            TContext context = Context;
+            // Notify context waiters on caller cancellation or startup timeout too.
             using CancellationTokenRegistration startupCancellationRegistration =
-                cancellationToken.Register(Context.Shutdown);
+                cancellationToken.Register(context.Shutdown);
 
             await OnStartingAsync(cancellationToken).ConfigureAwait(false);
             _startFailureHookException = null;
@@ -119,7 +153,7 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
             bool concurrent = _options.StartServicesConcurrently;
             bool abortOnFirstException = !concurrent;
 
-            IEnumerable<IHostService> services = Context.HostedServices;
+            IEnumerable<IHostService> services = context.HostedServices;
             IEnumerable<IHostLifecycleService>? lifecycleServices = GetLifecycleServices(services);
 
             if (lifecycleServices is not null)
@@ -161,12 +195,16 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
                 ThrowIfError();
             }
 
-            // A service is allowed to ignore its cancellation token. Re-check the combined
-            // startup token before publishing readiness so an expired budget can never become
-            // a transient or successful Started transition.
-            cancellationToken.ThrowIfCancellationRequested();
-
-            SetState(HostState.Started);
+            // Once Started is visible a direct stop can end this lifetime, even from
+            // OnStartedAsync. No startup callback may then target a later lifetime.
+            startupCancellationRegistration.Dispose();
+            lock (_lifecycle)
+            {
+                // A service may have ignored cancellation. Never publish readiness after it.
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_disposing) { throw new OperationCanceledException(cancellationToken); }
+                context.SetState(HostState.Started);
+            }
 
             await OnStartedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -182,7 +220,7 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
                     }
                     else
                     {
-                        throw new AggregateException("One or more hosted services failed to start.", exceptions);
+                        throw new AggregateException(ErrorMessages.ServiceStartFailures, exceptions);
                     }
                 }
             }
@@ -206,17 +244,17 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
 
             // A failed or cancelled start must not wedge the host in Starting with
             // partially-started services leaked: compensate, mark Failed, rethrow.
-            await RollbackStartAsync(serviceStartupEntered).ConfigureAwait(false);
+            await RollbackStartAsync(serviceStartupEntered, shutdown).ConfigureAwait(false);
 
             Exception startFailure = startupTimedOut
                 ? new HostStartupException(
-                    $"Host '{Id}' exceeded its startup readiness budget of {_options.StartupTimeout}.",
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.HostStartupTimeout, Id, _options.StartupTimeout),
                     exception)
                 : exception;
 
             if (serviceStartupEntered && !callerCancelled)
             {
-                await ReportStartFailureAsync(startFailure).ConfigureAwait(false);
+                await ReportStartFailureAsync(startFailure, attempt).ConfigureAwait(false);
             }
 
             if (startupTimedOut)
@@ -240,7 +278,7 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
         return failures.Count > 0 && failures.All(static failure => failure is OperationCanceledException);
     }
 
-    private async Task ReportStartFailureAsync(Exception startFailure)
+    private async Task ReportStartFailureAsync(Exception startFailure, Task attempt)
     {
         var reportingCancellation = new CancellationTokenSource();
         // An override can block before returning its Task. Use a dedicated thread so it
@@ -255,14 +293,18 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
         catch (Exception hookException)
         {
             // Includes budget expiry. A reporting failure never replaces the start failure.
-            _startFailureHookException = hookException;
+            lock (_lifecycle)
+            {
+                // A retry can already be running. Attach the old report only to its own failure.
+                if (_starting == attempt) { _startFailureHookException = hookException; }
+            }
             try
             {
                 startFailure.Data["Assimalign.Cohesion.Hosting.StartFailureHookException"] = hookException;
             }
             catch (Exception)
             {
-                // The host field retains the reporting failure for debugger inspection.
+                // The current attempt also keeps its report for debugger inspection.
             }
         }
         finally
@@ -286,63 +328,83 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
         => task.ContinueWith(static completed => { _ = completed.Exception; }, CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-    async Task IHost.StopAsync(CancellationToken cancellationToken)
+    Task IHost.StopAsync(CancellationToken cancellationToken)
+        => StopAsyncCore(cancellationToken, checkDisposed: true);
+
+    private async Task StopAsyncCore(CancellationToken token, bool checkDisposed = false, HostRun? expected = null)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, this);
-
-        // Check: a never-started (Idle) host has nothing to stop - disposing one must be a
-        // no-op - and a failed start has already been rolled back, so stopping a Failed
-        // host is a clean no-op rather than a second teardown. Starting/Stopping/Stopped
-        // guard re-entrancy. Only a Started host proceeds, which also guarantees the
-        // per-run state from Init exists.
-        HostRun? hostRun = Volatile.Read(ref _hostRun);
-        Action? beginRunStop = hostRun is null ? null : hostRun.BeginStopping;
-        if (!Context.TryBeginStop(beginRunStop))
+        TContext context = Context;
+        HostRun? run;
+        TaskCompletionSource owner;
+        lock (_lifecycle)
         {
-            return;
+            ObjectDisposedException.ThrowIf(checkDisposed && _isDisposed, this);
+            run = _hostRun;
+            if (expected is not null && run != expected) { return; }
+            if (!context.TryBeginStop(run is null ? null : run.BeginStopping)) { return; }
+            owner = Track(ref _stopping);
         }
 
-        // A direct StopAsync wakes its parked RunAsync immediately. The run then joins this
-        // HostRun's stop-completion signal so it observes the whole drain and the same failure
-        // instead of racing ahead of the direct caller.
-        if (hostRun is not null)
-        {
-            _taskCompletionSource?.TrySetResult(this);
-        }
-
-        Exception? stopException = null;
+        Exception? failure = null;
         try
         {
-            await StopCoreAsync(cancellationToken).ConfigureAwait(false);
+            await StopServicesAsync(token).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
-            stopException = exception;
+            failure = exception;
             throw;
         }
         finally
         {
-            if (hostRun is not null)
-            {
-                hostRun.CompleteStop(stopException);
-            }
+            run?.CompleteStop(failure);
+            owner.SetResult();
         }
     }
 
-    private async Task StopCoreAsync(CancellationToken cancellationToken)
+    private async Task StopServicesAsync(CancellationToken cancellationToken)
     {
         using var cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-
-        if (_options.ShutdownTimeout != Timeout.InfiniteTimeSpan)
+        var exceptions = new List<Exception>();
+        try
         {
-            cancellationTokenSource.CancelAfter(_options.ShutdownTimeout);
+            if (_options.ShutdownTimeout != Timeout.InfiniteTimeSpan)
+            {
+                cancellationTokenSource.CancelAfter(_options.ShutdownTimeout);
+            }
+
+            cancellationToken = cancellationTokenSource.Token;
+            await DrainServicesAsync(cancellationToken, exceptions).ConfigureAwait(false);
+        }
+        finally
+        {
+            Reset(HostState.Stopped);
         }
 
-        cancellationToken = cancellationTokenSource.Token;
+        await OnStoppedAsync(cancellationToken).ConfigureAwait(false);
 
-        await OnStoppingAsync(cancellationToken).ConfigureAwait(false);
+        if (exceptions.Count == 1)
+        {
+            ExceptionDispatchInfo.Capture(exceptions[0]).Throw();
+        }
+        if (exceptions.Count > 1)
+        {
+            throw new AggregateException(ErrorMessages.ServiceStopFailures, exceptions);
+        }
+    }
 
-        List<Exception> exceptions = new();
+    private async Task DrainServicesAsync(CancellationToken cancellationToken, List<Exception> exceptions)
+    {
+        try
+        {
+            await OnStoppingAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            // Publishing Stopped permits an immediate restart. Drain the services first.
+            exceptions.Add(failure);
+        }
+
         bool concurrent = _options.StopServicesConcurrently;
 
         // Shutdown is best-effort: a failing service must not leak the ones behind it, so
@@ -385,31 +447,6 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
                 (service, token) => service.StoppedAsync(token))
                 .ConfigureAwait(false);
         }
-
-        SetState(HostState.Stopped);
-
-        // Ensure an ordinary RunAsync that is waiting on the run signal is unparked, then
-        // reset run-state here in the coordinator - deliberately not in the OnStoppedAsync
-        // hook, so a subclass override that forgets to call base cannot wedge a later restart.
-        _taskCompletionSource?.TrySetResult(this);
-
-        Reset();
-
-        await OnStoppedAsync(cancellationToken).ConfigureAwait(false);
-
-        if (exceptions.Count > 0)
-        {
-            if (exceptions.Count == 1)
-            {
-                // Rethrow if it's a single error
-                Exception exception = exceptions[0];
-                ExceptionDispatchInfo.Capture(exception).Throw();
-            }
-            else
-            {
-                throw new AggregateException("One or more hosted services failed to stop.", exceptions);
-            }
-        }
     }
 
     void IDisposable.Dispose()
@@ -419,16 +456,17 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
 
     async ValueTask IAsyncDisposable.DisposeAsync()
     {
-        await DisposeAsync(disposing: true);
+        await DisposeAsync(disposing: true).ConfigureAwait(false);
         GC.SuppressFinalize(this);
     }
 
     /// <summary>
-    /// Starts the host, waits for a shutdown request, and then drains and stops its services.
+    /// Starts the host or joins a start in progress or a running host, then waits for shutdown and drains the services.
     /// </summary>
     /// <param name="cancellationToken">Signals a shutdown request for this run.</param>
     /// <returns>A task that represents the complete host run.</returns>
-    /// <exception cref="ObjectDisposedException">The host has already been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">Disposal has begun.</exception>
+    /// <exception cref="InvalidOperationException">The host is stopping or another run is active.</exception>
     /// <remarks>
     /// <para>
     /// This member and the <see cref="IHost"/> extension share the same run coordinator.
@@ -439,8 +477,8 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
     /// While the run is active, the process's shutdown signals (SIGINT, SIGQUIT and SIGTERM) request
     /// a graceful shutdown instead of ending the process, exactly as cancelling
     /// <paramref name="cancellationToken"/> does: the host drains within
-    /// <see cref="HostOptions{TContext}.ShutdownTimeout"/> and this method returns. A host started
-    /// with <c>StartAsync</c>, such as one nested in another host's services, handles no signals.
+    /// <see cref="HostOptions{TContext}.ShutdownTimeout"/> and this method returns.
+    /// <c>StartAsync</c> alone registers no signal handlers.
     /// </para>
     /// <para>
     /// A run inside an <see cref="AppEnvironmentScope"/> shares its process with other programs, so
@@ -460,12 +498,20 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
 
     private Task RunHostAsync(CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, this);
-
-        var run = new HostRun();
-        if (Interlocked.CompareExchange(ref _hostRun, run, comparand: null) is not null)
+        TContext context = Context;
+        HostRun run;
+        lock (_lifecycle)
         {
-            return Task.FromException(new InvalidOperationException("A host run is already active."));
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            if (context.State == HostState.Stopping)
+            {
+                return Task.FromException(new InvalidOperationException(ErrorMessages.HostStopping));
+            }
+            if (_hostRun is not null)
+            {
+                return Task.FromException(new InvalidOperationException(ErrorMessages.HostRunActive));
+            }
+            _hostRun = run = new HostRun();
         }
 
         return RunUntilShutdownAsync(run, cancellationToken);
@@ -480,63 +526,20 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
             using var shutdownSignal = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using (_options.ShutdownSignals(() => HostShutdownSignals.RequestShutdown(shutdownSignal)))
             {
-                await RunCoreAsync(hostRun, shutdownSignal.Token).ConfigureAwait(false);
+                await StartOrJoinAsync(shutdownSignal.Token, hostRun).ConfigureAwait(false);
+                await StopAsyncCore(CancellationToken.None, expected: hostRun).ConfigureAwait(false);
+                if (hostRun.HasBegunStopping)
+                {
+                    await hostRun.WaitForStopAsync().ConfigureAwait(false);
+                }
             }
         }
         finally
         {
-            ClearRun(hostRun);
-        }
-    }
-
-    private async Task RunCoreAsync(
-        HostRun hostRun,
-        CancellationToken cancellationToken)
-    {
-        ObjectDisposedException.ThrowIf(_isDisposed, this);
-
-        if (!ReferenceEquals(Volatile.Read(ref _hostRun), hostRun))
-        {
-            throw new InvalidOperationException("The host run handle is no longer active.");
-        }
-
-        if (cancellationToken.IsCancellationRequested)
-        {
-            // StartAsyncCore owns Init and arms this run's shutdown callback. Passing None
-            // prevents the linked run signal from being born cancelled before startup.
-            await StartAsyncCore(CancellationToken.None).ConfigureAwait(false);
-            await StopRunAsync(hostRun).ConfigureAwait(false);
-            return;
-        }
-
-        Init(cancellationToken);
-
-        // Capture this run's completion signal locally: a direct StopAsync resets the
-        // fields while this method is parked on the run signal.
-        TaskCompletionSource<Host<TContext>> runCompletionSource = _taskCompletionSource!;
-
-        // Preserve the run's token as cancellation provenance. The per-run token also
-        // carries Context.Shutdown, but a startup timeout must not turn that internal signal
-        // into an apparent caller cancellation.
-        await StartAsyncCore(cancellationToken).ConfigureAwait(false);
-
-        await runCompletionSource.Task.ConfigureAwait(false);
-
-        await StopRunAsync(hostRun).ConfigureAwait(false);
-    }
-
-    // Stop with a fresh budget and join only an accepted stop: a stop that could not begin
-    // has no completion to await.
-    private async Task StopRunAsync(HostRun hostRun)
-    {
-        if (!hostRun.HasBegunStopping)
-        {
-            await (this as IHost).StopAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-
-        if (hostRun.HasBegunStopping)
-        {
-            await hostRun.WaitForStopAsync().ConfigureAwait(false);
+            lock (_lifecycle)
+            {
+                if (_hostRun == hostRun) { _hostRun = null; }
+            }
         }
     }
 
@@ -615,41 +618,37 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
 
     protected virtual async ValueTask DisposeAsync(bool disposing)
     {
-        if (!_isDisposed)
+        TContext context = Context;
+        Task starting;
+        CancellationTokenSource? shutdown;
+        lock (_lifecycle)
         {
-            if (disposing)
-            {
-                await (this as IHost).StopAsync();
-            }
-
-            _isDisposed = true;
+            if (_isDisposed) { return; }
+            _disposing = true;
+            starting = _starting;
+            shutdown = context.State == HostState.Starting ? _shutdown : null;
         }
+
+        if (disposing)
+        {
+            if (shutdown is not null) { HostShutdownSignals.RequestShutdown(shutdown); }
+            await starting.ConfigureAwait(false);
+            await StopAsyncCore(CancellationToken.None).ConfigureAwait(false);
+            Task stopping;
+            lock (_lifecycle) { stopping = _stopping; }
+            await stopping.ConfigureAwait(false);
+        }
+
+        lock (_lifecycle) { _isDisposed = true; }
     }
 
-
-    private void Init(CancellationToken cancellationToken)
+    // A restart may overlap the previous failure report or stopped hook. Disposal
+    // waits for both. Only the caller running the operation receives its failure.
+    private static TaskCompletionSource Track(ref Task pending)
     {
-        if (_isInit)
-        {
-            return;
-        }
-
-        // Per-run state: the run token's cancellation IS the shutdown signal, and the
-        // completion source is the run signal RunAsync parks on.
-        var cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var taskCompletionSource = new TaskCompletionSource<Host<TContext>>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        _cancellationTokenSource = cancellationTokenSource;
-        _taskCompletionSource = taskCompletionSource;
-
-        // Complete the run signal on shutdown. TrySetResult: the coordinator also
-        // completes the signal when StopAsync is called directly.
-        cancellationTokenSource.Token.Register(() =>
-        {
-            taskCompletionSource.TrySetResult(this);
-        });
-
-        _isInit = true;
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pending = pending.IsCompleted ? completion.Task : Task.WhenAll(pending, completion.Task);
+        return completion;
     }
 
     /// <summary>
@@ -659,8 +658,17 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
     /// Rollback failures are swallowed so they never mask the original fault, which the
     /// caller rethrows.
     /// </summary>
-    private async Task RollbackStartAsync(bool serviceStartupEntered)
+    private async Task RollbackStartAsync(bool serviceStartupEntered, CancellationTokenSource shutdown)
     {
+        // OnStartedAsync can fail after a caller began (or finished) the stop.
+        // Only one of the stop and rollback may drain this lifetime.
+        TContext context = Context;
+        lock (_lifecycle)
+        {
+            if (_shutdown != shutdown || context.State == HostState.Stopping) { return; }
+            context.TryBeginStop();
+        }
+
         try
         {
             using var cancellationTokenSource = new CancellationTokenSource(_options.ShutdownTimeout);
@@ -669,7 +677,7 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
             // particular, a terminal host guard must not stop last run's services again.
             if (serviceStartupEntered)
             {
-                foreach (IHostService service in Context.HostedServices.Reverse())
+                foreach (IHostService service in context.HostedServices.Reverse())
                 {
                     try
                     {
@@ -690,36 +698,24 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
         }
         finally
         {
-            _taskCompletionSource?.TrySetResult(this);
-            Reset();
-            SetState(HostState.Failed);
+            Reset(HostState.Failed);
         }
     }
 
-    /// <summary>
-    /// Coordinator-owned reset of per-run state so the host can be started again after a
-    /// clean stop. Not part of <see cref="OnStoppedAsync"/> by design: an overridable hook
-    /// a subclass may forget to base-call must not own restart correctness.
-    /// </summary>
-    private void Reset()
+    private void Reset(HostState state)
     {
-        _cancellationTokenSource?.Dispose();
-        _cancellationTokenSource = null;
-        _taskCompletionSource = null;
-        Context.ClearShutdownCallback();
-        _isInit = false;
-    }
-
-    private void ClearRun(HostRun hostRun)
-    {
-        Interlocked.CompareExchange(ref _hostRun, value: null, hostRun);
-    }
-
-
-
-    private void SetState(HostState state)
-    {
-        Context.SetState(state);
+        TContext context = Context;
+        CancellationTokenSource? shutdown;
+        lock (_lifecycle)
+        {
+            shutdown = _shutdown;
+            _shutdown = null;
+            _hostRun = null;
+            context.ClearShutdownCallback();
+            context.SetState(state);
+        }
+        // Disposal can wait for a callback in flight.
+        shutdown?.Dispose();
     }
 
     private static List<IHostLifecycleService>? GetLifecycleServices(IEnumerable<IHostService> services)
