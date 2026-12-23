@@ -184,8 +184,8 @@ public sealed partial class SqlPhysicalMaintenanceTests
         var commits = new List<long>(); var deltas = new List<long>();
         // Most chunks only append. A size checkpoint may flush and truncate at gate
         // release, so also sample the journal during that flush before it shrinks.
-        strategy.DurableStorageChanged = catalog =>
-        { if (!catalog && inChunk) { committedLength = Math.Max(committedLength, database.DataStorage.JournalLength); } };
+        strategy.DataDurableChanged = () =>
+        { if (inChunk) { committedLength = Math.Max(committedLength, database.DataStorage.JournalLength); } };
         SqlPlanExecutor.IndexBuildBoundary = (stage, _, length) =>
         {
             if (stage == "chunk-start") { start = length; committedLength = length; inChunk = true; }
@@ -200,7 +200,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
 
         // Act.
         try { await writer.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: guard.Token); }
-        finally { SqlPlanExecutor.IndexBuildBoundary = null; strategy.DurableStorageChanged = null; }
+        finally { SqlPlanExecutor.IndexBuildBoundary = null; strategy.DataDurableChanged = null; }
         database.Coordinator.Checkpoint(guard.Token);
 
         // Assert: all data-file checkpoint starts, including creator lifecycle records.

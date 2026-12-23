@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -10,6 +9,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Transactions.Tests.TestObjects;
@@ -134,8 +134,8 @@ public sealed class SavepointAdapterTests
         if (commit) { await transaction.CommitAsync(); }
         database.DataStorage.WriteBackDirtyPages(int.MaxValue);
         database.DataStorage.WriteAheadJournal.Flush(forceDurable: false);
-        database.CatalogStorage.WriteBackDirtyPages(int.MaxValue);
-        database.CatalogStorage.WriteAheadJournal.Flush(forceDurable: false);
+        SqlTestCatalog.Storage(database).WriteBackDirtyPages(int.MaxValue);
+        SqlTestCatalog.Storage(database).WriteAheadJournal.Flush(forceDurable: false);
         strategy.CopyDatabase("source", "image");
         var image = await engine.OpenDatabaseAsync("image");
         await using var reader = await image.CreateSessionAsync();

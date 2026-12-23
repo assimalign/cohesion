@@ -11,7 +11,6 @@ using Xunit;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
@@ -42,9 +41,9 @@ public sealed partial class SqlPhysicalMaintenanceTests
             int batchThread = 0, observations = 0, admissions = 0;
             database.TableReclamation.BeforeBatchCommit = (_, _) => batchThread = Environment.CurrentManagedThreadId;
             database.TableReclamation.AfterBatch = (_, _) => batchThread = 0;
-            storage.DurableStorageChanged = catalog =>
+            storage.DataDurableChanged = () =>
             {
-                if (catalog || batchThread != Environment.CurrentManagedThreadId) { return; }
+                if (batchThread != Environment.CurrentManagedThreadId) { return; }
                 Interlocked.Increment(ref observations);
                 if (AdmissionSemaphore(TransactionCheckpointInterlock.ForStorage(database.DataStorage)).CurrentCount == 1)
                 { Interlocked.Increment(ref admissions); }
@@ -61,7 +60,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             }
             finally
             {
-                storage.DurableStorageChanged = null;
+                storage.DataDurableChanged = null;
                 database.TableReclamation.BeforeBatchCommit = null;
                 database.TableReclamation.AfterBatch = null;
             }

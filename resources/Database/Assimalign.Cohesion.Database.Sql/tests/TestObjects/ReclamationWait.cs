@@ -20,7 +20,7 @@ internal static class ReclamationWait
         // directly, include separate catalog intents and let the last purge visit finish.
         while (database.Catalog.CaptureTableReclamations().Length != 0 ||
             owners.Any(owner => database.DataStorage.HasOwnerPages(owner) ||
-                database.DataStorage.GetOwnerIndexPageCount(owner) != 0 || database.CatalogStorage.HasOwnerPages(owner)) ||
+                database.DataStorage.GetOwnerIndexPageCount(owner) != 0 || SqlTestCatalog.HasIntentPages(database, owner)) ||
             !purge.WaitForLanes(TimeSpan.Zero))
         { await Task.Delay(5, cancellationToken); }
         database.OfflineError.ShouldBeNull();

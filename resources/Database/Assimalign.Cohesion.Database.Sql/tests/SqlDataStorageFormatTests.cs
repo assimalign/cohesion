@@ -196,16 +196,15 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     public async Task Open_MissingMarker_ShouldRefuseWithoutTouchingFiles()
     {
         await CreateDatabaseAsync(formatVersion: null);
-        using (var storage = new FileSystemSqlStorageStrategy(_rootPath).OpenStorage(testDatabase, catalog: true))
+        using (var storage = SqlTestCatalog.OpenStorage(new FileSystemSqlStorageStrategy(_rootPath), testDatabase))
         {
-            using var iterator = storage.GetUnitIterator();
+            using var iterator = SqlTestCatalog.Scan(storage);
             while (iterator.MoveNext())
             {
                 var unit = iterator.Current;
-                var reader = new DatabaseKeyReader(unit.Data.Span);
-                if (reader.ReadInt32() != 8) { continue; }
+                if (unit.Kind != 8) { continue; }
                 using var transaction = storage.BeginTransaction();
-                storage.DeleteRow(transaction, unit.PageId, unit.SlotIndex);
+                SqlTestCatalog.Delete(storage, transaction, unit.PageId, unit.SlotIndex);
                 transaction.Commit();
                 break;
             }
@@ -253,9 +252,9 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         await CreateDatabaseAsync(formatVersion: SqlRowCodec.RecordSpaceFormatVersion + 1);
         if (unknownRecord)
         {
-            using var storage = new FileSystemSqlStorageStrategy(_rootPath).OpenStorage(testDatabase, catalog: true);
+            using var storage = SqlTestCatalog.OpenStorage(new FileSystemSqlStorageStrategy(_rootPath), testDatabase);
             using var transaction = storage.BeginTransaction();
-            storage.InsertRow(transaction, new DatabaseKeyWriter().AppendInt32(999).AppendInt32(1).ToArray());
+            SqlTestCatalog.Insert(storage, transaction, new DatabaseKeyWriter().AppendInt32(999).AppendInt32(1).ToArray());
             transaction.Commit();
         }
         var before = Snapshot();
@@ -703,10 +702,10 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     private void RemoveCounterGeneration()
     {
         var strategy = new FileSystemSqlStorageStrategy(_rootPath);
-        using var storage = strategy.OpenStorage(testDatabase, catalog: true);
+        using var storage = SqlTestCatalog.OpenStorage(strategy, testDatabase);
         (PageId PageId, int SlotIndex)? location = null;
         long nextObjectId = 0;
-        using (var iterator = storage.GetUnitIterator())
+        using (var iterator = SqlTestCatalog.Scan(storage))
         {
             while (iterator.MoveNext())
             {
@@ -727,7 +726,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         counter.AppendInt32(2).AppendInt64(nextObjectId);
         using var transaction = storage.BeginTransaction();
         var persisted = location.GetValueOrDefault();
-        storage.UpdateRow(transaction, persisted.PageId, persisted.SlotIndex, counter.ToArray());
+        SqlTestCatalog.Update(storage, transaction, persisted.PageId, persisted.SlotIndex, counter.ToArray());
         transaction.Commit();
     }
 
@@ -754,7 +753,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     /// A storage strategy that breaks the <see cref="SqlStorageStrategy.CreateStorage"/>
     /// contract by reopening storage that already exists instead of refusing it.
     /// </summary>
-    private sealed class ReopeningStorageStrategy : SqlStorageStrategy
+    private sealed class ReopeningStorageStrategy : SqlTestStorageStrategy
     {
         private readonly SqlStorageStrategy _inner;
 
@@ -763,14 +762,15 @@ public sealed class SqlDataStorageFormatTests : IDisposable
             _inner = inner;
         }
 
-        public override SqlStorage CreateStorage(string databaseName, bool catalog)
-            => _inner.StorageExists(databaseName, catalog) ? _inner.OpenStorage(databaseName, catalog) : _inner.CreateStorage(databaseName, catalog);
+        protected override SqlStorage CreateStorageCore(Target target)
+            => target.Exists(_inner) ? target.Open(_inner) : target.Create(_inner);
 
-        public override SqlStorage OpenStorage(string databaseName, bool catalog, CancellationToken cancellationToken = default, bool readOnly = false) => _inner.OpenStorage(databaseName, catalog, cancellationToken, readOnly);
+        protected override SqlStorage OpenStorageCore(Target target, CancellationToken cancellationToken, bool readOnly)
+            => target.Open(_inner, cancellationToken, readOnly);
 
         public override void DropStorage(string databaseName) => _inner.DropStorage(databaseName);
 
-        public override bool StorageExists(string databaseName, bool catalog) => _inner.StorageExists(databaseName, catalog);
+        protected override bool StorageExistsCore(Target target) => target.Exists(_inner);
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => _inner.GetDatabaseNames();
     }
 

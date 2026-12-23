@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -13,7 +12,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
@@ -47,8 +46,8 @@ public sealed class SqlCatalogScriptTests
         string actualTable)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-table-separators");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-table-separators");
+        var catalog = SqlTestCatalog.Open(storage);
         ulong generation = catalog.DdlGeneration;
         var publication = new SqlCatalogScriptPublication("001", new string('A', 64), 1, null, generation, SqlObjectIdentity.Table(expectedSchema, expectedTable));
 
@@ -62,7 +61,7 @@ public sealed class SqlCatalogScriptTests
         catalog.Tables.ShouldBeEmpty();
         catalog.Scripts.ShouldBeEmpty();
         catalog.DdlGeneration.ShouldBe(generation);
-        var reopened = SqlCatalog.Open(storage);
+        var reopened = SqlTestCatalog.Open(storage);
         reopened.Tables.ShouldBeEmpty();
         reopened.Scripts.ShouldBeEmpty();
         reopened.DdlGeneration.ShouldBe(generation);
@@ -81,8 +80,8 @@ public sealed class SqlCatalogScriptTests
         string actualIndex)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-index-separators");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-index-separators");
+        var catalog = SqlTestCatalog.Open(storage);
         var table = await catalog.CreateTableAsync(actualSchema, actualTable,
             [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], cancellationToken: CancellationToken.None);
         ulong generation = catalog.DdlGeneration;
@@ -101,7 +100,7 @@ public sealed class SqlCatalogScriptTests
         catalog.GetIndexRegistrations().ShouldBeEmpty();
         catalog.Scripts.ShouldBeEmpty();
         catalog.DdlGeneration.ShouldBe(generation);
-        var reopened = SqlCatalog.Open(storage);
+        var reopened = SqlTestCatalog.Open(storage);
         reopened.GetIndexes(table.ObjectId).ShouldBeEmpty();
         reopened.GetIndexRegistrations().ShouldBeEmpty();
         reopened.Scripts.ShouldBeEmpty();
@@ -112,8 +111,8 @@ public sealed class SqlCatalogScriptTests
     public async Task PublicationMethods_CaseVariantNames_ShouldCompleteMatchingTargets()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-target-case");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-target-case");
+        var catalog = SqlTestCatalog.Open(storage);
         string hash = new('A', 64);
         var tablePublication = new SqlCatalogScriptPublication("001", hash, 2, null, catalog.DdlGeneration, "T:\"A\".\"B.C\"");
 
@@ -127,7 +126,7 @@ public sealed class SqlCatalogScriptTests
             indexPublication, CancellationToken.None);
 
         // Assert
-        var reopened = SqlCatalog.Open(storage);
+        var reopened = SqlTestCatalog.Open(storage);
         reopened.TryGetTable("A", "B.C", out _).ShouldBeTrue();
         reopened.TryGetIndex(table.ObjectId, "D:E.F", out _).ShouldBeTrue();
         var receipt = reopened.Scripts.ShouldHaveSingleItem();
@@ -140,8 +139,8 @@ public sealed class SqlCatalogScriptTests
     public async Task DropFunctionAsync_EquivalentDomainAlias_ShouldPersistRequestedSpelling()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-function-alias");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-function-alias");
+        var catalog = SqlTestCatalog.Open(storage);
         var function = new SqlCatalogFunction("identity", "\"IDENTITY\"(5)", ["p"], ["a"], "BIGINT", "IMMUTABLE", false, "p", [], DatabaseObjectOwner.Schema, "App");
         await catalog.CreateFunctionAsync(function, CancellationToken.None);
         var publication = new SqlCatalogScriptPublication("001", new string('A', 64), 1, null, catalog.DdlGeneration, "F:" + function.Signature);
@@ -152,7 +151,7 @@ public sealed class SqlCatalogScriptTests
         parameterTypes[0] = "changed";
 
         // Assert
-        var reopened = SqlCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
+        var reopened = SqlTestCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
         reopened.StatementObjects.ShouldBe(["F:" + function.Signature]);
         reopened.StatementParameterTypes.ShouldHaveSingleItem().ShouldBe(["b"]);
     }
@@ -163,8 +162,8 @@ public sealed class SqlCatalogScriptTests
     public async Task DropFunctionAsync_MismatchedParameterCount_ShouldKeepDefinition(int count)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-function-count");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-function-count");
+        var catalog = SqlTestCatalog.Open(storage);
         var function = new SqlCatalogFunction("identity", "\"IDENTITY\"(5)", ["p"], ["BIGINT"], "BIGINT", "IMMUTABLE", false, "p", [], DatabaseObjectOwner.Schema, "App");
         await catalog.CreateFunctionAsync(function, CancellationToken.None);
         ulong generation = catalog.DdlGeneration;
@@ -180,7 +179,7 @@ public sealed class SqlCatalogScriptTests
         catalog.Functions.ShouldHaveSingleItem().ShouldBe(function);
         catalog.Scripts.ShouldBeEmpty();
         catalog.DdlGeneration.ShouldBe(generation);
-        SqlCatalog.Open(storage).Functions.ShouldHaveSingleItem().Signature.ShouldBe(function.Signature);
+        SqlTestCatalog.Open(storage).Functions.ShouldHaveSingleItem().Signature.ShouldBe(function.Signature);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Function drop receipt rejects blank requested parameter types")]
@@ -190,8 +189,8 @@ public sealed class SqlCatalogScriptTests
     public async Task DropFunctionAsync_BlankParameterType_ShouldKeepDefinition(string? parameterType)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-function-type-name");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-function-type-name");
+        var catalog = SqlTestCatalog.Open(storage);
         var function = new SqlCatalogFunction("identity", "\"IDENTITY\"(5)", ["p"], ["BIGINT"], "BIGINT", "IMMUTABLE", false, "p", [], DatabaseObjectOwner.Schema, "App");
         await catalog.CreateFunctionAsync(function, CancellationToken.None);
         ulong generation = catalog.DdlGeneration;
@@ -213,8 +212,8 @@ public sealed class SqlCatalogScriptTests
     public async Task DropAsync_AbsentTargetPublication_ShouldCompleteWithoutDdl(bool index)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-absent-target");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-absent-target");
+        var catalog = SqlTestCatalog.Open(storage);
         var table = await catalog.CreateTableAsync("dbo", "existing", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], cancellationToken: CancellationToken.None);
         ulong generation = catalog.DdlGeneration;
         string target = index ? "I:\"dbo\".\"existing\".\"missing\"" : "T:\"dbo\".\"missing\"";
@@ -228,7 +227,7 @@ public sealed class SqlCatalogScriptTests
         // Assert
         catalog.DdlGeneration.ShouldBe(generation);
         catalog.Tables.ShouldHaveSingleItem().ShouldBe(table);
-        var receipt = SqlCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
+        var receipt = SqlTestCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
         receipt.CompletedStatements.ShouldBe(1);
         receipt.Objects.ShouldBeEmpty();
         receipt.StatementObjects.ShouldBe([target]);
@@ -254,8 +253,8 @@ public sealed class SqlCatalogScriptTests
     public async Task FunctionPublications_GivenDomainParameters_ShouldPersistTheirNames()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-function-types");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-function-types");
+        var catalog = SqlTestCatalog.Open(storage);
         var function = new SqlCatalogFunction("identity", "\"IDENTITY\"(5)", ["p"], ["cents"], "BIGINT", "IMMUTABLE", false, "p", [], DatabaseObjectOwner.Schema, "App");
         var initial = await catalog.BeginScriptAsync("001", new string('A', 64), 2, CancellationToken.None);
         var create = new SqlCatalogScriptPublication("001", initial.ContentHash, 2, initial, catalog.DdlGeneration, "F:" + function.Signature);
@@ -266,12 +265,11 @@ public sealed class SqlCatalogScriptTests
         await catalog.DropFunctionAsync(function.Signature, function.ParameterTypes, drop, CancellationToken.None);
 
         // Assert
-        using var iterator = storage.GetUnitIterator();
+        using var iterator = SqlTestCatalog.Scan(storage);
         var records = new List<byte[]>();
         while (iterator.MoveNext())
         {
-            var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
-            if (reader.ReadInt32() == 12) { records.Add(iterator.Current.Data.ToArray()); }
+            if (iterator.Current.Kind == 12) { records.Add(iterator.Current.Data.ToArray()); }
         }
         var parameters = records.Single(record => SqlCatalog.ScriptReceiptCodec.Key(record) == (3, 0));
         var part = new DatabaseKeyReader(parameters);
@@ -285,7 +283,7 @@ public sealed class SqlCatalogScriptTests
         vectors.RootElement[0][0].GetString().ShouldBe("cents");
         vectors.RootElement[1][0].GetString().ShouldBe("cents");
         part.IsAtEnd.ShouldBeTrue();
-        var reopened = SqlCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
+        var reopened = SqlTestCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
         reopened.StatementParameterTypes.Count.ShouldBe(2);
         reopened.StatementParameterTypes[0].ShouldBe(["cents"]);
         reopened.StatementParameterTypes[1].ShouldBe(["cents"]);
@@ -295,8 +293,8 @@ public sealed class SqlCatalogScriptTests
     public async Task CompleteScriptStatementAsync_ChangedPrecedingParameterTypes_ShouldRefusePublication()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-altered-types");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-altered-types");
+        var catalog = SqlTestCatalog.Open(storage);
         var function = new SqlCatalogFunction("identity", "\"IDENTITY\"(5)", ["p"], ["cents"], "BIGINT", "IMMUTABLE", false, "p", [], DatabaseObjectOwner.Schema, "App");
         var create = new SqlCatalogScriptPublication("001", new string('A', 64), 2, null, catalog.DdlGeneration, "F:" + function.Signature);
         await catalog.CreateFunctionAsync(function, create, CancellationToken.None);
@@ -319,15 +317,15 @@ public sealed class SqlCatalogScriptTests
     public void Open_ExtraReceiptField_ShouldRefuseMalformedHeader()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-extra-field");
+        using var storage = SqlTestCatalog.CreateStorage("script-extra-field");
         var receipt = new SqlCatalogScript("001", new string('A', 64), 1, 0, 0, 0);
         byte[] header = SqlCatalog.ScriptReceiptCodec.Encode(receipt).Single();
         using var transaction = storage.BeginTransaction();
-        var location = storage.InsertRow(transaction, [.. header, 0]);
+        var location = SqlTestCatalog.Insert(storage, transaction, [.. header, 0]);
         transaction.Commit();
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");
@@ -342,20 +340,20 @@ public sealed class SqlCatalogScriptTests
     public void Open_MalformedReceiptParameterTypes_ShouldRefuseWithCode(string types)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-invalid-types");
+        using var storage = SqlTestCatalog.CreateStorage("script-invalid-types");
         string hash = new('A', 64);
         byte[] encoded = Encoding.UTF8.GetBytes(types);
         DatabaseKeyWriter Prefix(int section) => new DatabaseKeyWriter().AppendInt32(12)
             .AppendString("001", Collation.Binary).AppendString(hash, Collation.Binary).AppendInt32(section);
         using var transaction = storage.BeginTransaction();
-        storage.InsertRow(transaction, Prefix(0).AppendInt32(1).AppendInt32(1).AppendInt64(0).AppendInt64(0)
+        SqlTestCatalog.Insert(storage, transaction, Prefix(0).AppendInt32(1).AppendInt32(1).AppendInt64(0).AppendInt64(0)
             .AppendInt32(0).AppendInt32(4).AppendInt32(encoded.Length).ToArray());
-        storage.InsertRow(transaction, Prefix(2).AppendInt32(0).AppendBinary("[\"\"]"u8).ToArray());
-        storage.InsertRow(transaction, Prefix(3).AppendInt32(0).AppendBinary(encoded).ToArray());
+        SqlTestCatalog.Insert(storage, transaction, Prefix(2).AppendInt32(0).AppendBinary("[\"\"]"u8).ToArray());
+        SqlTestCatalog.Insert(storage, transaction, Prefix(3).AppendInt32(0).AppendBinary(encoded).ToArray());
         transaction.Commit();
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");
@@ -366,8 +364,8 @@ public sealed class SqlCatalogScriptTests
     public async Task CreateTableAsync_MismatchedReceiptTarget_ShouldRefusePublication()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-wrong-target");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-wrong-target");
+        var catalog = SqlTestCatalog.Open(storage);
         ulong generation = catalog.DdlGeneration;
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("CREATE TABLE wanted (id INT)")));
         var publication = new SqlCatalogScriptPublication("wanted", hash, 1, null, generation, "T:\"dbo\".\"wanted\"");
@@ -382,7 +380,7 @@ public sealed class SqlCatalogScriptTests
         catalog.Tables.ShouldBeEmpty();
         catalog.Scripts.ShouldBeEmpty();
         catalog.DdlGeneration.ShouldBe(generation);
-        var reopened = SqlCatalog.Open(storage);
+        var reopened = SqlTestCatalog.Open(storage);
         reopened.Tables.ShouldBeEmpty();
         reopened.Scripts.ShouldBeEmpty();
         reopened.DdlGeneration.ShouldBe(generation);
@@ -392,8 +390,8 @@ public sealed class SqlCatalogScriptTests
     public async Task CreateTableAsync_StalePrecedingReceipt_ShouldRefusePublication()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-stale-state");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-stale-state");
+        var catalog = SqlTestCatalog.Open(storage);
         var previous = await catalog.BeginScriptAsync("001", new string('A', 64), 1, CancellationToken.None);
         var reservation = new SqlCatalogScriptPublication("001", previous.ContentHash, 1, previous, catalog.DdlGeneration, "T:\"dbo\".\"wanted\"");
         await catalog.ReserveTableAsync("dbo", "wanted", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)],
@@ -411,7 +409,7 @@ public sealed class SqlCatalogScriptTests
         catalog.Tables.ShouldBeEmpty();
         catalog.Scripts.ShouldHaveSingleItem().ShouldBe(current);
         catalog.DdlGeneration.ShouldBe(current.Generation);
-        var reopened = SqlCatalog.Open(storage);
+        var reopened = SqlTestCatalog.Open(storage);
         reopened.Tables.ShouldBeEmpty();
         reopened.Scripts.ShouldHaveSingleItem().CompletedStatements.ShouldBe(0);
         reopened.DdlGeneration.ShouldBe(current.Generation);
@@ -442,8 +440,8 @@ public sealed class SqlCatalogScriptTests
     public async Task CreateTableAsync_InconsistentReceipt_ShouldRefusePublication(string changed)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-identity");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-identity");
+        var catalog = SqlTestCatalog.Open(storage);
         ulong generation = catalog.DdlGeneration;
         var original = await catalog.BeginScriptAsync("001", new string('A', 64), 1, CancellationToken.None);
         ulong suppliedOrigin = changed == "futureorigin" ? generation + 2 : changed == "origin" ? generation + 1 : generation;
@@ -468,8 +466,8 @@ public sealed class SqlCatalogScriptTests
     public async Task ReserveTableAsync_GivenReceipt_ShouldDeferCompletionUntilPublication()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-reservation");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-reservation");
+        var catalog = SqlTestCatalog.Open(storage);
         var publication = new SqlCatalogScriptPublication("001", new string('A', 64), 1, null, catalog.DdlGeneration, "T:\"dbo\".\"t\"");
 
         // Act
@@ -494,8 +492,8 @@ public sealed class SqlCatalogScriptTests
     public async Task CreateTableAsync_GivenReceipt_ShouldCompleteOnlyThatPublication()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-receipt");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-receipt");
+        var catalog = SqlTestCatalog.Open(storage);
         var receipt = new SqlCatalogScriptPublication("001", new string('A', 64), 1, null, catalog.DdlGeneration, "T:\"dbo\".\"t\"");
 
         // Act
@@ -513,15 +511,15 @@ public sealed class SqlCatalogScriptTests
             [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, receipt, CancellationToken.None));
         catalog.Tables.Count.ShouldBe(2);
         catalog.Scripts.ShouldHaveSingleItem().Generation.ShouldBe(publication);
-        SqlCatalog.Open(storage).Scripts.ShouldHaveSingleItem().StatementObjects.ShouldBe(["T:\"dbo\".\"t\""]);
+        SqlTestCatalog.Open(storage).Scripts.ShouldHaveSingleItem().StatementObjects.ShouldBe(["T:\"dbo\".\"t\""]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Non-DDL completion refuses object claims")]
     public async Task CompleteScriptStatementAsync_DdlTarget_ShouldRefusePublication()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-data");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-data");
+        var catalog = SqlTestCatalog.Open(storage);
         var previous = await catalog.BeginScriptAsync("001", new string('A', 64), 1, CancellationToken.None);
         var publication = new SqlCatalogScriptPublication("001", previous.ContentHash, 1, previous, catalog.DdlGeneration, "T:\"dbo\".\"t\"");
 
@@ -543,8 +541,8 @@ public sealed class SqlCatalogScriptTests
     public async Task CreateTableAsync_ManyStatements_ShouldReopenWithEveryTarget()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "receipt-size");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("receipt-size");
+        var catalog = SqlTestCatalog.Open(storage);
         string hash = new('A', 64);
         var receipt = await catalog.BeginScriptAsync("s", hash, 250, CancellationToken.None);
         var column = new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true);
@@ -556,12 +554,12 @@ public sealed class SqlCatalogScriptTests
             var next = new SqlCatalogScriptPublication("s", hash, 250, receipt, catalog.DdlGeneration, SqlObjectIdentity.Table("dbo", name));
             await catalog.CreateTableAsync("dbo", name, [column], null, next, CancellationToken.None);
             receipt = catalog.Scripts.Single();
-            if (i == 200) { catalog = SqlCatalog.Open(storage); }
+            if (i == 200) { catalog = SqlTestCatalog.Open(storage); }
         }
 
         // Assert
         SqlCatalog.ScriptReceiptCodec.Encode(receipt).Count.ShouldBeGreaterThan(4);
-        foreach (var current in new[] { catalog, SqlCatalog.Open(storage) })
+        foreach (var current in new[] { catalog, SqlTestCatalog.Open(storage) })
         {
             var saved = current.Scripts.Single();
             saved.CompletedStatements.ShouldBe(250);
@@ -577,8 +575,8 @@ public sealed class SqlCatalogScriptTests
     public async Task PublicationMethods_MixedMutations_ShouldDeriveOrderedTargets()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-targets");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-targets");
+        var catalog = SqlTestCatalog.Open(storage);
         const int statementCount = 8;
         string hash = new('A', 64);
         await catalog.BeginScriptAsync("001", hash, statementCount, CancellationToken.None);
@@ -599,7 +597,7 @@ public sealed class SqlCatalogScriptTests
         await catalog.DropDomainAsync(domain.Name, Next("D:\"cents\""), CancellationToken.None);
 
         // Assert
-        var receipt = SqlCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
+        var receipt = SqlTestCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
         receipt.CompletedStatements.ShouldBe(statementCount);
         receipt.Objects.ShouldBe(["T:\"dbo\".\"t\""]);
         receipt.StatementObjects.ShouldBe(["T:\"dbo\".\"t\"", "T:\"dbo\".\"t\"", "T:\"dbo\".\"t\"", "T:\"dbo\".\"t\"", "D:\"cents\"", "F:\"IDENTITY\"(5)", "F:\"IDENTITY\"(5)", "D:\"cents\""]);
@@ -610,8 +608,8 @@ public sealed class SqlCatalogScriptTests
     public async Task CreateTableAsync_InterveningDdl_ShouldRefusePublication()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-generation");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-generation");
+        var catalog = SqlTestCatalog.Open(storage);
         var previous = await catalog.BeginScriptAsync("001", new string('A', 64), 1, CancellationToken.None);
         var publication = new SqlCatalogScriptPublication("001", previous.ContentHash, 1, previous, catalog.DdlGeneration, "T:\"dbo\".\"wanted\"");
         await catalog.CreateTableAsync("dbo", "intervening", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], cancellationToken: CancellationToken.None);

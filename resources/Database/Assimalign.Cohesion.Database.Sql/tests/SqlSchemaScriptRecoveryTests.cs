@@ -188,15 +188,14 @@ public sealed class SqlSchemaScriptRecoveryTests
             var database = await open.OpenDatabaseAsync("app");
             var before = database.Catalog.Scripts.ShouldHaveSingleItem();
             before.CompletedStatements.ShouldBe(1);
-            var catalog = database.CatalogStorage;
+            var catalog = SqlTestCatalog.Storage(database);
             var locations = new Dictionary<(int, int), (PageId Page, int Slot)>();
-            using (var iterator = catalog.GetUnitIterator())
+            using (var iterator = SqlTestCatalog.Scan(catalog))
             {
                 while (iterator.MoveNext())
                 {
                     var unit = iterator.Current;
-                    var reader = new DatabaseKeyReader(unit.Data.Span);
-                    if (reader.ReadInt32() != 12) { continue; }
+                    if (unit.Kind != 12) { continue; }
                     locations.Add(SqlCatalog.ScriptReceiptCodec.Key(unit.Data.Span), (unit.PageId, unit.SlotIndex));
                 }
             }
@@ -209,7 +208,7 @@ public sealed class SqlSchemaScriptRecoveryTests
             foreach (byte[] part in SqlCatalog.ScriptReceiptCodec.Encode(after))
             {
                 var location = locations[SqlCatalog.ScriptReceiptCodec.Key(part)];
-                catalog.UpdateRow(transaction, location.Page, location.Slot, part);
+                SqlTestCatalog.Update(catalog, transaction, location.Page, location.Slot, part);
                 catalog.WriteAheadJournal.Flush(forceDurable: true);
                 images.Add(storage.CaptureDurableImages());
             }

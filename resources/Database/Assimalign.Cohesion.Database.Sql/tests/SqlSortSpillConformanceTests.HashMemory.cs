@@ -313,7 +313,7 @@ public sealed partial class SqlSortSpillConformanceTests
             await using var session = await database.CreateSessionAsync(); await Seed(session, 8000);
             await using (var before = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,k,note FROM t ORDER BY id"))
             { expected = await Rows(before); }
-            database.Coordinator.Checkpoint(CancellationToken.None); database.CatalogStorage.Checkpoint();
+            database.Coordinator.Checkpoint(CancellationToken.None); SqlTestCatalog.Checkpoint(database);
             SqlPlanExecutor.ObserveHashSpill = (phase, _) =>
             { if (phase == "ordered" || phase == "input" && snapshots.Count == 0) { snapshots.Add(storage.CaptureDurableImages()); } };
             try

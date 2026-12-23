@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.IO;
 using System.Linq;
 
 using Shouldly;
@@ -7,8 +6,7 @@ using Xunit;
 using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 using Codec = Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalog.ScriptReceiptCodec;
@@ -37,18 +35,18 @@ public sealed class SqlScriptReceiptBoundaryTests
         // Arrange
         static SqlCatalogScript Create(string name) => new(name, new string('a', 64), 1, 0, 0, 0);
         int overhead = Codec.Encode(Create("s")).Single().Length - 1;
-        string name = new('s', SlottedPage.MaxRecordSize - overhead);
+        string name = new('s', SqlTestCatalog.PayloadLimit - overhead);
 
         // Act
         var encoded = Codec.Encode(Create(name));
         var failure = Should.Throw<SqlCatalogException>(() => Codec.Encode(Create(name + "s")));
 
         // Assert
-        encoded.ShouldHaveSingleItem().Length.ShouldBe(SlottedPage.MaxRecordSize);
+        encoded.ShouldHaveSingleItem().Length.ShouldBe(SqlTestCatalog.PayloadLimit);
         Codec.Decode(encoded).Name.ShouldBe(name);
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05042");
-        failure.Message.ShouldContain((SlottedPage.MaxRecordSize + 1).ToString(CultureInfo.CurrentCulture), Case.Sensitive);
-        failure.Message.ShouldContain(SlottedPage.MaxRecordSize.ToString(CultureInfo.CurrentCulture), Case.Sensitive);
+        failure.Message.ShouldContain((SqlTestCatalog.PayloadLimit + 1).ToString(CultureInfo.CurrentCulture), Case.Sensitive);
+        failure.Message.ShouldContain(SqlTestCatalog.PayloadLimit.ToString(CultureInfo.CurrentCulture), Case.Sensitive);
         _output.WriteLine($"Receipt header {encoded[0].Length} bytes with {name.Length} ASCII name bytes and {overhead} fixed bytes.");
     }
 
@@ -65,28 +63,28 @@ public sealed class SqlScriptReceiptBoundaryTests
     public void StageScriptRecords_FullFinalChunk_ShouldSplitOnlyAtNextByte(int nameLength, int extra)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "receipt");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("receipt");
+        var catalog = SqlTestCatalog.Open(storage);
         string name = new('s', nameLength);
         SqlCatalogScript Create(string type) => new(name, new string('a', 64), 1, 1, 0, 1,
             ["t"], ["t"], [[type]]);
         byte[] probe = Codec.Encode(Create("x"))[^1];
         int payload = ReadChunk(probe, 0).Length;
         int envelope = probe.Length - payload;
-        int capacity = SlottedPage.MaxRecordSize - envelope;
+        int capacity = SqlTestCatalog.PayloadLimit - envelope;
         string parameter = new('x', 2 * capacity + extra - (payload - 1));
 
         // Act
         using var transaction = storage.BeginTransaction();
         var records = catalog.StageScriptRecords(transaction, Create(parameter), []);
         transaction.Commit();
-        var loaded = SqlCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
+        var loaded = SqlTestCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
 
         // Assert
         records.Length.ShouldBe(5 + extra); // Header, claims, targets and two or three parameter chunks.
         for (int i = 0; i < 2; i++)
         {
-            records[3 + i].Data.Length.ShouldBe(SlottedPage.MaxRecordSize);
+            records[3 + i].Data.Length.ShouldBe(SqlTestCatalog.PayloadLimit);
             ReadChunk(records[3 + i].Data, i).Length.ShouldBe(capacity);
         }
         if (extra > 0) { ReadChunk(records[^1].Data, 2).Length.ShouldBe(1); }

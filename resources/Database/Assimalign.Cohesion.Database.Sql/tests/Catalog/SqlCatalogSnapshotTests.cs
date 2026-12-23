@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,7 +7,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
@@ -26,8 +25,8 @@ public sealed class SqlCatalogSnapshotTests
     public async Task PublishTableAsync_WithUnreservedIdentity_ShouldRejectDefinition(ulong objectId)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "unreserved");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("unreserved");
+        var catalog = SqlTestCatalog.Open(storage);
         SqlCatalogColumn[] columns = [new("id", new DatabaseTypeInfo(DatabaseType.Int32), false)];
         var unreserved = new SqlCatalogTable(objectId, "dbo", "unreserved", columns);
 
@@ -47,8 +46,8 @@ public sealed class SqlCatalogSnapshotTests
     public async Task CaptureSnapshot_AfterInputMutation_ShouldPreserveMetadata()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "immutable-snapshot");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("immutable-snapshot");
+        var catalog = SqlTestCatalog.Open(storage);
         var originalColumn = new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), false);
         var columns = new List<SqlCatalogColumn> { originalColumn };
         var primaryKeyColumns = new List<string> { "id" };
@@ -89,8 +88,8 @@ public sealed class SqlCatalogSnapshotTests
     {
         // Arrange: a CREATE has reserved an identity but has not published its
         // table and enforcing index. A metadata reader must not see that draft.
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "snapshot");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("snapshot");
+        var catalog = SqlTestCatalog.Open(storage);
         var check = new SqlCatalogConstraint("ck_id", SqlCatalogConstraintKind.Check, ["id"], checkExpression: "id > 0");
         var table = await catalog.ReserveTableAsync("dbo", "orders",
             [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), false)],

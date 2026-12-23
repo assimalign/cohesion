@@ -56,14 +56,14 @@ public sealed class SqlDdlDurabilityTests
         long epoch = database.TableReclamation.EnterStatement();
         try
         {
-            int catalogStart = storage.JournalFlushes("db", catalog: true);
+            int catalogStart = storage.CatalogJournalFlushes("db");
             int dataStart = storage.JournalFlushes("db");
 
             // Act
             (await session.ExecuteAsync(sql, cancellationToken: token)).Diagnostics.ShouldBeEmpty();
 
             // Assert
-            (storage.JournalFlushes("db", catalog: true) - catalogStart).ShouldBe(catalog);
+            (storage.CatalogJournalFlushes("db") - catalogStart).ShouldBe(catalog);
             (storage.JournalFlushes("db") - dataStart).ShouldBe(data);
         }
         finally { database.TableReclamation.ExitStatement(epoch); }
@@ -87,7 +87,7 @@ public sealed class SqlDdlDurabilityTests
         var database = await engine.CreateDatabaseAsync("db", token);
         await using var session = await database.CreateSessionAsync(token);
         if (sql == Index) { await CreateHeapAsync(session, rows, token); }
-        var catalog = database.CatalogStorage.WriteAheadJournal;
+        var catalog = SqlTestCatalog.Storage(database).WriteAheadJournal;
         var data = database.DataStorage.WriteAheadJournal;
         long catalogStart = catalog.DurableLsn, dataStart = data.DurableLsn;
         var initial = storage.CaptureDurableImages();
@@ -200,7 +200,7 @@ public sealed class SqlDdlDurabilityTests
             var create = session.ExecuteAsync(Primary, cancellationToken: cancel.Token).AsTask();
             while (database.Catalog.NextReservedIdentity == next) { await Task.Delay(1, token); }
             database.Catalog.Tables.ShouldBeEmpty();
-            var journal = database.CatalogStorage.WriteAheadJournal;
+            var journal = SqlTestCatalog.Storage(database).WriteAheadJournal;
             journal.DurableLsn.ShouldBeLessThan(journal.LastLsn);
             if (observeGeneration)
             {

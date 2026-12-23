@@ -3,11 +3,9 @@ using System.IO;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -29,7 +27,7 @@ public sealed class SqlCatalogStorageTests
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
         using var backup = new MemoryStream();
-        using var storage = SqlStorage.Create(data, journal, backup, "catalog-owners");
+        using var storage = SqlTestCatalog.CreateStorage(data, journal, backup, "catalog-owners");
         var adapter = new SqlCatalogStorage(storage);
         const ulong owner = 41;
         const ulong other = 43;
@@ -63,14 +61,14 @@ public sealed class SqlCatalogStorageTests
             failure.SlotIndex.ShouldBe(target.SlotIndex);
             failure.Message.ShouldContain($"requires owner {owner}, but its page belongs to owner {other}.", Case.Sensitive);
             adapter.LastLsn.ShouldBe(lsn);
-            storage.ReadRow(target.PageId, target.SlotIndex).ToArray().ShouldBe(second);
-            storage.ReadRow(source.PageId, source.SlotIndex).ToArray().ShouldBe(first);
+            SqlTestCatalog.Read(storage, target.PageId, target.SlotIndex).ToArray().ShouldBe(second);
+            SqlTestCatalog.Read(storage, source.PageId, source.SlotIndex).ToArray().ShouldBe(first);
         }
 
-        using var recovered = SqlStorage.Open(Copy(data), Copy(journal), Copy(backup));
-        SqlCatalog.Open(recovered).GetPendingTableReclamations().ShouldBe([owner, other], ignoreOrder: true);
-        recovered.ReadRow(source.PageId, source.SlotIndex).ToArray().ShouldBe(first);
-        recovered.ReadRow(target.PageId, target.SlotIndex).ToArray().ShouldBe(second);
+        using var recovered = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), Copy(backup));
+        SqlTestCatalog.Open(recovered).GetPendingTableReclamations().ShouldBe([owner, other], ignoreOrder: true);
+        SqlTestCatalog.Read(recovered, source.PageId, source.SlotIndex).ToArray().ShouldBe(first);
+        SqlTestCatalog.Read(recovered, target.PageId, target.SlotIndex).ToArray().ShouldBe(second);
     }
 
     /// <summary>
@@ -83,11 +81,11 @@ public sealed class SqlCatalogStorageTests
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
         using var backup = new MemoryStream();
-        using var storage = SqlStorage.Create(data, journal, backup, "catalog-growth");
+        using var storage = SqlTestCatalog.CreateStorage(data, journal, backup, "catalog-growth");
         var adapter = new SqlCatalogStorage(storage);
         const ulong owner = 41;
         byte[] original = SqlReclamationRecord.Encode(owner, "dbo", "small");
-        byte[] grown = SqlReclamationRecord.Encode(owner, "dbo", new string('x', SlottedPage.MaxRecordSize / 2));
+        byte[] grown = SqlReclamationRecord.Encode(owner, "dbo", new string('x', SqlTestCatalog.PayloadLimit / 2));
         (PageId PageId, int SlotIndex) source, replacement;
         using (var seed = adapter.BeginTransaction("SqlCatalog", (long)owner))
         {
@@ -98,7 +96,7 @@ public sealed class SqlCatalogStorageTests
         using (var transaction = adapter.BeginTransaction("SqlCatalog", (long)owner))
         {
             // Keep the source page allocated through relocation. Only the replacement survives commit.
-            var padding = adapter.Insert(transaction, owner, new byte[SlottedPage.MaxRecordSize / 2]);
+            var padding = adapter.Insert(transaction, owner, new byte[SqlTestCatalog.PayloadLimit / 2]);
             padding.PageId.ShouldBe(source.PageId);
 
             // Act
@@ -106,16 +104,16 @@ public sealed class SqlCatalogStorageTests
 
             // Assert
             replacement.PageId.ShouldNotBe(source.PageId);
-            storage.TryReadRecord(source.PageId, source.SlotIndex, out _).ShouldBeFalse();
-            storage.PageManager.GetPageOwner(replacement.PageId).ShouldBe(owner);
+            SqlTestCatalog.HasRecord(storage, source.PageId, source.SlotIndex).ShouldBeFalse();
+            SqlTestCatalog.Owner(storage, replacement.PageId).ShouldBe(owner);
             adapter.Delete(transaction, owner, padding.PageId, padding.SlotIndex);
             transaction.Commit();
         }
 
-        using var recovered = SqlStorage.Open(Copy(data), Copy(journal), Copy(backup));
-        SqlCatalog.Open(recovered).GetPendingTableReclamations().ShouldHaveSingleItem().ShouldBe(owner);
-        recovered.GetOwnerPages(owner).ShouldHaveSingleItem().ShouldBe(replacement.PageId);
-        recovered.ReadRow(replacement.PageId, replacement.SlotIndex).ToArray().ShouldBe(grown);
+        using var recovered = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), Copy(backup));
+        SqlTestCatalog.Open(recovered).GetPendingTableReclamations().ShouldHaveSingleItem().ShouldBe(owner);
+        SqlTestCatalog.IntentPages(recovered, owner).ShouldHaveSingleItem().ShouldBe(replacement.PageId);
+        SqlTestCatalog.Read(recovered, replacement.PageId, replacement.SlotIndex).ToArray().ShouldBe(grown);
     }
 
     private static MemoryStream Copy(MemoryStream original)

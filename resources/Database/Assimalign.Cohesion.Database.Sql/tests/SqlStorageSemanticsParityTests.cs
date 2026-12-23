@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 
 using Shouldly;
@@ -56,7 +57,7 @@ public sealed class SqlStorageSemanticsParityTests
         var database = await engine.CreateDatabaseAsync("db");
         var instance = database.ShouldBeOfType<SqlDatabase>();
         instance.DataStorage.CommitDurability.ShouldBe(expectedDurability);
-        instance.CatalogStorage.CommitDurability.ShouldBe(expectedDurability);
+        SqlTestCatalog.Storage(instance).CommitDurability.ShouldBe(expectedDurability);
         await using var session = await database.CreateSessionAsync();
 
         await session.ExecuteAsync("CREATE TABLE parent (id INT PRIMARY KEY)");

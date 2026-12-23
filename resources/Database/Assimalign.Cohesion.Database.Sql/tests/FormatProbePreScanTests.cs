@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -136,21 +137,21 @@ public sealed class FormatProbePreScanTests
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
-    private sealed class TrackingStrategy : SqlStorageStrategy
+    private sealed class TrackingStrategy : SqlTestStorageStrategy
     {
         private readonly FileSystemSqlStorageStrategy _inner;
         internal TrackingStrategy(string root) => _inner = new FileSystemSqlStorageStrategy(root);
         internal List<CancellationToken> Tokens { get; } = [];
-        internal override bool RequiresRecovery(string databaseName, bool catalog, CancellationToken cancellationToken = default)
+        protected override bool RequiresRecoveryCore(Target target, CancellationToken cancellationToken)
         {
             Tokens.Add(cancellationToken);
-            return _inner.RequiresRecovery(databaseName, catalog, cancellationToken);
+            return target.RequiresRecovery(_inner, cancellationToken);
         }
-        public override SqlStorage CreateStorage(string databaseName, bool catalog) => _inner.CreateStorage(databaseName, catalog);
-        public override SqlStorage OpenStorage(string databaseName, bool catalog, CancellationToken cancellationToken = default, bool readOnly = false)
-            => _inner.OpenStorage(databaseName, catalog, cancellationToken, readOnly);
+        protected override SqlStorage CreateStorageCore(Target target) => target.Create(_inner);
+        protected override SqlStorage OpenStorageCore(Target target, CancellationToken cancellationToken, bool readOnly)
+            => target.Open(_inner, cancellationToken, readOnly);
         public override void DropStorage(string databaseName) => _inner.DropStorage(databaseName);
-        public override bool StorageExists(string databaseName, bool catalog) => _inner.StorageExists(databaseName, catalog);
+        protected override bool StorageExistsCore(Target target) => target.Exists(_inner);
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => _inner.GetDatabaseNames();
     }
 }

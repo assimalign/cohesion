@@ -10,6 +10,7 @@ using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -76,7 +77,7 @@ public sealed class SqlCatalogRecordTests
             {
                 (await session.ExecuteAsync(statement, cancellationToken: token)).Diagnostics.ShouldBeEmpty();
             }
-            var loaded = SqlCatalog.Open(database.CatalogStorage);
+            var loaded = SqlTestCatalog.Open(database);
 
             // Assert
             AssertRecordKinds(database);
@@ -108,17 +109,16 @@ public sealed class SqlCatalogRecordTests
 
     private void AssertRecordKinds(SqlDatabase database)
     {
-        const int prefixLength = 0;
         var kinds = new HashSet<int>();
-        using var iterator = database.CatalogStorage.GetUnitIterator();
+        using var iterator = SqlTestCatalog.Scan(database);
         while (iterator.MoveNext())
         {
-            var bytes = iterator.Current.Data.Span;
-            bytes[..prefixLength].IndexOfAnyExcept((byte)0).ShouldBe(-1);
-            var reader = new DatabaseKeyReader(bytes[prefixLength..]);
+            var bytes = iterator.Current.Bytes.Span;
+            bytes[..SqlTestCatalog.PrefixLength].IndexOfAnyExcept((byte)0).ShouldBe(-1);
+            var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
             int kind = reader.ReadInt32();
             kinds.Add(kind);
-            ulong owner = database.CatalogStorage.PageManager.GetPageOwner(iterator.Current.PageId);
+            ulong owner = iterator.Current.Owner;
             owner.ShouldBe(kind == SqlReclamationRecord.Kind ? (ulong)reader.ReadInt64() : 0UL);
             _output.WriteLine($"Kind {kind} at {iterator.Current.PageId}/{iterator.Current.SlotIndex}, owner {owner}, bytes {bytes.Length}.");
         }

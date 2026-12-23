@@ -152,21 +152,20 @@ public sealed class SqlFullTextDurabilityTests
             await ExecuteAsync(writer, ddl);
         }
         var changed = storage.CaptureDurableImages();
-        using (var catalog = changed.OpenStorage("db", catalog: true))
+        using (var catalog = SqlTestCatalog.OpenStorage(changed, "db"))
         {
-            using var scan = catalog.GetUnitIterator();
+            using var scan = SqlTestCatalog.Scan(catalog);
             bool found = false;
             while (scan.MoveNext())
             {
                 var unit = scan.Current;
-                var reader = new DatabaseKeyReader(unit.Data.Span);
-                if (reader.ReadInt32() != 5) { continue; }
+                if (unit.Kind != 5) { continue; }
                 var bytes = unit.Data.ToArray();
                 var suffix = new DatabaseKeyWriter().AppendInt32(1).AppendBoolean(false).ToArray();
                 bytes.AsSpan().EndsWith(suffix).ShouldBeTrue();
                 new DatabaseKeyWriter().AppendInt32(999).AppendBoolean(false).ToArray().CopyTo(bytes, bytes.Length - suffix.Length);
                 using var tx = catalog.BeginTransaction();
-                catalog.UpdateRow(tx, unit.PageId, unit.SlotIndex, bytes);
+                SqlTestCatalog.Update(catalog, tx, unit.PageId, unit.SlotIndex, bytes);
                 tx.Commit();
                 found = true;
                 break;
@@ -177,10 +176,8 @@ public sealed class SqlFullTextDurabilityTests
         await using var probe = SqlDatabaseEngine.Create("probe", new() { StorageStrategy = image });
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await probe.OpenDatabaseAsync("db", CancellationToken.None));
         failure.Diagnostics.ShouldContain(d => d.Code == "CS06062");
-        foreach (bool catalog in new[] { true, false })
+        foreach (var (before, after) in changed.CompareDurableImages("db", image))
         {
-            var before = changed.GetDurableImage("db", catalog);
-            var after = image.GetDurableImage("db", catalog);
             after.Data.ShouldBe(before.Data);
             after.Journal.ShouldBe(before.Journal);
             after.Backup.ShouldBe(before.Backup);

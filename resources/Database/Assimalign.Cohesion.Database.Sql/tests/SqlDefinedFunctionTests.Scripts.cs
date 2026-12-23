@@ -183,14 +183,7 @@ public sealed partial class SqlDefinedFunctionTests
             {
                 string directory = Path.Combine(root, "functions");
                 Directory.CreateDirectory(directory);
-                foreach (bool catalog in new[] { false, true })
-                {
-                    var image = storage.GetDurableImage("functions", catalog);
-                    string prefix = Path.Combine(directory, catalog ? "catalog" : "sql");
-                    File.WriteAllBytes(prefix + ".dat", image.Data);
-                    File.WriteAllBytes(prefix + ".log", image.Journal);
-                    File.WriteAllBytes(prefix + ".bak", image.Backup);
-                }
+                storage.WriteDurableImages("functions", directory);
             }
             // Act
             await using var reopened = await ScriptBuilder(root: root).BuildAsync();

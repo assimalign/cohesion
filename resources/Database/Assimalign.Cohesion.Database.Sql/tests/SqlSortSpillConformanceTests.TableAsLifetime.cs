@@ -253,7 +253,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 owner = id;
                 if (phase != "Copied") { return; }
                 credited |= admittedBytes > 0 && creditMetrics!.HashMemoryBytes < admittedBytes;
-                copied++; database.Coordinator.Checkpoint(guard.Token); database.CatalogStorage.Checkpoint();
+                copied++; database.Coordinator.Checkpoint(guard.Token); SqlTestCatalog.Checkpoint(database);
             };
             try
             {

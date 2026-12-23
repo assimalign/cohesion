@@ -1,13 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Threading;
 
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Protocol;
-using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Storage;
 
@@ -23,19 +22,24 @@ public sealed partial class DatabaseContractTests
     private static DatabaseServer CreateServer(SqlDatabaseEngine engine, InMemoryConnectionListener listener)
         => SqlDatabaseServer.Create(engine, new() { Listener = listener });
 
-    private sealed class PausedStrategy(CreatePause pause) : SqlStorageStrategy
+    private sealed class PausedStrategy : SqlTestStorageStrategy
     {
-        public override SqlStorage CreateStorage(string databaseName, bool catalog)
+        private readonly CreatePause _pause;
+        private readonly Func<bool, (StorageStream Data, StorageStream Journal, StorageStream Backup)> _openFiles;
+
+        internal PausedStrategy(CreatePause pause)
         {
-            var files = pause.OpenFiles(catalog);
-            return SqlStorage.Create(files.Data, files.Journal, files.Backup, GetLabel(databaseName, catalog), StorageCommitDurability.None);
+            _pause = pause;
+            _openFiles = pause.OpenFiles;
         }
 
-        internal override void CompleteCreation(string databaseName) => File.Delete(Path.Combine(pause.DirectoryPath, CreationFileName));
+        protected override SqlStorage CreateStorageCore(Target target) => target.CreatePaused(_openFiles);
 
-        public override SqlStorage OpenStorage(string databaseName, bool catalog, CancellationToken cancellationToken = default, bool readOnly = false) => throw new NotSupportedException();
+        internal override void CompleteCreation(string databaseName) => ClearCreationClaim(_pause.DirectoryPath);
+
+        protected override SqlStorage OpenStorageCore(Target target, CancellationToken cancellationToken, bool readOnly) => throw new NotSupportedException();
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
-        public override bool StorageExists(string databaseName, bool catalog) => false;
+        protected override bool StorageExistsCore(Target target) => false;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => [];
     }
 }

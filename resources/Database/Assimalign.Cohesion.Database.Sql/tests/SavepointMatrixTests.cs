@@ -15,6 +15,7 @@ using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -175,7 +176,7 @@ public sealed class SavepointMatrixTests
 
         void Capture()
         {
-            foreach (var storage in new[] { database.DataStorage, database.CatalogStorage })
+            foreach (var storage in SqlTestCatalog.Storages(database))
             {
                 storage.WriteBackDirtyPages(int.MaxValue);
                 storage.WriteAheadJournal.Flush(forceDurable: false);

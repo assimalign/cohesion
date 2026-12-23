@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -29,8 +30,8 @@ public sealed class SqlCatalogDroppedColumnTests
         // Arrange
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "dropped");
-        SqlCatalog catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "dropped");
+        SqlCatalog catalog = SqlTestCatalog.Open(storage);
         await catalog.CreateTableAsync("dbo", "t", [Column("id", nullable: false), Column("a"), Column("b", DatabaseType.String), Column("c")], ["id"]);
 
         // Act: drop a middle column, re-add its name, drop another, then change constraints.
@@ -61,8 +62,8 @@ public sealed class SqlCatalogDroppedColumnTests
                 new IndexDefinition("ix_b", IndexKind.BTree, false))]);
 
         // ...and after a reopen without a checkpoint.
-        using var reopenedStorage = SqlStorage.Open(Copy(data), Copy(journal), new MemoryStream());
-        SqlCatalog reopened = SqlCatalog.Open(reopenedStorage);
+        using var reopenedStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream());
+        SqlCatalog reopened = SqlTestCatalog.Open(reopenedStorage);
         reopened.TryGetTable("dbo", "t", out var persisted).ShouldBeTrue();
         AssertFinalLayout(persisted);
         persisted.FindColumn("b").ShouldNotBeNull().Type.Type.ShouldBe(DatabaseType.Int64);
@@ -81,14 +82,14 @@ public sealed class SqlCatalogDroppedColumnTests
     public void TableRecord_ExtensionVersionTwo_ShouldRefuseUnsupportedVersion()
     {
         // Arrange: a table record as data-storage format 5 wrote it (extension version 2).
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "format-five");
+        using var storage = SqlTestCatalog.CreateStorage("format-five");
         var record = TableRecordPrefix(1, "dbo", "legacy", ("id", false), ("note", true))
             .AppendInt32(2).AppendInt32(0)          // extension version 2, no constraints
             .AppendInt32(-1).AppendInt32(-1);       // no collation overrides
         Insert(storage, record.ToArray());
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("Unsupported table-constraint metadata version 2");
+        Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)).Message.ShouldContain("Unsupported table-constraint metadata version 2");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Dropped columns: a persisted layout that cannot describe the table is refused at load")]
@@ -99,7 +100,7 @@ public sealed class SqlCatalogDroppedColumnTests
     public void TableRecord_InvalidDroppedOrdinals_ShouldBeRefusedAtLoad(int[] persisted, string message)
     {
         // Arrange: the dropped count, then the ordinals, after two live columns.
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "damaged");
+        using var storage = SqlTestCatalog.CreateStorage("damaged");
         var record = TableRecordPrefix(1, "dbo", "damaged", ("id", false), ("note", true))
             .AppendInt32(10).AppendInt32(0).AppendInt32(-1).AppendInt32(-1);
         foreach (int value in persisted)
@@ -113,15 +114,15 @@ public sealed class SqlCatalogDroppedColumnTests
         Insert(storage, record.ToArray());
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain(message);
+        Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)).Message.ShouldContain(message);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Dropped columns: a published replacement that renumbers the layout is refused, one that appends is kept")]
     public async Task PublishTable_Replacement_ShouldKeepThePhysicalLayout()
     {
         // Arrange: (id, a, b, c) with b dropped.
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "publish-layout");
-        SqlCatalog catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("publish-layout");
+        SqlCatalog catalog = SqlTestCatalog.Open(storage);
         await catalog.CreateTableAsync("dbo", "t", [Column("id", nullable: false), Column("a"), Column("b"), Column("c")], ["id"]);
         var current = await catalog.DropColumnAsync("dbo", "t", "b");
         SqlCatalogTable Replacement(SqlCatalogColumn[] columns, int[]? dropped)
@@ -169,8 +170,8 @@ public sealed class SqlCatalogDroppedColumnTests
         // table record, which is never reclaimed.
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "outgrown");
-        SqlCatalog catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "outgrown");
+        SqlCatalog catalog = SqlTestCatalog.Open(storage);
         await catalog.CreateTableAsync("dbo", "t", [Column("id", nullable: false), Column("note", DatabaseType.String)], ["id"]);
         SqlCatalogException? failure = null;
         int cycles = 0;
@@ -201,8 +202,8 @@ public sealed class SqlCatalogDroppedColumnTests
         catalog.TryGetTable("dbo", "t", out var table).ShouldBeTrue();
         table.Columns.Select(column => column.Name).ShouldBe(["id", "note"]);
         table.DroppedColumnOrdinals.Count.ShouldBe(cycles);
-        using var reopenedStorage = SqlStorage.Open(Copy(data), Copy(journal), new MemoryStream());
-        SqlCatalog.Open(reopenedStorage).TryGetTable("dbo", "t", out var persisted).ShouldBeTrue();
+        using var reopenedStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream());
+        SqlTestCatalog.Open(reopenedStorage).TryGetTable("dbo", "t", out var persisted).ShouldBeTrue();
         persisted.Columns.Select(column => column.Name).ShouldBe(["id", "note"]);
         persisted.DroppedColumnOrdinals.ShouldBe(Enumerable.Range(0, cycles).Select(cycle => cycle + 2));
     }
@@ -211,14 +212,14 @@ public sealed class SqlCatalogDroppedColumnTests
     public void Open_PreviousTableExtension_ShouldRefuse()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "legacy");
+        using var storage = SqlTestCatalog.CreateStorage("legacy");
         var record = TableRecordPrefix(1, "dbo", "legacy", ("id", true))
             .AppendInt32(9).AppendInt32(0).AppendInt32(-1).AppendInt32(0)
             .AppendNull().AppendInt32(0).AppendBoolean(false).AppendNull().AppendBoolean(false);
         Insert(storage, record.ToArray());
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         failure.Diagnostics[0].Code.ShouldBe("CS06060");
@@ -233,7 +234,7 @@ public sealed class SqlCatalogDroppedColumnTests
     public void Open_InvalidGenerationRecord_ShouldRefuse(int kind, string text)
     {
         // Arrange an unknown kind, an empty expression or an incompatible frozen missing value.
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "damaged");
+        using var storage = SqlTestCatalog.CreateStorage("damaged");
         var record = TableRecordPrefix(1, "dbo", "damaged", ("g", true))
             .AppendInt32(10).AppendInt32(0).AppendInt32(-1).AppendInt32(0).AppendNull().AppendInt32(0)
             .AppendInt8((sbyte)kind).AppendString(text, Collation.Binary).AppendInt32(0)
@@ -241,7 +242,7 @@ public sealed class SqlCatalogDroppedColumnTests
         Insert(storage, record.ToArray());
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         failure.Diagnostics[0].Code.ShouldBe("CS06059");
@@ -267,7 +268,7 @@ public sealed class SqlCatalogDroppedColumnTests
     private static void Insert(SqlStorage storage, byte[] record)
     {
         using var transaction = storage.BeginTransaction();
-        storage.InsertRow(transaction, record);
+        SqlTestCatalog.Insert(storage, transaction, record);
         transaction.Commit();
     }
 

@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,6 +7,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
@@ -56,8 +56,8 @@ public partial class SqlCatalogTests
     public async Task Open_InvalidSequenceRecord_ShouldRefuse(int scenario)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "sequence-corrupt");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("sequence-corrupt");
+        var catalog = SqlTestCatalog.Open(storage);
         await catalog.CreateSchemaAsync(new SqlCatalogNamespace("dbo"));
         var sequence = await catalog.CreateSequenceAsync("dbo", "s", new(minimum: 1, maximum: 100));
         byte[] record;
@@ -79,13 +79,13 @@ public partial class SqlCatalogTests
         }
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, record);
-            if (scenario == 3) { storage.InsertRow(transaction, record); }
+            SqlTestCatalog.Insert(storage, transaction, record);
+            if (scenario == 3) { SqlTestCatalog.Insert(storage, transaction, record); }
             transaction.Commit();
         }
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06061");
+        Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)).Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06061");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Sequence: orphan cleanup validates IDs before changing live reservations")]
@@ -93,8 +93,8 @@ public partial class SqlCatalogTests
     public async Task Open_OrphanSequence_ShouldValidateIdsBeforeChangingCounters(bool collision, bool dependency)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "sequence-orphan-collision");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("sequence-orphan-collision");
+        var catalog = SqlTestCatalog.Open(storage);
         await catalog.CreateSchemaAsync(new SqlCatalogNamespace("dbo"));
         var sequence = await catalog.CreateSequenceAsync("dbo", "live", new());
         catalog.AllocateSequence(sequence).ShouldBe(1);
@@ -109,13 +109,13 @@ public partial class SqlCatalogTests
         }
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, pendingOwner, SqlReclamationRecord.Encode(pendingOwner, "dbo", "prepared"));
+            SqlTestCatalog.Insert(storage, transaction, pendingOwner, SqlReclamationRecord.Encode(pendingOwner, "dbo", "prepared"));
             byte[] orphan = new DatabaseKeyWriter().AppendInt32(9).AppendInt64((long)(collision ? sequence.ObjectId : sequence.ObjectId + 1))
                 .AppendString("dbo", Collation.Binary).AppendString("orphan", Collation.Binary)
                 .AppendInt32((int)DatabaseType.Int64).AppendInt64(1).AppendInt64(1)
                 .AppendInt64(1).AppendInt64(long.MaxValue).AppendInt64(1).AppendBoolean(false)
                 .AppendInt64((long)pendingOwner).AppendString("id", Collation.Binary).AppendBoolean(true).ToArray();
-            if (!dependency) { storage.InsertRow(transaction, orphan); }
+            if (!dependency) { SqlTestCatalog.Insert(storage, transaction, orphan); }
             transaction.Commit();
         }
         byte[] before = ReadCounter(storage, sequence.ObjectId);
@@ -124,7 +124,7 @@ public partial class SqlCatalogTests
         // Act
         if (collision || dependency)
         {
-            var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+            var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
             // Assert: failed open must leave the live reservation untouched.
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06061");
             ReadCounter(storage, sequence.ObjectId).ShouldBe(before);
@@ -132,7 +132,7 @@ public partial class SqlCatalogTests
         }
         else
         {
-            var restored = SqlCatalog.Open(storage);
+            var restored = SqlTestCatalog.Open(storage);
             // Assert: a structurally valid provisional orphan is reclaimed normally.
             restored.Sequences.ShouldHaveSingleItem().Name.ShouldBe("live");
             ReadCounter(storage, sequence.ObjectId).ShouldBe(before);
@@ -141,7 +141,7 @@ public partial class SqlCatalogTests
 
         static byte[] ReadCounter(SqlStorage source, ulong id)
         {
-            using var iterator = source.GetUnitIterator();
+            using var iterator = SqlTestCatalog.Scan(source);
             while (iterator.MoveNext())
             {
                 var reader = new DatabaseKeyReader(iterator.Current.Data.Span);

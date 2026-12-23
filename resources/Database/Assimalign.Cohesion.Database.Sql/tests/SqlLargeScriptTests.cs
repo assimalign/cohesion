@@ -14,7 +14,6 @@ using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
-using Assimalign.Cohesion.Database.Storage.Units;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -75,7 +74,7 @@ public sealed class SqlLargeScriptTests
         var receipt = database.Catalog.Scripts.ShouldHaveSingleItem();
         receipt.StatementCount.ShouldBe(statements);
         receipt.CompletedStatements.ShouldBe(statements);
-        SqlCatalog.ScriptReceiptCodec.Encode(receipt).Sum(record => record.Length).ShouldBeGreaterThan(SlottedPage.MaxRecordSize);
+        SqlCatalog.ScriptReceiptCodec.Encode(receipt).Sum(record => record.Length).ShouldBeGreaterThan(SqlTestCatalog.PayloadLimit);
         await AssertRevisionAsync(database, schema.Compile().Hash);
     }
 

@@ -39,7 +39,7 @@ public sealed class SqlReadOnlyTransactionTests
         await session.ExecuteAsync("INSERT INTO items VALUES (1, 42)", cancellationToken: token);
         flushes.Attempts.ShouldBeGreaterThan(0); // Prove that the flush counter observes writers.
         int beforeFlushes = flushes.Attempts;
-        var storages = new[] { database.DataStorage, database.CatalogStorage };
+        var storages = SqlTestCatalog.Storages(database);
         var before = storages.Select(storage => (storage.JournalLength, storage.WriteAheadJournal.LastLsn)).ToArray();
 
         using var failures = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1);

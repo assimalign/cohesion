@@ -1,9 +1,8 @@
-using System.IO;
 
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
@@ -19,7 +18,7 @@ public sealed class SqlCatalogKeyOrderCorruptionTests
     public void Open_InvalidKeyOrderRecord_ShouldRefuseWithCatalogCode(int extension, int order, string code, bool includeCount)
     {
         // Arrange: a complete index header; -2 deliberately omits the mandatory order byte.
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "key-order-codec");
+        using var storage = SqlTestCatalog.CreateStorage("key-order-codec");
         var writer = new DatabaseKeyWriter().AppendInt32(5).AppendInt64(1).AppendString("ix", Collation.Binary)
             .AppendBoolean(false).AppendInt32(1).AppendString("a", Collation.Binary)
             .AppendInt8((sbyte)DatabaseObjectOwner.Adhoc).AppendNull().AppendInt32(extension).AppendBoolean(false)
@@ -31,12 +30,12 @@ public sealed class SqlCatalogKeyOrderCorruptionTests
         }
         using (var bracket = storage.BeginTransaction())
         {
-            storage.InsertRow(bracket, writer.ToArray());
+            SqlTestCatalog.Insert(storage, bracket, writer.ToArray());
             bracket.Commit();
         }
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);

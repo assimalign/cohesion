@@ -241,9 +241,9 @@ public sealed class SqlNextvalDefaultPersistenceTests
 
     private static void DamageSequence(SqlDatabase database, ulong id, bool replace)
     {
-        var storage = database.CatalogStorage;
+        var storage = SqlTestCatalog.Storage(database);
         using var transaction = storage.BeginTransaction();
-        using var iterator = storage.GetUnitIterator();
+        using var iterator = SqlTestCatalog.Scan(storage);
         int changed = 0;
         while (iterator.MoveNext())
         {
@@ -256,9 +256,9 @@ public sealed class SqlNextvalDefaultPersistenceTests
                 byte[] record = unit.Data.ToArray();
                 byte[] prefix = new DatabaseKeyWriter().AppendInt32(kind).AppendInt64((long)id + 100).ToArray();
                 prefix.CopyTo(record, 0);
-                storage.UpdateRow(transaction, unit.PageId, unit.SlotIndex, record);
+                SqlTestCatalog.Update(storage, transaction, unit.PageId, unit.SlotIndex, record);
             }
-            else { storage.DeleteRow(transaction, unit.PageId, unit.SlotIndex); }
+            else { SqlTestCatalog.Delete(storage, transaction, unit.PageId, unit.SlotIndex); }
             changed++;
         }
         changed.ShouldBeGreaterThan(0);

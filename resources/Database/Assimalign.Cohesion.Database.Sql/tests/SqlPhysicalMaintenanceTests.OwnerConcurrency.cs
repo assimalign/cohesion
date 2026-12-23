@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
@@ -124,8 +125,8 @@ public sealed partial class SqlPhysicalMaintenanceTests
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
         await using var writer = await database.CreateSessionAsync(guard.Token);
         await writer.ExecuteAsync("CREATE TABLE t(v INT)", cancellationToken: guard.Token);
-        var gate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
-        using var holder = database.CatalogStorage.BeginTransaction("HoldReservationCheckpoint");
+        var gate = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database));
+        using var holder = SqlTestCatalog.Storage(database).BeginTransaction("HoldReservationCheckpoint");
         gate.JournalSizeLimit = 2;
         gate.ObserveAdmissionPause().ShouldBeTrue();
         try
@@ -137,7 +138,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             error.Diagnostics.ShouldContain(item => item.Code == "CK04014");
             guard.IsCancellationRequested.ShouldBeFalse();
         }
-        finally { gate.JournalSizeLimit = 0; holder.Dispose(); database.CatalogStorage.Checkpoint(); }
+        finally { gate.JournalSizeLimit = 0; holder.Dispose(); SqlTestCatalog.Checkpoint(database); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Index callbacks observe complete catalog publications (#1808)")]

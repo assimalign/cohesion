@@ -386,8 +386,8 @@ public sealed class SqlSequenceTests
         var catalog = database.Catalog;
         var sequence = await catalog.CreateSequenceAsync("dbo", "s", new());
         int pending = 0;
-        database.CatalogStorage.OnCommitPending = () =>
-        { database.CatalogStorage.FlushPendingCommits(); pending++; throw new NotSupportedException("Injected reservation wait failure."); };
+        SqlTestCatalog.Storage(database).OnCommitPending = () =>
+        { SqlTestCatalog.Storage(database).FlushPendingCommits(); pending++; throw new NotSupportedException("Injected reservation wait failure."); };
 
         // Act / Assert
         Should.Throw<StorageOfflineException>(() => catalog.AllocateSequence(sequence));
@@ -430,7 +430,7 @@ public sealed class SqlSequenceTests
             catalog.AllocateSequence(sequence).ShouldBe(34);
             using (var recorder = strategy.RecordCrashPoints())
             {
-                database.CatalogStorage.Checkpoint();
+                SqlTestCatalog.Checkpoint(database);
                 phases.Add((recorder, 34, "partly issued checkpoint"));
             }
             using (var recorder = strategy.RecordCrashPoints())

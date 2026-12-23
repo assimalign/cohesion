@@ -52,9 +52,9 @@ public sealed class SqlSchemaDdlInterlockTests
             using var release = new ManualResetEventSlim();
             var leadingFlow = new AsyncLocal<bool>();
             int armed = 1;
-            storage.StorageWriteStarting = catalog =>
+            storage.CatalogWriteStarting = () =>
             {
-                if (catalog && leadingFlow.Value && Interlocked.Exchange(ref armed, 0) == 1)
+                if (leadingFlow.Value && Interlocked.Exchange(ref armed, 0) == 1)
                 {
                     entered.Set();
                     release.Wait(timeout.Token);
@@ -74,7 +74,7 @@ public sealed class SqlSchemaDdlInterlockTests
             }
             finally
             {
-                storage.StorageWriteStarting = null;
+                storage.CatalogWriteStarting = null;
                 release.Set();
                 await pending;
             }

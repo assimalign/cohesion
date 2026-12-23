@@ -4,7 +4,9 @@ using System.Diagnostics.Tracing;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
-/// <summary>Pairs synchronous checkpoint events with physical writes in that file set.</summary>
+/// <summary>
+/// Pairs synchronous checkpoint events with physical writes in that file set.
+/// </summary>
 internal sealed class DeferredCostCheckpointRecorder : EventListener
 {
     private readonly CrashCaptureSqlStorageStrategy _storage;
@@ -32,6 +34,8 @@ internal sealed class DeferredCostCheckpointRecorder : EventListener
         if (!ReferenceEquals(entry.EventSource, _source) || entry.EventId is not (5 or 6) ||
             entry.Payload?[0] is not string name || name != _dataName && name != _catalogName) { return; }
         bool catalog = name == _catalogName;
+        long PageWrites() => catalog ? _storage.CatalogPageWrites("typed") : _storage.DataPageWrites("typed");
+
         lock (_starts)
         {
             if (entry.EventId == 5)
@@ -42,11 +46,11 @@ internal sealed class DeferredCostCheckpointRecorder : EventListener
                 string trigger = stack.Contains("RunDeferred", StringComparison.Ordinal) ? "gate-release" :
                     stack.Contains("SqlCheckpointWorker.Checkpoint", StringComparison.Ordinal) ? "worker" :
                     stack.Contains("CheckpointReplacementCopyAsync", StringComparison.Ordinal) ? "forced-copy" : "explicit";
-                _starts[name] = (_storage.PageWrites("typed", catalog), trigger, _phase(), (long)entry.Payload[2]!);
+                _starts[name] = (PageWrites(), trigger, _phase(), (long)entry.Payload[2]!);
             }
             else if (_starts.Remove(name, out var start))
             {
-                _write($"file={(catalog ? "catalog" : "data")}|trigger={start.Trigger}|phase={start.Phase}|journal={start.Journal}|pages={_storage.PageWrites("typed", catalog) - start.Before}|status={entry.Payload![1]}");
+                _write($"file={(catalog ? "catalog" : "data")}|trigger={start.Trigger}|phase={start.Phase}|journal={start.Journal}|pages={PageWrites() - start.Before}|status={entry.Payload![1]}");
             }
         }
     }
