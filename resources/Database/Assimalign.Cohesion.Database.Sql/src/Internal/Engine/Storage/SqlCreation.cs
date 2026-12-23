@@ -22,7 +22,7 @@ internal static class SqlCreation
     {
         SqlCatalog catalog;
         try { catalog = SqlCatalog.Open(storage); }
-        catch (Exception error) when (error is SqlCatalogException or ArgumentException or InvalidDataException)
+        catch (SqlCatalogException)
         {
             // A malformed record can precede the marker in physical order.
             if (ReadFormatVersionAfterCatalogFailure(storage) is { } version)

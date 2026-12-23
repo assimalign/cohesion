@@ -7,6 +7,9 @@ namespace Assimalign.Cohesion.Database;
 // Forward only to this assembly's build-generated accessor; no cross-assembly internal access.
 internal static class EngineErrorMessages
 {
+    internal static string DatabaseCreationFailed => ModelErrorMessages.DatabaseCreationFailed;
+    internal static string DatabaseOpenFailed => ModelErrorMessages.DatabaseOpenFailed;
+    internal static string StorageFormatRefused => ModelErrorMessages.DatabaseOpenRefused;
     internal static string DatabaseFilesBusy => ModelErrorMessages.DatabaseFilesBusy;
     internal static string DatabaseFilesNoExclusiveLocks => ModelErrorMessages.DatabaseFilesNoExclusiveLocks;
     internal static string DatabaseFilesInspectionFailed => ModelErrorMessages.DatabaseFilesInspectionFailed;

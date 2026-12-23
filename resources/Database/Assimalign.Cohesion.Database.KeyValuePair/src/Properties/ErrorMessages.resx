@@ -22,6 +22,7 @@
   <data name="ParameterReferenceExpected" xml:space="preserve"><value>Expected a parameter reference (@name) but found '{0}'.</value></data>
   <data name="ParameterMissing" xml:space="preserve"><value>The command references parameter '@{0}' but no value was bound for it.</value></data>
   <data name="CommandArityInvalid" xml:space="preserve"><value>{0} takes the form: {1}.</value></data>
+  <data name="DatabaseCreationFailed" xml:space="preserve"><value>Database '{0}' could not be created because a storage operation failed. Create it again after the condition is resolved. {1}</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
   <data name="CreationSidecarMissing" xml:space="preserve"><value>Database '{0}' has incomplete data, journal or backup files. Preserve all files and restore the complete file set from backup; a missing sidecar cannot safely be replaced.</value></data>
   <data name="CatalogOwnerReserved" xml:space="preserve"><value>The page owner {0} is reserved for key-value catalog records.</value></data>
@@ -31,7 +32,6 @@
   <data name="DatabaseBootstrapInvalid" xml:space="preserve"><value>Database '{0}' has inconsistent creation metadata. Preserve all files and restore the complete database from backup.</value></data>
   <data name="PrimaryIndexRegistrationInvalid" xml:space="preserve"><value>The primary index registration has an invalid physical owner or shape.</value></data>
   <data name="IndexReclamationNoProgress" xml:space="preserve"><value>Index owner reclamation made no progress while allocated pages remained.</value></data>
-  <data name="DatabaseCreationFailed" xml:space="preserve"><value>Database '{0}' could not be created because a storage or index operation failed. {1}</value></data>
   <data name="TransactionCommitAborted" xml:space="preserve"><value>The session's transaction is aborted and cannot commit; nothing was committed.</value></data>
   <data name="TransactionOperationsAborted" xml:space="preserve"><value>The session's transaction is aborted; commands are refused until it is rolled back.</value></data>
   <data name="TransactionFailureCause" xml:space="preserve"><value> Cause: {0}</value></data>

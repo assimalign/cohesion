@@ -18,6 +18,7 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
+    private const string storageCode = "CV06105";
     private const string offlineCode = "CV06102";
     private static string DataSet => "keyvalue";
     private static long UnfinishedGeneration => 1;
@@ -42,6 +43,15 @@ public sealed partial class DatabaseContractTests
         await using var session = await database.CreateSessionAsync();
         var entry = await database.GetAsync(session, new byte[] { 1 });
         return entry.ShouldNotBeNull().Value.ToArray().ShouldHaveSingleItem();
+    }
+
+    private sealed partial class FailingStrategy : KeyValueStorageStrategy
+    {
+        public override KeyValueStorage CreateStorage(string databaseName) => throw _failure;
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false) => throw _failure;
+        public override void DropStorage(string databaseName) => throw new NotSupportedException();
+        public override bool StorageExists(string databaseName) => _exists;
+        internal override IEnumerable<DatabaseName> GetDatabaseNames() => _exists ? ["Sales"] : [];
     }
 
     private sealed class PausedStrategy : KeyValueStorageStrategy

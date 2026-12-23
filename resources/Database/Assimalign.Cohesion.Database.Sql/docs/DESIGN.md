@@ -3241,16 +3241,26 @@ view can rebind differently or fail after reopen. There is no stored-text migrat
 lexer: recreate affected views using `"a" "x"` or `"a" AS "x"`. The Sql.Language DIALECT records
 this parsing boundary; the catalog encoding and storage format are unchanged.
 
+## Create and open failures
+
+SQL applies the [shared failure rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#create-and-open-failures).
+The operation determines the remedy even when the journal holds a commit record.
+
+| Code | Condition | Result |
+|---|---|---|
+| `CS06041` | File, storage or index operation failed, including storage going offline during creation | `DatabaseException` naming the operation to retry once the condition is resolved |
+| `CS04004` | Storage went offline during open | `DatabaseOfflineException`. Reopen so recovery can decide which commits survived. |
+| `CS06059` | Malformed catalog metadata, including conflicting table identities | The catalog diagnostic accompanies the refusal. Damage to a physical record also reports `CK06003`. |
+
 ## Wrapped child failures and abort evidence (#1364)
 
 Otherwise unclassified `StorageException` subclasses and ordinary I/O, including wrapped
 and aggregate causes, use `CS06041`. Offline and format refusals retain their specific codes.
 Attached-index damage leads with `CK06003` and retains `CK06102` and `CS06041`;
 other index failures use `CS06041`. Begin, statement, commit and rollback share classification.
-Create and open also code child failures before publication. Known format refusals retain their
-authored types, messages and source diagnostics. Snapshot release and transaction abort preserve
-the exact coded statement exception, including its corruption type. The model EventSource
-records secondary cleanup failures as `TransactionCleanupFailed`. Transaction refusals retain
+Snapshot release and transaction abort preserve the exact coded statement exception,
+including its corruption type. The model EventSource records secondary cleanup failures
+as `TransactionCleanupFailed`. Transaction refusals retain
 their own code. Real device-read regressions cover slot, journal and storage-transaction failures
 through both wrapper shapes, plus a failed abort notification. All added work is on error paths;
 successful-statement allocation behavior is unchanged.
@@ -8079,11 +8089,12 @@ section (`RecordTransactionCommit`, `src/backend/access/transam/xact.c:1470-1583
 (`src/backend/storage/file/fd.c:3966-3987`), because a retried fsync can report success for
 writes the operating system already dropped. The engine stops the database, not the process:
 
-- The caller receives `DatabaseTransactionCommitUnconfirmedException` with `CS04004`.
-  A failed logical commit carries the kernel's `TransactionCommitUnconfirmedException`
-  with the storage failure inside it. A catalog commit carries the flagged
-  `StorageOfflineException` directly, including during database creation or a
-  sequence reservation in an explicit transaction.
+- On a published database, a failed commit flush raises
+  `DatabaseTransactionCommitUnconfirmedException` with `CS04004`. A failed logical commit
+  carries the kernel's `TransactionCommitUnconfirmedException` with the storage failure
+  inside it. A catalog commit, including a sequence reservation in an explicit transaction,
+  carries the flagged `StorageOfflineException` directly.
+  [Create and open](#create-and-open-failures) have their own retry rules.
 - Every failure after a commit record was appended fences storage, including an exception from
   the grouped durability callback or a handle losing durable-flush support. Catalog commits and
   script receipt updates use this same storage fail-stop path. Cached catalog reads also refuse once
@@ -9531,38 +9542,21 @@ PostgreSQL rejects an oversized tuple before mutation using the same SQLSTATE in
 reference clone, `src/backend/access/heap/hio.c:527-534`. Live size-limit conformance covers both
 execution boundaries, statement atomicity, exact limits and a repeated, observed upsert row wait.
 
-Storage I/O failures (StorageIOException or IOException) are DatabaseException with an Error
-diagnostic CS06041 (#1364); corruption keeps DatabaseCorruptionException / CK06003.
+Storage I/O failures, including denied access, raise `DatabaseException` with `CS06041`.
+Corruption raises `DatabaseCorruptionException` with `CK06003`.
 Aborted-transaction refusals keep their own structured diagnostic and the original coded cause.
 The documented SQLSTATE mappings are 58030 for I/O and XX001 for corruption; no new carrier
 member is introduced. These failures abort an explicit transaction, retain the coded cause,
 and require rollback before further statements. In autocommit the next statement can run.
 The wire returns ExecutionFailure and preserves the session. Offline/unconfirmed commit
-classification retains its existing precedence and outcome. An I/O failure during open carries
-the I/O code. The engine releases opened resources and permits a later retry.
+classification retains its existing precedence and outcome.
 
 This follows PostgreSQL's ERROR corruption report in src/backend/storage/buffer/bufmgr.c:8866-8868,
 and its report/transaction-abort/session-loop path in src/backend/tcop/postgres.c:4612,4629.
 The implementation uses static type checks and the existing transaction abort mechanism.
 
-
-Storage corruption is `CK06003` (#1160). The engine translates a
-`StorageCorruptionException` into `DatabaseCorruptionException`, retaining the storage
-cause and page id, naming the database and page, and advising restoration from a verified
-backup. Its structured diagnostic crosses the existing wire execution-failure path; a
-failed read never becomes an absent row, document, node, key or blob. Legitimate slot
-reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 5
-reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
-
-Corruption translation searches coded inner exceptions and every aggregate branch with
-`StorageCorruptionException.Find`; an existing `DatabaseCorruptionException` is retained.
-This applies to read/statement and transaction failures as well as synchronous and deferred
-create/open failures. A refused open retains any existing model diagnostics in addition to the
-outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
-(`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph sends the cause diagnostics after
-the transaction diagnostic. Source offsets belong only to the original failed statement.
+The [root corruption rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#storage-corruption-1160)
+preserve the original cause and page context. A reclaimed slot reads as absent.
 
 `DatabaseException` (area root) for everything user-facing: plan-time
 validation and execution errors. Named integrity violations use
@@ -9588,8 +9582,7 @@ particular — can distinguish fix-the-text errors (`ParseFailure` on the wire)
 from execution errors without model knowledge. Opening a database absent from the
 storage strategy throws the root's `DatabaseNotFoundException`; opening one the
 data-storage format gate refuses throws the internal `SqlDataStorageFormatException`
-(a `DatabaseException`, format rule above); storage I/O failures carry CS06041; other open failures
-retain their own error type. `SqlCatalogException` (a `DatabaseException`) surfaces
+(a `DatabaseException`, format rule above). `SqlCatalogException` (a `DatabaseException`) surfaces
 catalog violations unchanged. Arithmetic faults throw the internal
 `SqlEvaluationException` (a `DatabaseException`) whose message leads with
 `CS02001` (division by zero) or `CS02002` (numeric value out of range);
@@ -11648,8 +11641,9 @@ registrations, advances the DDL generation and records the statement receipt for
 declared scripts. Its work is constant in data-page count. The worker finds the
 retired object or tree by the id in the intent payload. The record can share a
 page with live metadata and survives the release of every page of that id.
-Load rejects duplicate retired identities and an identity both live and retired,
-and advances the identity allocator past every pending id. Reusing a name never reuses its id.
+Load rejects duplicate retired identities. Two tables with the same object id, a repeated
+table name in one schema or a live table whose id is pending reclamation raise `CS06059`.
+The identity allocator advances past every pending id. Reusing a name never reuses its id.
 
 The catalog loads each intent's identity and record location at open. It adds the intent
 on unpublication or TRUNCATE preparation and removes it on retirement or successful

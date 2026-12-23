@@ -349,7 +349,10 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was created.</exception>
-    /// <exception cref="DatabaseException">A database with the same name already exists.</exception>
+    /// <exception cref="DatabaseException">
+    /// A database with the same name already exists.
+    /// A storage operation failed or the storage went offline during creation with code <c>CB06005</c>.
+    /// </exception>
     public new async ValueTask<BlobDatabase> CreateDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (BlobDatabase)await base.CreateDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
 
@@ -365,14 +368,16 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was opened.</exception>
     /// <exception cref="DatabaseNotFoundException">The database does not exist.</exception>
-    /// <exception cref="DatabaseException">The database's file set is in another storage format (CK06001).</exception>
+    /// <exception cref="DatabaseException">
+    /// The database's file set is in another storage format (CK06001).
+    /// A storage operation failed (<c>CB06005</c>).
+    /// </exception>
+    /// <exception cref="DatabaseOfflineException">Storage went offline during open (<c>CB06002</c>). Reopen to run recovery.</exception>
     /// <remarks>
     /// A database a holder closed is forgotten once its close ends (owner decision 33, #1289), and
     /// this opens it again, with recovery over its files, in memory as on disk. An open that finds
-    /// the close still running waits for it to end first. Until that decision the engine refused
-    /// the reopen with <see cref="ObjectDisposedException"/> until the database was dropped.
-    /// A missing journal or backup file is refused with a coded error and is never recreated. Incomplete data files receive a coded
-    /// refusal with recovery instructions; a directory without its data file remains not found.
+    /// the close still running waits for it to end first.
+    /// A missing journal or backup file is refused with a coded error and is never recreated. Incomplete file sets receive a coded refusal with recovery instructions.
     /// </remarks>
     public new async ValueTask<BlobDatabase> OpenDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (BlobDatabase)await base.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
@@ -583,6 +588,19 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
 
     private ValueTask<DatabaseInstance> GetDatabase(DatabaseName name, bool create)
     {
+        try { return GetDatabaseFiles(name, create); }
+        catch (Exception error)
+        {
+            var failure = DatabaseFailure.TranslateOpenFailure<BlobCatalogException>(
+                name, create, error, "CB06005", BlobDatabase.OfflineCode,
+                "CB06006", RefuseInterruptedCreation);
+            if (failure is null) { throw; }
+            throw failure;
+        }
+    }
+
+    private ValueTask<DatabaseInstance> GetDatabaseFiles(DatabaseName name, bool create)
+    {
         ValidateName(name);
         lock (_sync)
         {
@@ -671,47 +689,15 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
                 _databases.Add(name, database);
                 return new ValueTask<DatabaseInstance>(database);
             }
-            catch (StorageOfflineException failure) when (create && storage is null)
+            catch (Exception failure)
             {
-                throw DatabaseOfflineException.Create(BlobDatabase.OfflineCode, name, failure);
-            }
-            catch (Exception exception) when (StorageCorruptionException.Find(exception) is { } corruption)
-            {
-                var diagnostics = RefuseInterruptedCreation(name, preserve: true).Diagnostics;
-                var existingDiagnostics = exception is AggregateException aggregate
-                    ? aggregate.Flatten().InnerExceptions.OfType<DatabaseException>().SelectMany(failure => failure.Diagnostics)
-                    : (exception as DatabaseException)?.Diagnostics ?? [];
-                var refusal = DatabaseCorruptionException.Create(name, corruption,
-                    [.. diagnostics, .. existingDiagnostics.Where(diagnostic => diagnostic.Code != StorageCorruptionException.ErrorCode
-                        && diagnostic.Code != interruptedCreationCode)]);
-                storage?.TakeOffline(StorageOfflineCause.RecoveryInterrupted, refusal.Message, exception);
-                storage?.Dispose();
-                throw refusal;
-            }
-            catch (Exception exception) when (exception is StorageIOException or IOException
-                || exception is DatabaseException { InnerException: StorageIOException or IOException })
-            {
-                string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenFailed, name, exception.Message);
-                storage?.TakeOffline(StorageOfflineCause.RecoveryInterrupted, message, exception);
-                storage?.Dispose();
-                throw new DatabaseException(message, [new Types.Diagnostic
-                { Code = "CB06005", Message = message, Severity = Types.DiagnosticSeverity.Error }], exception);
-            }
-            catch (BlobCatalogException exception)
-            {
-                storage?.Dispose();
-                throw new DatabaseException(exception.Message, [new Types.Diagnostic
-                { Code = "CB06006", Message = exception.Message, Severity = Types.DiagnosticSeverity.Error }], exception);
-            }
-            catch (StorageFormatException exception)
-            {
-                // The storage refused the file set before recovery wrote anything; the refusal
-                // names the formats and the remedy, and this names the database.
-                storage?.Dispose();
-                throw DatabaseException.CreateEngineFailure(StorageFormatException.ErrorCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobDatabaseEngineGetDatabaseDatabase2, name, exception.Message), exception);
-            }
-            catch
-            {
+                // Closing an online storage can checkpoint a partial initialization.
+                // If fencing fails, leave the storage undisposed.
+                if (storage is { IsOffline: false })
+                {
+                    storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted,
+                        string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseInitializationInterrupted, name), failure);
+                }
                 storage?.Dispose();
                 throw;
             }

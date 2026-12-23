@@ -19,6 +19,7 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
+    private const string storageCode = "CD06104";
     private const string offlineCode = "CD06102";
     private static string DataSet => "document";
     private static long UnfinishedGeneration => 0;
@@ -46,6 +47,17 @@ public sealed partial class DatabaseContractTests
         var values = new List<int>();
         await foreach (var row in result.GetRowsAsync()) { values.Add(Convert.ToInt32(row.GetValue(0))); }
         return values.ShouldHaveSingleItem();
+    }
+
+    private sealed partial class FailingStrategy : DocumentStorageStrategy
+    {
+        public override DocumentStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
+            => throw _failure;
+        public override DocumentStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
+            => throw _failure;
+        public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
+        public override bool StorageExists(DatabaseName databaseName) => _exists;
+        public override IEnumerable<DatabaseName> GetDatabaseNames() => _exists ? ["Sales"] : [];
     }
 
     private sealed class PausedStrategy : DocumentStorageStrategy

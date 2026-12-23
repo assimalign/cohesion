@@ -883,6 +883,8 @@ public sealed partial class DocumentCatalog
         while (iterator.MoveNext())
         {
             var unit = iterator.Current;
+            BTreeIndexRegistration registration;
+            bool isUnique;
             try
             {
                 using var stream = new MemoryStream(unit.Data.ToArray(), writable: false);
@@ -900,13 +902,9 @@ public sealed partial class DocumentCatalog
                 {
                     throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid);
                 }
-                if (root > 0)
-                {
-                    using var page = storage.PageManager.GetPage((PageId)root);
-                    if (page.Page.OwnerId != objectId) { throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid); }
-                }
-                registrations.Add((new BTreeIndexRegistration(objectId, new IndexDefinition(name,
-                    flags switch { 3 => IndexKind.Hnsw, 2 => IndexKind.Posting, _ => IndexKind.BTree }), root), unit.PageId, unit.SlotIndex, flags == 1));
+                registration = new BTreeIndexRegistration(objectId, new IndexDefinition(name,
+                    flags switch { 3 => IndexKind.Hnsw, 2 => IndexKind.Posting, _ => IndexKind.BTree }), root);
+                isUnique = flags == 1;
             }
             catch (Exception error) when (error is DocumentCatalogException or IOException or ArgumentException or OverflowException)
             {
@@ -914,6 +912,17 @@ public sealed partial class DocumentCatalog
                     ?? new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationMalformed, error);
                 throw DocumentCatalogCodec.At(unit.PageId, unit.SlotIndex, malformed);
             }
+            // A device failure reading the root says nothing about the registration bytes.
+            if (registration.RootPageId > 0)
+            {
+                using var page = storage.PageManager.GetPage((PageId)registration.RootPageId);
+                if (page.Page.OwnerId != registration.ObjectId)
+                {
+                    throw DocumentCatalogCodec.At(unit.PageId, unit.SlotIndex,
+                        new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid));
+                }
+            }
+            registrations.Add((registration, unit.PageId, unit.SlotIndex, isUnique));
         }
         return registrations;
     }

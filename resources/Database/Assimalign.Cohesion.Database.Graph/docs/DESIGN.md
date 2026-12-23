@@ -1177,7 +1177,7 @@ open after fixture termination (#1713). Only native sharing/lock failures (0x800
 or EWOULDBLOCK/EAGAIN errno 11 on Linux and 35 on macOS),
 including coded storage wrappers, retry. A successful open decides readiness; 25 ms pacing and
 a 30-second hang guard bound the wait and name the file and last error on timeout. The engine
-continues to return CG06006 immediately for a sharing violation; no production retry is added.
+returns CG06006 immediately for a sharing violation.
 
 An autocommit statement whose commit succeeded reports success even if releasing its
 ReadCommitted snapshot pin fails during disposal (an OutOfMemoryException still propagates).
@@ -1199,31 +1199,26 @@ plain embedded messages, matching open. Begin and
 operations share the translator. Attached-index damage leads with `CK06003`, retaining the
 index cause and `CK06102` plus `CG06006`; other index failures use `CG06006`.
 
+## Create and open failures
+
+Under the [shared failure rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#create-and-open-failures),
+a failed file, storage or index operation raises `DatabaseException` with `CG06006`. The message
+names the operation to retry once the condition is resolved. If storage goes offline, create
+reports the same storage failure and open raises `DatabaseOfflineException` with `CG06012`.
+This holds whether or not a commit record was written.
+
+`CG06006` also covers malformed catalog records and I/O failures inside catalog or
+index-registration wrappers. When construction fails, the engine takes any acquired
+storage offline before disposing it so cleanup cannot checkpoint an unfinished creation
+or partial recovery.
 
 ## Storage corruption (#1160)
 
-A StorageIOException or IOException while opening storage crosses the engine boundary as
-DatabaseException with structured CG06006 diagnostics (#1364). Open releases any acquired
-file set and publishes no database, so callers may resolve the I/O condition and retry.
-
-
-Storage corruption is `CK06003` (#1160). The engine translates a
-`StorageCorruptionException` into `DatabaseCorruptionException`, retaining the storage
-cause and page id, naming the database and page, and advising restoration from a verified
-backup. Its structured diagnostic crosses the existing wire execution-failure path; a
-failed read never becomes an absent row, document, node, key or blob. Legitimate slot
-reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 5
-reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
-
-Corruption translation searches coded inner exceptions and every aggregate branch with
-`StorageCorruptionException.Find`; an existing `DatabaseCorruptionException` is retained.
-This applies to read/statement and transaction failures as well as synchronous and deferred
-create/open failures. A refused open retains any existing model diagnostics in addition to the
-outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
-(`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph sends the cause diagnostics after
-the transaction diagnostic. Source offsets belong only to the original failed statement.
+The [root corruption rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#storage-corruption-1160)
+preserve the original cause and page context. A reclaimed slot reads as absent.
+On create or open, a storage corruption report also carries `CG06018` for unrecoverable files. Graph
+sends the cause diagnostics after the transaction diagnostic. Source offsets belong only
+to the original failed statement.
 
 ## Wire contract ownership
 
@@ -3245,14 +3240,14 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG03005` | Bound MERGE node is null, absent or incompatible with its node pattern |
 | `CG05004` | Physical-work budget or 64-hop path limit exceeded |
 | `CG07005` | Session/database binding mismatch |
-| `CG06006` | Storage, index, or malformed catalog-record failure translated at the engine boundary |
+| `CG06006` | Storage, index or malformed catalog-record failure, including denied access and storage going offline during creation |
 | `CG04007` | A retryable catalog conflict, or the session's explicit transaction is aborted by a failed statement: a statement, BEGIN or COMMIT is refused until a rollback completes; the message and `InnerException` name the original failure |
 | `CG04024` | MERGE: retryable Snapshot match-or-create decision invalidated by a committed entity replacement/deletion or a new matching pattern |
 | `CG05008` | Statement too complex: parsing, planning or evaluating it needs more stack than the executing thread has left (ISO SQLSTATE 54001). The statement fails and the session stays open; Graph.Client retains the connection after a terminal rejection before path output |
 | `CG02009` | Element too large: catalog metadata or ordinary fields exceed the 8,092-byte slot, the logical record exceeds 16 MiB, or an indexed property value exceeds the 1,016-byte index key. Nothing is written for the element; the statement fails and the session stays open |
 | `CG01010` | **Warning**, not a failure: a read-only statement or `GetIndexesAsync` names a label the database does not have at the statement's snapshot. No node carries it, so the read returns the rows the expression still matches (none for a required label), reports this `DiagnosticSeverity.Warning` diagnostic in `DatabaseResult.Diagnostics` or `GraphSchemaResult<T>.Diagnostics`, and leaves an explicit transaction active. Neo4j's `UnknownLabelWarning`, GQLSTATUS 01N50 |
 | `CG01011` | **Warning**, not a failure: the same for a relationship type the database does not have; no relationship has it. Neo4j's `UnknownRelationshipTypeWarning`, GQLSTATUS 01N51 |
-| `CG06012` | The database is offline (#1243): a durable flush of its journal or data file failed. Every operation is refused with `DatabaseOfflineException` until `OpenDatabaseAsync` reopens it; `Unavailable` on the wire. The storage's `StorageOfflineException` (`CK06002`) is the inner exception ("Storage operations") |
+| `CG06012` | Storage went offline during open or while the database was in use. `DatabaseOfflineException` carries the storage's `StorageOfflineException` (`CK06002`) and maps to `Unavailable` on the wire. |
 | `CG02013` | Value error including invalid point coordinates or CRS, invalid vectors, vector inequalities, non-Boolean conditions, invalid arithmetic, concatenation, container, index or field types, invalid paging counts, function/CAST kind or value failures, unsupported computed property values, zero divisor, overflow or non-finite result. Reused by #1142, #1146, #1147 and #1148; structured Diagnostic, code-free Message |
 | `CG01014` | Multiple map keys normalize to the same bare parameter name |
 | `CG01015` | Duplicate final result column name, implicit or explicit, under ordinal case-sensitive comparison; rejected during planning before execution |
@@ -3277,7 +3272,7 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG02018` | Unsupported or malformed Lucene query string with a UTF-16 offset |
 | `CG02019` | Full-text prefix expansion exceeded its dictionary bound |
 | `CG06017` | Unsupported graph record or tree-registration format, including formats 1–5: opening is refused before logical recovery scrub with the remedy to recreate the database. Graph.Storage retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
-| `CG06018` | Missing or unrecoverable files; preserve the complete file set for recovery and restore missing sidecars from backup |
+| `CG06018` | Unfinished creation or missing or unrecoverable database files. Follow the remedy in the diagnostic. |
 | `CG09019` | The database or a resource used by a statement was disposed. ExecutionFailure on the wire; the session remains ready. Pre-statement direct-API lifetime guards retain ObjectDisposedException |
 | `CG05020` | Accounted retained execution memory exceeds the statement limit; no partial result escapes and every owned cursor/lease is released |
 | `CG05022` | A selected shortest-path node or relationship is absent from the statement snapshot while the operation remains active; reconstruction fails without a partial path |
@@ -3513,11 +3508,11 @@ commit flush failed gets `DatabaseTransactionCommitUnconfirmedException`, its me
 a new session, a GQL statement, a typed `GraphDatabase` call, BEGIN, and the COMMIT or ROLLBACK
 of a transaction open at the failure — is refused with `DatabaseOfflineException`, code
 `CG06012`, carrying the storage's `StorageOfflineException`; the offline check runs before the
-generic storage translation, so it is never reported as `CG06006`. `GraphDatabaseServer`
+generic storage translation for these calls. `GraphDatabaseServer`
 answers a statement on an existing session, and a handshake for the database, with
 `Unavailable` and the coded message. The workers skip the database; closing its sessions and
-transactions writes nothing. A storage bracket whose commit record was written before its flush
-failed is reported as unconfirmed, never refused (`StorageOfflineException.CommitRecordWritten`).
+transactions writes nothing. A statement whose storage bracket wrote a commit record before its flush
+failed is reported as unconfirmed (`StorageOfflineException.CommitRecordWritten`).
 The engine stays `Running`; `GraphDatabaseEngine.OfflineDatabases` names the database, and
 `Database.Hosting` reports the application unhealthy while it is listed.
 `GraphDatabaseEngine.OpenDatabaseAsync(name)` disposes the offline

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,6 +11,7 @@ using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -19,6 +21,75 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// </summary>
 public sealed class SqlCatalogOwnerTests
 {
+    /// <summary>
+    /// A table identity must name one live table and no reclamation intent.
+    /// </summary>
+    /// <param name="damage">The conflicting record inserted beside the live table.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Open: conflicting table records carry a catalog diagnostic and preserve the files")]
+    [InlineData("id")]
+    [InlineData("name")]
+    [InlineData("reclamation")]
+    public async Task OpenDatabaseAsync_ConflictingTableRecords_ShouldRefuseWithoutWritingAsync(string damage)
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            ulong id;
+            await using (var engine = SqlDatabaseEngine.Create("seed", new() { RootPath = root.FullName }))
+            {
+                var database = await engine.CreateDatabaseAsync("db", token);
+                await using var session = await database.CreateSessionAsync(token);
+                (await session.ExecuteAsync("CREATE TABLE items(id INT)", cancellationToken: token)).Diagnostics.ShouldBeEmpty();
+                id = database.Catalog.Tables.ShouldHaveSingleItem().ObjectId;
+            }
+            using (var storage = SqlTestCatalog.OpenStorage(new FileSystemSqlStorageStrategy(root.FullName), "db"))
+            {
+                if (damage == "reclamation")
+                {
+                    SqlTestCatalog.Insert(storage, SqlReclamationRecord.Encode(id, "dbo", "items"));
+                }
+                else
+                {
+                    byte[] record;
+                    using (var scan = SqlTestCatalog.Scan(storage))
+                    {
+                        do { scan.MoveNext().ShouldBeTrue(); } while (scan.Current.Kind != 1);
+                        record = scan.Current.Data.ToArray();
+                    }
+                    // Change one field of the tuple and retain the entire encoded table definition.
+                    byte[] Prefix(ulong identity, string name) => new DatabaseKeyWriter().AppendInt32(1)
+                        .AppendInt64((long)identity).AppendString("dbo", Collation.Binary).AppendString(name, Collation.Binary).ToArray();
+                    var original = Prefix(id, "items");
+                    record.AsSpan().StartsWith(original).ShouldBeTrue();
+                    var replacement = damage == "id" ? Prefix(id, "other") : Prefix(id + 1, "items");
+                    replacement.Length.ShouldBe(original.Length);
+                    replacement.CopyTo(record, 0);
+                    SqlTestCatalog.Insert(storage, record);
+                }
+            }
+            var before = FormatProbeCrash.Snapshot(root.FullName);
+            await using var reader = SqlDatabaseEngine.Create("reader", new() { RootPath = root.FullName });
+
+            // Act
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await reader.OpenDatabaseAsync("db", token));
+
+            // Assert
+            failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06059");
+            failure.Message.ShouldContain(damage switch
+            {
+                "id" => $"Two catalog tables have object id {id}.",
+                "name" => "Two catalog table records name 'dbo.items'.",
+                _ => $"Catalog table 'dbo.items' has object id {id} pending reclamation."
+            }, Case.Sensitive);
+            reader.TryGetDatabase("db", out _).ShouldBeFalse();
+            FormatProbeCrash.AssertUnchanged(root.FullName, before);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     /// <summary>
     /// The initial page can be reclaimed once the catalog has moved elsewhere.
     /// </summary>

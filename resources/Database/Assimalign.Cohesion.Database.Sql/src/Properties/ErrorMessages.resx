@@ -472,6 +472,10 @@
   <data name="RecoveryInterrupted" xml:space="preserve"><value>Database '{0}' could not finish opening during recovery or the checks that follow it.</value></data>
   <data name="EngineRefuseStorageFormatFailure" xml:space="preserve"><value>Database '{0}' cannot be opened: its files were refused. {1}</value></data>
   <data name="DatabaseAlreadyExists" xml:space="preserve"><value>A database with name '{0}' already exists.</value></data>
+  <data name="DatabaseCreationFailed" xml:space="preserve"><value>Database '{0}' could not be created because a storage operation failed. Create it again after the condition is resolved. {1}</value></data>
+  <data name="TableIdDuplicate" xml:space="preserve"><value>Two catalog tables have object id {0}.</value></data>
+  <data name="TablePendingReclamation" xml:space="preserve"><value>Catalog table '{0}.{1}' has object id {2} pending reclamation.</value></data>
+  <data name="TableNameDuplicate" xml:space="preserve"><value>Two catalog table records name '{0}.{1}'.</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
 
   <data name="IdentityRangeExhausted" xml:space="preserve"><value>Identity column '{0}' has exhausted its {1} range ({2}).</value></data>
@@ -502,7 +506,6 @@
   <data name="ViewCycle" xml:space="preserve"><value>A view cannot depend on itself, directly or indirectly.</value></data>
 
 
-  <data name="DatabaseCreationFailed" xml:space="preserve"><value>Database '{0}' could not be created because a storage or index operation failed. {1}</value></data>
   <data name="TransactionCommitAborted" xml:space="preserve"><value>The session's transaction is aborted and cannot commit; nothing was committed.</value></data>
   <data name="TransactionOperationsAborted" xml:space="preserve"><value>The session's transaction is aborted; statements are refused until it is rolled back.</value></data>
   <data name="ResultDeliveryFailed" xml:space="preserve"><value>The statement result could not be delivered.</value></data>

@@ -156,6 +156,8 @@
     <value>Cannot delete a connected node without DETACH DELETE.</value>
   </data>
   <data name="DatabaseFilesUnrecoverable" xml:space="preserve"><value>Database '{0}' has missing or unrecoverable storage files. Preserve all files and restore the complete file set from backup. OpenDatabaseAsync requires the original journal and backup; replacing a missing sidecar could discard acknowledged commits or reopen a partially dropped database.</value></data>
+  <data name="DatabaseCreationFailed" xml:space="preserve"><value>Database '{0}' could not be created because a storage operation failed. Create it again after the condition is resolved. {1}</value></data>
+  <data name="DatabaseInitializationInterrupted" xml:space="preserve"><value>Database '{0}' could not finish initialization.</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
 
   <data name="RecordFormatUnsupported" xml:space="preserve"><value>Unsupported graph record format. This engine requires format 6. Please recreate the database with this engine. No upgrade path is available.</value></data>

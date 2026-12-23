@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -14,9 +15,11 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 public sealed class StorageOpenFailureTests
 {
     [Theory(DisplayName = "Cohesion Test [Database.Documents] - Open: index registration I/O retains its I/O code and allows retry")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OpenDatabaseAsync_RegistrationIoFailure_ShouldCodeAndAllowRetry(bool wrapped)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task OpenDatabaseAsync_RegistrationIoFailure_ShouldCodeAndAllowRetry(bool wrapped, bool root)
     {
         // Arrange
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
@@ -28,9 +31,17 @@ public sealed class StorageOpenFailureTests
             await session.ExecuteAsync("CREATE INDEX by_score ON items (score)", cancellationToken: CancellationToken.None);
         }
         var registration = database.DataStorage.GetOwnerPages(1).ShouldHaveSingleItem();
+        var target = registration;
+        if (root)
+        {
+            using var entries = database.DataStorage.GetUnitIterator(1);
+            entries.MoveNext().ShouldBeTrue();
+            // The root follows the stamps, kind, version and object id.
+            target = (PageId)BinaryPrimitives.ReadInt64LittleEndian(entries.Current.Data.Span[26..]);
+        }
         await database.DisposeAsync();
         var faults = strategy.Faults("test");
-        faults.RottenPage = registration;
+        faults.RottenPage = target;
         Exception cause = new IOException("Injected registration device failure.");
         faults.WrapCorruption = _ => wrapped ? new Catalog.DocumentCatalogException("Registration read failed.", cause) : cause;
 

@@ -244,17 +244,26 @@ Key-value command and materialized row results return a non-null Diagnostics col
 empty when there is nothing to report (#1264). Supplied command diagnostics remain intact.
 `KeyValueCatalogException` is a sealed public exception leaf (#1264).
 
+## Create and open failures
+
+Under the [shared failure rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#create-and-open-failures),
+a failed file, storage or index operation raises `DatabaseException` with `CV06105`. The message
+names the operation to retry once the condition is resolved. If storage goes offline, create
+reports the same storage failure and open raises `DatabaseOfflineException` with `CV06102`.
+This holds whether or not a commit record was written.
+
+A coded catalog refusal keeps its diagnostic, including `CV06105` for malformed metadata.
+
 ## Wrapped child failures and abort evidence (#1364)
 
 Otherwise unclassified `StorageException` subclasses and ordinary I/O, including wrapped
 and aggregate causes, use `CV06105`. Offline and format refusals retain their specific codes.
 Attached-index damage leads with `CK06003` and retains `CK06102` and `CV06105`;
 other index failures use `CV06105`. Begin, command, commit and rollback share classification.
-Create and open also code child failures before publication. Known format refusals retain their
-authored messages, source diagnostics and inner causes. A failed command aborts an explicit
-transaction after releasing admission. If that abort also fails, the exact coded exception
-remains primary, including its corruption type; the model EventSource records the cleanup
-failure as `TransactionCleanupFailed`. Transaction refusals retain their own code. Real
+A failed command aborts an explicit transaction after releasing admission. If that abort
+also fails, the exact coded exception remains primary, including its corruption type.
+The model EventSource records the cleanup failure as `TransactionCleanupFailed`.
+Transaction refusals retain their own code. Real
 device-read regressions cover slot, journal and storage-transaction failures through both
 wrapper shapes. A failed deferred-undo notification proves an abort cannot replace the read
 diagnosis or its exception type.
@@ -980,8 +989,8 @@ is refused with `DatabaseOfflineException`, code
 `CV06102`, carrying the storage's `StorageOfflineException`. `KeyValueDatabaseServer` answers a
 command on an existing session, and a handshake for the database, with `Unavailable` and the
 coded message. The workers skip the database, and closing its sessions writes nothing. A
-storage bracket whose commit record was written before its flush failed is reported as
-unconfirmed, never refused (`StorageOfflineException.CommitRecordWritten`). The engine stays
+command whose storage bracket wrote a commit record before its flush failed is reported as
+unconfirmed (`StorageOfflineException.CommitRecordWritten`). The engine stays
 `Running`; `KeyValueDatabaseEngine.OfflineDatabases` names the database, and `Database.Hosting`
 reports the application unhealthy while it is listed. A header slot write that fails takes the
 database offline the same way (#1268): no header write may run again in that process, so no
@@ -1113,38 +1122,21 @@ open refuses a missing registration or a page count beyond the physical data fil
 
 ## Error model
 
-Storage I/O failures (StorageIOException or IOException) are DatabaseException with an Error
-diagnostic CV06105 (#1364); corruption keeps DatabaseCorruptionException / CK06003.
+Storage I/O failures, including denied access, raise `DatabaseException` with `CV06105`.
+Corruption raises `DatabaseCorruptionException` with `CK06003`.
 Aborted-transaction refusals keep their own structured diagnostic and the original coded cause.
 The documented SQLSTATE mappings are 58030 for I/O and XX001 for corruption; no new carrier
 member is introduced. These failures abort an explicit transaction, retain the coded cause,
 and require rollback before further statements. In autocommit the next statement can run.
 The wire returns ExecutionFailure and preserves the session. Offline/unconfirmed commit
-classification retains its existing precedence and outcome. I/O failures at open carry
-the I/O code, release opened resources and permit a later retry.
+classification retains its existing precedence and outcome.
 
 This follows PostgreSQL's ERROR corruption report in src/backend/storage/buffer/bufmgr.c:8866-8868,
 and its report/transaction-abort/session-loop path in src/backend/tcop/postgres.c:4612,4629.
 The implementation uses static type checks and the existing transaction abort mechanism.
 
-
-Storage corruption is `CK06003` (#1160). The engine translates a
-`StorageCorruptionException` into `DatabaseCorruptionException`, retaining the storage
-cause and page id, naming the database and page, and advising restoration from a verified
-backup. Its structured diagnostic crosses the existing wire execution-failure path; a
-failed read never becomes an absent row, document, node, key or blob. Legitimate slot
-reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 5
-reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
-
-Corruption translation searches coded inner exceptions and every aggregate branch with
-`StorageCorruptionException.Find`; an existing `DatabaseCorruptionException` is retained.
-This applies to read/statement and transaction failures as well as synchronous and deferred
-create/open failures. A refused open retains any existing model diagnostics in addition to the
-outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
-(`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph sends the cause diagnostics after
-the transaction diagnostic. Source offsets belong only to the original failed statement.
+The [root corruption rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#storage-corruption-1160)
+preserve the original cause and page context. A reclaimed slot reads as absent.
 
 `DatabaseException` (area root) for misuse and model errors;
 `DatabaseNotFoundException` for an open request whose storage does not exist;
@@ -1890,6 +1882,8 @@ retains the original abort cause.
 
 | Code | Failure |
 | --- | --- |
+| `CV06102` | Storage went offline during open or while the database was in use |
+| `CV06105` | Storage or index failure, including access denial and storage going offline during creation, or malformed catalog data |
 | `CV06107` | Unsupported entry-space format; opening refuses it with the existing recreate/restore remedy |
 | `CV07001` | Session belongs to a different database |
 | `CV05001` | A completed put returned no outcome row |

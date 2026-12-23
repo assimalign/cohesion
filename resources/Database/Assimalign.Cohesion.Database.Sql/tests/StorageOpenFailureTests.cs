@@ -72,17 +72,17 @@ public sealed class StorageOpenFailureTests
     }
 
     /// <summary>
-    /// A nested storage failure keeps its commit outcome at either publication entry.
+    /// The failed operation determines the remedy for a nested offline error.
     /// </summary>
     /// <param name="create">Whether to create a new database or reopen a closed one.</param>
     /// <param name="written">Whether the storage appended its commit record.</param>
     /// <returns>The asynchronous test.</returns>
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Engine: Wrapped offline failures preserve the commit outcome")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Engine: Wrapped offline failures report the failed operation")]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task PublishDatabase_WrappedOfflineFailure_ShouldPreserveCommitOutcomeAsync(bool create, bool written)
+    public async Task PublishDatabase_WrappedOfflineFailure_ShouldReportTheOperationAsync(bool create, bool written)
     {
         // Arrange
         var token = TestTimeout.Token();
@@ -108,10 +108,19 @@ public sealed class StorageOpenFailureTests
         });
 
         // Assert
-        if (written) { failure.ShouldBeOfType<DatabaseTransactionCommitUnconfirmedException>(); }
-        else { failure.ShouldBeOfType<DatabaseOfflineException>(); }
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
-        failure.InnerException.ShouldBeSameAs(cause);
+        StorageOfflineException.Find(failure).ShouldBeSameAs(cause);
+        if (create)
+        {
+            failure.ShouldBeOfType<DatabaseException>();
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06041");
+            failure.InnerException.ShouldBeSameAs(wrapped);
+        }
+        else
+        {
+            failure.ShouldBeOfType<DatabaseOfflineException>();
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
+            failure.InnerException.ShouldBeSameAs(cause);
+        }
         engine.TryGetDatabase("test", out _).ShouldBeFalse();
     }
 }

@@ -541,11 +541,16 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was created.</exception>
-    /// <exception cref="DatabaseException">A database with the same name already exists, or an incomplete file set cannot be safely completed.</exception>
+    /// <exception cref="DatabaseException">
+    /// A database with the same name already exists, or an incomplete file set cannot be safely completed.
+    /// A storage operation failed or the storage went offline during creation with code <c>CS06041</c>.
+    /// </exception>
     public new async ValueTask<SqlDatabase> CreateDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (SqlDatabase)await base.CreateDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
 
-    /// <summary>Creates a database with a persisted default string collation.</summary>
+    /// <summary>
+    /// Creates a database with a persisted default string collation.
+    /// </summary>
     /// <param name="name">The database name.</param>
     /// <param name="defaultCollation">The collation inherited by columns without an override.</param>
     /// <param name="cancellationToken">Observed before the database is created.</param>
@@ -554,7 +559,10 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentNullException"><paramref name="defaultCollation"/> is null.</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was created.</exception>
-    /// <exception cref="DatabaseException">A database with the same name already exists, or an incomplete file set cannot be safely completed.</exception>
+    /// <exception cref="DatabaseException">
+    /// A database with the same name already exists, or an incomplete file set cannot be safely completed.
+    /// A storage operation failed or the storage went offline during creation with code <c>CS06041</c>.
+    /// </exception>
     /// <remarks>
     /// Both overloads go through the base's creation lifecycle, including its diagnostics.
     /// This overload checks the name and null collation first, then disposal and cancellation,
@@ -587,6 +595,10 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was opened.</exception>
     /// <exception cref="DatabaseNotFoundException">The database does not exist, or it is declared and its creation did not finish.</exception>
     /// <exception cref="SqlDataStorageFormatException">The database's files or format were refused, or its creation did not finish and it is undeclared.</exception>
+    /// <exception cref="DatabaseException">
+    /// A storage operation failed (<c>CS06041</c>).
+    /// </exception>
+    /// <exception cref="DatabaseOfflineException">Storage went offline during open (<c>CS04004</c>). Reopen to run recovery.</exception>
     /// <remarks>
     /// A database a holder closed is forgotten once its close ends (owner decision 33, #1289), and
     /// this opens it again, with recovery over its files, in memory as on disk. An open that finds
@@ -644,25 +656,12 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     {
         Collation collation = (Collation?)creationState ?? Collation.Binary;
         try { return CreateDatabaseFiles(name, collation, cancellationToken); }
-        catch (Exception error) when (StorageCorruptionException.Find(error) is null
-            && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexCorruptionException>(error) is { } corruption)
+        catch (Exception error)
         {
-            throw DatabaseCorruptionException.Create(name, corruption, [new Diagnostic
-            { Code = "CS06041", Message = error.Message, Severity = DiagnosticSeverity.Error }]);
-        }
-        catch (Exception error) when (error is not (DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException)
-            && StorageCorruptionException.Find(error) is null && StorageOfflineException.Find(error) is { } offline)
-        {
-            throw offline.CommitRecordWritten
-                ? DatabaseTransactionCommitUnconfirmedException.Create(SqlDatabase.OfflineCode, name, offline)
-                : DatabaseOfflineException.Create(SqlDatabase.OfflineCode, name, offline);
-        }
-        catch (Exception error) when (StorageCorruptionException.Find(error) is null && DatabaseFailure.IsStorageFailure(error)
-            && error is not DatabaseException { Diagnostics.Count: > 0 })
-        {
-            string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseCreationFailed, name, error.Message);
-            throw new DatabaseException(message, [new Diagnostic
-            { Code = "CS06041", Message = message, Severity = DiagnosticSeverity.Error }], error);
+            var failure = DatabaseFailure.TranslateOpenFailure<SqlCatalogException>(
+                name, create: true, error, "CS06041", SqlDatabase.OfflineCode);
+            if (failure is null) { throw; }
+            throw failure;
         }
     }
 
@@ -698,28 +697,12 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     protected override ValueTask<DatabaseInstance> OpenDatabaseCoreAsync(DatabaseName name, CancellationToken cancellationToken)
     {
         try { return OpenDatabase(name, cancellationToken); }
-        catch (Exception exception) when (StorageCorruptionException.Find(exception) is null
-            && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexCorruptionException>(exception) is { } indexCorruption)
+        catch (Exception error)
         {
-            var refusal = DatabaseCorruptionException.Create(name, indexCorruption, [new Diagnostic
-            { Code = "CS06041", Message = exception.Message, Severity = DiagnosticSeverity.Error }]);
-            throw refusal;
-        }
-        catch (Exception exception) when (exception is not (DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException)
-            && StorageCorruptionException.Find(exception) is null && StorageOfflineException.Find(exception) is { } offline)
-        {
-            throw offline.CommitRecordWritten
-                ? DatabaseTransactionCommitUnconfirmedException.Create(SqlDatabase.OfflineCode, name, offline)
-                : DatabaseOfflineException.Create(SqlDatabase.OfflineCode, name, offline);
-        }
-        catch (Exception exception) when (StorageCorruptionException.Find(exception) is null
-            && DatabaseFailure.IsStorageFailure(exception)
-            && exception is not DatabaseException { Diagnostics.Count: > 0 })
-        {
-            string message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.DatabaseOpenFailed, name, exception.Message);
-            throw new DatabaseException(message, [new Diagnostic
-            { Code = "CS06041", Message = message, Severity = DiagnosticSeverity.Error }], exception);
+            var failure = DatabaseFailure.TranslateOpenFailure<SqlCatalogException>(
+                name, create: false, error, "CS06041", SqlDatabase.OfflineCode);
+            if (failure is null) { throw; }
+            throw failure;
         }
     }
 
