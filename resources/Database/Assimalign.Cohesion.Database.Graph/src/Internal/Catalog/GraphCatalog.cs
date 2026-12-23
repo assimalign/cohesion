@@ -54,14 +54,26 @@ internal sealed partial class GraphCatalog
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(coordinator);
         var catalog = new GraphCatalog(storage, coordinator);
+        List<GraphPropertyKeyMetadata>? properties = null;
         using var iterator = storage.GetUnitIterator(0);
         while (iterator.MoveNext())
         {
             var unit = iterator.Current;
             var record = GraphCatalogCodec.Decode(unit.Data.Span, unit.PageId, unit.SlotIndex);
             var (writer, deleter) = RecordVersionStamp.ReadStamps(unit.Data.Span);
-            if (record.GraphType?.IsClosed == true && deleter == TransactionSequence.None) { catalog._closedEndpoints = new(); }
+            if (deleter == TransactionSequence.None)
+            {
+                if (record.GraphType?.IsClosed == true) { catalog._closedEndpoints = new(); }
+                if (record.NodeType is { } node) { catalog._numbers = catalog._numbers.Change(false, record.Name, node.Properties, true); }
+                if (record.EdgeType is { } edge) { catalog._numbers = catalog._numbers.Change(true, record.Name, edge.Properties, true); }
+                if (record.PropertyRule is { } key && GraphNumberRules.Numeric(key.Type)) { (properties ??= []).Add(key); }
+            }
             catalog.Add(record, new Reference(unit.PageId, unit.SlotIndex, writer, record.Id));
+        }
+        // A property can precede its owner's record in page order.
+        if (properties is not null)
+        {
+            foreach (var key in properties) { catalog._numbers = catalog.ChangePropertyRule(catalog._numbers, key, true); }
         }
         if (catalog._closedEndpoints is { } endpoints)
         {
@@ -575,11 +587,17 @@ internal sealed partial class GraphCatalog
         lock (_sync)
         {
             Add(record, new Reference(location.PageId, location.SlotIndex, context.Sequence, record.Id));
+            if (previous is { } prior) { TrackPropertyRule(context, prior.Record, false); }
+            TrackPropertyRule(context, record, true);
         }
     }
 
-    private async ValueTask DeleteAsync(IEnumerable<Found?> records, TransactionContext context, CancellationToken cancellationToken)
+    private async ValueTask DeleteAsync(IReadOnlyList<Found?> records, TransactionContext context, CancellationToken cancellationToken)
     {
+        for (int i = 0; i < records.Count; i++)
+        {
+            if (records[i] is { } found) { TrackPropertyRule(context, found.Record, false); }
+        }
         await _coordinator.ApplyStatementAsync(context, bracket =>
         {
             foreach (var record in records)

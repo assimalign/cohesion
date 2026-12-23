@@ -1,6 +1,8 @@
 using System;
 using System.Globalization;
+
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
@@ -13,11 +15,11 @@ internal static partial class GraphExpressionEvaluator
         {
             return cast.Target switch
             {
-                GqlCastType.Int32 => checked((int)WholeInteger(value)),
-                GqlCastType.Int64 => WholeInteger(value),
-                GqlCastType.Float32 => Real(value),
-                GqlCastType.Float64 => Floating(value),
-                GqlCastType.Decimal => value is string text ? ExactDecimal(text) : value is float single ? ExactDecimal(single.ToString("R", CultureInfo.InvariantCulture), true) : value is double approximate ? ExactDecimal(approximate.ToString("R", CultureInfo.InvariantCulture), true) : IsNumber(value) ? Convert.ToDecimal(value, CultureInfo.InvariantCulture) : throw new InvalidCastException(ErrorMessages.NumericRequired),
+                GqlCastType.Int32 => ConvertNumber(value, DatabaseType.Int32),
+                GqlCastType.Int64 => ConvertNumber(value, DatabaseType.Int64),
+                GqlCastType.Float32 => ConvertNumber(value, DatabaseType.Float32),
+                GqlCastType.Float64 => ConvertNumber(value, DatabaseType.Float64),
+                GqlCastType.Decimal => ConvertNumber(value, DatabaseType.Decimal),
                 GqlCastType.String => ScalarText(value, cypher: false),
                 GqlCastType.Boolean => value is bool boolean ? boolean : value is string text && bool.TryParse(text.Trim(), out bool parsed) ? parsed : throw new InvalidCastException(ErrorMessages.BooleanRequired),
                 GqlCastType.Date => value is DateOnly date ? date : value is DateTimeOffset timestamp ? DateOnly.FromDateTime(timestamp.UtcDateTime) : value is string text ? ParseDate(text.Trim()) : throw new InvalidCastException(ErrorMessages.CastValueInvalid),
@@ -28,6 +30,26 @@ internal static partial class GraphExpressionEvaluator
         catch (Exception error) when (error is ArithmeticException or FormatException or InvalidCastException or ArgumentException)
         { throw new GraphPlanningException("CG02013", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CastValueFailure, GraphScalarFunctions.Name(cast.Target)), cast.Location, error); }
     }
+
+    // CAST also accepts text. Store assignment reaches this only for numeric values.
+    internal static object ConvertNumber(object value, DatabaseType target) => target switch
+    {
+        DatabaseType.Int8 => checked((sbyte)WholeInteger(value)),
+        DatabaseType.Int16 => checked((short)WholeInteger(value)),
+        DatabaseType.Int32 => checked((int)WholeInteger(value)),
+        DatabaseType.Int64 => WholeInteger(value),
+        DatabaseType.Float32 => Real(value),
+        DatabaseType.Float64 => Floating(value),
+        DatabaseType.Decimal => value switch
+        {
+            string text => ExactDecimal(text),
+            float single => ExactDecimal(single.ToString("R", CultureInfo.InvariantCulture), true),
+            double number => ExactDecimal(number.ToString("R", CultureInfo.InvariantCulture), true),
+            _ when IsNumber(value) => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+            _ => throw new InvalidCastException(ErrorMessages.NumericRequired),
+        },
+        _ => throw new InvalidCastException(ErrorMessages.CastValueInvalid),
+    };
 
     // SQL #1119 rejects fractional integers rather than rounding or truncating.
     private static long WholeInteger(object value)

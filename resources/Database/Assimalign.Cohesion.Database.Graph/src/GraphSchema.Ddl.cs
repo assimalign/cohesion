@@ -373,32 +373,45 @@ public sealed partial class GraphSchema
         using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
         await _database.Catalog.CreateConstraintAsync(constraint, op.Context, cancellationToken, op.QueryBudget.Consume, memory.Add).ConfigureAwait(false);
         var latest = _database.LatestSnapshot(op.Context);
-        if (_database.Catalog.FindLabel(constraint.DefinitionId, latest) is { } label)
+        var label = _database.Catalog.FindLabel(constraint.DefinitionId, latest);
+        string owner = label?.Name ?? _database.Catalog.FindRelationshipType(constraint.DefinitionId, latest)!.Value.Name;
+        var property = new GraphPropertyKeyMetadata(constraint.DefinitionId, constraint.PropertyKey, constraint.Type, constraint.Type is null);
+        ValidateExistingProperty(op, latest, property, owner, label is null, constraint.Name, memory, cancellationToken);
+    }
+
+    private void ValidateExistingProperty(GraphOperation op, Transactions.TransactionSnapshot latest, GraphPropertyKeyMetadata key, string owner,
+        bool relationship, string? constraint, GraphMemoryOwner memory, CancellationToken token)
+    {
+        var budget = op.QueryBudget!;
+        if (relationship)
         {
-            foreach (var node in _database.Store.StreamLabels([label.Name], latest, cancellationToken, op.QueryBudget.Consume, memory.Add))
+            foreach (var edge in _database.Store.StreamRelationshipTypes([owner], latest, token, budget.Consume, memory.Add))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                Validate(node.Properties);
+                try { Validate(op.Updates.AssignExisting(edge, token)); }
+                catch (DatabaseException error) when (ConformanceFailure(error))
+                { throw Violation(ErrorMessages.ExistingGraphRelationship, edge.Id, error); }
             }
         }
         else
         {
-            var type = _database.Catalog.FindRelationshipType(constraint.DefinitionId, latest)!.Value;
-            foreach (var edge in _database.Store.StreamRelationshipTypes([type.Name], latest, cancellationToken, op.QueryBudget.Consume, memory.Add))
+            foreach (var node in _database.Store.StreamLabels([owner], latest, token, budget.Consume, memory.Add))
             {
-                Validate(edge.Properties);
+                token.ThrowIfCancellationRequested();
+                try { Validate(op.Updates.AssignExisting(node, token)); }
+                catch (DatabaseException error) when (ConformanceFailure(error))
+                { throw Violation(ErrorMessages.ExistingGraphNode, node.Id, error); }
             }
         }
+
         void Validate(IReadOnlyDictionary<string, object?> properties)
+            => GraphNumberAssignment.Validate(properties, owner, key.Name, key.Type, key.Required);
+
+        DatabaseException Violation(string format, ulong id, DatabaseException error)
         {
-            bool present = properties.TryGetValue(constraint.PropertyKey, out var value) && value is not null;
-            if (constraint.Type is null ? !present : present && GraphDatabase.TypeOf(value) != constraint.Type.Value)
-            {
-                string message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    ErrorMessages.ConstraintDataViolation, constraint.Name, constraint.PropertyKey);
-                throw new DatabaseException(message, [new Types.Diagnostic
-                { Code = "CG03010", Message = message, Severity = Types.DiagnosticSeverity.Error }]);
-            }
+            if (constraint is null) { return ExistingViolation(format, id, error, "CG03003"); }
+            string detail = string.Format(CultureInfo.CurrentCulture, format, id, error.Diagnostics[0].Message);
+            return DatabaseException.CreateGraphFailure("CG03010", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ConstraintDataViolation, constraint, detail));
         }
     }
 

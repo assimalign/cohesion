@@ -275,6 +275,7 @@ public sealed partial class GraphSchema
                 EnsureMutableDefinition(edge.RelationshipType, true);
                 _database.Catalog.EnsureEdgeTypeCompatible(edge.Declaration, op.Context.Snapshot, op.QueryBudget.Consume, memory.Add);
             }
+            _database.Catalog.ProposeNumbers(op.Context, loaded, declaration);
             if (declaration!.IsClosed && (loaded?.IsClosed != true || RemovesClosedRule(oldNodes, newNodes, oldEdges, newEdges, op.QueryBudget, token)))
             {
                 ValidateClosedGraphType(op, declaration, token);
@@ -318,6 +319,7 @@ public sealed partial class GraphSchema
                 }
             }
         }
+        else { _database.Catalog.ProposeNumbers(op.Context, loaded, null); }
         op.AssertGraphTypePublication();
         if (declaration?.IsClosed == true)
         {
@@ -355,7 +357,13 @@ public sealed partial class GraphSchema
             {
                 using var nodeMemory = new GraphMemoryOwner(budget.Memory);
                 nodeMemory.RetainValue(GraphDatabase.Materialize(node), token);
-                GraphDatabase.ValidateNodeType(nodeType.Declaration, node.Labels, node.Properties, false, existingData: true);
+                try
+                {
+                    var assigned = op.Updates.AssignExisting(node, token);
+                    GraphDatabase.ValidateNodeType(nodeType.Declaration, node.Labels, assigned, false, existingData: true);
+                }
+                catch (DatabaseException error) when (ConformanceFailure(error))
+                { throw ExistingViolation(ErrorMessages.ClosedGraphTypeExistingNode, node.Id, error); }
             }
         }
         foreach (var edgeType in type.EdgeTypes)
@@ -372,7 +380,13 @@ public sealed partial class GraphSchema
                 var target = edge.SourceId == edge.TargetId ? source : _database.Store.FindNode(edge.TargetId, latest);
                 if (source is { } from) { edgeMemory.RetainValue(GraphDatabase.Materialize(from), token); }
                 if (target is { } to && edge.SourceId != edge.TargetId) { edgeMemory.RetainValue(GraphDatabase.Materialize(to), token); }
-                GraphDatabase.ValidateEdgeType(edgeType.Declaration, source?.Labels ?? [], target?.Labels ?? [], edge.Properties, false, true);
+                try
+                {
+                    var assigned = op.Updates.AssignExisting(edge, token);
+                    GraphDatabase.ValidateEdgeType(edgeType.Declaration, source?.Labels ?? [], target?.Labels ?? [], assigned, false, true);
+                }
+                catch (DatabaseException error) when (ConformanceFailure(error))
+                { throw ExistingViolation(ErrorMessages.ClosedGraphTypeExistingEdge, edge.Id, error); }
             }
         }
     }

@@ -188,15 +188,10 @@ public sealed partial class GraphSchema
             if (type.Id != Guid.Empty) { EnsureMutable(type.Name, type.Owner, type.OwningSchema, "ALTER RELATIONSHIP TYPE"); }
             using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
             await _database.Catalog.SavePropertyKeyAsync(definition, op.Context, cancellationToken, op.QueryBudget.Consume, memory.Add).ConfigureAwait(false);
-            if (label.Id != Guid.Empty)
-            { foreach (var node in _database.Store.StreamLabels([label.Name], latest, cancellationToken, op.QueryBudget.Consume, memory.Add)) { Validate(node.Properties); } }
-            else if (type.Id != Guid.Empty)
-            { foreach (var edge in _database.Store.StreamRelationshipTypes([type.Name], latest, cancellationToken, op.QueryBudget.Consume, memory.Add)) { Validate(edge.Properties); } }
-            void Validate(IReadOnlyDictionary<string, object?> properties)
+            if (label.Id != Guid.Empty || type.Id != Guid.Empty)
             {
-                bool present = properties.TryGetValue(definition.Name, out var value) && value is not null;
-                if (definition.Required && !present || present && definition.Type is { } expected && GraphDatabase.TypeOf(value) != expected)
-                { throw DatabaseException.CreateGraphFailure("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SchemaSavePropertyKeyAsyncDatabase2, definition.Name)); }
+                ValidateExistingProperty(op, latest, definition, label.Id != Guid.Empty ? label.Name : type.Name,
+                    label.Id == Guid.Empty, null, memory, cancellationToken);
             }
         }, cancellationToken);
     }
@@ -437,6 +432,7 @@ public sealed partial class GraphSchema
             _session.StartQueryBudget(op, limits, location);
             await _database.LockWriterAsync(op, token).ConfigureAwait(false);
             await action(op).ConfigureAwait(false);
+            if (op.Updates.HasAssignments) { await op.Updates.PublishAsync(token).ConfigureAwait(false); }
             return true;
         }, token).ConfigureAwait(false);
     }
