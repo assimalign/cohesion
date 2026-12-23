@@ -41,7 +41,7 @@ public sealed partial class CheckpointBracketInterlockTests
         try
         {
             entered.Wait(guard.Token);
-            // Act: the data holder is inside the catalog monitor and its independent gate.
+            // Act: the data holder is inside _writer and its independent gate.
             catalogGate.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeFalse();
             release.Set();
             await applying.WaitAsync(guard.Token);

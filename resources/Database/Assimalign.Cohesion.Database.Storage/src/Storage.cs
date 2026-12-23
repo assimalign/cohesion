@@ -96,7 +96,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     // The commit durability (a StorageCommitDurability) and the group-commit window in ticks.
     // Written by their setters only, the durability under _transactionLock (owner decision 26 of
     // 2026-10-06): a checkpoint holds that lock throughout, so it reads one value, and a commit
-    // reads the field once (CommitTransaction). Read with Volatile, since commits do not hold it.
+    // or a separate confirmation reads the field once. Commits read without the lock.
     private int _commitDurability = (int)StorageCommitDurability.Synchronous;
     private long _groupCommitWindowTicks = TimeSpan.FromMilliseconds(5).Ticks;
 
@@ -798,7 +798,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// (<c>doc/src/sgml/config.sgml:3458-3460</c>; <c>RecordTransactionCommit</c> reads it once,
     /// <c>src/backend/access/transam/xact.c:1540-1542</c>). Here a commit reads it once, when its
     /// storage bracket starts to commit, and uses that one value for its durability check and its
-    /// wait; a logical commit's later record reads it once in <see cref="EnsureCommitDurable"/>.
+    /// wait. A separate <see cref="StorageTransaction.ConfirmCommit"/> reads it once when
+    /// called, as does <see cref="EnsureCommitDurable"/> for a logical commit's later record.
     /// Both durable modes flush the data file and the journal alike and differ only in who issues a
     /// commit's fsync, so a checkpoint is durable under either. The setter takes the lock a
     /// checkpoint holds throughout, so a change waits for a running checkpoint and a checkpoint
@@ -2715,50 +2716,58 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             }
         }
 
-        long commitLsn = _journal!.AppendCommit(transaction.Sequence);
-        transaction.CommitRecordLsn = commitLsn;
-        _consistency?.CommitRecordAppended(transaction.Sequence);
-
         try
         {
+            long commitLsn = _journal!.AppendCommit(transaction);
+            _consistency?.CommitRecordAppended(transaction.Sequence);
             if (awaitDurability)
             {
-                // Durability only controls the flush after the same commit record.
-                // An outer logical commit may own this wait through its later record.
                 AwaitCommitDurable(commitLsn, durability);
             }
-        }
-        catch (StorageOfflineException offline)
-        {
-            // The commit record is in the journal and its flush failed, which took the storage
-            // offline: nothing of this bracket is written again, and the reopen's recovery
-            // decides its outcome. The bracket ends committed in memory, as recovery reads it
-            // whenever the record reached stable storage; rolling its pages back would show this
-            // process the opposite (#1243). The exception says the record was written, so an
-            // engine reports the operation as unconfirmed, not refused: a self-committing
-            // statement whose bracket this was survives the reopen when the record did.
             CompleteCommitted(transaction);
-            StorageEventSource.Log.StorageCommitUnconfirmed(this, transaction.Sequence, commitLsn, offline);
-            throw StorageOfflineException.CommitUnconfirmed(offline);
+        }
+        catch (Exception failure) when (transaction.CommitRecordLsn != 0)
+        {
+            // Every failure after append, including a notification in AppendCommit,
+            // must fence the storage before the bracket can be mistaken for an abort.
+            throw UnconfirmedCommit(transaction, failure);
+        }
+    }
+
+    internal void ConfirmCommit(StorageTransaction transaction)
+    {
+        var durability = CommitDurability;
+        long commitLsn = transaction.CommitRecordLsn;
+        try
+        {
+            // A flush outside the group gate can cover a deferred record without
+            // notifying the gate. In that case even signaling a worker is unnecessary.
+            if (_journal!.DurableLsn >= commitLsn) { return; }
+            AwaitCommitDurable(commitLsn, durability);
         }
         catch (Exception failure)
         {
-            // Any other failure of the wait (the storage disposed under it, a durable flush the
-            // handle stopped supporting after the check above): the commit record is in the journal
-            // all the same, so recovery redoes the bracket whenever the record reaches the media.
-            // Its caller has not published cached metadata or record locations, so allowing another
-            // mutation would reuse stale state (B2 catalog review). Fence through the same journal
-            // latch and engine hook as an fsync failure; only reopen can reconcile the outcome.
-            // PostgreSQL stops on every error in its commit critical section too
-            // (src/backend/access/transam/xact.c:1470-1583).
-            var offline = GoOffline(StorageOfflineException.Create(StorageOfflineCause.JournalFlush,
-                "confirmation of an appended commit record", failure));
-            CompleteCommitted(transaction);
-            StorageEventSource.Log.StorageCommitUnconfirmed(this, transaction.Sequence, commitLsn, offline);
-            throw StorageOfflineException.CommitUnconfirmed(offline);
+            // The bracket has ended. Every confirmation failure still requires the fence.
+            throw UnconfirmedCommit(transaction, failure);
         }
+    }
 
-        CompleteCommitted(transaction);
+    private StorageOfflineException UnconfirmedCommit(StorageTransaction transaction, Exception failure)
+    {
+        var offline = OfflineError ?? GoOffline(StorageOfflineException.Create(StorageOfflineCause.JournalFlush,
+            ErrorMessages.CommitConfirmation, failure));
+        lock (_transactionLock)
+        {
+            // A failed free may have retired the writer without ending the bracket.
+            // Leave any remaining frees to recovery. A deferred wait already ended it.
+            if (_activeBrackets.ContainsKey(transaction))
+            {
+                if (transaction.IsActive) { ReleasePageWriteLocks(transaction); }
+                EndBracket(transaction);
+            }
+        }
+        StorageEventSource.Log.StorageCommitUnconfirmed(this, transaction.Sequence, transaction.CommitRecordLsn, offline);
+        return StorageOfflineException.CommitUnconfirmed(offline);
     }
 
     /// <summary>

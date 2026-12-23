@@ -281,7 +281,7 @@ logical table ID, index name, index kind, uniqueness flag, fixed root page ID
 and physical owner ID, in that order. Kind 5 remains the index description.
 The records use the catalog slots, scan and WAL. Each registration fits in a single slot.
 
-Under the metadata lock, the catalog locates a registration by table ID and
+Under `_writer`, the catalog locates a registration by table ID and
 case-insensitive name. Each entry remembers its page and slot. The SQL
 executor supplies only the roots for the descriptions it publishes. The
 public catalog still accepts a larger snapshot and checks for exactly one
@@ -375,7 +375,7 @@ the same spelling. Plain column references remain valid.
 
 Both changes use the exclusive definition lease and the same explicit
 transaction refusal and ownership checks as other type DDL. The executor
-prepares the replacement bindings before writing. Under the catalog lock
+prepares the replacement bindings before writing. Under `_writer`,
 a single transaction replaces kind 11, advances the DDL generation and
 records any script receipt. Publication swaps in the new definition,
 in-memory table descriptors (including domains over the enum) and binding
@@ -982,16 +982,30 @@ waits with the switch on and the peak stays at or below J; without the switch th
 Writers' wait counts and total pause duration per episode are diagnostics; no duration decides
 a test. Transactions DESIGN records the lock order, events and exact counters. No format change.
 
-SQL catalog writes use non-waiting admission under _sync. Ordinary sequence/identity reservations
-release that monitor, wait with the statement token, then retry and revalidate the incarnation.
-Session catalog mutations retain validated metadata and refuse immediately with CK04014. Physical index-owner identity reservations release the catalog monitor and wait, per refusal, up to the caller's LockTimeout (no limit at 0) and report CK04014 on expiry.
-Ordinary physical semaphore acquisition remains cancellable and a new pause interrupts
-it immediately, so no guarded caller waits on the pause task. Publication never parks under TruncateSnapshotGate, and reclamation yields rather
-than parking under its run monitor.
+A self-committing statement checks catalog admission before taking its first grant or
+lease. A later pause can still catch a reservation, a root, a copy chunk, publication,
+or a script progress record. An ordinary data bracket waits before entering the gate.
+Catalog attempts instead leave `_writer` on refusal, wait, then revalidate under
+`_writer`. Cached sequence and identity values remain available. A refusal precedes
+the physical bracket, so waiting repeats neither a committed bracket nor source
+evaluation. A caller reporting a guarded refusal has already counted that wait.
+
+A waiter may keep object grants, a snapshot pin, a metadata lease or a script apply
+lease. It holds no storage gate, catalog monitor, snapshot gate, reclamation run lock,
+index directory lock, open physical bracket or page latch. A table replacement rolls
+back its marker and releases `TruncateSnapshotGate` before waiting. It takes a new
+marker for the same prepared replacement on retry. Reclamation yields to another pass.
+A conflicting metadata request remains subject to its own lease rules.
+
+`LockTimeout` bounds an individual lock wait. Checkpoint waits use the statement
+deadline and caller cancellation. Staged function replacement waits before validation
+with the caller's token and checks the generation again. Once committing, it waits
+without cancellation. An offline fence wakes waiters with the storage failure and
+shutdown disables admission limits so accepted work can drain.
 
 | Code | Condition | SQLSTATE |
 | --- | --- | --- |
-| CK04014 | Checkpoint admission deadline or non-waiting refusal while retaining metadata/gates | 57014 |
+| CK04014 | Statement deadline during a checkpoint admission wait | 57014 |
 | CK06006 | Admission paused for a pending checkpoint (Degraded health) | — |
 ## Temporary space options and lifetime (#1789, EN-X1)
 
@@ -1766,10 +1780,10 @@ source-shared journal analysis with the open cancellation token, common replay r
 
 ## Checkpoint bracket attribution (#1283, EN-C1)
 
-SQL catalog brackets enter their file set's TransactionCheckpointInterlock, shared with its
-checkpointer. The catalog metadata monitor precedes this independent gate, then storage/page
-latches. Deferred catalog checkpoints run at lease disposal under that metadata monitor; catalog
-readers therefore wait for a flush and fsync. Catalog checkpoints never acquire the data gate.
+SQL catalog brackets enter their file set's `TransactionCheckpointInterlock`, shared with its
+checkpointer. Under the [catalog publication protocol](#catalog-publication), readers can
+bind an index even while a writer waits for the gate, services a deferred checkpoint or
+confirms its commit. Catalog checkpoints never acquire the data gate.
 Data and catalog releases pull the size-only due predicate, servicing a sharp checkpoint before
 another admission even if the worker has not been scheduled. This arms the existing deferral
 earlier, with no new admission condition. Busy retries wait for a fresh worker request or
@@ -1779,8 +1793,8 @@ Undo and prune releases can checkpoint while the rolled-back writer still holds 
 
 The test-only context snapshot barrier waits at most 30 seconds for the reclamation run monitor
 and copies contexts while excluding the next pass; it does not drain other background contexts.
-Callers must hold neither the data gate nor a catalog monitor because reclamation can wait for
-the gate while holding its run monitor and access the catalog later.
+Callers must release the data gate and both catalog monitors before entering the barrier.
+Reclamation can wait for the gate while holding its run monitor and access the catalog later.
 
 Table reclamation takes the data interlock without model locks, commits each 32-page batch without
 awaiting durability under its allocation-accounting monitor, then ensures its captured journal LSN
@@ -1803,8 +1817,8 @@ at a time without materializing a SELECT result. A table with only generated
 columns produces one empty record per row. Use `COPY (SELECT g FROM t) TO STDOUT`
 to export a generated value.
 
-Lock order is session admission, snapshot, binding's short catalog monitor, then page read pins;
-no writer/row/object lock or page latch spans destination backpressure. The root snapshot and
+Binding takes `_sync` after session admission and snapshot capture, then releases it before page read pins.
+No writer/row/object lock or page latch spans destination backpressure. The root snapshot and
 reclamation epoch retain historical rows/tables until success, exception, cancellation or teardown.
 An internal delivery exception stores the original destination failure outside InnerException
 during cleanup, preventing generic IOException storage classification; the public seam rethrows
@@ -2033,7 +2047,7 @@ Partial indexes additionally require SQ-P2's strong implication proof; EXPLAIN r
 
 SqlOrderedIndexPath is a derived transient access record. Existing path, planner and statement
 object layouts stay unchanged. The catalog publishes immutable table-specific index vectors with
-its metadata changes. Planning takes the existing catalog lock only to obtain the queried table's
+its metadata changes. Planning takes `_sync` only to obtain the queried table's
 vector, then matches outside it. The precheck and allocating pass share one matcher and reuse
 ordinary access's validated equality prefix and partial-index proof. Declining orders allocate
 neither an index list nor candidate paths. Complete unique equality lookups bypass ordered
@@ -2300,7 +2314,7 @@ new public interface, protocol frame or client API is required.
 
 Lock/latch order is sequence objects, adjacent table IS in ObjectId order and own IX, sorted target
 rows, discovered rows before reading their children, acquired/released parent shares, sorted unique
-keys, apply gate, then storage/index latches. No latch or catalog monitor spans a wait. Discovered
+keys, apply gate, then storage/index latches. Neither a latch nor `_sync` spans a wait. Discovered
 closure inversions use #1420's first-two-refusal release/retry and retained waits thereafter; upsert
 restarts its existing unwritten arbitration and retains completed wait grants. Its metadata intents
 preceding the arbitration mark retain their existing transaction duration. Failure/cancellation
@@ -2314,7 +2328,7 @@ foreign-key validation uses a fresh committed READ COMMITTED snapshot (ri_trigge
 never the all-writers snapshot used for lock-protected child discovery. Action eligibility metadata
 is cached by case-insensitive schema/table name once per catalog generation, so TRUNCATE and physical
 rewrite owner changes preserve eligibility, memory charging and sequence admission. The immutable
-directory is built under the catalog monitor and published with Volatile.Write. Other SQ-F1/SQ-F2
+directory is built under `_sync` and published with Volatile.Write. Other SQ-F1/SQ-F2
 object-id directories are statement-local and expire before storage bindings can change. Unrelated assignments and insert-only upserts retain their
 ordinary execution path. Ordinary DML keeps the existing Release allocation guards. Large depth/work acceptance fixtures
 request an explicit memory grant; separate small-budget cases verify refusal and cleanup. Nonparallel tests record actual waits,
@@ -2880,13 +2894,15 @@ assignment reports CS01111 with the sequence metadata error. RESTRICT identifies
 dependent default. CASCADE clears defaults
 atomically. Compound and dynamic sequence defaults, views and other persisted contexts keep
 CS03074. Schema CASCADE clears cross-schema defaults. Default DDL takes Shared sequence grants before
-table grants and revalidates every S:id under the publication monitor; deletion during a wait
+table grants and revalidates every S:id under `_writer`. Deletion during a wait
 cannot leave a dangling default. Ordinary owned-object removal refuses
 external defaults until explicitly removed. No cross-assembly visibility or public interface
 was added; language AST leaves remain sealed and concrete-first.
 
-Lock/latch order is sequence grants (each captured set ordered by object id), table/row grants, coordinator apply gate,
-catalog monitor and storage latches. DML captures identity/default sequences before taking
+Sequence grants (each captured set ordered by object id) precede table and row grants.
+The data apply gate can enclose short reads under `_sync`. Allocation uses the
+[catalog publication order](#catalog-publication) outside the data gate.
+DML captures identity/default sequences before taking
 table grants, including referential action targets. ALTER identity and owned-object removal
 use X grants; allocation uses S grants. After table grants, DDL verifies the owned sequence
 set has not changed. Every grant belongs to the transaction owner and existing cleanup owns
@@ -2953,7 +2969,7 @@ ALTER/RESTART/DROP take Exclusive
 grants before waiting for a non-definition metadata lease, re-resolve by object identity and then publish.
 The lease wait honors cancellation and the session lock timeout (CS04044).
 Unrelated CREATE INDEX leases remain compatible. CREATE guards check occupied relations before
-option validation under the publication monitor; DROP/ALTER IF EXISTS skip disappearance while
+option validation under `_writer`. DROP/ALTER IF EXISTS skip disappearance while
 waiting. DROP SCHEMA locks sequences before tables. Waits enter the existing deadlock graph, and transaction/timeout cleanup
 owns release. Each sequence grant rechecks transaction state and returns the finished owner's
 grants, covering a host rollback between acquisitions for function S grants and sequence/schema
@@ -2967,18 +2983,19 @@ CREATE/DROP VIEW, FUNCTION, DOMAIN and CREATE SCHEMA take a definition lease and
 object grants under it. Ordinary table DDL and CTAS may acquire object grants under non-definition
 leases; those leases are compatible with sequence DDL's lease. Thus a sequence metadata wait is
 blocked only by a definition holder that cannot wait back on its object grants. Deferred apply
-and rewrite steps reserve their table grants before metadata admission. The data apply gate,
-catalog monitor and storage/page latches remain innermost. No catalog monitor spans a sequence
-lock wait. Locks retained by earlier transaction statements can still
+and rewrite steps reserve their table grants before metadata admission. Neither catalog
+monitor spans a sequence lock wait. Locks retained by earlier transaction statements can still
 form genuine cycles; the lock manager detects them. setval uses the same durable
 counter record and invalidates unused reservations; session updates occur only after that commit.
 SQL allocation resolves the stable ObjectId after locking and calls SQ-S1 with that current incarnation. No second
 allocator, public interface, shipped visibility grant, project reference or disk format bump is added.
 The statement Ready payload changes to two bytes, as specified in Protocol DESIGN.
 SqlCatalogSnapshot now captures immutable internal sequence descriptions for information schema;
-empty directories reuse the empty list. Cached bound nextval adds 24 managed bytes for its BIGINT result box, while the shared allocator adds none. The reservation-commit monitor still blocks relation
-lookups; SQL scalar planning remains monitor-free as SQ-S1 established. RETURNING lists containing
-sequence calls evaluate after preparation and before the global apply gate, so durable reservation
+empty directories reuse the empty list. Cached bound nextval adds 24 managed bytes for its
+BIGINT result box, while the shared allocator adds none. Relation lookups use `_sync` and
+can proceed during reservation confirmation. Scalar planning uses lock-free generation reads.
+RETURNING lists containing sequence calls evaluate after preparation and before the global
+apply gate, so durable reservation
 and setval commits never occupy that gate. Deterministic held-reservation probes record writer
 gate waits dropping from one to zero for INSERT, upsert, UPDATE, DELETE and their joined paths.
 Independent ordered sequence outputs project after Sort and before Limit, including alias/ordinal
@@ -3340,7 +3357,11 @@ columns, and :2378 uses 42P16 for multiple primary keys. Repeated FK child colum
 rejected more strictly than PostgreSQL; repeated referenced columns are also refused with
 CS01019 (PostgreSQL tablecmds.c:13982-13989 uses 42830). CREATE TABLE IF NOT EXISTS
 skips declaration checks when the table exists, preserving it unchanged (PostgreSQL
-parse_utilcmd.c:202). The live invalid-statement conformance corpus checks both execution
+parse_utilcmd.c:202). Ad hoc CREATE TABLE IF NOT EXISTS also checks for a table under
+`_writer` at each attempt to reserve and publish. A competing table wins the name
+without a self-commit by the loser. A loser that reserved an identity confirms it and
+retires any private trees. A view or sequence with the same name still conflicts.
+The live invalid-statement conformance corpus checks both execution
 boundaries, statement atomicity, connection usability, existing CS00005 type limits and
 CS05017 aggregate placement. No public API or persisted representation changes.
 
@@ -5809,8 +5830,8 @@ for every potentially older reader. After observing committed catalog unpublicat
 allocates and ends a fresh logical transaction as a fence. Both `Manager.OldestActive` and the
 coordinator's open contexts must be newer than that fence. Discovery receives a snapshot of committed
 retired identities from the catalog's own locked state, loaded at open and updated after DROP and
-retirement commits. It never reads a slotted catalog page. The metadata lock ends before the fence
-transaction begins and before any data-page reclamation. Using DROP's begin sequence would be
+retirement commits. It never reads a slotted catalog page. Discovery releases `_sync` before
+starting the fence transaction or reclaiming data pages. Using DROP's begin sequence would be
 unsafe for a snapshot begun during DROP. In addition, a per-statement epoch lease spans planning
 through result materialization; every lease at or before discovery must end, even if another flow
 rolls its transaction back mid-scan. No newly bound statement can resolve the retired identity.
@@ -5847,8 +5868,8 @@ Context-count assertions in SQL tests capture the coordinator's unchanged open-c
 through an internal, test-only barrier under reclamation's existing run lock (#1764, #1782).
 CaptureOpenContextsForTesting waits up to 30 seconds for an in-flight pass, then excludes the
 next discovery until the copy is complete; it does not promise that reclamation has drained.
-A separate idle poll would leave a race before enumeration. Callers hold neither a data gate
-nor a catalog monitor, since the run lock precedes both in reclamation. Pending reclamations may
+A separate idle poll would leave a race before enumeration. The run lock precedes the
+data gate and both catalog monitors, so callers must hold none of them. Pending reclamations may
 remain behind live readers, and every application context (including leaked builders and statement
 pins) is still counted. The hook adds no work to production paths and uses only SQL's own test grant.
 
@@ -5970,7 +5991,9 @@ dependency direction (src/backend/catalog/pg_constraint.c:304-324). Typed extern
 blocks this metadata change too. SQL namespace checks stay in planning/execution, preserving the
 bare catalog API's independent use. Reads and DML in missing namespaces retain CS01014;
 CREATE TABLE, unguarded DROP TABLE, ALTER TABLE and table-qualified CREATE/DROP INDEX use
-CS01028 (3F000). DROP TABLE IF EXISTS retains its no-op and declared-script absence receipt.
+CS01028 (3F000). DROP TABLE IF EXISTS checks for absence again after the exclusive
+table lock. Absence at either check gives the same no-op and declared-script absence
+receipt. A different table with that name requires a retry (CS04064).
 PostgreSQL anchors are namespace.c:673-683,3605-3616, tablecmds.c:1498-1506,4534-4539,
 utility.c:1480-1483 and namespace.c:526-531.
 
@@ -6052,8 +6075,8 @@ Rows use the ordinary materialized result and wire codecs, so metadata is
 available over `SqlDatabaseServer` without a separate protocol operation.
 
 `SqlCatalog.CaptureSnapshot()` returns the catalog-owned sealed
-`SqlCatalogSnapshot`, capturing tables and their index descriptions together under the
-catalog's existing metadata lock. The capture is read-only, carries no storage
+`SqlCatalogSnapshot`, capturing tables and their index descriptions together under
+`_sync`. The capture is read-only, carries no storage
 handle, and has no disposal lifetime. A snapshot transaction
 retains the capture taken at begin; auto-commit and `ReadCommitted` statements
 capture when the binder first resolves a system relation. `SqlStatementContext` is an internal
@@ -6265,7 +6288,9 @@ survive CASE, COALESCE and sets, including scalar-subquery and function outputs 
 `src/backend/nodes/nodeFuncs.c:327-336,389-480`, `src/backend/parser/parse_coerce.c:1648-1678`).
 OR REPLACE compares that full contract and may append columns only, following PostgreSQL `src/backend/commands/view.c:266-325`.
 Table and column renames guard textual relation names. Tables with virtual columns
-rewrite dependent bodies and rebind them against a proposed catalog snapshot.
+rewrite dependent view and function bodies and rebind them against a proposed catalog
+snapshot. If another publication advances the DDL generation first, the executor
+prepares those bodies again as described under [renames](#alter-table-renames-and-column-facets-1122).
 Other tables refuse dependent reads.
 Dependency collection retains stored table identities and referenced input columns, including
 predicates and nested queries, along with direct view/function/domain identities. ORDER BY
@@ -6303,10 +6328,20 @@ SqlBoundTable binds separate default and missing-value arrays;
 all row decode paths use the frozen array. Reads never run an insert-time function default.
 
 Rename takes the target Exclusive lock, then incoming child Exclusive locks in ObjectId order,
-including stale-definition and ownership checks after waits. The existing lock manager detects
-cycles among related DDL; a victim leaves no publication and permits retry. Catalog renames
-pre-encode and rewrite the table, affected FK records and column index metadata in one catalog
-transaction, then publish the complete cache directory and generation. IDs, physical ordinals,
+including stale-definition and ownership checks after waits. The lock manager detects
+cycles among related DDL. A victim leaves no publication and permits retry.
+
+For a table with virtual columns, the executor records the DDL generation before
+preparing dependent views and functions. Rebinding can run application code, so it
+runs outside both catalog monitors. If publication finds a different generation,
+the executor keeps its grants, reads the generation again, refreshes the shared
+definitions and prepares the dependents again. That order covers a concurrent rename
+whose function records are visible before its cache refresh. Cancellation stops the
+retry loop. Only a successful publication counts as a self-commit.
+
+Catalog renames pre-encode and rewrite the table, affected FK records, dependent
+definitions and column index metadata in one catalog transaction, then publish
+the complete cache directory and generation. IDs, physical ordinals,
 rows, identity counters and physical index registrations remain stable. Generated object names
 stay unchanged. Table-name changes with retained declared-script object claims refuse with
 CS03302 naming the script, preserving forward-only receipt verification. CHECK column-reference tokens are rewritten and canonically rendered/rebound
@@ -7476,7 +7511,7 @@ ordering is as follows.
    logical commit in the data journal **after** publication. A heap-only CREATE has no
    such record.
 
-The catalog lock serializes counter advances. A reservation leaves the name available
+The [catalog writer](#catalog-publication) serializes counter advances. A reservation leaves the name available
 and the definition invisible. A failed or canceled CREATE confirms any outstanding
 counter before returning, as does a public read of the durable generation. A crash
 before that wait can lose only an unused identity. The exclusive table lock protects
@@ -7685,7 +7720,12 @@ description + exported registrations), the engine binds them.
 
 - **DDL flow.** CREATE INDEX takes the table's Exclusive lock (DDL-blocking
   build — in-flight writers finish first, Indexing's documented no-online-rebuild
-  posture), builds inside bounded gated brackets, walks **every stored version** and
+  posture). Under the grant it checks the table identity and the index and constraint
+  names again. IF NOT EXISTS skips an index that appeared during the wait. A new table
+  identity or a missing or replaced key, included or predicate column requires a retry
+  (CS04064) before any tree is reserved. Physical ordinals determine column identity,
+  so an unrelated ADD COLUMN allows the build to proceed on the current definition.
+  The build uses bounded gated brackets, walks **every stored version** and
   inserts entries carrying the version's original writer/deleter stamps — so
   snapshots older than the index read exactly what the row scan shows them —
   then confirms the data journal through the build and persists metadata and
@@ -8077,13 +8117,11 @@ section (`RecordTransactionCommit`, `src/backend/access/transam/xact.c:1470-1583
 (`src/backend/storage/file/fd.c:3966-3987`), because a retried fsync can report success for
 writes the operating system already dropped. The engine stops the database, not the process:
 
-- The statement whose commit flush failed gets `DatabaseTransactionCommitUnconfirmedException`
-  (the kernel's `TransactionCommitUnconfirmedException` inside it, and the storage's
-  `StorageOfflineException` inside that). Its message leads with `CS04004` on every path, the
-  explicit COMMIT and an auto-commit statement's own commit alike (owner decision 24 of
-  2026-10-06, #1272: `SqlDatabase.CreateUnconfirmedCommit`, through the root's
-  `DatabaseTransactionCommitUnconfirmedException.Create(code, database, cause)`); before #1272
-  these paths carried the kernel's message alone.
+- The caller receives `DatabaseTransactionCommitUnconfirmedException` with `CS04004`.
+  A failed logical commit carries the kernel's `TransactionCommitUnconfirmedException`
+  with the storage failure inside it. A catalog commit carries the flagged
+  `StorageOfflineException` directly, including during database creation or a
+  sequence reservation in an explicit transaction.
 - Every failure after a commit record was appended fences storage, including an exception from
   the grouped durability callback or a handle losing durable-flush support. Catalog commits and
   script receipt updates use this same storage fail-stop path. Cached catalog reads also refuse once
@@ -8096,7 +8134,7 @@ writes the operating system already dropped. The engine stops the database, not 
   `AddColumnAsync`, `DropConstraintAsync`, `DropColumnAsync`, `DropTableAsync`, the catalog's
   `CreateIndexAsync` and `DropIndexAsync`) is recorded on the statement's metrics
   (`SqlStatementMetrics.SelfCommits`, through `SqlPlanExecutor.SelfCommitAsync`), and a bracket
-  whose commit record was appended before its flush failed is flagged
+  whose commit record was appended before it failed is flagged
   (`StorageOfflineException.CommitRecordWritten`). A DDL statement that committed at least one
   recorded catalog change, or whose failing bracket had written its commit record, gets
   `DatabaseTransactionCommitUnconfirmedException` led by `CS04004`: part of it may survive.
@@ -8210,9 +8248,9 @@ set and then its catalog set, runs on a lane of its own, so a checkpoint that ha
 holds back that database only (the engines' shared checkpointer, `Database` DESIGN.md). Before the #1254
 review it waited for the gate without a bound, so a long statement in one database (an index
 build, an `INSERT ... SELECT`) stopped every other database's checkpoints, and a probe's second
-database grew its journal to 130 times a 4 MiB size in six seconds. A checkpoint stalls every
-reader and writer of its database while it flushes ("Checkpoint triggers" in `Database.Storage`
-DESIGN.md has the scale).
+database grew its journal to 130 times a 4 MiB size in six seconds. A checkpoint can delay work
+that needs its gate or storage latches ("Checkpoint triggers" in `Database.Storage` DESIGN.md
+has the scale). Catalog image reads remain available during a catalog checkpoint.
 
 Persistent storage refusals (#1277) are reported once through the worker's per-database
 failure path after at least three refused attempts spanning FailureBackoff on the engine clock
@@ -8547,7 +8585,7 @@ before TruncateSnapshotGate; only context creation and its matching catalog capt
 gate. A TRUNCATE marker can publish after the pin and before the context: the context sees the
 marker and uses the new owner. The earlier pin only retains a conservative pruning horizon.
 Immutable catalog captures are shared until committed DDL or storage replacement invalidates
-them under the catalog monitor. BEGIN captures for either initial level; only Snapshot uses the
+them under `_sync`. BEGIN captures for either initial level. Only Snapshot uses the
 capture for reads. The first admitted READ COMMITTED data statement drops the transaction's
 catalog reference. Sharing avoids copying every definition for every unchanged BEGIN.
 
@@ -10464,7 +10502,7 @@ call carries the statement's expected object, exact preceding receipt and observ
 generation through its context. Ordinary catalog mutations retain their pre-E4 signatures;
 explicit publication overloads take `SqlCatalogScriptPublication` before the final optional
 CancellationToken (owner decision 81, 2026-10-15; revisit if a second caller needs script
-publication). Under its metadata lock, the catalog compares the expectation with the actual
+publication). Under `_writer`, the catalog compares the expectation with the actual
 mutation and durable preceding state, derives the object claims itself, and atomically commits
 metadata and the next receipt. Catalog and SQL compile one stateless identity encoder from the
 catalog shared source: every schema, table, index, function and domain name is double-quoted,
@@ -11097,6 +11135,81 @@ The Catalog component is part of `Assimalign.Cohesion.Database.Sql`, with public
 
 ### Catalog: Sql catalog design
 
+#### Catalog publication
+
+A statement can hold the data gate while binding an index or a constraint from the
+catalog. A writer waiting for a gate must therefore leave the catalog image available.
+`SqlCatalog` uses two monitors. `_writer` serializes writers from validation through
+publication. `_sync` protects the image in memory. When scopes overlap, the order is
+object grants, `TruncateSnapshotGate` where needed, `_writer`, storage gate, `_sync`.
+`Writer()` checks `ThrowIfWriteNested` before any attempt to take `_writer`, even
+for cached allocation. A writer can wait for a busy gate, a checkpoint handed to
+the releasing lease, or confirmation. A journal pause follows the
+[journal admission backstop](#journal-admission-backstop-1283-en-c2). The image
+monitor `_sync` is a leaf with one exception. If publication fails, the writer
+takes the storage offline before releasing `_sync`. A reader therefore finds a
+complete image or an offline catalog. The fence can wait for the journal's
+medium lock. No holder of a journal lock takes `_sync`, and the offline callbacks
+stop the other storage and abandon lock waits without taking it.
+
+| State in a live catalog | Change | Read |
+| --- | --- | --- |
+| Tables, indexes, registrations, views, functions, domains, namespaces, sequences, receipts, record locations, `_nextObjectId`, both generations, intents and prepared, retiring and truncated owners | `_writer` and `_sync` | Either monitor |
+| Reader caches for snapshots, namespaces, planning indexes, incoming actions, sequence defaults and registrations, plus `_pendingReservationLsn` | `_sync` | `_sync` |
+| `_sequenceCounters` and `_allocationClosed` | `_writer` | `_writer` |
+
+`BeginIndexBuild` and `EndIndexBuild` alone maintain `_buildingIndexes` under `_sync`.
+`BindingGeneration`, `IsOwnerRetiring`, the ordered truncation vector, the first check
+of incoming actions and weak lookups of retained descriptions remain lock-free.
+Generation checks can detect a change while publication is in progress. A lookup
+that needs the new image takes `_sync` and sees the complete change.
+
+`SqlCatalog.Write` runs one raw bracket while holding `_writer`.
+
+1. Enter the catalog interlock with `EnterIndependent` and `waitForAdmission: false`.
+   Stage the records and prepare the in-memory changes. Owner callbacks run during
+   validation or staging. Access reader caches and reserve dictionary capacity under
+   `_sync`. Staging can mark retained table descriptions in `_keptReadVersions`.
+   A failure before the commit record rolls back the bracket and removes any new marks.
+2. For a confirmed write check that the journal can still provide the configured
+   flush before append. Append with `Commit(awaitDurability: false)`, capture the LSN, then dispose the
+   bracket and release admission. Any deferred checkpoint runs on release.
+3. Call `ConfirmCommit()` outside admission. Synchronous and Grouped confirm the
+   bracket's own commit record under the storage policy. None drains to the journal
+   file for process restart. Readers can still see the complete image from before
+   this write, including while the writer waits for confirmation.
+4. Take `_sync` to publish. For a logical change `StageCatalogChange` supplies the
+   generation update before the remaining image changes. Publication includes the
+   volatile swap of prepared definition bindings where required. Release `_sync`
+   before calling `DetachIndex`. Retain `_writer` across that call so another writer
+   cannot publish the same name first. Request index reclamation
+   after releasing both monitors.
+
+Only an ordinary statement's unpublished table reservation can defer step 3. It
+records its LSN with the generation under `_sync`. The next confirmed catalog
+commit covers that LSN and clears it. `ConfirmReservation` and `DdlGeneration`
+capture the pending LSN under `_sync`, call `ConfirmDdlCommit` outside the monitor,
+then clear the LSN under `_sync` only if it still matches. The getter returns the
+generation captured with that LSN. A tree-owner reservation confirms the table
+identity and abandonment intent before root allocation. See
+[DDL durability across the two journals](#ddl-durability-across-the-two-journals).
+
+Between gate release and publication an overlapping catalog read can precede the
+write. DDL retains object grants through publication, including exclusive grants on
+parents of new foreign keys. Removing a child reference conflicts with a parent
+key writer's intent grant on the child. Definition leases protect dependency checks.
+TRUNCATE and rewrite also order snapshot admission with `TruncateSnapshotGate`
+and the publication marker. Reclamation fences readers after unpublication.
+
+Any failure after append through publication makes the writer's outcome
+unconfirmed. Storage flags the writer's `StorageOfflineException` with
+`CommitRecordWritten` if the bracket or confirmation fails. The catalog passes
+that exception through. For any other failure after append, the catalog fences
+the storage with `ProvisioningFailure` and throws a flagged copy of the latched
+error. A publication failure takes this path under `_sync`. Waiting readers
+receive the unflagged offline error. If the fence itself fails, the process stops
+with `Environment.FailFast`. Reopening resolves the outcome and rebuilds the image.
+
 #### Catalog: Fixed-length characters (#1437)
 
 Column DatabaseTypeInfo persists Character (19) and its length instead of String for CHAR(n).
@@ -11130,8 +11243,8 @@ publication (including CTAS and table rename). Schema RESTRICT includes sequence
 retires their definitions and counters in the schema transaction. Object ids share the catalog
 counter and are never reused. Immutable sequence incarnations and internal snapshot captures
 remain stable; allocating from a dropped or replaced incarnation fails with CS04067.
-Create, alter, restart and drop commit metadata and cursor changes atomically under the catalog
-monitor. Ordinary alter validates and persists the last fetched value (`Next - old increment`),
+Create, alter, restart and drop serialize metadata and cursor changes with allocation under
+`_writer`. Ordinary alter validates and persists the last fetched value (`Next - old increment`),
 discards the unused reservation, and continues with the new increment. Reopen has already advanced
 Next beyond the durable endpoint, so the same formula remains safe there. An ALTER commit precedes
 any later reservation; no value above the fetched endpoint was handed out. PostgreSQL anchors are
@@ -11150,8 +11263,8 @@ durable block before resuming that same cycle policy.
 
 Both identity and sequence allocation use one engine-wide cursor algorithm and the same 32-value
 reservation limit. CACHE is persisted metadata; it neither changes this durability block size nor
-creates PostgreSQL-style per-session caches. Allocation stays ordered under the catalog monitor;
-concurrent commit order may differ. Int128 arithmetic covers full signed ranges and extreme
+creates PostgreSQL-style per-session caches. Allocation stays ordered under `_writer`.
+Concurrent commit order may differ. Int128 arithmetic covers full signed ranges and extreme
 increments without overflow. Reservations stop at a bound, and wrapping begins another durable
 reservation. The storage commit policy confirms a reservation before any covered value is handed
 out (sequence.c:58,706-727); None retains its documented process-crash-only guarantee.
@@ -11164,21 +11277,18 @@ Internal allocator captures use Catalog.Sequences. SQ-S2 extends SqlCatalogSnaps
 with immutable sequence descriptions; empty sequence directories reuse the empty array. Identities use owned kind-9 definitions and kind-4 counters in SQ-S3; their bounds, 32-value gaps, diagnostics,
 TRUNCATE RESTART/CONTINUE, rewrite and TYPE behavior remain unchanged.
 
-Lock order is existing caller object grants, catalog monitor, catalog storage transaction/apply
-gate, then page latches. The allocator acquires no engine/coordinator lock and never waits for DML.
-Create/replace/drop share that monitor with allocation. Storage and monitor scopes release on
-all failures; an unconfirmed commit fences the storage until reopen. Cancellation is checked
-before and after entering catalog mutation scopes. Internal hooks observe allocator entry and
-reservation commits for deterministic faults and contention tests; production installs none.
-Synchronous and asynchronous database disposal close allocation under that monitor before either
+Refills follow [catalog publication](#catalog-publication). Cached allocation needs only
+`_writer`. The allocator never takes a model grant. Callers can cancel before storage
+admission. Test hooks observe allocator entry and reservation commits for deterministic
+faults and contention tests.
+Synchronous and asynchronous disposal close allocation under `_writer` before either
 storage closes, so cached identity and sequence values cannot escape after disposal. Truncated
 kind-9 and kind-4 decoding failures retain CS06061 before the located corruption wrapper.
 Every collision involving an existing sequence, and every sequence creation collision, uses
 CS03070 (42P07) and names the existing relation kind; table-on-table collisions retain CS03049.
-Planning reads both monotonically increasing binding generations with volatile reads, without
-taking the catalog monitor. The default collation is immutable after catalog open and also reads
-without that monitor. Metadata resolution still takes it; scalar planning no longer waits for a
-reservation commit. The synchronous/grouped crash sweep includes every ALTER and
+Planning reads both monotonically increasing binding generations with volatile reads.
+The default collation is immutable after open. Metadata resolution takes `_sync` and
+can proceed during a reservation commit. The synchronous/grouped crash sweep includes every ALTER and
 RESTART write, validating complete old/new cursors and ALTER's fetched endpoint.
 
 | Code | Internal sequence condition | SQLSTATE |
@@ -11197,7 +11307,7 @@ TRUNCATE resolves and deduplicates its list, computes the incoming FK closure (o
 CS03067 under default RESTRICT), and holds ascending table-exclusive locks. RESTART IDENTITY
 and CASCADE are independent; omission means CONTINUE IDENTITY and RESTRICT. Schema ownership
 is preserved and does not forbid this data operation. An explicit transaction is refused with
-CS04066, leaving its earlier work active. Under the catalog lock at reservation and publication,
+CS04066, leaving its earlier work active. Under `_writer` at reservation and publication,
 the incoming FK closure is recomputed from the explicitly named targets and must equal the
 locked set. Both added and removed dependencies invalidate it with retryable CS04064, including
 CASCADE. A cascaded table disappearing during lock acquisition reports TruncateClosureChanged
@@ -11243,15 +11353,15 @@ cannot hide an index created before retirement while table and view descriptions
 Retirements are published as an ordered immutable array. Serialized monotonic markers let
 publication append owners and completion remove an owner with one replacement array, without sorting
 the whole set. A snapshot seeing its maximum marker sees every earlier serialized marker and
-returns without locking, collecting or sorting. Join retirement lookups return without taking
-the catalog lock when this array is empty; exact-owner lookup uses a plain loop and allocates
-nothing, including when retirements exist. Retained-index lookup takes the catalog lock once.
+returns without locking, collecting or sorting. Join retirement lookups skip `_sync` when
+this array is empty. Exact-owner lookup uses a plain loop and allocates nothing, including
+when retirements exist. Retained-index lookup takes `_sync` once.
 
-The lock/latch order is documented at ExecuteTruncateAsync: metadata admission, ascending table
-X, apply gate, tree/page latches; no apply gate or data latch spans catalog publication. Final
-publication takes a short snapshot-admission semaphore also used across BEGIN's MVCC creation
-and metadata capture; BEGIN takes no table locks. Both that semaphore and the marker pin release
-on every exit. The catalog metadata lock owns only its own innermost storage bracket. Both transaction and statement pins
+The executor takes metadata admission and ordered object grants before building under
+the data apply gate. It releases the gate and tree/page latches before final
+[catalog publication](#catalog-publication). BEGIN holds `TruncateSnapshotGate` during
+MVCC creation and metadata capture and takes no table locks. The publisher releases
+the marker pin and semaphore on every exit. Both transaction and statement pins
 outlive prepared owners. Retired intents remain hidden from discovery until the visibility marker
 ends; otherwise a reader admitted while the marker is active could begin after the worker's fence.
 Each intent has an immutable, volatile incarnation token. Reclamation rechecks that exact token
@@ -11302,9 +11412,10 @@ source binding/execution for an existing table. Completion reports the rows writ
 for WITH NO DATA, empty input and an IF NOT EXISTS skip, in process and over the wire. The executor
 prepares that actual completion before publication; other DDL retains its fixed zero completion.
 
-The session's DDL/metadata lease precedes reserved owner X, the coordinator apply gate and data
-page latches; catalog monitor/storage brackets are innermost and never overlap data apply or
-page latches. Source reads use the fixed statement snapshot and ordinary retained read owners.
+The session's DDL/metadata lease precedes reserved owner X, the coordinator apply gate and
+data page latches. Reservation and [catalog publication](#catalog-publication) take place
+outside data apply and page latches. Source reads use the fixed statement snapshot and
+ordinary retained read owners.
 The shared metadata lease spans the entire query and build, as it does for CREATE INDEX. Other
 sessions' CREATE/DROP of views, functions, domains and schemas therefore fail immediately while
 CTAS runs. Unrelated table DDL remains concurrent. The statement epoch spans reservation, source
@@ -11337,8 +11448,8 @@ grant. CS05067 refuses an over-budget build before publication. Source disposal,
 and every exception/cancellation path release the corresponding reservations.
 
 One catalog transaction publishes the complete table and removes its abandonment intent, advancing
-the logical DDL generation and any declared-script receipt together. Under the same catalog monitor,
-a newly occupied table name reports CS03049 (42P07); IF NOT EXISTS instead completes with zero rows
+the logical DDL generation and any declared-script receipt together. Under `_writer`,
+a newly occupied table name reports CS03049 (42P07). IF NOT EXISTS instead completes with zero rows
 and retains the losing owner's abandonment intent for reclamation. Source disposal finishes before
 this irrevocable boundary. Every exit after reservation clears the owner's volatile prepared mark,
 including reservation-hook, lock, binding and builder failures and a lost name race. Its durable
@@ -11475,8 +11586,8 @@ The database owns a `SqlTableMaintenance` instance for admission, lock preparati
 rollback and shutdown. Schema jobs use the same admission gate. When a job releases
 the semaphore to wait for a checkpoint, its reservation still excludes new work.
 The catalog manages index publication and retirement in `SqlCatalog.IndexPublication.cs`.
-Ordinary index builds retry the refused checkpoint admission boundary after releasing
-the page and publication gates. An operation with its own wait policy supplies a callback.
+Index builds and rewrites use the [journal admission backstop](#journal-admission-backstop-1283-en-c2)
+for roots and copy chunks.
 Script-owned tables are supported because the operation preserves the logical definition and
 DDL generation. It always replaces the physical owner, even when
 there are no dropped columns. The internal description-based entry refuses stale bindings
@@ -11488,8 +11599,8 @@ for table X; retry the entire transaction against a fresh snapshot. The lock
 and latch order in SqlPlanExecutor.RewriteTableAsync is fail-fast schema admission, source-table
 X before queueing, fail-fast EnterMetadata on the worker, then reserved-table X and data apply.
 EnterMetadata must not wait while source-table X is held: definition DDL can own metadata
-while waiting for that table. Catalog reservation/publication hold only their inner catalog
-monitor and storage bracket, and no data apply gate or tree/page latch spans publication.
+while waiting for that table. Reservation and [catalog publication](#catalog-publication)
+run outside the data apply gate and tree/page latches.
 Database disposal cancels
 queued work, claims it if the pump stopped, and joins in-flight cleanup before storage closes.
 The provisioning FIFO uses a short queue monitor and removable rewrite nodes: cancellation
@@ -11510,8 +11621,8 @@ fence, which must not be mistaken for a leaked maintenance transaction.
 Pre-queue failures use the same SQL failure translation as worker failures; an injected enqueue
 failure plus rollback I/O failure retains both causes under CS06041 before admission is released.
 
-TRUNCATE and rewrite use one ReplaceTableStorageAsync preparation/publication path and one
-catalog reservation/publication transaction. Rewrite decodes the old physical layout, including
+TRUNCATE and rewrite share `ReplaceTableStorageAsync`, with separate catalog brackets
+for reservation and publication. Rewrite decodes the source table's physical layout, including
 frozen missing values, then writes currently live rows with dense ordinals into the reserved
 owner. Historical versions remain available through the retired owner for old snapshots;
 they do not need copying. Existing committed writer stamps are retained. A batch holds at most
@@ -11539,7 +11650,7 @@ CS04006 instead of reporting a false FK violation; empty input and MATCH SIMPLE 
 need no parent probe and can commit. Seeing the newest ordered publication marker skips all
 retained owners in constant work; older snapshots use an allocation-free indexed scan.
 The ordered vector stores only owner, replacement and marker identities; snapshot descriptions
-remain in the retired-owner directory under the catalog monitor. Replacement identity therefore
+remain in the retired-owner directory under `_sync`. Replacement identity therefore
 preserves the existing publication/removal array allocation budgets.
 Hook-driven regressions pause child INSERT, child DELETE and a parent DELETE binding a rewriting
 child between discovery and IS grant, assert rediscovery, and verify rollback cannot restore an
@@ -11583,9 +11694,9 @@ Maintenance can therefore remove the intent without modifying a live
 catalog page. Load rejects duplicate retired identities and an identity both live and retired,
 and advances the identity allocator past every pending id. Reusing a name never reuses its id.
 
-The catalog retains each decoded intent's identity and record location at open, adds it after
-committed unpublication or TRUNCATE preparation, and removes it after retirement or successful
-prepared-owner publication, all under its metadata lock. The worker captures an internal immutable
+The catalog loads each intent's identity and record location at open. It adds the intent
+on unpublication or TRUNCATE preparation and removes it on retirement or successful
+prepared-owner publication under both monitors. The worker captures an internal immutable
 intent token and rechecks that incarnation after transaction and statement pins clear before freeing
 any page. TRUNCATE retirement is discoverable only after its visibility marker ends.
 `GetPendingTableReclamations()` returns an independent read-only snapshot of permanently retired
@@ -11596,9 +11707,9 @@ generation. Record locations and the kind-14 codec stay private to this assembly
 catalog members are the narrow boundary change requested in review #1443; no interface, friend grant,
 or dependency is added. An unconfirmed retirement commit fences cached reads until reopen, just like DDL.
 
-The SQL version-purge worker discovers identities after Build from that snapshot, releases the
-catalog lock before allocating reader fences or reclaiming data, waits for older transactions/statements,
-and frees owner-tagged data/index pages in bounded durable batches. It never walks mutable catalog
+The SQL version-purge worker captures that snapshot after Build. It releases `_sync`
+before allocating reader fences, waits for older transactions and statements, then
+frees owner-tagged data/index pages in bounded durable batches. It never walks mutable catalog
 pages: a storage iterator's pin does not protect a record against ordinary deletion and page reuse.
 Only after data durability does it ask the catalog to retire the intent. Recovery restores free headers and the FSM
 before resumption: no cursor or cross-file atomic commit is required. An intent with no remaining
@@ -11741,8 +11852,8 @@ and appear in SCHEMATA without inferring them from tables. CreateSchemaAsync and
 are instance operations, with declared-script publication overloads and an S: identity. Opening
 the catalog seeds nothing and commits nothing; SQL creation completion seeds dbo before its final format marker.
 
-DROP SCHEMA CASCADE serializes its complete mutation under the publication lock in one storage
-transaction: namespace/table/index removal, incoming external-FK replacement, identity-counter
+DROP SCHEMA CASCADE holds `_writer` for one storage transaction covering
+namespace/table/index removal, incoming external-FK replacement, identity-counter
 deletion, one kind-14 reclamation intent per table, registration replacement, one generation
 advance and an optional receipt. Cache changes follow commit. SQL's
 SqlPlanExecutor.Schemas.ObjectsInNamespace snapshot enumeration defines RESTRICT, ordered locks,
@@ -11757,13 +11868,9 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
 
 - **A dedicated catalog storage file set.** Each database uses a separate
   `SqlStorage` for the catalog so that metadata has its own journal and checkpoint.
-  `SqlCatalog` controls admission, transaction lifetime, durability and publication.
-  Writers check for same-storage reentry before taking the catalog monitor,
-  including identity and sequence calls that can consume a cached value.
-  Each raw bracket uses `EnterIndependent` on the catalog interlock.
-  A statement can read a cold index binding under the data gate. A catalog
-  writer holding the monitor never waits for that data gate.
-  It holds an internal `SqlCatalogStorage` adapter that keeps the storage private.
+  [Catalog publication](#catalog-publication) controls admission, transaction lifetime
+  and confirmation. `SqlCatalog` holds an internal `SqlCatalogStorage` adapter that
+  keeps the storage private.
   All catalog writes pass the physical owner explicitly. Ordinary metadata uses
   owner zero. A reservation or retirement intent uses the object or tree owner it
   names. Before updating or deleting a slot, the adapter checks the page header's
@@ -11772,12 +11879,10 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   when it fits. A growing tuple that needs relocation uses that same check for
   the delete and reinsertion in the same transaction. Storage schedules empty-page
   release on the last deletion.
-- **Self-committing DDL.** Every catalog mutation runs in its own storage
-  transaction and is durable (WAL commit record) when the call returns. DDL inside
-  a user DML transaction is deliberately unsupported in the MVP: the in-memory
-  cache updates on commit, and half-visible schema changes are a correctness trap
-  (historically mishandled by real engines). The engine locks affected tables and
-  the catalog serializes their metadata publications.
+- **Self-committing DDL.** Each publication commits its own storage transaction
+  before the call returns. The engine holds grants on affected tables through
+  publication. A replacement function staged in a user transaction publishes
+  separately at COMMIT, before the transaction's logical commit.
 - **The shared tuple codec as the record format.** Catalog records are encoded
   with `DatabaseKeyWriter`/`DatabaseKeyReader` (#854): self-describing, exact
   round-trips, one codec maintained in one place. Ordering (the codec's other
@@ -11825,7 +11930,7 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
 
 Tree builds on different tables can finish before either publishes. Their exported
 registration snapshots are therefore not authoritative replacements for the directory.
-Under the catalog metadata lock, `CreateIndexAsync` and `PublishTableAsync` merge only
+Under `_writer`, `CreateIndexAsync` and `PublishTableAsync` merge only
 the registrations for the new descriptions they publish into the current directory.
 `DropIndexAsync` removes only the named index from that current directory. Table drops
 already remove only that table's registrations. Each changed registration is committed with
@@ -11867,15 +11972,11 @@ increasing `ulong`. Every committed metadata change writes the next generation i
 same storage transaction: table identity reservation and publication, direct table
 creation and drop, column and constraint changes, index creation and drop,
 default-collation initialization and format-marker changes.
-Schema-owned and ad-hoc objects follow the same path. `CommitCatalogChange` stages the
-counter with the change and publishes the generation, identity and record locations
-only after commit succeeds. A failure before the commit record leaves the transaction
-active; disposal rolls it back, preserving the committed generation and allowing a retry.
-A failure after that record takes the storage offline through the kernel's existing
-fail-stop latch and reports an unconfirmed commit. SQL's paired-storage hooks take the
-whole database offline and end lock waits. Cached catalog reads and mutations are refused:
-the identity, generation and record locations may be stale. Reopen recovers the actual
-outcome before another mutation can allocate an identity or generation. This is the same
+Schema-owned and ad-hoc objects follow the same path. `StageCatalogChange` stages
+the counter with the change and returns the generation and identity update for
+[catalog publication](#catalog-publication). SQL's paired-storage hooks propagate
+an offline failure to the whole database and end lock waits. Cached reads and
+mutations are refused until reopen recovers the outcome. This is the same
 rule PostgreSQL applies in `RecordTransactionCommit`'s critical section
 (`src/backend/access/transam/xact.c:1470-1583`) and on WAL fsync failure
 (`src/backend/access/transam/xlog.c:9877-9937`). Exhaustion refuses the mutation rather
@@ -11922,14 +12023,18 @@ facets; SQL record-space format 17 gates it. No record kind, upgrade path or com
 reader is added. Replacing column definitions preserves this facet, as it preserves ordinals.
 
 RenameTableAsync and RenameColumnAsync retain the table ObjectId and physical layout. Under
-the metadata lock they pre-encode all affected table/index records, rewrite incoming and self
+`_writer` they pre-encode all affected table/index records, rewrite incoming and self
 FK target names and local/key column lists, then commit those records, generation and an optional
 script receipt in one storage transaction. Cache publication follows commit. Existing index
 registrations and identity counters are keyed by ObjectId and remain valid. Constraint/index
 names remain unchanged. The engine supplies canonical CHECK text and proves its binding before
-publication; Catalog requires a complete CHECK map but remains SQL-agnostic. A stale expected
-table or any collision fails before publication. The engine takes the target Exclusive lock and
-then child locks in ascending ObjectId order, rechecking identity and ownership after waits.
+publication. The catalog requires a complete CHECK map and remains SQL-agnostic.
+Under `_writer` a stale target raises CS04064. With a current target, a generation
+mismatch returns null to the executor before opening a bracket. This keeps
+concurrent renames of different tables from overwriting each other's edits to a shared
+view or function. A name collision fails before publication. The engine takes the target
+Exclusive lock and then child locks in ascending ObjectId order, rechecking identity
+and ownership after waits.
 
 #### Catalog: Constraint persistence
 
@@ -12039,8 +12144,8 @@ engine. Persisted user views are immutable SqlCatalogView records in this catalo
 the engine still owns parsing, binding and execution.
 
 `SqlCatalog.CaptureSnapshot()` returns a `SqlCatalogSnapshot` containing
-an atomic capture of tables, index descriptions, and default collation under the
-catalog's metadata lock. `SqlCatalogSnapshot` is a public sealed type with an internal
+an atomic capture of tables, index descriptions, and default collation under
+`_sync`. `SqlCatalogSnapshot` is a public sealed type with an internal
 constructor, the return type of a public member; callers can retain
 the read-only capture without holding a storage handle or disposing it. Table
 columns, primary-key columns, and index key-column names are copied into read-only
@@ -12178,7 +12283,7 @@ Ordinary mutation methods retain their pre-E4 signatures. Explicit publication o
 `SqlCatalogScriptPublication` before a final optional CancellationToken, with one parameter per
 line and full XML documentation. This immutable expectation names the statement's intended
 table, index, function signature or domain and supplies the exact preceding receipt and live
-DDL generation. Under the metadata lock, the catalog compares all preceding receipt fields and
+DDL generation. Under `_writer`, the catalog compares all preceding receipt fields and
 vectors, generation and target with durable state and its actual mutation before committing;
 a mismatch is `CS03201`. The catalog derives every object claim from that mutation and commits
 the new receipt with its metadata. Callers cannot publish a progress DTO or supply object claims.
@@ -12214,7 +12319,7 @@ View refusals carry structured diagnostics on SqlCatalogException, including CS0
 incompatible replacement and oversized records, so the wire preserves the same code.
 
 CreateViewAsync validates collisions, live dependency identities, cycles and the
-append-only replacement contract under the metadata lock, then commits record,
+append-only replacement contract under `_writer`, then commits record,
 generation and optional V: script receipt together. Replacement preserves column
 names, types, modifiers, domains and collations, following PostgreSQL
 `src/backend/commands/view.c:266-325`. Every CREATE VIEW, including OR REPLACE,
@@ -12283,10 +12388,10 @@ by — `Assimalign.Cohesion.Database.Storage`.
   rebuild both directories and the FSM, making repeated batches crash-safe. Data frees
   are durable before the intent is removed from the separate catalog file set. No SQL
   storage layout/header version changes; the SQL engine's format gate moved from 10 to 11.
-  The catalog caches pending identities under its metadata lock and owns intent retirement;
-  the worker no longer walks mutable catalog records. Its identity snapshot releases that lock
-  before any data-page batch. Review crash tests cover active-batch interruption and final
-  retirement in synchronous/grouped modes, and process-crash persistence for None.
+  The catalog owns intent retirement. The worker copies pending identities under
+  `_sync` and releases it before any data-page batch. Review crash tests cover
+  active-batch interruption and final retirement in synchronous/grouped modes,
+  and process-crash persistence for None.
 - **The journal is a public composition seam.** `WriteAheadJournal` returns the
   storage's `StorageJournal`, matching Documents, Graph, and Blob storage.
   It replaces the shipped-to-shipped friend grant and hands the
@@ -13309,13 +13414,18 @@ metrics state stays hidden rather than being promoted to a public debugger proje
 Index reclamation events 15 and 16 fire once per reclaimed physical owner, whether table or index. Indexing IndexCreated/IndexDropped objectId identifies SQL's physical index owner. Events 20–22 carry engineName, database and the physical objectId; build success fires only after catalog publication.
 
 Index publication refuses CS05060 before catalog persistence when the resolved physical owner equals the table identity, is absent from the live owner directory, or has an unprepared pending intent. A dropped registration cannot be republished. Prepared owners remain valid for KeepOwner, provisioning, TRUNCATE and rewrite. Every index owner is reserved before entering the data apply bracket, so admission retries are idempotent and perform no catalog I/O under that gate. Chunked builds wait for admission outside gates and retry, including ordinary CREATE INDEX and constraints. An ordinary build decodes the heap once; only a progress consumer requests the counting pass. DROP and abandon request reclamation themselves. Prepared owners do not keep the purge worker polling; abandonment requests discovery again.
-After a catalog-only DROP INDEX commits, the catalog detaches the matching root from the live
-directory under the metadata lock. The name is immediately reusable even while the old owner's
-pages await reclamation. A rolled-back catalog transaction leaves the name and tree attached.
+After a catalog-only DROP INDEX publishes, the catalog releases `_sync` and detaches the
+matching root under `_writer`. The name is reusable when the writer exits, even while
+the retired owner's pages await reclamation. A rolled-back catalog transaction leaves
+the name and tree attached.
 Session DROP INDEX retains its own post-commit directory cleanup under the table lock.
-Pruning reads an immutable retiring-owner set published by the catalog at commit and abandonment, without taking the catalog monitor under the data apply gate. Open-time writer purge visits registered live owners; its former retirement/empty-owner skips were unreachable. Detached undo/read handles remain protected by their existing context and statement fences.
+Pruning reads an immutable retiring-owner set published by the catalog on retirement and
+abandonment, without taking `_sync` under the data apply gate. Open-time writer purge
+visits registered live owners. Existing context and statement fences protect detached
+undo and read handles.
 
-Ordinary index builds retain the initial data-allocation admission refusal (CK04014). Later roots in the same constraint statement and all chunk retries wait outside the apply gate; an unrelated constrained CREATE TABLE therefore still refuses while a CTAS checkpoint is parked, without trapping its caller behind that pause.
+Index builds, including the first root of a constraint, follow the
+[journal admission backstop](#journal-admission-backstop-1283-en-c2).
 
 ## Service registration verb (2026-11-23)
 

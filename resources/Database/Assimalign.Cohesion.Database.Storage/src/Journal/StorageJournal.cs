@@ -745,6 +745,13 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         => Append(transactionSequence, JournalRecordType.CommitTransaction, default, ReadOnlySpan<byte>.Empty);
 
     /// <summary>
+    /// Records the commit LSN on the bracket as soon as the frame enters the buffer,
+    /// before an offline or checkpoint notification can throw.
+    /// </summary>
+    internal long AppendCommit(StorageTransaction transaction)
+        => Append(transaction.Sequence, JournalRecordType.CommitTransaction, default, ReadOnlySpan<byte>.Empty, out _, out _, transaction);
+
+    /// <summary>
     /// Appends a transaction-rollback record.
     /// </summary>
     /// <param name="transactionSequence">The storage-level transaction sequence.</param>
@@ -1206,7 +1213,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private long Append(long transactionSequence, JournalRecordType type, PageId pageId, ReadOnlySpan<byte> payload)
         => Append(transactionSequence, type, pageId, payload, out _, out _);
 
-    private long Append(long transactionSequence, JournalRecordType type, PageId pageId, ReadOnlySpan<byte> payload, out long offset, out int frameLength)
+    private long Append(long transactionSequence, JournalRecordType type, PageId pageId, ReadOnlySpan<byte> payload,
+        out long offset, out int frameLength, StorageTransaction? commit = null)
     {
         if (_readOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
         ThrowIfDisposed();
@@ -1233,7 +1241,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                     }
                     if (_appendPauses == 0 && size <= _maximumBufferSize && _buffered <= _maximumBufferSize - size)
                     {
-                        lsn = BufferFrameLocked(transactionSequence, type, pageId, payload, ReadOnlySpan<long>.Empty, out offset, out frameLength);
+                        lsn = BufferFrameLocked(transactionSequence, type, pageId, payload, ReadOnlySpan<long>.Empty, out offset, out frameLength, commit);
                         break;
                     }
                 }
@@ -1248,7 +1256,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                         ThrowIfOfflineLocked();
                         if (_appendPauses == 0 && size <= _maximumBufferSize && _buffered <= _maximumBufferSize - size)
                         {
-                            lsn = BufferFrameLocked(transactionSequence, type, pageId, payload, ReadOnlySpan<long>.Empty, out offset, out frameLength);
+                            lsn = BufferFrameLocked(transactionSequence, type, pageId, payload, ReadOnlySpan<long>.Empty, out offset, out frameLength, commit);
                             break;
                         }
                     }
@@ -1488,7 +1496,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// </summary>
     private long BufferFrameLocked(
         long transactionSequence, JournalRecordType type, PageId pageId,
-        ReadOnlySpan<byte> payload, ReadOnlySpan<long> words, out long offset, out int frameLength)
+        ReadOnlySpan<byte> payload, ReadOnlySpan<long> words, out long offset, out int frameLength, StorageTransaction? commit = null)
     {
         if (_readOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
         long lsn = _lastLsn + 1;
@@ -1507,6 +1515,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         }
         EncodeFrame(_buffer.AsSpan(_buffered, frameLength), lsn, transactionSequence, type, pageId, payload, words);
         _buffered += frameLength;
+        // A commit has no payload and always fits the minimum append buffer.
+        if (commit is not null) { commit.CommitRecordLsn = lsn; }
         Volatile.Write(ref _lastLsn, lsn);
         InvalidateRecovery();
         Volatile.Write(ref _length, _length + frameLength);

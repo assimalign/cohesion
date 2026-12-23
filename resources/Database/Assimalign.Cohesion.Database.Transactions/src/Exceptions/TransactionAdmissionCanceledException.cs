@@ -3,8 +3,14 @@ using System.Threading;
 
 namespace Assimalign.Cohesion.Database.Transactions;
 
-/// <summary>A journal checkpoint admission wait was canceled, or admission was refused while a caller retained a monitor or metadata lease.</summary>
-/// <remarks>Caller cancellation retains its token. Models distinguish caller cancellation from a statement deadline or non-waiting refusal.</remarks>
+/// <summary>
+/// The caller canceled a checkpoint admission wait or requested immediate refusal during a pause.
+/// </summary>
+/// <remarks>
+/// A canceled wait preserves the caller's token and the cancellation that ended the wait.
+/// A non-waiting writer can release its guards and call
+/// <see cref="TransactionCheckpointInterlock.WaitForAdmissionAsync"/> before retrying.
+/// </remarks>
 public sealed class TransactionAdmissionCanceledException : OperationCanceledException
 {
     private static readonly string _message = ErrorMessages.JournalAdmissionCanceled;

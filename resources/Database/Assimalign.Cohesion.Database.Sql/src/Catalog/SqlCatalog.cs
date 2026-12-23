@@ -35,7 +35,7 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 /// is durable when the call returns. Interleaving DDL with an open DML transaction
 /// is deliberately not supported in the MVP (the catalog cache updates on commit,
 /// and half-visible schema changes are a correctness trap). The engine locks the
-/// affected tables; this catalog serializes metadata publication under its lock.
+/// affected tables; this catalog serializes metadata publication with its writer monitor.
 /// </para>
 /// <para>
 /// A writer reentering an operation on this catalog's storage gets a
@@ -43,8 +43,9 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 /// consume a cached value. Reads do not require independent write admission.
 /// </para>
 /// <para>
-/// A commit whose record was appended but whose durability was not confirmed takes
-/// this catalog's storage offline. Every subsequent catalog read and mutation throws
+/// Any failure after the commit record is appended takes the storage offline.
+/// The writer receives a <see cref="StorageOfflineException"/> with
+/// <see cref="StorageOfflineException.CommitRecordWritten"/> set. Subsequent reads and mutations throw
 /// <see cref="StorageOfflineException"/> until the database is reopened: its cached
 /// identities, generations and record locations may no longer describe durable state.
 /// </para>
@@ -93,10 +94,15 @@ public sealed partial class SqlCatalog
     private readonly Dictionary<ulong, (string Schema, string Name)> _tableNames = new();
     private readonly Dictionary<(ulong TableObjectId, string Name), IndexSlot> _indexes = new(IndexNameComparer.Instance);
     private readonly Dictionary<ulong, SqlReclamationIntent> _pendingReclamations = new();
-    // Lock/latch order: engine object grants and (when applicable) the data apply gate,
-    // then catalog _sync -> the independent catalog checkpoint interlock -> storage/page
-    // latches. Catalog checkpoints never take _sync or the data gate. Catalog bodies
-    // acquire no model lock and never enter data storage while holding this interlock.
+    // Order: object grants, TruncateSnapshotGate when needed, _writer, storage
+    // admission, _sync. A writer can wait for admission, the checkpoint run at
+    // release and confirmation. Readers never take _writer. The only exception
+    // to keeping _sync a leaf is fencing a failed publication before readers
+    // can enter. They see a complete image or an offline catalog.
+    // Read the image under either monitor and publish changes under both.
+    // Reader caches and the pending reservation LSN always use _sync.
+    // Allocation counters and the closed flag use _writer alone.
+    private readonly object _writer = new();
     private readonly object _sync = new();
     private ulong _nextObjectId = 1;
     private ulong _ddlGeneration;
@@ -171,8 +177,8 @@ public sealed partial class SqlCatalog
         {
             ThrowIfOffline();
             // Captures contain immutable definitions. Share one until a committed definition
-            // or storage-owner publication invalidates it under this same catalog monitor.
-            return _snapshot ??= new SqlCatalogSnapshot(_tables.Values.Select(slot => slot.Table), _indexes.Values.Select(slot => slot.Index), _defaultCollation, _functions.Values.Select(slot => slot.Value), _domains.Values.Select(slot => slot.Value), _namespaces.Values.Select(slot => slot.Value), _views.Values.Select(slot => slot.Value)) { Sequences = _sequences.Count == 0 ? [] : Sequences };
+            // or storage-owner publication invalidates it under _sync.
+            return _snapshot ??= new SqlCatalogSnapshot(_tables.Values.Select(slot => slot.Table), _indexes.Values.Select(slot => slot.Index), _defaultCollation, _functions.Values.Select(slot => slot.Value), _domains.Values.Select(slot => slot.Value), _namespaces.Values.Select(slot => slot.Value), _views.Values.Select(slot => slot.Value)) { Sequences = _sequences.Count == 0 ? [] : VisibleSequences() };
         }
     }
 
@@ -203,8 +209,8 @@ public sealed partial class SqlCatalog
     /// <remarks>
     /// The caller must finish reclaiming the identity's data and index pages using their storage's
     /// commit durability policy before calling this method. Catalog retirement does not walk data
-    /// pages or advance the DDL generation. Publication and removal of pending identities share the
-    /// catalog's metadata lock; the caller must release its data transaction before retiring an intent.
+    /// pages or advance the DDL generation. Writers serialize removal with publication.
+    /// Release data admission before retiring an intent.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="objectId"/> is zero.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested before retirement began.</exception>
@@ -220,31 +226,34 @@ public sealed partial class SqlCatalog
     {
         ArgumentOutOfRangeException.ThrowIfZero(objectId);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             cancellationToken.ThrowIfCancellationRequested();
             if (!_pendingReclamations.TryGetValue(objectId, out var location)) { return default; }
             if (_truncateRetirementsPublishing.Contains(objectId) ||
                 (intent is null ? _preparedTruncateOwners.Contains(objectId) : !ReferenceEquals(intent, location))) { return default; }
-            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)objectId), cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)objectId));
-            _storage.Delete(transaction, objectId, location.PageId, location.SlotIndex);
-            DefinitionSlot<SqlCatalogSequence>[] orphaned = _sequences.Count == 0 ? [] : _sequences.Values.Where(slot => slot.Value.OwnerTableId == objectId).ToArray();
-            foreach (var sequence in orphaned) { DeleteSequence(transaction, sequence); }
-            var retiringOwners = _retiringIndexOwners.Remove(objectId);
-            transaction.Commit();
-            foreach (var sequence in orphaned) { RemoveSequence(sequence.Value); }
-            _pendingReclamations.Remove(objectId);
-            _truncateRetirementsPublishing.Remove(objectId);
-            _preparedTruncateOwners.Remove(objectId);
-            Volatile.Write(ref _retiringIndexOwners, retiringOwners);
-            if (_truncatedTables.Remove(objectId, out var retired))
+            // Refuse here so maintenance can yield its run lock until the next pass.
+            Write(unchecked((long)objectId), cancellationToken, transaction =>
             {
-                foreach (var index in retired.Before.GetIndexes(objectId)) { _truncatedIndexes.Remove(index); }
-                RemoveOrderedTruncation(objectId);
-            }
+                _storage.Delete(transaction, objectId, location.PageId, location.SlotIndex);
+                DefinitionSlot<SqlCatalogSequence>[] orphaned = _sequences.Count == 0 ? [] : _sequences.Values.Where(slot => slot.Value.OwnerTableId == objectId).ToArray();
+                foreach (var sequence in orphaned) { DeleteSequence(transaction, sequence); }
+                var retiringOwners = _retiringIndexOwners.Remove(objectId);
+                return () =>
+                {
+                    foreach (var sequence in orphaned) { RemoveSequence(sequence.Value); }
+                    _pendingReclamations.Remove(objectId);
+                    _truncateRetirementsPublishing.Remove(objectId);
+                    _preparedTruncateOwners.Remove(objectId);
+                    Volatile.Write(ref _retiringIndexOwners, retiringOwners);
+                    if (_truncatedTables.Remove(objectId, out var retired))
+                    {
+                        foreach (var index in retired.Before.GetIndexes(objectId)) { _truncatedIndexes.Remove(index); }
+                        RemoveOrderedTruncation(objectId);
+                    }
+                };
+            });
             return default;
         }
     }
@@ -279,14 +288,12 @@ public sealed partial class SqlCatalog
     private void InitializeDefaultCollation(Collation collation)
     {
         ArgumentNullException.ThrowIfNull(collation);
-        // The catalog has not escaped Open. Only a change needs independent entry.
-        lock (_sync)
+        // The engine opens the catalog before configuring checkpoint admission,
+        // so this write cannot encounter a pause and needs no retry loop.
+        ThrowIfOffline();
+        if (collation.Id == _defaultCollation.Id) { return; }
+        lock (Writer())
         {
-            ThrowIfOffline();
-            if (collation.Id == _defaultCollation.Id)
-            {
-                return;
-            }
             if (_tables.Count > 0)
             {
                 throw new SqlCatalogException("CS05057", ErrorMessages.InitializeDefaultCollationSqlCatalog);
@@ -294,12 +301,17 @@ public sealed partial class SqlCatalog
 
             var writer = new DatabaseKeyWriter();
             writer.AppendInt32(defaultCollationRecordKind).AppendInt8((sbyte)collation.Id);
-            using var checkpointAdmission2 = _storage.Interlock.EnterIndependent("SqlCatalog", waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var location = _storage.Upsert(transaction, metadataOwner, _defaultCollationLocation, writer.ToArray());
-            CommitCatalogChange(transaction);
-            _defaultCollationLocation = location;
-            _defaultCollation = collation;
+            Write(0, CancellationToken.None, transaction =>
+            {
+                var location = _storage.Upsert(transaction, metadataOwner, _defaultCollationLocation, writer.ToArray());
+                var publishChange = StageCatalogChange(transaction);
+                return () =>
+                {
+                    publishChange();
+                    _defaultCollationLocation = location;
+                    _defaultCollation = collation;
+                };
+            });
         }
     }
 
@@ -315,12 +327,16 @@ public sealed partial class SqlCatalog
     {
         get
         {
+            ulong generation;
+            long pending;
             lock (_sync)
             {
                 ThrowIfOffline();
-                if (_pendingReservationLsn != 0) { ConfirmReservation(); }
-                return _ddlGeneration;
+                generation = _ddlGeneration;
+                pending = _pendingReservationLsn;
             }
+            if (pending != 0) { ConfirmReservation(pending); }
+            return generation;
         }
     }
 
@@ -450,11 +466,23 @@ public sealed partial class SqlCatalog
         IReadOnlyList<SqlCatalogConstraint>? constraints,
         SqlCatalogScriptPublication? publication,
         CancellationToken cancellationToken)
+        => WriteAsync(() => CreateTableOwnedCoreAttempt(schema, name, columns, primaryKeyColumns, owner, owningSchema, constraints, publication,
+            cancellationToken), cancellationToken);
+
+    private SqlCatalogTable CreateTableOwnedCoreAttempt(
+        string schema,
+        string name,
+        IReadOnlyList<SqlCatalogColumn> columns,
+        IReadOnlyList<string>? primaryKeyColumns,
+        DatabaseObjectOwner owner,
+        string? owningSchema,
+        IReadOnlyList<SqlCatalogConstraint>? constraints,
+        SqlCatalogScriptPublication? publication,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (RelationExists(schema, name))
@@ -468,20 +496,23 @@ public sealed partial class SqlCatalog
             var table = new SqlCatalogTable(_nextObjectId, schema, name, columns, primaryKeyColumns, owner, owningSchema, constraints);
             ValidateConstraints(table);
 
-            using var checkpointAdmission3 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
-            using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)table.ObjectId)))
+            Write(unchecked((long)table.ObjectId), cancellationToken, transaction =>
             {
                 var location = _storage.Insert(transaction, metadataOwner, EncodeTable(table));
                 ulong next = checked(_nextObjectId + 1);
                 var owned = StageOwnedSequences(transaction, null, table, ref next);
-                CommitCatalogChange(transaction, next, publication, actualObject: SqlObjectIdentity.Table(schema, name), createsObject: true);
-                owned();
-                BindEnums(table);
-                _tables[(schema, name)] = new TableSlot(table, location);
-                _tableNames.Add(table.ObjectId, (schema, name));
-            }
+                var publishChange = StageCatalogChange(transaction, next, publication, actualObject: SqlObjectIdentity.Table(schema, name), createsObject: true);
+                return () =>
+                {
+                    publishChange();
+                    owned();
+                    BindEnums(table);
+                    _tables[(schema, name)] = new TableSlot(table, location);
+                    _tableNames.Add(table.ObjectId, (schema, name));
+                };
+            });
 
-            return new ValueTask<SqlCatalogTable>(table);
+            return table;
         }
     }
 
@@ -531,11 +562,17 @@ public sealed partial class SqlCatalog
         string name,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => DropTableCoreAttempt(schema, name, cancellationToken, publication), cancellationToken);
+
+    private void DropTableCoreAttempt(
+        string schema,
+        string name,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (!_tables.TryGetValue((schema, name), out var slot))
@@ -543,7 +580,7 @@ public sealed partial class SqlCatalog
                 if (publication is not null)
                 {
                     CommitScriptAbsence(publication, SqlObjectIdentity.Table(schema, name), cancellationToken);
-                    return default;
+                    return;
                 }
                 throw new SqlCatalogException("CS01051", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.TableMissing, schema, name));
             }
@@ -564,8 +601,7 @@ public sealed partial class SqlCatalog
             // same self-committing transaction — a dropped table must not leave a
             // description promising an index, nor a registration re-attaching one.
             var droppedIndexes = IndexSlots(slot.Table.ObjectId).ToArray();
-            using var checkpointAdmission4 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)slot.Table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
-            using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)slot.Table.ObjectId)))
+            Write(unchecked((long)slot.Table.ObjectId), cancellationToken, transaction =>
             {
                 // The intent and unpublication share this commit. Each retired identity owns
                 // its intent page, so maintenance never edits a live metadata page. The worker
@@ -582,18 +618,20 @@ public sealed partial class SqlCatalog
                     _storage.Delete(transaction, metadataOwner, indexSlot.Location.PageId, indexSlot.Location.SlotIndex);
                 }
 
-                CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Table(schema, name));
-                publishRegistrations();
-                owned();
-                _pendingReclamations.Add(slot.Table.ObjectId, new SqlReclamationIntent(reclamationLocation.PageId, reclamationLocation.SlotIndex));
-            }
-
-            _tables.Remove((schema, name));
-            _tableNames.Remove(slot.Table.ObjectId);
-            RemoveTableIndexes(slot.Table.ObjectId);
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Table(schema, name));
+                return () =>
+                {
+                    publishChange();
+                    publishRegistrations();
+                    owned();
+                    _pendingReclamations.Add(slot.Table.ObjectId, new SqlReclamationIntent(reclamationLocation.PageId, reclamationLocation.SlotIndex));
+                    _tables.Remove((schema, name));
+                    _tableNames.Remove(slot.Table.ObjectId);
+                    RemoveTableIndexes(slot.Table.ObjectId);
+                };
+            });
         }
         IndexReclamationRequested?.Invoke();
-        return default;
     }
 
     /// <summary>
@@ -659,12 +697,20 @@ public sealed partial class SqlCatalog
         SqlCatalogColumn column,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => AddColumnCoreAttempt(schema, name, column, cancellationToken, publication), cancellationToken);
+
+    private SqlCatalogTable AddColumnCoreAttempt(
+        string schema,
+        string name,
+        SqlCatalogColumn column,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
     {
         ArgumentNullException.ThrowIfNull(column);
         cancellationToken.ThrowIfCancellationRequested();
 
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        SqlCatalogTable updated;
+        lock (Writer())
         {
             ThrowIfOffline();
             var slot = GetSlot(schema, name);
@@ -678,11 +724,12 @@ public sealed partial class SqlCatalog
             // one (PostgreSQL: relnatts + 1, src/backend/commands/tablecmds.c:7445-7446), so
             // a column re-added under a dropped column's name never reads that column's values.
             var columns = slot.Table.Columns.Append(column).ToList();
-            var updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, columns, slot.Table.PrimaryKeyColumns,
+            updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, columns, slot.Table.PrimaryKeyColumns,
                 slot.Table.Owner, slot.Table.OwningSchema, slot.Table.Constraints, slot.Table.DroppedColumnOrdinals);
             ReplaceTable(slot, updated, publication, cancellationToken: cancellationToken);
-            return new ValueTask<SqlCatalogTable>(updated);
         }
+        IndexReclamationRequested?.Invoke();
+        return updated;
     }
 
     /// <summary>
@@ -750,11 +797,19 @@ public sealed partial class SqlCatalog
         string columnName,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => DropColumnCoreAttempt(schema, name, columnName, cancellationToken, publication), cancellationToken);
+
+    private SqlCatalogTable DropColumnCoreAttempt(
+        string schema,
+        string name,
+        string columnName,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        SqlCatalogTable updated;
+        lock (Writer())
         {
             ThrowIfOffline();
             var slot = GetSlot(schema, name);
@@ -826,11 +881,12 @@ public sealed partial class SqlCatalog
             // src/backend/catalog/heap.c:1692-1732) and leaves the tuples alone.
             var columns = slot.Table.Columns.Where((_, index) => index != ordinal).ToList();
             int[] dropped = [.. slot.Table.DroppedColumnOrdinals, slot.Table.GetPhysicalOrdinal(ordinal)];
-            var updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, columns, slot.Table.PrimaryKeyColumns,
+            updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, columns, slot.Table.PrimaryKeyColumns,
                 slot.Table.Owner, slot.Table.OwningSchema, slot.Table.Constraints, dropped);
             ReplaceTable(slot, updated, publication, droppedIndexes, cancellationToken);
-            return new ValueTask<SqlCatalogTable>(updated);
         }
+        IndexReclamationRequested?.Invoke();
+        return updated;
     }
 
     /// <summary>
@@ -936,14 +992,20 @@ public sealed partial class SqlCatalog
         IReadOnlyList<BTreeIndexRegistration> registrations,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => CreateIndexCoreAttempt(index, registrations, cancellationToken, publication), cancellationToken);
+
+    private SqlCatalogIndex CreateIndexCoreAttempt(
+        SqlCatalogIndex index,
+        IReadOnlyList<BTreeIndexRegistration> registrations,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
     {
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(registrations);
         cancellationToken.ThrowIfCancellationRequested();
-        ulong[] completedOwners;
+        ulong[] completedOwners = [];
 
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             var table = FindTableByObjectId(index.TableObjectId)
@@ -978,20 +1040,23 @@ public sealed partial class SqlCatalog
             }
 
             var published = PublishedTrees(registrations, [index]);
-            using var checkpointAdmission5 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)index.TableObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
-            using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)index.TableObjectId)))
+            Write(unchecked((long)index.TableObjectId), cancellationToken, transaction =>
             {
                 var location = _storage.Insert(transaction, metadataOwner, EncodeIndex(index));
                 var publishRegistrations = StageRegistrations(transaction, [], published);
                 var publishTrees = StageTreePublications(transaction, published, out completedOwners);
-                CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Index(table.Schema, table.Name, index.Name), createsObject: true);
-                publishTrees();
-                publishRegistrations();
-                SetIndexSlot(new IndexSlot(index, location));
-            }
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Index(table.Schema, table.Name, index.Name), createsObject: true);
+                return () =>
+                {
+                    publishChange();
+                    publishTrees();
+                    publishRegistrations();
+                    SetIndexSlot(new IndexSlot(index, location));
+                };
+            });
         }
         foreach (ulong owner in completedOwners) { EndIndexBuild(owner, true); }
-        return new ValueTask<SqlCatalogIndex>(index);
+        return index;
     }
 
     /// <summary>
@@ -1055,12 +1120,20 @@ public sealed partial class SqlCatalog
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication,
         bool sessionDrop = false)
+        => WriteAsync(() => DropIndexCoreAttempt(tableObjectId, name, registrations, cancellationToken, publication, sessionDrop), cancellationToken);
+
+    private void DropIndexCoreAttempt(
+        ulong tableObjectId,
+        string name,
+        IReadOnlyList<BTreeIndexRegistration> registrations,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication,
+        bool sessionDrop)
     {
         ArgumentNullException.ThrowIfNull(registrations);
         cancellationToken.ThrowIfCancellationRequested();
 
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (!_indexes.TryGetValue((tableObjectId, name), out var slot))
@@ -1068,30 +1141,31 @@ public sealed partial class SqlCatalog
                 if (publication is not null && FindTableByObjectId(tableObjectId) is { } existingTable)
                 {
                     CommitScriptAbsence(publication, SqlObjectIdentity.Index(existingTable.Schema, existingTable.Name, name), cancellationToken);
-                    return default;
+                    return;
                 }
                 throw new SqlCatalogException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogDropIndexCoreAsyncSqlCatalog, name, tableObjectId));
             }
 
             var table = FindTableByObjectId(tableObjectId)!;
             var registration = _registrations[(tableObjectId, slot.Index.Name)].Registration;
-            using var checkpointAdmission6 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)tableObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
-            using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)tableObjectId)))
+            Write(unchecked((long)tableObjectId), cancellationToken, transaction =>
             {
                 _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
                 var publishRegistrations = StageRegistrations(transaction, [slot], []);
-                CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Index(table.Schema, table.Name, slot.Index.Name));
-                publishRegistrations();
-            }
-
-            RemoveIndexSlot((tableObjectId, name));
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Index(table.Schema, table.Name, slot.Index.Name));
+                return () =>
+                {
+                    publishChange();
+                    publishRegistrations();
+                    RemoveIndexSlot((tableObjectId, name));
+                };
+            });
             // A session removes the physical directory with its transaction after commit.
             // A direct caller has no such step. Keep the name live through rollback and
-            // detach it under the catalog monitor before a replacement can be published.
+            // detach it under the writer monitor before a replacement can be published.
             if (!sessionDrop) { DetachIndex?.Invoke(registration); }
         }
         IndexReclamationRequested?.Invoke();
-        return default;
     }
 
     /// <summary>
@@ -1141,33 +1215,36 @@ public sealed partial class SqlCatalog
     /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask SetRecordSpaceFormatVersionAsync(int version, CancellationToken cancellationToken = default)
+        => WriteAsync(() => SetRecordSpaceFormatVersionAttempt(version, cancellationToken), cancellationToken);
+
+    private void SetRecordSpaceFormatVersionAttempt(int version, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
         cancellationToken.ThrowIfCancellationRequested();
 
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (_formatLocation is not null && version == _recordSpaceFormatVersion)
             {
-                return default;
+                return;
             }
 
             var writer = new DatabaseKeyWriter();
             writer.AppendInt32(RecordSpaceFormatKind).AppendInt32(version);
             byte[] record = writer.ToArray();
 
-            using var checkpointAdmission7 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using (var transaction = _storage.BeginTransaction("SqlCatalog"))
+            Write(0, cancellationToken, transaction =>
             {
                 var formatLocation = _storage.Upsert(transaction, metadataOwner, _formatLocation, record);
-                CommitCatalogChange(transaction);
-                _formatLocation = formatLocation;
-            }
-
-            _recordSpaceFormatVersion = version;
-            return default;
+                var publishChange = StageCatalogChange(transaction);
+                return () =>
+                {
+                    publishChange();
+                    _formatLocation = formatLocation;
+                    _recordSpaceFormatVersion = version;
+                };
+            });
         }
     }
 
@@ -1384,8 +1461,7 @@ public sealed partial class SqlCatalog
         ValidateColumns(updated.Schema, updated.Name, updated.Columns, updated.PrimaryKeyColumns);
         byte[] record = EncodeTable(updated);
 
-        using var checkpointAdmission9 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)updated.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
-        using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)updated.ObjectId)))
+        Write(unchecked((long)updated.ObjectId), cancellationToken, transaction =>
         {
             var location = _storage.Upsert(transaction, metadataOwner, slot.Location, record);
             droppedIndexes ??= [];
@@ -1393,25 +1469,27 @@ public sealed partial class SqlCatalog
             var publishRegistrations = StageRegistrations(transaction, droppedIndexes, []);
             ulong next = _nextObjectId;
             var owned = StageOwnedSequences(transaction, slot.Table, updated, ref next);
-            CommitCatalogChange(transaction, next, publication: publication, actualObject: SqlObjectIdentity.Table(updated.Schema, updated.Name));
-            publishRegistrations();
-            owned();
-            BindEnums(updated);
-            _tables[(updated.Schema, updated.Name)] = new TableSlot(updated, location);
-            foreach (var index in droppedIndexes) { RemoveIndexSlot((index.Index.TableObjectId, index.Index.Name)); }
-        }
-        IndexReclamationRequested?.Invoke();
+            var publishChange = StageCatalogChange(transaction, next, publication: publication, actualObject: SqlObjectIdentity.Table(updated.Schema, updated.Name));
+            return () =>
+            {
+                publishChange();
+                publishRegistrations();
+                owned();
+                BindEnums(updated);
+                _tables[(updated.Schema, updated.Name)] = new TableSlot(updated, location);
+                foreach (var index in droppedIndexes) { RemoveIndexSlot((index.Index.TableObjectId, index.Index.Name)); }
+            };
+        });
     }
 
-    private void CommitCatalogChange(
+    private Action StageCatalogChange(
         StorageTransaction transaction,
         ulong? nextObjectId = null,
         SqlCatalogScriptPublication? publication = null,
         bool reservationOnly = false,
         string? actualObject = null,
         bool createsObject = false,
-        IReadOnlyList<string>? parameterTypes = null,
-        bool awaitDurability = true)
+        IReadOnlyList<string>? parameterTypes = null)
     {
         if (_ddlGeneration == ulong.MaxValue)
         {
@@ -1433,16 +1511,14 @@ public sealed partial class SqlCatalog
         {
             script = StageScript(transaction, CreateScriptReceipt(publication, generation, actualObject!, createsObject, reservationOnly, parameterTypes));
         }
-        transaction.Commit(awaitDurability);
-        _pendingReservationLsn = awaitDurability ? 0 : _storage.LastLsn;
-        if (script is not null)
+        return () =>
         {
-            _scripts[script.Value.Name] = script;
-        }
-        _counterLocation = location;
-        _nextObjectId = identity;
-        Volatile.Write(ref _ddlGeneration, generation);
-        _snapshot = null;
+            Volatile.Write(ref _ddlGeneration, generation);
+            _snapshot = null;
+            if (script is not null) { _scripts[script.Value.Name] = script; }
+            _counterLocation = location;
+            _nextObjectId = identity;
+        };
     }
 
     private (PageId PageId, int SlotIndex) PersistCounter(
@@ -2188,23 +2264,29 @@ public sealed partial class SqlCatalog
 
     // Only the executor can guarantee a following owner reservation or publication.
     // Public reservations, script receipts and CTAS abandonment intents stand alone.
-    internal ValueTask<SqlCatalogTable> ReserveStatementTableAsync(string schema, string name,
+    internal ValueTask<SqlCatalogTable?> ReserveStatementTableAsync(string schema, string name,
         IReadOnlyList<SqlCatalogColumn> columns, IReadOnlyList<string>? primaryKeyColumns,
         IReadOnlyList<SqlCatalogConstraint> constraints, string? owningSchema,
-        SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
-        => ReserveTableCoreAsync(schema, name, columns, primaryKeyColumns, constraints,
+        SqlCatalogScriptPublication? publication, bool ifNotExists, CancellationToken cancellationToken)
+        => WriteAsync(() => ReserveTableCoreAttempt(schema, name, columns, primaryKeyColumns, constraints,
             owningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, owningSchema,
-            cancellationToken, publication, awaitDurability: publication is not null);
+            cancellationToken, publication, prepareOwner: false, awaitDurability: publication is not null, ifNotExists), cancellationToken);
 
     // A failed statement still consumes its identity. A reader of the public durable
     // generation must also wait if it gets here before the next catalog commit.
     internal void ConfirmReservation()
     {
+        long pending;
+        lock (_sync) { pending = _pendingReservationLsn; }
+        if (pending != 0 && !_storage.IsOffline) { ConfirmReservation(pending); }
+    }
+
+    private void ConfirmReservation(long pending)
+    {
+        _storage.ConfirmDdlCommit(pending);
         lock (_sync)
         {
-            if (_pendingReservationLsn == 0 || _storage.IsOffline) { return; }
-            _storage.ConfirmDdlCommit(_pendingReservationLsn);
-            _pendingReservationLsn = 0;
+            if (_pendingReservationLsn == pending) { _pendingReservationLsn = 0; }
         }
     }
 
@@ -2217,19 +2299,37 @@ public sealed partial class SqlCatalog
         DatabaseObjectOwner owner,
         string? owningSchema,
         CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => ReserveTableCoreAttempt(schema, name, columns, primaryKeyColumns, constraints, owner, owningSchema, cancellationToken,
+            publication, prepareOwner: false, awaitDurability: true, ifNotExists: false)!, cancellationToken);
+
+    private SqlCatalogTable? ReserveTableCoreAttempt(
+        string schema,
+        string name,
+        IReadOnlyList<SqlCatalogColumn> columns,
+        IReadOnlyList<string>? primaryKeyColumns,
+        IReadOnlyList<SqlCatalogConstraint> constraints,
+        DatabaseObjectOwner owner,
+        string? owningSchema,
+        CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication,
-        bool prepareOwner = false,
-        bool awaitDurability = true)
+        bool prepareOwner,
+        bool awaitDurability,
+        bool ifNotExists)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(columns);
         ArgumentNullException.ThrowIfNull(constraints);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
+            if (ifNotExists && _tables.ContainsKey((schema, name)))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return null;
+            }
             if (RelationExists(schema, name))
             {
                 if (_sequences.ContainsKey((schema, name))) { throw RelationNameCollision(schema, name); }
@@ -2240,18 +2340,23 @@ public sealed partial class SqlCatalog
             ValidateConstraints(table);
             // Refuse an unstorable definition before reserving an owner or evaluating CTAS.
             _ = EncodeTable(table);
-            using var checkpointAdmission10 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)table.ObjectId));
-            var intent = prepareOwner ? _storage.Insert(transaction, table.ObjectId,
-                SqlReclamationRecord.Encode(table.ObjectId, schema, name)) : ((PageId PageId, int SlotIndex)?)null;
-            CommitCatalogChange(transaction, checked(_nextObjectId + 1), publication, reservationOnly: true,
-                actualObject: SqlObjectIdentity.Table(schema, name), awaitDurability: awaitDurability);
-            if (intent is { } location)
+            Write(unchecked((long)table.ObjectId), cancellationToken, transaction =>
             {
-                _pendingReclamations.Add(table.ObjectId, new SqlReclamationIntent(location.PageId, location.SlotIndex));
-                _preparedTruncateOwners.Add(table.ObjectId);
-            }
-            return new ValueTask<SqlCatalogTable>(table);
+                var intent = prepareOwner ? _storage.Insert(transaction, table.ObjectId,
+                    SqlReclamationRecord.Encode(table.ObjectId, schema, name)) : ((PageId PageId, int SlotIndex)?)null;
+                var publishChange = StageCatalogChange(transaction, checked(_nextObjectId + 1), publication, reservationOnly: true,
+                    actualObject: SqlObjectIdentity.Table(schema, name));
+                return () =>
+                {
+                    publishChange();
+                    if (intent is { } location)
+                    {
+                        _pendingReclamations.Add(table.ObjectId, new SqlReclamationIntent(location.PageId, location.SlotIndex));
+                        _preparedTruncateOwners.Add(table.ObjectId);
+                    }
+                };
+            }, awaitDurability);
+            return table;
         }
     }
 
@@ -2345,14 +2450,38 @@ public sealed partial class SqlCatalog
         bool replaceExisting,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
+        => WriteAsync(() =>
+        {
+            PublishTableCoreAttempt(table, indexes, registrations, replaceExisting, cancellationToken, publication, ifNotExists: false);
+        }, cancellationToken);
+
+    // Reservation does not lock a name. Decide again under _writer, including on
+    // admission retries, so a losing CREATE can retire its unpublished trees.
+    internal ValueTask<bool> PublishStatementTableAsync(
+        SqlCatalogTable table,
+        IReadOnlyList<SqlCatalogIndex> indexes,
+        IReadOnlyList<BTreeIndexRegistration> registrations,
+        bool replaceExisting,
+        SqlCatalogScriptPublication? publication,
+        bool ifNotExists,
+        CancellationToken cancellationToken)
+        => WriteAsync(() => PublishTableCoreAttempt(table, indexes, registrations, replaceExisting, cancellationToken, publication, ifNotExists), cancellationToken);
+
+    private bool PublishTableCoreAttempt(
+        SqlCatalogTable table,
+        IReadOnlyList<SqlCatalogIndex> indexes,
+        IReadOnlyList<BTreeIndexRegistration> registrations,
+        bool replaceExisting,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication,
+        bool ifNotExists)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(indexes);
         ArgumentNullException.ThrowIfNull(registrations);
         cancellationToken.ThrowIfCancellationRequested();
-        ulong[] completedOwners;
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        ulong[] completedOwners = [];
+        lock (Writer())
         {
             ThrowIfOffline();
             if (!replaceExisting && (table.ObjectId == 0 || table.ObjectId >= _nextObjectId))
@@ -2362,6 +2491,11 @@ public sealed partial class SqlCatalog
             _tables.TryGetValue((table.Schema, table.Name), out TableSlot? existing);
             if (!replaceExisting && existing is not null)
             {
+                if (ifNotExists)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return false;
+                }
                 throw new SqlCatalogException("CS03049", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                     ErrorMessages.RenameTableCollision, table.Schema, table.Name));
             }
@@ -2402,41 +2536,46 @@ public sealed partial class SqlCatalog
                 }
             }
             var published = PublishedTrees(registrations, indexes);
-            using var checkpointAdmission11 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)table.ObjectId));
-            var tableLocation = _storage.Upsert(transaction, metadataOwner, existing?.Location, EncodeTable(table));
-            var slots = indexes.Select(index => new IndexSlot(index, _storage.Insert(transaction, metadataOwner, EncodeIndex(index)))).ToArray();
-            var publishRegistrations = StageRegistrations(transaction, [], published);
-            // CTAS's unreachable owner stays reclaimable until this same catalog commit
-            // publishes its complete definition. Format 26 already understands kind 14.
-            bool prepared = !replaceExisting && _preparedTruncateOwners.Contains(table.ObjectId);
-            if (prepared)
+            Write(unchecked((long)table.ObjectId), cancellationToken, transaction =>
             {
-                var intent = _pendingReclamations[table.ObjectId];
-                _storage.Delete(transaction, table.ObjectId, intent.PageId, intent.SlotIndex);
-            }
-            var publishTrees = StageTreePublications(transaction, published, out completedOwners);
-            ulong next = _nextObjectId;
-            var owned = StageOwnedSequences(transaction, existing?.Table, table, ref next);
-            CommitCatalogChange(transaction, next, publication: publication, actualObject: SqlObjectIdentity.Table(table.Schema, table.Name), createsObject: !replaceExisting);
-            owned();
-            publishTrees();
-            if (prepared)
-            {
-                _pendingReclamations.Remove(table.ObjectId);
-                _preparedTruncateOwners.Remove(table.ObjectId);
-            }
-            BindEnums(table);
-            _tables[(table.Schema, table.Name)] = new TableSlot(table, tableLocation);
-            _tableNames[table.ObjectId] = (table.Schema, table.Name);
-            foreach (IndexSlot slot in slots)
-            {
-                SetIndexSlot(slot);
-            }
-            publishRegistrations();
+                var tableLocation = _storage.Upsert(transaction, metadataOwner, existing?.Location, EncodeTable(table));
+                var slots = indexes.Select(index => new IndexSlot(index, _storage.Insert(transaction, metadataOwner, EncodeIndex(index)))).ToArray();
+                var publishRegistrations = StageRegistrations(transaction, [], published);
+                // CTAS's unreachable owner stays reclaimable until this same catalog commit
+                // publishes its complete definition. Format 26 already understands kind 14.
+                bool prepared = !replaceExisting && _preparedTruncateOwners.Contains(table.ObjectId);
+                if (prepared)
+                {
+                    var intent = _pendingReclamations[table.ObjectId];
+                    _storage.Delete(transaction, table.ObjectId, intent.PageId, intent.SlotIndex);
+                }
+                var publishTrees = StageTreePublications(transaction, published, out completedOwners);
+                ulong next = _nextObjectId;
+                var owned = StageOwnedSequences(transaction, existing?.Table, table, ref next);
+                var publishChange = StageCatalogChange(transaction, next, publication: publication, actualObject: SqlObjectIdentity.Table(table.Schema, table.Name), createsObject: !replaceExisting);
+                return () =>
+                {
+                    publishChange();
+                    owned();
+                    publishTrees();
+                    if (prepared)
+                    {
+                        _pendingReclamations.Remove(table.ObjectId);
+                        _preparedTruncateOwners.Remove(table.ObjectId);
+                    }
+                    BindEnums(table);
+                    _tables[(table.Schema, table.Name)] = new TableSlot(table, tableLocation);
+                    _tableNames[table.ObjectId] = (table.Schema, table.Name);
+                    foreach (IndexSlot slot in slots)
+                    {
+                        SetIndexSlot(slot);
+                    }
+                    publishRegistrations();
+                };
+            });
         }
         foreach (ulong owner in completedOwners) { EndIndexBuild(owner, true); }
-        return default;
+        return true;
     }
 
     /// <summary>
@@ -2489,11 +2628,15 @@ public sealed partial class SqlCatalog
     /// </summary>
     internal ValueTask<SqlCatalogTable> AddConstraintAsync(
         string schema, string name, SqlCatalogConstraint constraint, CancellationToken cancellationToken)
+        => WriteAsync(() => AddConstraintAttempt(schema, name, constraint, cancellationToken), cancellationToken);
+
+    private SqlCatalogTable AddConstraintAttempt(
+        string schema, string name, SqlCatalogConstraint constraint, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(constraint);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        SqlCatalogTable updated;
+        lock (Writer())
         {
             ThrowIfOffline();
             var slot = GetSlot(schema, name);
@@ -2501,13 +2644,14 @@ public sealed partial class SqlCatalog
             {
                 throw new SqlCatalogException("CS03050", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogAddConstraintAsyncSqlCatalog, constraint.Name, schema, name));
             }
-            var updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, slot.Table.Columns,
+            updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, slot.Table.Columns,
                 slot.Table.PrimaryKeyColumns, slot.Table.Owner, slot.Table.OwningSchema,
                 slot.Table.Constraints.Append(constraint).ToArray(), slot.Table.DroppedColumnOrdinals);
             ValidateConstraints(updated);
             ReplaceTable(slot, updated, publication: null, cancellationToken: cancellationToken);
-            return new ValueTask<SqlCatalogTable>(updated);
         }
+        IndexReclamationRequested?.Invoke();
+        return updated;
     }
 
     /// <summary>
@@ -2567,13 +2711,21 @@ public sealed partial class SqlCatalog
         string constraintName,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => DropConstraintCoreAttempt(schema, name, constraintName, cancellationToken, publication), cancellationToken);
+
+    private SqlCatalogTable DropConstraintCoreAttempt(
+        string schema,
+        string name,
+        string constraintName,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(constraintName);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        SqlCatalogTable updated;
+        lock (Writer())
         {
             ThrowIfOffline();
             var slot = GetSlot(schema, name);
@@ -2583,11 +2735,12 @@ public sealed partial class SqlCatalog
             {
                 throw new SqlCatalogException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DropConstraintCoreAsyncSqlCatalog, constraintName, schema, name));
             }
-            var updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, slot.Table.Columns,
+            updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, slot.Table.Columns,
                 slot.Table.PrimaryKeyColumns, slot.Table.Owner, slot.Table.OwningSchema, constraints, slot.Table.DroppedColumnOrdinals);
             ReplaceTable(slot, updated, publication, cancellationToken: cancellationToken);
-            return new ValueTask<SqlCatalogTable>(updated);
         }
+        IndexReclamationRequested?.Invoke();
+        return updated;
     }
 
     private static void AppendOwnership(ref DatabaseKeyWriter writer, DatabaseObjectOwner owner, string? owningSchema)

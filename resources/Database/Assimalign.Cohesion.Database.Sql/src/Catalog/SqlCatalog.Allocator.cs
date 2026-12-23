@@ -11,11 +11,11 @@ public sealed partial class SqlCatalog
     private const int allocationReservationSize = 32;
     private bool _allocationClosed;
 
-    // Disposal and allocation share the catalog monitor, including cached values.
+    // Disposal and allocation share the writer monitor, including cached values.
     // Closing waits for an in-flight reservation before either storage can close.
     internal void CloseAllocation()
     {
-        lock (_sync) { _allocationClosed = true; }
+        lock (Writer()) { _allocationClosed = true; }
     }
 
     // Test-only observation/fault seams; no callback is installed by the engine.
@@ -23,11 +23,8 @@ public sealed partial class SqlCatalog
     internal Action? ReservationCommitting { get; set; }
     internal Action? ReservationCommitted { get; set; }
 
-    // Lock/latch order: caller's existing engine object grants (if any), catalog _sync,
-    // catalog storage transaction/apply gate, then storage page latches. Allocation
-    // never acquires engine/coordinator locks, waits for DML, or calls another catalog.
-    // Create/replace/drop and allocation use the same monitor, preventing stale owners
-    // from allocating after retirement. Storage commits finish before publishing cursors.
+    // The writer monitor serializes allocation with replacement and retirement.
+    // Keep the refill closure off the cached path.
     private bool TryAllocate(SqlSequenceCounter counter, ulong id, int kind, long increment,
         long minimum, long maximum, bool cycle, out long value, CancellationToken cancellationToken)
     {
@@ -44,23 +41,32 @@ public sealed partial class SqlCatalog
             Int128 step = increment > 0 ? (Int128)increment : -(Int128)increment;
             int count = (int)Int128.Min(allocationReservationSize, distance / step + 1);
             long last = (long)(next + (Int128)(count - 1) * increment);
-            var record = EncodeAllocation(kind, id, last, isCalled: true);
-            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)id), cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)id));
-            var location = _storage.Upsert(transaction, metadataOwner, counter.Location, record);
-            ReservationCommitting?.Invoke();
-            transaction.Commit();
-            counter.Location = location;
-            counter.Remaining = count;
-            counter.Next = next;
-            counter.Reserved = last;
-            counter.IsCalled = true;
+            ReserveAllocation(counter, id, kind, next, count, last, cancellationToken);
             ReservationCommitted?.Invoke();
         }
         value = (long)next;
         counter.Next = next + increment;
         counter.Remaining--;
         return true;
+    }
+
+    private void ReserveAllocation(SqlSequenceCounter counter, ulong id, int kind, Int128 next, int count, long last,
+        CancellationToken cancellationToken)
+    {
+        var record = EncodeAllocation(kind, id, last, isCalled: true);
+        Write(unchecked((long)id), cancellationToken, transaction =>
+        {
+            var location = _storage.Upsert(transaction, metadataOwner, counter.Location, record);
+            ReservationCommitting?.Invoke();
+            return () =>
+            {
+                counter.Location = location;
+                counter.Remaining = count;
+                counter.Next = next;
+                counter.Reserved = last;
+                counter.IsCalled = true;
+            };
+        });
     }
 
     private static byte[] EncodeAllocation(int kind, ulong id, long reserved, bool isCalled)

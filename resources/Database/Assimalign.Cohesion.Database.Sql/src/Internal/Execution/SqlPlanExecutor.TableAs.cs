@@ -33,8 +33,8 @@ internal sealed partial class SqlPlanExecutor
         if (plan.Source is null) { throw new SqlCatalogException("CS04064", ErrorMessages.TableAsTargetChanged); }
 
         // Lock/latch order: session DDL admission -> metadata lease -> reserved owner X
-        // -> coordinator apply gate -> data page latches. Catalog monitor/brackets are
-        // innermost and never overlap the apply gate or a data latch. Source SELECT uses
+        // -> coordinator apply gate -> data page latches. Take the catalog writer for
+        // reservation and publication outside data applies and latches. Source SELECT uses
         // the statement's pinned MVCC snapshot; joins retain source IS locks. The epoch
         // spans reservation, source disposal and every failure/rollback path, so a worker
         // discovering the abandonment intent cannot reclaim pages while we build them.

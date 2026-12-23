@@ -48,10 +48,16 @@ public sealed partial class SqlCatalog
         string contentHash,
         int statementCount,
         CancellationToken cancellationToken = default)
+        => WriteAsync(() => BeginScriptAttempt(name, contentHash, statementCount, cancellationToken), cancellationToken);
+
+    private SqlCatalogScript BeginScriptAttempt(
+        string name,
+        string contentHash,
+        int statementCount,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             var receipt = new SqlCatalogScript(name, contentHash, statementCount, 0, _ddlGeneration, _ddlGeneration);
@@ -61,14 +67,17 @@ public sealed partial class SqlCatalog
                 {
                     throw new SqlCatalogException("CS03201", ErrorMessages.ScriptIdentityChanged);
                 }
-                return ValueTask.FromResult(existing.Value);
+                return existing.Value;
             }
-            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var slot = StageScript(transaction, receipt);
-            transaction.Commit();
-            _scripts[receipt.Name] = slot;
-            return ValueTask.FromResult(receipt);
+            Write(0, cancellationToken, transaction =>
+            {
+                var slot = StageScript(transaction, receipt);
+                return () =>
+                {
+                    _scripts[receipt.Name] = slot;
+                };
+            });
+            return receipt;
         }
     }
 
@@ -86,21 +95,27 @@ public sealed partial class SqlCatalog
     public ValueTask CompleteScriptStatementAsync(
         SqlCatalogScriptPublication publication,
         CancellationToken cancellationToken = default)
+        => WriteAsync(() => CompleteScriptStatementAttempt(publication, cancellationToken), cancellationToken);
+
+    private void CompleteScriptStatementAttempt(
+        SqlCatalogScriptPublication publication,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(publication);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             ValidateScriptPublication(publication, string.Empty);
-            using var checkpointAdmission2 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var slot = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, string.Empty, false, false));
-            transaction.Commit();
-            _scripts[publication.Name] = slot;
+            Write(0, cancellationToken, transaction =>
+            {
+                var slot = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, string.Empty, false, false));
+                return () =>
+                {
+                    _scripts[publication.Name] = slot;
+                };
+            });
         }
-        return default;
     }
 
     /// <summary>
@@ -116,26 +131,32 @@ public sealed partial class SqlCatalog
     public ValueTask SaveScriptStateAsync(
         SqlCatalogScriptState state,
         CancellationToken cancellationToken = default)
+        => WriteAsync(() => SaveScriptStateAttempt(state, cancellationToken), cancellationToken);
+
+    private void SaveScriptStateAttempt(
+        SqlCatalogScriptState state,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(state);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (state.Generation != _ddlGeneration || state.ContentHash.Length != 64 || !state.ContentHash.All(Uri.IsHexDigit))
             {
                 throw new SqlCatalogException("CS03201", ErrorMessages.CatalogSaveScriptStateAsyncSqlCatalog);
             }
-            using var checkpointAdmission3 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var record = new DatabaseKeyWriter().AppendInt32(scriptStateRecordKind).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
-            var location = _storage.Upsert(transaction, metadataOwner, _scriptStateLocation, record);
-            transaction.Commit();
-            _scriptStateLocation = location;
-            _scriptState = state;
+            Write(0, cancellationToken, transaction =>
+            {
+                var record = new DatabaseKeyWriter().AppendInt32(scriptStateRecordKind).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
+                var location = _storage.Upsert(transaction, metadataOwner, _scriptStateLocation, record);
+                return () =>
+                {
+                    _scriptStateLocation = location;
+                    _scriptState = state;
+                };
+            });
         }
-        return default;
     }
 
     internal readonly record struct ScriptRecord(byte[] Data, (PageId PageId, int SlotIndex) Location);
@@ -247,11 +268,14 @@ public sealed partial class SqlCatalog
     private void CommitScriptAbsence(SqlCatalogScriptPublication publication, string actualObject, CancellationToken cancellationToken)
     {
         ValidateScriptPublication(publication, actualObject);
-        using var checkpointAdmission4 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-        using var transaction = _storage.BeginTransaction("SqlCatalog");
-        var script = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, actualObject, false, false));
-        transaction.Commit();
-        _scripts[publication.Name] = script;
+        Write(0, cancellationToken, transaction =>
+        {
+            var script = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, actualObject, false, false));
+            return () =>
+            {
+                _scripts[publication.Name] = script;
+            };
+        });
     }
 
     private static SqlCatalogScript CreateScriptReceipt(

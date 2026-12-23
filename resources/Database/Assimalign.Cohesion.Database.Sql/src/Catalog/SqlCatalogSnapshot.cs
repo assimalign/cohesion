@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 /// </summary>
 /// <remarks>
 /// All descriptions and the default collation are captured together under the catalog's
-/// publication lock. Later catalog publications do not change this capture; it owns no storage
+/// image lock. Later catalog publications do not change this capture; it owns no storage
 /// or disposal lifetime. <b>Shape (concrete-types plan, phase 4, #1260):</b> the former
 /// <c>ISqlCatalogSnapshot</c> interface and its internal implementation collapsed into this
 /// sealed type, whose constructor is internal.

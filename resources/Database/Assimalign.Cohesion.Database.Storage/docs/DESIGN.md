@@ -1331,15 +1331,12 @@ Neo4j `54a7dcf7c25` and RavenDB `83399cb8bc8`.
   that size; no page image is) is written directly after the buffered frames, from a pooled array.
 - **The drain rule.** The buffer drains to the operating system before:
   - **every commit is acknowledged, in every durability mode.** `Synchronous` and `Grouped` drain
-    in the durable flush they already made (`EnsureDurable`); `None`, which used to return at once,
-    now drains through the commit record (`StorageJournal.EnsureWritten`, internal, through
-    `Storage.EnsureCommitDurable`), without a durable flush. So a process crash loses no
-    acknowledged commit that survived it when every append was a write; a power loss under `None`
-    may lose it, as before. PostgreSQL's `synchronous_commit = off` acknowledges a commit while its
+    in the durable flush (`EnsureDurable`). `None` drains through the commit record
+    (`StorageJournal.EnsureWritten`) without a durable flush. A process crash loses no
+    acknowledged commit. A power loss under `None` may lose it. PostgreSQL's `synchronous_commit = off` acknowledges a commit while its
     record is still in the WAL buffers (`RecordTransactionCommit`, `src/backend/access/transam/xact.c:1553-1565`);
-    this journal does not. A storage bracket committed with `awaitDurability: false` (a statement
-    bracket, an undo batch) is not acknowledged and stays buffered until the outer commit drains it,
-    which is exactly the window in which it was always unproven.
+    this journal does not. A storage bracket committed with `awaitDurability: false`
+    can remain buffered until `ConfirmCommit` or another operation drains its record.
   - **every reader.** `ReadAll`, `ReadSequential` and a live `GetRecoverySummary` scan drain
     under the medium lock. An offline reader sees only the file. Appending invalidates the
     open-time summary before releasing the append lock, so a buffered commit participates
@@ -1985,19 +1982,21 @@ caller that tells the causes apart reads the enum, never the message:
   resident and on-disk pages still work; the engines refuse every operation of an offline
   database before it reaches the storage, with the area root's `DatabaseOfflineException`
   (`Database` DESIGN.md, "Error model"; each engine's DESIGN.md, "Storage operations").
-- **A commit whose record was appended ends committed in memory.** `CommitTransaction`
-  appends the commit record, then waits for durability; when that wait fails the bracket is
-  completed as committed (its page locks and active count released, its pages left as
-  written) before the exception propagates. The bracket cannot be rolled back — its commit
-  record may already be on the media, and a rollback record could not be written anyway — and
-  leaving it active would block the close. Whether it committed is decided by the reopen's
-  recovery: if the record's bytes reached the media it is redone, otherwise none of its changes is.
-  The transaction layer reports it as committed-unconfirmed (`Database.Transactions` DESIGN.md).
-  The exception a bracket's own durable commit throws here says so:
-  `StorageOfflineException.CommitRecordWritten` is set (a refusal never sets it), so an engine
-  reports a self-committing statement whose bracket this was (a catalog write, an index build)
-  as unconfirmed, never as refused. Before the #1243 review SQL DDL whose effect survived the
-  reopen was reported as `DatabaseOfflineException`, which reads as "nothing happened".
+- **A commit whose record was appended ends committed in memory.** The journal
+  records the commit LSN on the bracket as it buffers the frame, before any
+  notification can throw. Any failure after that point takes the storage offline,
+  including a failure in a checkpoint notification, the consistency check, an
+  inline or deferred confirmation, or a pending free. `UnconfirmedCommit` releases
+  any remaining page write locks and removes the bracket from the active set if
+  it is still there, so close can finish. Recovery decides the pending frees and
+  replays the bracket if the commit record survived. Rolling the pages back in
+  memory would contradict a surviving record.
+  The exception for this operation carries `StorageOfflineException.CommitRecordWritten`.
+  A refusal of a different operation leaves it clear. The engine reports a flagged
+  failure as `DatabaseTransactionCommitUnconfirmedException`. This also covers a
+  physical statement bracket in `TransactionCoordinator.ApplyStatementAsync` even
+  when its logical transaction has no commit record. The conservative report lets
+  the caller check the outcome after recovery.
 - **Group-commit waiters are released.** Going offline abandons the group-commit gate: every
   commit waiting on it wakes at once instead of waiting out its window for a flush that will
   never come, and its own durability request then gets the offline refusal, unless its LSN was
@@ -2125,18 +2124,15 @@ engine) added three storage-side rules that keep the logical layer sound:
   supply because storage cannot see above its own layer. Symmetrically,
   `OpenExisting(checkpointOnOpen: false)` lets an engine analyze the recovered
   journal *before* the truncation destroys the records classification reads.
-- **Inner brackets may commit non-durably.** `Commit(awaitDurability: false)`
-  appends the same records (page deltas + commit record) without the durable
-  flush — for per-statement physical brackets whose durability is owned by the
-  outer logical transaction's commit record: the journal is ordered, so
-  flushing the later record makes the earlier ones durable first, and a crash
-  before that leaves the bracket unproven — recovery redoes none of its changes —
-  which is exactly the outer transaction's abort semantics. The write-ahead
-  gate protects stolen pages regardless of the flag; the flag never weakens
-  the rule that an *acknowledged* commit is durable, because acknowledgment
-  belongs to the outer commit. Such a bracket's frees return its pages to the
-  allocator once its commit record is appended, before the record is durable, so a
-  page written outside the journal must not reuse one first: a header write makes the
+- **A bracket may defer confirmation.** `Commit(awaitDurability: false)` appends
+  the same records and releases page locks. An outer logical commit can confirm its
+  statement brackets by confirming a later record in the same ordered journal.
+  A self-committing writer can instead release admission and call `ConfirmCommit()`
+  before publication ("Commit durability modes"). Recovery redoes any bracket whose
+  commit record survived. The write-ahead gate still protects stolen pages.
+  Its frees return pages to the allocator once its commit record is appended,
+  before the record is durable. A page written outside the journal must not reuse
+  one first. A header write makes the
   journal durable through its last record before it writes an anchor page ("Checkpoints").
 
 Until storage format 3 the journal carried two full 8 KiB images per page per bracket, chosen
@@ -2827,9 +2823,19 @@ flush writes every buffered record of every waiting committer in one write and o
 additive. The low-level `Storage` property retains its synchronous default for
 callers explicitly managing composition. Engine defaults are derived from the
 backing handles, and the resolved value is visible through `CommitDurability`.
-The policy is applied after the commit record exists; `EnsureCommitDurable` also
-lets an outer logical transaction apply the same policy to its later commit
-record. MVCC visibility, joins, and constraint enforcement do not read this setting.
+The policy applies after the commit record exists. `Commit()` waits inline with the
+page write locks held. After `Commit(false)`, any thread can call
+`StorageTransaction.ConfirmCommit()`, even after the bracket is disposed.
+Confirmation uses the bracket's own commit LSN and can be repeated. A durable
+prefix covering the record requires no I/O even on a storage that went offline
+later. An active or rolled-back bracket has nothing to confirm and raises
+`StorageTransactionException`. Any failure after the append, whether in
+`Commit` or `ConfirmCommit`, takes the storage offline, reports event 11 for the
+bracket and sets `CommitRecordWritten` on the thrown exception.
+`Storage.EnsureCommitDurable(lsn)`
+can also apply the policy to another record, such as a logical commit. Its offline
+refusal leaves that flag clear. MVCC visibility, joins, and constraint enforcement
+do not read this setting.
 
 **Changing the setting (owner decision 26 of 2026-10-06).** Each model storage's
 `Create`/`Open` resolves the setting through `ConfigureCommitDurability` before it initializes
@@ -2862,8 +2868,9 @@ below cannot fire on it. The public setter is the low-level path, and it is vali
   is open.
 - **A commit reads one value.** `CommitTransaction` reads the setting once, when the bracket
   starts to commit, and uses it for both the #1018 check and the wait after the commit record;
-  `EnsureCommitDurable` reads it once for a logical commit's later record. A change made while a
-  commit journals applies from the next commit (`StorageCommitDurabilitySettingTests`).
+  a separate `ConfirmCommit` or `EnsureCommitDurable` reads the setting once at the
+  start of that call. A change during one wait applies to subsequent calls
+  (`StorageCommitDurabilitySettingTests`, `StorageCommitConfirmationTests`).
 - **A checkpoint reads one value.** The setter takes the transaction lock, which a checkpoint
   holds from its header write to its journal truncation, so a change waits for a running
   checkpoint, and the header's data flushes, its page write-backs and the truncation's flush all
@@ -2907,9 +2914,9 @@ it. A commit that awaits durability on a journal whose handle cannot flush durab
 refuses a durable mode on such a store first, but the public `CommitDurability` setter does not
 check, and a handle's capability can change under the storage) is refused with
 `NotSupportedException` before any page record is journaled: the bracket stays active and the
-caller's rollback agrees with recovery. And a durable wait that fails after the commit record
-was appended ends the bracket committed and takes the storage offline before the failure
-propagates. This includes a durable handle that throws `NotSupportedException` during the
+caller's rollback agrees with recovery. Any failure after the commit record was appended
+ends the bracket committed and takes the storage offline before the failure propagates.
+This includes a durable handle that throws `NotSupportedException` during the
 actual flush and a grouped-commit notification that throws: callers have not published
 their cached metadata or record locations, and a retry could reuse stale state (B2 review).
 The existing journal latch, `OnOffline` hook and `CommitRecordWritten` exception flag apply
@@ -2920,9 +2927,8 @@ record is refused as a defect in every mode. `StorageRedoTests` covers the pre-r
 rollback and the post-record fence in synchronous and grouped modes; the recovered page
 then accepts a later commit and recovers again with an intact delta chain.
 
-The gate lives in storage (not the engine) because commit blocks inside
-`CommitTransaction`; the engine contributes only the worker loop and the wake signal.
-Page write locks release after the durability wait, exactly as in synchronous mode.
+Storage owns the gate for both inline and deferred confirmation. The engine
+contributes the worker loop and the wake signal.
 
 ### Paced page write-back
 
@@ -3464,7 +3470,7 @@ session enables.
 | 8 | `PendingCommitsFlushed` | Verbose | `GroupCommit` | `database`, `durableLsn` | the gate's `FlushPending` (a flush worker's `FlushPendingCommits`), when it flushed |
 | 9 | `GroupCommitWindowMissed` | Verbose | `GroupCommit` | `database`, `lsn`, `windowMilliseconds` | the gate's `AwaitDurable`: the window passed before a group flush covered the commit, so the committer requested the journal flush itself (a no-op when another flush covered it first; a zero window does this on every grouped commit); not for a wait the storage going offline abandoned |
 | 10 | `StorageOffline` | Error | — | `database`, `cause` (the `StorageOfflineCause` name), `exceptionType`, `exceptionMessage` (of the failure that took it offline: the I/O error, or the engine worker's last failure) | `RaiseOffline`, once per instance, before `OnOffline` runs; for an engine give-up the root source writes its `DatabaseTakenOffline` too |
-| 11 | `StorageCommitUnconfirmed` | Error | — | `database`, `transactionSequence`, `commitLsn`, `exceptionMessage` (the failure that prevented confirmation, as event 10 writes it) | `CommitTransaction`: the commit record is in the journal but the wait for its durability failed; the storage goes offline, the bracket ends committed and recovery decides |
+| 11 | `StorageCommitUnconfirmed` | Error | — | `database`, `transactionSequence`, `commitLsn`, `exceptionMessage` (the failure that took the storage offline, as event 10 writes it) | `Commit` or `ConfirmCommit` failed after the commit record was appended. The storage goes offline, the bracket ends committed and recovery decides |
 | 12 | `ShutdownFlushSkipped` | Warning | — | `database`, `reason` (`Offline: <cause>`) | `ShutdownFlush` of an offline storage, which writes nothing |
 | 13 | `BufferPoolExhausted` | Error | — | `database`, `capacity` | the pool's eviction, when every resident page is pinned |
 | 14 | `DirtyPageEvicted` | Verbose | `BufferPool` | `database`, `pageId`, `pageLsn` | the pool's eviction of a dirty page, written back on the thread that needed the frame (a pin miss or a shrink) |
@@ -3529,12 +3535,12 @@ in a page's chain of journal records found by recovery, naming both LSNs — car
 `PageId`), `StorageFormatException` (a file set in another on-disk format, coded
 `CK06001`, carrying the found and supported versions), `StorageOfflineException` (a
 durable flush of the journal or the data file, a write of the journal's append buffer or a
-header slot write failed, or the engine gave up on the storage (owner decision 25), and the
-storage writes nothing more until it is reopened, coded `CK06002`, carrying the I/O failure
-or the engine worker's last failure; `Cause` names which; `Find` locates one in an
-inner-exception or aggregate chain, and
-`CommitRecordWritten` says the throwing bracket's commit record was appended before the flush
-failed), and `JournalException` (journal framing violations: a record whose frame would exceed
+header slot write failed, a commit failed after append, or the engine gave up on the storage
+(owner decision 25), and the storage writes nothing more until it is reopened, coded
+`CK06002`, carrying the underlying failure and its `Cause`. `Find` locates one in an
+inner-exception or aggregate chain, and `CommitRecordWritten` identifies any failure
+after the operation's commit record was appended), and `JournalException` (journal
+framing violations: a record whose frame would exceed
 2 GiB; since #1252 a failed append no longer raises it) all derive from it, so consumers can
 catch the family or the specific failure.
 Foreign-storage transaction refusals remain `StorageTransactionException` under that child

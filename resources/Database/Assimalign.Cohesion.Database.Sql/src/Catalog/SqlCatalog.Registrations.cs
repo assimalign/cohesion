@@ -25,7 +25,7 @@ public sealed partial class SqlCatalog
         => _registrations[(registration.ObjectId, registration.Definition.Name)].Owner;
 
     // Snapshots supplied to the public catalog can be stale or contain unrelated
-    // builds. Validate exactly one live root per published description under _sync.
+    // builds. Validate exactly one live root per published description under _writer.
     private BTreeIndexRegistration[] PublishedTrees(IReadOnlyList<BTreeIndexRegistration> registrations,
         IReadOnlyList<SqlCatalogIndex> indexes)
     {
@@ -91,7 +91,10 @@ public sealed partial class SqlCatalog
             additions.Add(new RegistrationSlot(tree, owner, order, location));
         }
 
-        _registrations.EnsureCapacity(_registrations.Count + additions.Count);
+        lock (_sync)
+        {
+            _registrations.EnsureCapacity(_registrations.Count + additions.Count);
+        }
         return () =>
         {
             retire();

@@ -19,9 +19,10 @@ namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 public sealed class SqlJournalAdmissionWireTests
 {
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - CK04014 preserves an explicit transaction and its TCP session (#1283)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ExecuteAsync_PausedAdmissionDeadline_ShouldKeepTransactionAndSessionUsable(bool explicitTransaction)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ExecuteAsync_PausedAdmissionDeadline_ShouldKeepTransactionAndSessionUsable(bool explicitTransaction, bool buildIndex)
     {
         // Arrange
         using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -43,7 +44,8 @@ public sealed class SqlJournalAdmissionWireTests
         gate.ObserveAdmissionPause().ShouldBeTrue();
         var source = EventSource.GetSources().Single(s => s.Name == "Assimalign.Cohesion.Database.Transactions");
         using var recorder = new EventSourceRecorder(source, EventLevel.Verbose);
-        var writing = connection.ExecuteAsync("INSERT INTO users VALUES (3, 'paused', 300)", cancellationToken: ceiling.Token).AsTask();
+        const string create = "CREATE INDEX waiting_ix ON users(score)";
+        var writing = connection.ExecuteAsync(buildIndex ? create : "INSERT INTO users VALUES (3, 'paused', 300)", cancellationToken: ceiling.Token).AsTask();
         try
         {
             while (!recorder.Events.Any(e => e.EventId == 25)) { await Task.Delay(1, ceiling.Token); }
@@ -57,6 +59,7 @@ public sealed class SqlJournalAdmissionWireTests
             (await connection.QueryAsync("SELECT * FROM users", cancellationToken: ceiling.Token)).Count.ShouldBe(explicitTransaction ? 3 : 2);
             outside.Rollback();
             coordinator.Checkpoint(ceiling.Token);
+            if (buildIndex) { await connection.ExecuteAsync(create, cancellationToken: ceiling.Token); }
             await connection.ExecuteAsync("INSERT INTO users VALUES (4, 'resumed', 400)", cancellationToken: ceiling.Token);
             if (explicitTransaction) { await connection.ExecuteAsync("COMMIT", cancellationToken: ceiling.Token); }
             (await connection.QueryAsync("SELECT * FROM users", cancellationToken: ceiling.Token)).Count.ShouldBe(explicitTransaction ? 4 : 3);

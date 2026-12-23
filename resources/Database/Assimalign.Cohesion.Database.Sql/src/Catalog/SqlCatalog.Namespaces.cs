@@ -107,16 +107,18 @@ public sealed partial class SqlCatalog
         => _tables.Values.Where(slot => slot.Table.Schema.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
 
     private ValueTask DropSchemaCoreAsync(string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+        => WriteAsync(() => DropSchemaCoreAttempt(name, cascade, publication, cancellationToken), cancellationToken);
+
+    private void DropSchemaCoreAttempt(string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (!_namespaces.TryGetValue(name, out var schema))
             {
-                if (publication is not null) { CommitScriptAbsence(publication, SqlObjectIdentity.Schema(name), cancellationToken); return default; }
+                if (publication is not null) { CommitScriptAbsence(publication, SqlObjectIdentity.Schema(name), cancellationToken); return; }
                 throw new SqlCatalogException("CS01028", string.Format(CultureInfo.CurrentCulture, ErrorMessages.EngineNamespaceMissing, name));
             }
             var sequences = _sequences.Values.Where(slot => slot.Value.Schema.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -152,45 +154,49 @@ public sealed partial class SqlCatalog
                 replacements.Add((slot, replacement, EncodeTable(replacement)));
             }
             var indexes = identities.SelectMany(IndexSlots).ToArray();
-            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var pending = new Dictionary<ulong, (PageId PageId, int SlotIndex)>();
-            var publishRegistrations = StageRegistrations(transaction, indexes, [], objects.Length);
-            foreach (var slot in objects)
+            Write(0, cancellationToken, transaction =>
             {
-                var table = slot.Table;
-                pending.Add(table.ObjectId, _storage.Insert(transaction, table.ObjectId, SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)));
-                _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
-            }
-            foreach (var slot in indexes) { _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex); }
-            var tableSlots = replacements.Select(item => new TableSlot(item.Table, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
-            foreach (var view in droppedViews.Values) { _storage.Delete(transaction, metadataOwner, view.Location.PageId, view.Location.SlotIndex); }
-            var defaults = StageSequenceDefaults(transaction, sequences.Select(slot => slot.Value).ToArray(), cascade, identities,
-                replacements.ToDictionary(item => item.Table.ObjectId, item => item.Table));
-            foreach (var sequence in sequences) { DeleteSequence(transaction, sequence); }
-            _storage.Delete(transaction, metadataOwner, schema.Location.PageId, schema.Location.SlotIndex);
-            CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Schema(schema.Value.Name));
-            publishRegistrations();
-            foreach (var key in droppedViews.Keys) { _views.Remove(key); }
-            foreach (var sequence in sequences)
-            {
-                RemoveSequence(sequence.Value);
-            }
-            _namespaces.Remove(name);
-            _namespaceCapture = null;
-            foreach (var slot in objects)
-            {
-                _tables.Remove((slot.Table.Schema, slot.Table.Name));
-                _tableNames.Remove(slot.Table.ObjectId);
-                RemoveTableIndexes(slot.Table.ObjectId);
-                var location = pending[slot.Table.ObjectId];
-                _pendingReclamations.Add(slot.Table.ObjectId, new SqlReclamationIntent(location.PageId, location.SlotIndex));
-            }
-            foreach (var slot in tableSlots) { _tables[(slot.Table.Schema, slot.Table.Name)] = slot; }
-            foreach (var slot in defaults) { _tables[(slot.Table.Schema, slot.Table.Name)] = slot; }
+                var pending = new Dictionary<ulong, (PageId PageId, int SlotIndex)>();
+                var publishRegistrations = StageRegistrations(transaction, indexes, [], objects.Length);
+                foreach (var slot in objects)
+                {
+                    var table = slot.Table;
+                    pending.Add(table.ObjectId, _storage.Insert(transaction, table.ObjectId, SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)));
+                    _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
+                }
+                foreach (var slot in indexes) { _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex); }
+                var tableSlots = replacements.Select(item => new TableSlot(item.Table, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
+                foreach (var view in droppedViews.Values) { _storage.Delete(transaction, metadataOwner, view.Location.PageId, view.Location.SlotIndex); }
+                var defaults = StageSequenceDefaults(transaction, sequences.Select(slot => slot.Value).ToArray(), cascade, identities,
+                    replacements.ToDictionary(item => item.Table.ObjectId, item => item.Table));
+                foreach (var sequence in sequences) { DeleteSequence(transaction, sequence); }
+                _storage.Delete(transaction, metadataOwner, schema.Location.PageId, schema.Location.SlotIndex);
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Schema(schema.Value.Name));
+                return () =>
+                {
+                    publishChange();
+                    publishRegistrations();
+                    foreach (var key in droppedViews.Keys) { _views.Remove(key); }
+                    foreach (var sequence in sequences)
+                    {
+                        RemoveSequence(sequence.Value);
+                    }
+                    _namespaces.Remove(name);
+                    _namespaceCapture = null;
+                    foreach (var slot in objects)
+                    {
+                        _tables.Remove((slot.Table.Schema, slot.Table.Name));
+                        _tableNames.Remove(slot.Table.ObjectId);
+                        RemoveTableIndexes(slot.Table.ObjectId);
+                        var location = pending[slot.Table.ObjectId];
+                        _pendingReclamations.Add(slot.Table.ObjectId, new SqlReclamationIntent(location.PageId, location.SlotIndex));
+                    }
+                    foreach (var slot in tableSlots) { _tables[(slot.Table.Schema, slot.Table.Name)] = slot; }
+                    foreach (var slot in defaults) { _tables[(slot.Table.Schema, slot.Table.Name)] = slot; }
+                };
+            });
         }
         IndexReclamationRequested?.Invoke();
-        return default;
     }
 
     private void LoadNamespace(string json, (PageId PageId, int SlotIndex) location)

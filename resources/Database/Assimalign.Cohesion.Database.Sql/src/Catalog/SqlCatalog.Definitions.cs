@@ -17,33 +17,40 @@ public sealed partial class SqlCatalog
     internal event Action<string>? FunctionInvalidated;
 
     // The immutable replacement and all its bindings are prepared before entering
-    // the metadata lock. Only a confirmed catalog transaction can publish them.
+    // the writer monitor. Only a confirmed catalog transaction can publish them.
     internal ValueTask ReplaceFunctionAsync(SqlCatalogFunction previous, SqlCatalogFunction replacement,
         SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken,
         ulong? expectedGeneration = null)
+        => WriteAsync(() => ReplaceFunctionAttempt(previous, replacement, publication, publish, cancellationToken, expectedGeneration), cancellationToken);
+
+    private void ReplaceFunctionAttempt(SqlCatalogFunction previous, SqlCatalogFunction replacement,
+        SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken,
+        ulong? expectedGeneration)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string key = replacement.Signature;
         byte[] record = EncodeDefinition(key, replacement, functionRecordKind, SqlCatalogJsonContext.Default.SqlCatalogFunction);
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (expectedGeneration is { } generation && generation != DdlGeneration ||
                 !_functions.TryGetValue(key, out var slot) || !ReferenceEquals(slot.Value, previous))
             { throw new SqlCatalogException("CS04064", ErrorMessages.FunctionReplacementConflict); }
-            using var admission = _storage.Interlock.EnterIndependent("SqlCatalog",
-                cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var location = _storage.Upsert(transaction, metadataOwner, slot.Location, record);
-            var next = new DefinitionSlot<SqlCatalogFunction>(replacement, location);
-            CommitCatalogChange(transaction, publication: publication, actualObject: "F:" + key,
-                parameterTypes: replacement.ParameterTypes);
-            _functions[key] = next;
-            publish();
+            Write(0, cancellationToken, transaction =>
+            {
+                var location = _storage.Upsert(transaction, metadataOwner, slot.Location, record);
+                var next = new DefinitionSlot<SqlCatalogFunction>(replacement, location);
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: "F:" + key,
+                    parameterTypes: replacement.ParameterTypes);
+                return () =>
+                {
+                    publishChange();
+                    _functions[key] = next;
+                    publish();
+                };
+            });
         }
         FunctionInvalidated?.Invoke(key);
-        return default;
     }
 
     private const int functionRecordKind = 10;
@@ -276,13 +283,16 @@ public sealed partial class SqlCatalog
 
     internal ValueTask AlterEnumAsync(SqlCatalogDomain previous, SqlCatalogDomain replacement, EnumBinding binding, ulong generation,
         SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken)
+        => WriteAsync(() => AlterEnumAttempt(previous, replacement, binding, generation, publication, publish, cancellationToken), cancellationToken);
+
+    private void AlterEnumAttempt(SqlCatalogDomain previous, SqlCatalogDomain replacement, EnumBinding binding, ulong generation,
+        SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string name = previous.Name;
         bool changed = !ReferenceEquals(previous, replacement);
         byte[]? record = changed ? EncodeDefinition(name, replacement, domainRecordKind, SqlCatalogJsonContext.Default.SqlCatalogDomain) : null;
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (_ddlGeneration != generation || !_domains.TryGetValue(name, out var slot) || !ReferenceEquals(slot.Value, previous))
@@ -306,55 +316,55 @@ public sealed partial class SqlCatalog
                     tables.Add(entry with { Table = updated });
                 }
             }
-            using var admission = _storage.Interlock.EnterIndependent("SqlCatalog",
-                cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var next = record is null ? slot : new DefinitionSlot<SqlCatalogDomain>(replacement, _storage.Upsert(transaction, metadataOwner, slot.Location, record));
-            // Joined readers check the identity of their table descriptors.
-            // These versions still describe the same physical owners and layout.
-            var before = changed ? CaptureSnapshot() : null;
-            var kept = PrepareKeptReadVersions(tables.Select(entry => entry.Table).ToArray());
-            try
+            Write(0, cancellationToken, transaction =>
             {
-                CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Domain(name));
-            }
-            catch
-            {
-                foreach (var table in kept) { _keptReadVersions.Remove(table); }
-                throw;
-            }
-            binding.RetiredImage = before;
-            _domains[name] = next;
-            foreach (var entry in tables) { _tables[(entry.Table.Schema, entry.Table.Name)] = entry; }
-            publish();
+                var next = record is null ? slot : new DefinitionSlot<SqlCatalogDomain>(replacement, _storage.Upsert(transaction, metadataOwner, slot.Location, record));
+                // Joined readers check the identity of their table descriptors.
+                // These versions still describe the same physical owners and layout.
+                var before = changed ? CaptureSnapshot() : null;
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Domain(name));
+                return () =>
+                {
+                    publishChange();
+                    binding.RetiredImage = before;
+                    _domains[name] = next;
+                    foreach (var entry in tables) { _tables[(entry.Table.Schema, entry.Table.Name)] = entry; }
+                    publish();
+                };
+            }, keepVersions: tables.Select(entry => entry.Table).ToArray());
         }
-        return default;
     }
 
     internal ValueTask DropEnumsAsync(IReadOnlyList<string> names, string target,
         SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+        => WriteAsync(() => DropEnumsAttempt(names, target, publication, cancellationToken), cancellationToken);
+
+    private void DropEnumsAttempt(IReadOnlyList<string> names, string target,
+        SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
-            using var admission = _storage.Interlock.EnterIndependent("SqlCatalog",
-                cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            foreach (string name in names)
+            Write(0, cancellationToken, transaction =>
             {
-                if (!_domains.TryGetValue(name, out var slot) || slot.Value.Enum is null)
+                foreach (string name in names)
                 {
-                    throw new SqlCatalogException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                        ErrorMessages.EnumTypeMissing, name));
+                    if (!_domains.TryGetValue(name, out var slot) || slot.Value.Enum is null)
+                    {
+                        throw new SqlCatalogException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                            ErrorMessages.EnumTypeMissing, name));
+                    }
+                    _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
                 }
-                _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
-            }
-            CommitCatalogChange(transaction, publication: publication, actualObject: target);
-            foreach (string name in names) { _domains.Remove(name); }
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: target);
+                return () =>
+                {
+                    publishChange();
+                    foreach (string name in names) { _domains.Remove(name); }
+                };
+            });
         }
-        return default;
     }
 
     private static byte[] EncodeDefinition<T>(string key, T value, int kind, JsonTypeInfo<T> typeInfo)
@@ -369,36 +379,46 @@ public sealed partial class SqlCatalog
 
     private ValueTask CreateDefinitionAsync<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, T value,
         int kind, JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken, SqlCatalogScriptPublication? publication, string actualObject)
+        => WriteAsync(() => CreateDefinitionAttempt(directory, key, value, kind, typeInfo, cancellationToken, publication, actualObject), cancellationToken);
+
+    private void CreateDefinitionAttempt<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, T value,
+        int kind, JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken, SqlCatalogScriptPublication? publication, string actualObject)
     {
         cancellationToken.ThrowIfCancellationRequested();
         byte[] record = EncodeDefinition(key, value, kind, typeInfo);
 
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (directory.ContainsKey(key))
             {
                 throw new SqlCatalogException(value is SqlCatalogFunction ? "CS03065" : "CS03050", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreateDefinitionAsyncSqlCatalog2, key));
             }
-            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var location = _storage.Insert(transaction, metadataOwner, record);
-            CommitCatalogChange(transaction, publication: publication, actualObject: actualObject,
-                createsObject: value is SqlCatalogNamespace,
-                parameterTypes: value is SqlCatalogFunction function ? function.ParameterTypes : null);
-            directory.Add(key, new DefinitionSlot<T>(value, location));
-            if (value is SqlCatalogNamespace) { _namespaceCapture = null; }
+            Write(0, cancellationToken, transaction =>
+            {
+                var location = _storage.Insert(transaction, metadataOwner, record);
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: actualObject,
+                    createsObject: value is SqlCatalogNamespace,
+                    parameterTypes: value is SqlCatalogFunction function ? function.ParameterTypes : null);
+                return () =>
+                {
+                    publishChange();
+                    directory.Add(key, new DefinitionSlot<T>(value, location));
+                    if (value is SqlCatalogNamespace) { _namespaceCapture = null; }
+                };
+            });
         }
-        return default;
     }
 
     private ValueTask DropDefinitionAsync<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication, string actualObject, IReadOnlyList<string>? requestedParameterTypes = null)
+        => WriteAsync(() => DropDefinitionAttempt(directory, key, cancellationToken, publication, actualObject, requestedParameterTypes), cancellationToken);
+
+    private void DropDefinitionAttempt<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication, string actualObject, IReadOnlyList<string>? requestedParameterTypes)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (!directory.TryGetValue(key, out var slot))
@@ -416,15 +436,19 @@ public sealed partial class SqlCatalog
             }
             var dependentView = _views.Values.Select(value => value.Value).FirstOrDefault(view => view.Dependencies.Contains(actualObject, StringComparer.OrdinalIgnoreCase) || view.FunctionCalls.Contains(actualObject, StringComparer.OrdinalIgnoreCase));
             if (dependentView is not null) { RefuseViewDependency(dependentView); }
-            using var checkpointAdmission2 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
-            CommitCatalogChange(transaction, publication: publication, actualObject: actualObject,
-                parameterTypes: requestedParameterTypes);
-            directory.Remove(key);
+            Write(0, cancellationToken, transaction =>
+            {
+                _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: actualObject,
+                    parameterTypes: requestedParameterTypes);
+                return () =>
+                {
+                    publishChange();
+                    directory.Remove(key);
+                };
+            });
         }
         if (typeof(T) == typeof(SqlCatalogFunction)) { FunctionInvalidated?.Invoke(key); }
-        return default;
     }
 
     private void LoadDefinition(int kind, string json, (PageId PageId, int SlotIndex) location)

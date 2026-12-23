@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -124,7 +125,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             await ExecuteOwnedDdlAsync(database, guard.Token,
                 "CREATE TABLE rewrite (v INT NOT NULL)", "CREATE TABLE items (v INT, w INT)");
             database.Catalog.TryGetTable("dbo", "rewrite", out var old).ShouldBeTrue();
-            var replacements = database.Catalog.ReserveStorageReplacement([old], null, null, guard.Token);
+            var replacements = await database.Catalog.ReserveStorageReplacementAsync([old], null, null, guard.Token);
             await using var writer = await database.CreateSessionAsync(guard.Token);
             await writer.ExecuteAsync("INSERT INTO items VALUES(7,8)", cancellationToken: guard.Token);
             var injected = new InvalidOperationException("injected after publication commit");
@@ -146,10 +147,13 @@ public sealed partial class SqlPhysicalMaintenanceTests
             failure.ShouldNotBeNull();
             database.CatalogStorage.IsOffline.ShouldBeTrue();
             database.DataStorage.IsOffline.ShouldBeTrue();
-            failure.ShouldBeOfType<TransactionCommitUnconfirmedException>();
-            failure.InnerException.ShouldBeSameAs(database.CatalogStorage.OfflineError);
+            var offline = failure.ShouldBeOfType<StorageOfflineException>();
+            offline.CommitRecordWritten.ShouldBeTrue();
+            offline.Cause.ShouldBe(database.CatalogStorage.OfflineError!.Cause);
+            offline.Message.ShouldBe(database.CatalogStorage.OfflineError.Message);
+            failure.InnerException.ShouldBeSameAs(injected);
             database.CatalogStorage.OfflineError!.InnerException.ShouldBeSameAs(injected);
-            database.CatalogStorage.OfflineError.Message.ShouldContain("Storage replacement publication failed after its catalog commit", Case.Sensitive);
+            database.CatalogStorage.OfflineError.Message.ShouldContain("Catalog publication failed after its commit", Case.Sensitive);
         }
         await using var reopened = await Builder(crash!).BuildAsync(guard.Token);
         var current = await reopened.OpenDatabaseAsync("typed", guard.Token);

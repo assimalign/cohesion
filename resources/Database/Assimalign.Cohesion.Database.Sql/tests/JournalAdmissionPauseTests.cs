@@ -33,7 +33,7 @@ public sealed class JournalAdmissionPauseTests
         count.ShouldBe(expectedCount);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Refused publication releases the snapshot gate for BEGIN and a table read (#1283)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Waiting TRUNCATE publication releases the snapshot gate for BEGIN and a table read (#1283)")]
     public async Task ExecuteAsync_CatalogPausedAtPublication_ShouldReleaseSnapshotGateBeforeBegin()
     {
         // Arrange: reach the real TRUNCATE publication after preparing its replacement.
@@ -46,31 +46,44 @@ public sealed class JournalAdmissionPauseTests
         await writer.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: ceiling.Token);
         await writer.ExecuteAsync("INSERT INTO t VALUES(1)", cancellationToken: ceiling.Token);
         var gate = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database));
-        var worker = engine.Workers.OfType<Internal.SqlCheckpointWorker>().Single();
-        worker.BeforeCheckpoint = _ => throw new StorageTransactionException("checkpoint deliberately pending");
+        using var holder = SqlTestCatalog.Storage(database).BeginTransaction("HoldTruncateCheckpoint");
+        using var events = new EventSourceRecorder(EventSource.GetSources().Single(source =>
+            source.Name == "Assimalign.Cohesion.Database.Transactions"), EventLevel.Verbose);
+        int prepared = 0;
         Internal.SqlPlanExecutor.TruncatePrepared = () =>
         {
-            SqlTestCatalog.Storage(database).CheckpointJournalSize = 1;
+            prepared++;
             gate.JournalSizeLimit = 2;
             gate.ObserveAdmissionPause().ShouldBeTrue();
         };
         try
         {
-            // Act: publication owns TruncateSnapshotGate, so it must refuse a pause.
-            var refusal = await Should.ThrowAsync<SqlTimeoutException>(() => writer.ExecuteAsync(
-                "TRUNCATE TABLE t", cancellationToken: ceiling.Token).AsTask());
-            // Assert: the failed publication releases its marker, gate and DDL lease.
-            refusal.Diagnostics.ShouldContain(d => d.Code == "CK04014");
-            gate.IsAdmissionPaused.ShouldBeTrue(); ceiling.IsCancellationRequested.ShouldBeFalse();
+            // Act. Wait for the refusal inside publication, after the replacement was built.
+            var truncate = writer.ExecuteAsync("TRUNCATE TABLE t", cancellationToken: ceiling.Token).AsTask();
+            while (!events.Events.Any(e => e.EventId == 25 && Equals(e.Payload![0], SqlTestCatalog.Storage(database).Name.ToString())))
+            {
+                if (truncate.IsCompleted) { await truncate; break; }
+                await Task.Delay(1, ceiling.Token);
+            }
+
+            // Assert. A new snapshot can read the published owner while publication waits.
+            gate.IsAdmissionPaused.ShouldBeTrue();
+            truncate.IsCompleted.ShouldBeFalse();
             await reader.ExecuteAsync("BEGIN", cancellationToken: ceiling.Token);
             await ReadRowsAsync(reader, "SELECT * FROM t", 1, ceiling.Token);
             await reader.ExecuteAsync("ROLLBACK", cancellationToken: ceiling.Token);
+            truncate.IsCompleted.ShouldBeFalse();
+            gate.JournalSizeLimit = long.MaxValue;
+            holder.Rollback();
+            gate.TryCheckpoint(TimeSpan.FromSeconds(10), ceiling.Token).ShouldBeTrue();
+            (await truncate.WaitAsync(ceiling.Token)).Diagnostics.ShouldBeEmpty();
+            prepared.ShouldBe(1);
+            await ReadRowsAsync(reader, "SELECT * FROM t", 0, ceiling.Token);
         }
         finally
         {
             Internal.SqlPlanExecutor.TruncatePrepared = null;
-            worker.BeforeCheckpoint = null; gate.JournalSizeLimit = 0;
-            SqlTestCatalog.Storage(database).CheckpointJournalSize = 0;
+            gate.JournalSizeLimit = 0;
         }
     }
 
@@ -116,9 +129,19 @@ public sealed class JournalAdmissionPauseTests
             await ReadRowsAsync(reader, "SELECT * FROM t", 1, guard.Token);
             await reader.ExecuteAsync("ROLLBACK", cancellationToken: guard.Token);
             writing.IsCompleted.ShouldBeFalse();
-            // A metadata mutation retains validated metadata and refuses without parking.
-            await Should.ThrowAsync<TransactionAdmissionCanceledException>(() => database.Catalog.CreateSchemaAsync(
-                new Catalog.SqlCatalogNamespace("refused"), guard.Token).AsTask());
+            // A metadata mutation also waits and can leave the pause independently.
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(guard.Token);
+            var schema = database.Catalog.CreateSchemaAsync(new Catalog.SqlCatalogNamespace("waiting"), cancel.Token).AsTask();
+            schema.IsCompleted.ShouldBeFalse();
+            cancel.Cancel();
+            // Inspect the original cancellation directly, after bounding completion.
+            await Task.WhenAny(schema).WaitAsync(guard.Token);
+            TransactionAdmissionCanceledException? canceled = null;
+            try { await schema; }
+            catch (TransactionAdmissionCanceledException failure) { canceled = failure; }
+            canceled.ShouldNotBeNull().CancellationToken.ShouldBe(cancel.Token);
+            database.Catalog.CaptureSnapshot().Namespaces.ShouldNotContain(item => item.Name == "waiting");
+            writing.IsCompleted.ShouldBeFalse();
             if (ending == 2) { engine.Dispose(); }
             else if (shutdown) { await engine.DisposeAsync().AsTask().WaitAsync(guard.Token); }
             else { gate.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeTrue(); }

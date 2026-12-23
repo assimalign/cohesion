@@ -87,6 +87,45 @@ public sealed class TransactionCheckpointInterlock
     /// <returns>True while new writes must wait for a checkpoint.</returns>
     public bool ObserveAdmissionPause() => ObservePause() is not null;
 
+    /// <summary>
+    /// Waits for checkpoint admission to resume without taking the storage gate.
+    /// </summary>
+    /// <param name="bracketClass">The operation to report once if the call waits. Pass null after a refusal that already reported the wait.</param>
+    /// <param name="owner">The logical writer or physical object for diagnostics.</param>
+    /// <param name="cancellationToken">Cancels the wait if a pause is in effect.</param>
+    /// <returns>A task that completes when no admission pause is in effect.</returns>
+    /// <remarks>
+    /// Observes the journal threshold even when no pause has been requested yet.
+    /// Release any guard needed by another writer or a checkpoint before waiting.
+    /// Admission can pause again before the caller enters the gate, so retry the operation.
+    /// </remarks>
+    /// <exception cref="StorageTransactionException">This flow already owns an operation on this storage.</exception>
+    /// <exception cref="TransactionAdmissionCanceledException">The caller canceled the wait.</exception>
+    /// <exception cref="StorageOfflineException">The storage is offline.</exception>
+    /// <exception cref="ObjectDisposedException">Admission has closed.</exception>
+    public async ValueTask WaitForAdmissionAsync(string? bracketClass = null, long owner = 0, CancellationToken cancellationToken = default)
+    {
+        ThrowIfRecursiveWait();
+        while (true)
+        {
+            ThrowIfClosed();
+            var pause = ObservePause();
+            if (pause is null) { return; }
+            if (bracketClass is not null && !pause.Task.IsCompleted)
+            {
+                TransactionEventSource.Log.AdmissionWait(_storage, bracketClass, owner);
+                bracketClass = null;
+            }
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await pause.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException exception)
+            { throw new TransactionAdmissionCanceledException(cancellationToken, exception); }
+        }
+    }
+
     // The offline fence wakes every parked writer; shutdown instead disables the limit
     // so mandatory cleanup can drain before storage closes.
     private void CloseAdmission()
@@ -155,7 +194,7 @@ public sealed class TransactionCheckpointInterlock
     /// <param name="bracketClass">The operation name for admission and checkpoint diagnostics.</param>
     /// <param name="owner">The physical owner or logical writer for diagnostics.</param>
     /// <param name="cancellationToken">Cancels acquisition before admission.</param>
-    /// <param name="waitForAdmission">Whether the writer may wait for a journal pause to end.</param>
+    /// <param name="waitForAdmission">False to refuse a journal pause so the writer can release its guards before waiting.</param>
     /// <param name="drain">Whether mandatory cleanup bypasses the pause.</param>
     /// <returns>The lease to dispose on the entering thread after all physical brackets close.</returns>
     /// <remarks>
@@ -239,7 +278,7 @@ public sealed class TransactionCheckpointInterlock
     /// <param name="bracketClass">The operation class reported when a checkpoint is deferred.</param>
     /// <param name="owner">An optional logical writer or physical object identity.</param>
     /// <param name="cancellationToken">Cancels acquisition before the scope enters.</param>
-    /// <param name="waitForAdmission">False to refuse a pause immediately, including a pause that begins during physical gate acquisition, when the caller must retain a monitor or metadata lease.</param>
+    /// <param name="waitForAdmission">False to refuse a pause even during gate acquisition so the writer can release its guards before waiting.</param>
     /// <param name="drain">True for mandatory cleanup that must finish despite an admission pause.</param>
     /// <returns>An inert, nested or newly admitted lease. The outer holder services deferred checkpoints.</returns>
     /// <exception cref="StorageTransactionException">This flow carries another active operation's marker and cannot share its admission.</exception>
@@ -678,13 +717,16 @@ public sealed class TransactionCheckpointInterlock
         finally { pause.TrySetResult(); }
     }
 
-    // Lock order: model grants -> data admission semaphore -> catalog _sync ->
-    // independent catalog admission semaphore -> log monitor -> storage transaction/
-    // header locks -> page/pool latches. _state never spans storage work. A caller
-    // parked on the pause task may retain model grants, but owns neither admission semaphore, catalog
-    // monitor, TruncateSnapshotGate, reclamation run lock, provisioner apply gate,
-    // DDL metadata lease nor page latch. Guarded callers refuse a pause; their ordinary
-    // physical semaphore wait is token-cancellable and interrupted when a pause starts.
+    // SQL order: model grants -> TruncateSnapshotGate when needed -> catalog
+    // writer -> admission semaphore. The image monitor is a leaf, released before
+    // storage work (log -> transaction/header locks -> page/pool latches), except
+    // that a failed publication takes its storage offline under it.
+    // _state never spans storage work. A SQL waiter may retain model grants,
+    // a snapshot pin, the DDL metadata lease and a script's apply lease. It holds
+    // no admission semaphore, catalog writer or image monitor, TruncateSnapshotGate,
+    // reclamation run lock, index directory lock, open bracket or page latch.
+    // A pause interrupts guarded physical acquisition so the caller can release
+    // its guards before waiting for the checkpoint or yielding to the next pass.
     // A holder never waits for model grants. Undo bypasses only the pause (still
     // takes its storage's semaphore), so it can release grants needed by waiters.
     // Nested raw/coordinated scopes reuse their outer admission. Checkpoints

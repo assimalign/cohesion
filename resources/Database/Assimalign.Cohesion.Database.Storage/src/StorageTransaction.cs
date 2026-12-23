@@ -281,21 +281,56 @@ public sealed class StorageTransaction : IDisposable
     public void Commit() => Commit(awaitDurability: true);
 
     /// <summary>
-    /// Commits the transaction, optionally without awaiting durability. A
-    /// non-durable commit appends the same records (page deltas + commit
-    /// record) but returns before they are flushed — for inner physical brackets
-    /// whose durability is owned by an outer logical commit: the journal is
-    /// ordered, so making any later record durable makes these durable first,
-    /// and a crash before that leaves the bracket unproven (recovery redoes none
-    /// of its changes), which is exactly the outer transaction's abort semantics.
-    /// The write-ahead gate still protects stolen pages regardless.
+    /// Appends the transaction's page changes and commit record, optionally waiting
+    /// for confirmation before releasing its page write locks.
     /// </summary>
-    /// <param name="awaitDurability">False to skip the durable flush; true is equivalent to <see cref="Commit()"/>.</param>
+    /// <param name="awaitDurability">True to confirm inline as in <see cref="Commit()"/>, false to defer confirmation.</param>
+    /// <remarks>
+    /// A deferred commit ends the bracket and releases its locks. Recovery replays it
+    /// if its commit record survives. Before acknowledging the write, the caller must
+    /// confirm through this record, either with <see cref="ConfirmCommit"/> or as
+    /// part of another operation such as an outer logical commit. The write-ahead
+    /// rule still protects stolen pages.
+    /// Once the commit record is appended, any failure takes the storage offline
+    /// and ends the bracket committed. Recovery decides whether the commit survived.
+    /// </remarks>
     /// <exception cref="StorageTransactionException">The transaction is not active.</exception>
+    /// <exception cref="NotSupportedException">An inline commit requested a durable flush on a journal that cannot provide one.</exception>
+    /// <exception cref="StorageOfflineException">
+    /// The storage is offline. Any failure after appending the commit record sets
+    /// <see cref="StorageOfflineException.CommitRecordWritten"/>.
+    /// </exception>
     public void Commit(bool awaitDurability)
     {
         ThrowIfCompleted();
         _owner.CommitTransaction(this, awaitDurability);
+    }
+
+    /// <summary>
+    /// Waits for this transaction's commit record under the storage's durability policy.
+    /// </summary>
+    /// <remarks>
+    /// After <see cref="Commit(bool)"/> returns, any thread may confirm the record
+    /// repeatedly, including after this transaction's <see cref="Dispose"/>. Each call reads
+    /// <see cref="Storage.CommitDurability"/> once at entry. Under
+    /// <see cref="StorageCommitDurability.None"/> it drains the record to the journal
+    /// file without a durable flush. An already durable record needs no I/O even if
+    /// the storage has since gone offline.
+    /// </remarks>
+    /// <exception cref="StorageTransactionException">The transaction is still active or was rolled back.</exception>
+    /// <exception cref="StorageOfflineException">
+    /// Confirmation failed. As with any failure after the commit record was appended,
+    /// the storage is offline and <see cref="StorageOfflineException.CommitRecordWritten"/>
+    /// is true. Recovery determines whether the commit survived.
+    /// </exception>
+    public void ConfirmCommit()
+    {
+        if (IsActive || CommitRecordLsn == 0)
+        {
+            throw new StorageTransactionException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.CommitRecordMissing, Sequence));
+        }
+        _owner.ConfirmCommit(this);
     }
 
     /// <summary>

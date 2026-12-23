@@ -29,11 +29,11 @@ public sealed partial class SqlPhysicalMaintenanceTests
         await writer.ExecuteAsync("CREATE TABLE t(v INT)", cancellationToken: guard.Token);
         var table = database.Catalog.CaptureSnapshot().Tables.Single();
         var runLock = typeof(SqlTableReclamation).GetField("_runLock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(database.TableReclamation)!;
-        // Keep the background worker outside this deterministic sequence of passes.
-        ulong owner;
+        // The prepared owner is hidden from reclamation. Take the run lock only
+        // after reservation so admission cannot park the test inside it.
+        ulong owner = await database.Catalog.ReserveIndexTreeOwnerAsync(table.ObjectId, guard.Token);
         lock (runLock)
         {
-            owner = database.Catalog.ReserveIndexTreeOwner(table.ObjectId, guard.Token);
             var old = database.Catalog.CaptureTableReclamations().Single(item => item.ObjectId == owner).Intent;
             using (var admission = TransactionCheckpointInterlock.ForStorage(database.DataStorage).Enter("SeedAbandonedTree", cancellationToken: guard.Token))
             using (var bracket = database.DataStorage.BeginTransaction())
@@ -44,7 +44,6 @@ public sealed partial class SqlPhysicalMaintenanceTests
             }
             database.Catalog.AbandonTableAs(owner);
             var pending = (Dictionary<ulong, SqlReclamationIntent>)typeof(SqlCatalog).GetField("_pendingReclamations", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(database.Catalog)!;
-            var sync = typeof(SqlCatalog).GetField("_sync", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(database.Catalog)!;
             var current = new SqlReclamationIntent(old.PageId, old.SlotIndex);
             int batches = 0;
             database.TableReclamation.BeforeBatch = (id, _) =>
@@ -54,7 +53,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
                 if (batches != 1) { return; }
                 // Replace the durable kind-14 receipt after capture. Inserting first
                 // guarantees a different location as well as a new intent identity.
-                lock (sync)
+                lock (CatalogWriter(database.Catalog))
                 {
                     using var admission = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database))
                         .Enter("RepublishReclamation", cancellationToken: guard.Token, waitForAdmission: false);
@@ -63,7 +62,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
                     SqlTestCatalog.Delete(SqlTestCatalog.Storage(database), bracket, old.PageId, old.SlotIndex);
                     bracket.Commit();
                     current = new SqlReclamationIntent(location.PageId, location.SlotIndex);
-                    pending[owner] = current;
+                    lock (CatalogMonitor(database.Catalog)) { pending[owner] = current; }
                 }
                 throw new InvalidOperationException("republished between worker passes");
             };

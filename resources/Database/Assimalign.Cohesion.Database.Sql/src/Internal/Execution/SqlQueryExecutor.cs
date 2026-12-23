@@ -176,14 +176,14 @@ internal sealed partial class SqlQueryExecutor
             if (!hit) { cache.Publish(key, _catalog, (SqlSelectExpression)expression, bound, plan); }
             cache.Planned?.Invoke(plan, hit);
         }
-        return sequenceUsage is not null ? ExecuteSequencesAsync(executor, plan, statement, session, cancellationToken, sequenceUsage, expression.CommandType is not (SqlQueryCommandType.Create or SqlQueryCommandType.Alter or SqlQueryCommandType.Drop or SqlQueryCommandType.Truncate), expression.Location)
+        return sequenceUsage is not null ? ExecuteSequencesAsync(executor, plan, statement, session, cancellationToken, sequenceUsage, expression.Location)
             : executor.ExecuteRootAsync(plan, statement, cancellationToken, session, expression.Location);
     }
 
     internal async Task<DatabaseResult> ExecuteSequencesAsync(SqlPlanExecutor executor, SqlPlan plan, SqlStatementContext statement,
-        SqlDatabaseSession? session, CancellationToken cancellationToken, SqlSequenceUsage? usage = null, bool waitForAdmission = true, Location? rootLocation = null)
+        SqlDatabaseSession? session, CancellationToken cancellationToken, SqlSequenceUsage? usage = null, Location? rootLocation = null)
     {
-        using var sequences = await SqlSequenceExecution.OpenAsync(_catalog, statement, session?.SequenceState ?? new SqlSequenceSessionState(), cancellationToken, usage ?? plan.SequenceUsage, waitForAdmission && statement.ProvisioningSchema is null).ConfigureAwait(false);
+        using var sequences = await SqlSequenceExecution.OpenAsync(_catalog, statement, session?.SequenceState ?? new SqlSequenceSessionState(), cancellationToken, usage ?? plan.SequenceUsage).ConfigureAwait(false);
         sequences.Enter();
         return await executor.ExecuteRootAsync(plan, statement, cancellationToken, session, rootLocation).ConfigureAwait(false);
     }

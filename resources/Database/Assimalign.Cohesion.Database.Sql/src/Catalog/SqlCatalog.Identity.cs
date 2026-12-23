@@ -53,24 +53,32 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The table is stale, has no identity, or its sequence is exhausted.</exception>
     /// <exception cref="StorageException">The reservation cannot be persisted.</exception>
     /// <exception cref="ObjectDisposedException">Allocation has closed.</exception>
-    /// <exception cref="TransactionAdmissionCanceledException">A checkpoint prevents immediate reservation admission.</exception>
+    /// <exception cref="TransactionAdmissionCanceledException">Cancellation interrupted a wait for a checkpoint before reservation.</exception>
     /// <exception cref="OperationCanceledException">Reservation was canceled.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public long AllocateIdentity(SqlCatalogTable table, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(table);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        AllocationEntering?.Invoke();
-        lock (_sync)
+        while (true)
         {
-            ObjectDisposedException.ThrowIf(_allocationClosed, this);
-            ThrowIfOffline();
-            if (!_tables.TryGetValue((table.Schema, table.Name), out var current) || !ReferenceEquals(current.Table, table))
-            { throw new SqlCatalogException("CS04064", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IdentityTableChanged, table.Schema, table.Name)); }
-            if (!_identitySequences.TryGetValue(table.ObjectId, out var sequence))
-            { throw new SqlCatalogException("CS01015", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IdentityColumnMissing, table.Schema, table.Name)); }
-            return AllocateSequenceCore(sequence, cancellationToken);
+            try
+            {
+                lock (Writer(allocating: true))
+                {
+                    ObjectDisposedException.ThrowIf(_allocationClosed, this);
+                    ThrowIfOffline();
+                    if (!_tables.TryGetValue((table.Schema, table.Name), out var current) || !ReferenceEquals(current.Table, table))
+                    { throw new SqlCatalogException("CS04064", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IdentityTableChanged, table.Schema, table.Name)); }
+                    if (!_identitySequences.TryGetValue(table.ObjectId, out var sequence))
+                    { throw new SqlCatalogException("CS01015", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IdentityColumnMissing, table.Schema, table.Name)); }
+                    return AllocateSequenceCore(sequence, cancellationToken);
+                }
+            }
+            catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                WaitForAdmission(cancellationToken);
+            }
         }
     }
 
@@ -140,12 +148,12 @@ public sealed partial class SqlCatalog
         }
     }
 
-    // All callers hold the catalog monitor and publish this staged directory only after
+    // All callers hold the writer monitor and publish this staged directory only after
     // their table transaction commits. Sequence ids are reserved in the same transaction.
     private Action StageOwnedSequences(StorageTransaction transaction, SqlCatalogTable? previous, SqlCatalogTable? updated,
         ref ulong nextId, bool restart = false, string? renamedColumn = null, string? newColumn = null, bool surrenderName = true)
     {
-        // Publication holds the catalog monitor: a sequence may have disappeared after
+        // Publication holds the writer monitor: a sequence may have disappeared after
         // binding or while its Shared grant waited. Never persist a dangling default.
         if (updated is not null)
         {
@@ -248,40 +256,47 @@ public sealed partial class SqlCatalog
 
     internal System.Threading.Tasks.ValueTask ChangeIdentityAsync(SqlCatalogTable expected, SqlCatalogTable updated,
         SqlSequenceOptions? options, long? restart, SqlCatalogScriptPublication? publication, System.Threading.CancellationToken cancellationToken)
+        => WriteAsync(() => ChangeIdentityAttempt(expected, updated, options, restart, publication, cancellationToken), cancellationToken);
+
+    private void ChangeIdentityAttempt(SqlCatalogTable expected, SqlCatalogTable updated,
+        SqlSequenceOptions? options, long? restart, SqlCatalogScriptPublication? publication, System.Threading.CancellationToken cancellationToken)
     {
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline(); cancellationToken.ThrowIfCancellationRequested();
             var slot = GetSlot(expected.Schema, expected.Name);
             if (!ReferenceEquals(slot.Table, expected)) { throw new SqlCatalogException("CS04064", ErrorMessages.SequenceChanged); }
             ValidateColumns(updated.Schema, updated.Name, updated.Columns, updated.PrimaryKeyColumns);
-            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)expected.ObjectId));
-            ulong next = _nextObjectId;
-            var owned = StageOwnedSequences(transaction, expected, updated, ref next);
-            var location = _storage.Upsert(transaction, metadataOwner, slot.Location, EncodeTable(updated));
-            SqlCatalogSequence? replacement = null;
-            SqlSequenceCounter? counter = null;
-            DefinitionSlot<SqlCatalogSequence>? sequenceSlot = null;
-            var old = _sequencesById.Values.FirstOrDefault(sequence => sequence.IsIdentity && sequence.OwnerTableId == expected.ObjectId);
-            if (old is not null && updated.Columns.Any(column => column.Identity is not null) && options is not null)
+            Write(unchecked((long)expected.ObjectId), cancellationToken, transaction =>
             {
-                _sequenceCounters.TryGetValue(old.ObjectId, out var previous);
-                bool called = restart is null && previous is { IsCalled: true };
-                long reserved = restart ?? (called ? checked((long)(previous!.Next - old.Options.Increment)) : previous?.Reserved ?? old.Options.Start);
-                options.ValidateRestart(reserved);
-                replacement = new SqlCatalogSequence(old.ObjectId, old.Schema, old.Name, options, old.OwnerTableId, old.OwnerColumn, true);
-                sequenceSlot = new(replacement, _storage.Upsert(transaction, metadataOwner, RequireSequence(old).Location, EncodeSequence(replacement)));
-                var counterLocation = _storage.Upsert(transaction, metadataOwner, previous?.Location, EncodeAllocation(sequenceCounterRecordKind, old.ObjectId, reserved, called));
-                counter = new SqlSequenceCounter { Next = RecoverAllocation(reserved, options.Increment, called), Reserved = reserved, IsCalled = called, Location = counterLocation };
-            }
-            CommitCatalogChange(transaction, next, publication, actualObject: SqlObjectIdentity.Table(updated.Schema, updated.Name));
-            owned();
-            if (replacement is not null)
-            { _sequences[(replacement.Schema, replacement.Name)] = sequenceSlot!; _sequencesById[replacement.ObjectId] = replacement; _sequenceCounters[replacement.ObjectId] = counter!; _identitySequences[replacement.OwnerTableId] = replacement; }
-            _tables[(updated.Schema, updated.Name)] = new TableSlot(updated, location);
-            return default;
+                ulong next = _nextObjectId;
+                var owned = StageOwnedSequences(transaction, expected, updated, ref next);
+                var location = _storage.Upsert(transaction, metadataOwner, slot.Location, EncodeTable(updated));
+                SqlCatalogSequence? replacement = null;
+                SqlSequenceCounter? counter = null;
+                DefinitionSlot<SqlCatalogSequence>? sequenceSlot = null;
+                var old = _sequencesById.Values.FirstOrDefault(sequence => sequence.IsIdentity && sequence.OwnerTableId == expected.ObjectId);
+                if (old is not null && updated.Columns.Any(column => column.Identity is not null) && options is not null)
+                {
+                    _sequenceCounters.TryGetValue(old.ObjectId, out var previous);
+                    bool called = restart is null && previous is { IsCalled: true };
+                    long reserved = restart ?? (called ? checked((long)(previous!.Next - old.Options.Increment)) : previous?.Reserved ?? old.Options.Start);
+                    options.ValidateRestart(reserved);
+                    replacement = new SqlCatalogSequence(old.ObjectId, old.Schema, old.Name, options, old.OwnerTableId, old.OwnerColumn, true);
+                    sequenceSlot = new(replacement, _storage.Upsert(transaction, metadataOwner, RequireSequence(old).Location, EncodeSequence(replacement)));
+                    var counterLocation = _storage.Upsert(transaction, metadataOwner, previous?.Location, EncodeAllocation(sequenceCounterRecordKind, old.ObjectId, reserved, called));
+                    counter = new SqlSequenceCounter { Next = RecoverAllocation(reserved, options.Increment, called), Reserved = reserved, IsCalled = called, Location = counterLocation };
+                }
+                var publishChange = StageCatalogChange(transaction, next, publication, actualObject: SqlObjectIdentity.Table(updated.Schema, updated.Name));
+                return () =>
+                {
+                    publishChange();
+                    owned();
+                    if (replacement is not null)
+                    { _sequences[(replacement.Schema, replacement.Name)] = sequenceSlot!; _sequencesById[replacement.ObjectId] = replacement; _sequenceCounters[replacement.ObjectId] = counter!; _identitySequences[replacement.OwnerTableId] = replacement; }
+                    _tables[(updated.Schema, updated.Name)] = new TableSlot(updated, location);
+                };
+            });
         }
     }
 

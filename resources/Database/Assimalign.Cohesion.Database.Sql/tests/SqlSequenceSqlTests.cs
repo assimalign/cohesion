@@ -298,8 +298,8 @@ public sealed class SqlSequenceSqlTests
         _output.WriteLine($"Cached bound nextval: {bytes / 20} managed bytes/call (BIGINT result box); allocator adds zero bytes.");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Sequences: SQL relation planning waits on a held reservation commit without extra catalog work")]
-    public async Task ExecuteAsync_ReservationCommit_ShouldReportRelationPlanningContention()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Sequences: SQL relation planning finishes during a held reservation commit")]
+    public async Task ExecuteAsync_ReservationCommit_ShouldAllowRelationPlanningAsync()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -328,12 +328,15 @@ public sealed class SqlSequenceSqlTests
             await planning.Task.WaitAsync(timeout.Token);
 
             // Act / Assert
-            query.IsCompleted.ShouldBeFalse();
+            await query.WaitAsync(timeout.Token);
+            watch.Stop();
+            release.IsSet.ShouldBeFalse();
+            allocation.IsCompleted.ShouldBeFalse();
             reservations.ShouldBe(1);
             release.Set();
             await allocation.WaitAsync(timeout.Token);
-            await query.WaitAsync(timeout.Token);
-            _output.WriteLine($"Relation planning under one deliberately held reservation: {watch.Elapsed.TotalMilliseconds:F3} ms including test gate; reservations={reservations}. Scalar planning keeps SQ-S1's monitor-free generation reads.");
+            reservations.ShouldBe(1);
+            _output.WriteLine($"Relation planning during a held reservation took {watch.Elapsed.TotalMilliseconds:F3} ms with {reservations} reservation.");
         }
         finally
         {

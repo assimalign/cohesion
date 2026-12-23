@@ -237,7 +237,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         database.IsOffline.ShouldBeFalse();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - A held checkpoint makes the next ordinary index chunk wait and retry (#1808)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - A held checkpoint makes the next ordinary index chunk wait before entry (#1808)")]
     public async Task ExecuteAsync_HeldCheckpointBetweenChunks_ShouldRetryWithoutAbandoningOwner()
     {
         // Arrange: keep the pause open so the checkpoint worker cannot win the race.
@@ -266,7 +266,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         var building = Task.Run(async () => await writer.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: guard.Token), guard.Token);
         try
         {
-            // Act: observe the actual refused/waiting admission, rather than a duration.
+            // Act: observe the actual admission wait, rather than a duration.
             while (!events.Events.Any(item => item.EventId == 25 && Equals(item.Payload![0], database.DataStorage.Name.ToString())))
             {
                 if (building.IsCompleted) { await building; }
@@ -275,11 +275,13 @@ public sealed partial class SqlPhysicalMaintenanceTests
             building.IsCompleted.ShouldBeFalse();
             Volatile.Read(ref committed).ShouldBe(1);
             gate.IsAdmissionPaused.ShouldBeTrue();
-            gate.JournalSizeLimit = 0; holder.Rollback(); database.DataStorage.CheckpointJournalSize = 0;
+            gate.JournalSizeLimit = long.MaxValue;
+            holder.Rollback();
+            database.DataStorage.CheckpointJournalSize = 0;
             database.Coordinator.Checkpoint(guard.Token);
             await building.WaitAsync(guard.Token);
 
-            // Assert: the retried chunk contributes each row once, and publication succeeds.
+            // Assert: the resumed chunk contributes each row once, and publication succeeds.
             committed.ShouldBe(3);
             var registration = database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();

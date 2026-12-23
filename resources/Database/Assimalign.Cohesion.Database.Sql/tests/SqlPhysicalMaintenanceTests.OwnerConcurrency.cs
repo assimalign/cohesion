@@ -65,7 +65,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Index prune reads retirement without waiting on the catalog monitor (#1808)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Index prune reads retirement without waiting on the catalog writer or image monitor (#1808)")]
     public async Task PruneAsync_CatalogMonitorHeld_ShouldReadPublishedRetirementSet()
     {
         // Arrange: use a 30-second hang guard, never a timing assertion.
@@ -76,7 +76,15 @@ public sealed partial class SqlPhysicalMaintenanceTests
         await writer.ExecuteAsync("CREATE TABLE t(a INT PRIMARY KEY)", cancellationToken: guard.Token);
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        var holder = Task.Run(() => { lock (CatalogMonitor(database.Catalog)) { entered.Set(); release.Wait(); } });
+        var holder = Task.Run(() =>
+        {
+            lock (CatalogWriter(database.Catalog))
+            lock (CatalogMonitor(database.Catalog))
+            {
+                entered.Set();
+                release.Wait(guard.Token);
+            }
+        });
         entered.Wait(guard.Token);
         try
         {
@@ -99,7 +107,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         await using var writer = await database.CreateSessionAsync(guard.Token);
         await writer.ExecuteAsync("CREATE TABLE t(v INT)", cancellationToken: guard.Token);
         var table = database.Catalog.CaptureSnapshot().Tables.Single();
-        ulong owner = database.Catalog.ReserveIndexTreeOwner(table.ObjectId, guard.Token);
+        ulong owner = await database.Catalog.ReserveIndexTreeOwnerAsync(table.ObjectId, guard.Token);
         var current = database.Catalog.CaptureTableReclamations().Single(item => item.ObjectId == owner).Intent;
         var stale = new SqlReclamationIntent(current.PageId, current.SlotIndex);
 
@@ -115,8 +123,8 @@ public sealed partial class SqlPhysicalMaintenanceTests
         database.Catalog.IsCurrentTableReclamation(owner, current).ShouldBeFalse();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Session index owner reservations retain the caller's lock timeout (#1808)")]
-    public async Task ExecuteAsync_CatalogReservationPaused_ShouldApplyLockTimeout()
+    [Fact(DisplayName = "Cohesion Test [Sql] - An index statement waits longer than the caller's lock timeout for admission (#1808)")]
+    public async Task ExecuteAsync_CatalogReservationPaused_ShouldOutwaitLockTimeoutAsync()
     {
         // Arrange.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -132,10 +140,23 @@ public sealed partial class SqlPhysicalMaintenanceTests
         try
         {
             // Act.
-            var error = await Should.ThrowAsync<SqlTimeoutException>(async () => await writer.ExecuteAsync("CREATE INDEX ix ON t(v)", cancellationToken: guard.Token));
+            using var events = new EventSourceRecorder(EventSource.GetSources().Single(source =>
+                source.Name == "Assimalign.Cohesion.Database.Transactions"), EventLevel.Verbose);
+            var creating = writer.ExecuteAsync("CREATE INDEX ix ON t(v)", cancellationToken: guard.Token).AsTask();
+            while (!events.Events.Any(item => item.EventId == 25 && Equals(item.Payload![0], SqlTestCatalog.Storage(database).Name.ToString())))
+            {
+                if (creating.IsCompleted) { await creating; break; }
+                await Task.Delay(1, guard.Token);
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(200), guard.Token);
 
             // Assert.
-            error.Diagnostics.ShouldContain(item => item.Code == "CK04014");
+            creating.IsCompleted.ShouldBeFalse();
+            gate.JournalSizeLimit = long.MaxValue;
+            holder.Rollback();
+            gate.TryCheckpoint(TimeSpan.FromSeconds(10), guard.Token).ShouldBeTrue();
+            (await creating.WaitAsync(guard.Token)).Diagnostics.ShouldBeEmpty();
+            database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem().Definition.Name.ShouldBe("ix");
             guard.IsCancellationRequested.ShouldBeFalse();
         }
         finally { gate.JournalSizeLimit = 0; holder.Dispose(); SqlTestCatalog.Checkpoint(database); }
@@ -171,6 +192,9 @@ public sealed partial class SqlPhysicalMaintenanceTests
         completed.ShouldBe(buildCallback ? 1 : 0);
         retired.ShouldBe(1);
     }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_writer")]
+    private static extern ref object CatalogWriter(SqlCatalog catalog);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_sync")]
     private static extern ref object CatalogMonitor(SqlCatalog catalog);

@@ -17,8 +17,18 @@ internal sealed class SqlDdlInterlock
     private string? _schema;
     private int _statements;
     private int _metadataStatements;
-    private bool _definitionStatement;
+    private volatile bool _definitionStatement;
     private TaskCompletionSource? _metadataChanged;
+
+    // Preserve the immediate refusal while a definition writer waits for a checkpoint.
+    // This takes no lease. EnterMetadata checks again after journal admission.
+    internal void CheckForDefinition(string database)
+    {
+        if (_definitionStatement)
+        {
+            throw new DatabaseObjectLockedException(database, database, "SQL definition DDL");
+        }
+    }
 
     // A definition can refuse conflicting admission before reading the catalog, without
     // owning a lease during snapshot capture or any subsequent transaction-lock wait.

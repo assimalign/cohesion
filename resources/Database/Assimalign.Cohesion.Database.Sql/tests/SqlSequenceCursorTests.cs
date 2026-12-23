@@ -263,7 +263,7 @@ public sealed class SqlSequenceCursorTests
         {
             entered.Wait(timeout.Token);
 
-            // Act: completion is required while the reservation still owns the monitor.
+            // Act: completion is required while the reservation still owns _writer.
             planning = DedicatedTestTask.Run(() => Task.FromResult(new SqlPlanner(catalog, null).Plan(expression)), timeout.Token);
             var plan = await planning.WaitAsync(timeout.Token);
 

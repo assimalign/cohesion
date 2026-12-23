@@ -213,7 +213,7 @@ internal sealed class SqlIndexManager
     {
         var removed = DetachIndex(table, name, token, out ulong owner);
         if (removed is null) { return default; }
-        // Catalog -> directory is the publication lock order. Never call back into
+        // The catalog writer detaches under the directory lock after image publication. Never call back into
         // the catalog while holding the directory monitor, including failure cleanup.
         if (owner == 0) { return default; }
         if (abandonOwner) { _abandonOwner(owner); }

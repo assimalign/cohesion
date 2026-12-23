@@ -77,7 +77,8 @@ internal sealed partial class SqlPlanExecutor
         int[] ordinals, SqlStatementContext statement, CancellationToken token)
     {
         // BulkBuild opens its own physical brackets outside the root apply.
-        TransactionCheckpointInterlock.ForStorage(_storage).ThrowIfWriteNested();
+        var gate = TransactionCheckpointInterlock.ForStorage(_storage);
+        gate.ThrowIfWriteNested();
         // The DDL table lock excludes writers. Retain only the sorted build
         // streams, charging capacity, key and position bytes before retaining.
         using var memory = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);
@@ -128,9 +129,16 @@ internal sealed partial class SqlPlanExecutor
             using var build = posting.BulkBuild(snapshot, documents, terms, token).GetEnumerator();
             while (true)
             {
-                long start = _storage.JournalLength;
-                IndexBuildBoundary?.Invoke("chunk-start", 0, start);
-                bool more = build.MoveNext();
+                IndexBuildBoundary?.Invoke("chunk-start", 0, _storage.JournalLength);
+                // Each move writes one batch or installs the completed dictionary.
+                // Admission precedes every page latch and may truncate the journal.
+                long start;
+                bool more;
+                using (gate.EnterIndependent("SqlIndexBuild", unchecked((long)builder.Sequence.Value), token))
+                {
+                    start = _storage.JournalLength;
+                    more = build.MoveNext();
+                }
                 IndexBuildBoundary?.Invoke(more ? "chunk-committed" : "posting-installed", more ? build.Current : 0, _storage.JournalLength);
                 await CheckpointReplacementCopyAsync(statement, start, token).ConfigureAwait(false);
                 if (!more) { break; }
