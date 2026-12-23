@@ -4,6 +4,7 @@ using System.IO;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
 namespace Assimalign.Cohesion.Database.Documents.Storage.Tests;

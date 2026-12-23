@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Storage;
 
 using Shouldly;

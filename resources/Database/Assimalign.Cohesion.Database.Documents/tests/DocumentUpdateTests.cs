@@ -10,7 +10,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Documents.Internal;
-using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Transactions;
 

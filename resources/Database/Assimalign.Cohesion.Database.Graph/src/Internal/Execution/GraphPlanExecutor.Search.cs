@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Protocol;
-using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types.Text;

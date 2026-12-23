@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Graph;
-using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.KeyValuePair;
 using Assimalign.Cohesion.Database.Transactions;
@@ -85,14 +84,18 @@ public sealed class DatabaseIndexPruneTests
     private static extern TransactionCoordinator Coordinator(GraphDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IndexManager")]
     private static extern BTreeIndexManager Indexes(KeyValueDatabase database);
+
+    private const string graphStore = "Assimalign.Cohesion.Database.Graph.Internal.GraphStore, Assimalign.Cohesion.Database.Graph";
+
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Store")]
-    private static extern GraphStore Store(GraphDatabase database);
+    [return: UnsafeAccessorType(graphStore)]
+    private static extern object Store(GraphDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_indexes")]
-    private static extern ref BTreeIndexManager Indexes(GraphStore store);
+    private static extern ref BTreeIndexManager Indexes([UnsafeAccessorType(graphStore)] object store);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_storage")]
     private static extern ref Storage.Storage Storage(TransactionCoordinator coordinator);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OpenIndexes")]
-    private static extern void ReloadIndexes(GraphStore store);
+    private static extern void ReloadIndexes([UnsafeAccessorType(graphStore)] object store);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_EntriesExamined")]
     private static extern long Examined(BTreeCursor cursor);
 }

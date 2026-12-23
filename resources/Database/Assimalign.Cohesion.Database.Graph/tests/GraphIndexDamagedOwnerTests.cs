@@ -6,6 +6,7 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -47,7 +48,7 @@ public sealed class GraphIndexDamagedOwnerTests
         {
             using var storage = strategy.OpenStorage("source", null);
             await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
-            var direct = Should.Throw<StorageCorruptionException>(() => Storage.GraphStore.Open(storage, coordinator));
+            var direct = Should.Throw<StorageCorruptionException>(() => GraphStore.Open(storage, coordinator));
             direct.Code.ShouldBe("CK06003");
         }
         else
@@ -77,7 +78,7 @@ public sealed class GraphIndexDamagedOwnerTests
         database.Store.BeforeIndexRegistrationInsert = () =>
         {
             database.DataStorage.GetOwnerIndexPages(owner).ShouldHaveSingleItem();
-            var status = typeof(Storage.GraphStore).GetMethod("RetirementStatus", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            var status = typeof(GraphStore).GetMethod("RetirementStatus", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                 .Invoke(database.Store, [owner, database.Coordinator.Manager.OldestActive, false]);
             status.ShouldBe(1, "the creator must pin even an unregistered reserved owner");
             refusals++;

@@ -1,12 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
-
-using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Storage;
-using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.AotSample;
 
@@ -14,57 +10,40 @@ internal static class PostingStoreSmoke
 {
     internal static async Task<bool> RunAsync()
     {
-        var term = new IndexKey("energy"u8.ToArray());
-        PostingTerm[] terms = [new(term, new byte[] { 1, 64 })];
-        using var data = new MemoryStream();
-        using var journal = new MemoryStream();
-        using var backup = new MemoryStream();
-        IReadOnlyList<PostingIndexRegistration> registrations;
-        var reader = new TransactionSnapshot(new(50), default, new(51), []);
-        using (var storage = SqlStorage.Create(data, journal, backup, "posting-smoke"))
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        string root = Path.Combine(Path.GetTempPath(), "cohesion-sql-postings-" + Guid.NewGuid().ToString("N"));
+        try
         {
-            await using var transactions = TransactionManager.Create(new LockManager(), VersionStore.CreateInMemory());
-            var create = await transactions.BeginAsync();
-            using var bracket = storage.BeginTransaction();
-            var trees = BTreeIndexManager.Create(new BTreeIndexManagerOptions { Storage = storage, TransactionSource = _ => bracket });
-            var manager = PostingIndexManager.Create(trees);
-            var index = await manager.CreateIndexAsync(create, 1, "terms");
-            await index.InsertAsync(create, 5, 3, terms);
-            await index.InsertAsync(create, 8, 4, terms);
-            bracket.Commit();
-            await transactions.CommitAsync(create);
-            registrations = manager.ExportRegistrations();
-            await using (var before = index.OpenCursor(reader, term))
+            await using (var engine = SqlDatabaseEngine.Create("postings", new() { RootPath = root }))
             {
-                if (!await before.MoveNextAsync() || before.CurrentEntryReference != 5 ||
-                    !await before.MoveNextAsync() || before.CurrentEntryReference != 8 || await before.MoveNextAsync()) { return false; }
+                var database = await engine.CreateDatabaseAsync("search", token);
+                await using var session = await database.CreateSessionAsync(token);
+                await session.ExecuteAsync("CREATE TABLE docs(id INT, body TEXT)", cancellationToken: token);
+                await session.ExecuteAsync("CREATE INDEX terms ON docs USING FULLTEXT(body)", cancellationToken: token);
+                await session.ExecuteAsync("INSERT INTO docs VALUES (5,'wind energy'),(8,'solar energy')", cancellationToken: token);
+                if (!await MatchesAsync(session, [5, 8], token)) { return false; }
+                await session.ExecuteAsync("DELETE FROM docs WHERE id = 5", cancellationToken: token);
+                if (!await MatchesAsync(session, [8], token)) { return false; }
             }
-            var remove = await transactions.BeginAsync();
-            using var delete = storage.BeginTransaction();
-            await index.DeleteAsync(delete, remove.Snapshot, 5, terms);
-            delete.Commit();
-            await transactions.CommitAsync(remove);
-            storage.Checkpoint();
-        }
 
-        using var reopened = SqlStorage.Open(Copy(data), Copy(journal), Copy(backup));
-        var reopenedTrees = BTreeIndexManager.Create(new BTreeIndexManagerOptions
+            await using var reopened = SqlDatabaseEngine.Create("postings", new() { RootPath = root });
+            var recovered = await reopened.OpenDatabaseAsync("search", token);
+            await using var reader = await recovered.CreateSessionAsync(token);
+            return await MatchesAsync(reader, [8], token);
+        }
+        finally
         {
-            Storage = reopened,
-            TransactionSource = _ => throw new InvalidOperationException(),
-        });
-        var attached = PostingIndexManager.Create(reopenedTrees, registrations);
-        if (!attached.TryGetIndex(1, "terms", out var recovered)) { return false; }
-        await using var cursor = recovered.OpenCursor(reader, term);
-        return await cursor.MoveNextAsync() && cursor.CurrentEntryReference == 8 &&
-            cursor.CurrentPayload.Span.SequenceEqual(terms[0].Payload.Span) &&
-            !await cursor.MoveNextAsync() && recovered.GetCounters(term).PostingCount == 2;
+            if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); }
+        }
     }
 
-    private static MemoryStream Copy(MemoryStream source)
+    private static async Task<bool> MatchesAsync(SqlDatabaseSession session, int[] expected, CancellationToken cancellationToken)
     {
-        var copy = new MemoryStream();
-        copy.Write(source.ToArray());
-        return copy;
+        const string query = "SELECT id FROM docs WHERE to_tsvector(body) @@ to_tsquery('energy') ORDER BY id";
+        var plan = await Program.RowsAsync(session, "EXPLAIN " + query, cancellationToken);
+        if (!plan.Any(row => Equals(row[2], "FullTextIndexScan"))) { return false; }
+        var rows = await Program.RowsAsync(session, query, cancellationToken);
+        return rows.Select(row => (int)row[0]!).SequenceEqual(expected);
     }
 }

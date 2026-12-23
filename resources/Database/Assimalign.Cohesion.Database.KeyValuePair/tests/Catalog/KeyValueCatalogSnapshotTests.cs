@@ -6,7 +6,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
-using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Catalog.Tests;
 

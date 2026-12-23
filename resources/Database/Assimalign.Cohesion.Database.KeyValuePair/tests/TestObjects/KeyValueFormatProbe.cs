@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using Shouldly;
 
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
-using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.FormatProbeFixture;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;

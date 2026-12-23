@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
@@ -79,7 +80,7 @@ public sealed class GraphVectorDifferentialTests
         try
         {
             var nodes = database.Store.GetNodes(null, pin.Snapshot);
-            var allEdges = new List<Storage.StoredGraphRelationship>();
+            var allEdges = new List<StoredGraphRelationship>();
             foreach (var sink in nodes.Where(node => node.Labels.Contains("Sink")))
             { allEdges.AddRange(await database.Store.GetIncidentAsync(sink.Id, pin.Snapshot)); }
             allEdges.Count.ShouldBe(12);

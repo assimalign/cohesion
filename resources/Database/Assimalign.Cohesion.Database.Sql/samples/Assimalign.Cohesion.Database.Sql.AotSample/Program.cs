@@ -1030,7 +1030,7 @@ internal static class Program
         return slug.ToString();
     }
 
-    private static async Task<object?[][]> RowsAsync(SqlDatabaseSession session, string sql, CancellationToken cancellationToken = default)
+    internal static async Task<object?[][]> RowsAsync(SqlDatabaseSession session, string sql, CancellationToken cancellationToken = default)
     {
         await using var result = (DatabaseResultSet)await session.ExecuteAsync(sql, cancellationToken: cancellationToken);
         var rows = new List<object?[]>();

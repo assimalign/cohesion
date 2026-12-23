@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
-using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Graph.RecoveryFixture;
@@ -26,7 +25,7 @@ internal sealed class GraphAllocationProbe
     internal GraphAllocationProbe(GraphDatabase database, bool textIndexed)
     {
         _baseline = textIndexed ? 54136 : 53264;
-        _storage = DataStorage(database);
+        _storage = (Assimalign.Cohesion.Database.Storage.Storage)DataStorage(database);
         SetCommitting(_storage, _ => Record("committing"));
         PageWrite(_storage) = _ => Record("page-write");
         var store = Store(database);
@@ -72,10 +71,15 @@ internal sealed class GraphAllocationProbe
         _touched[_count] = WriteLocks(_storage).Count;
         _names[_count++] = name;
     }
+
+    private const string graphStore = "Assimalign.Cohesion.Database.Graph.Internal.GraphStore, Assimalign.Cohesion.Database.Graph";
+
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Store")]
-    private static extern GraphStore Store(GraphDatabase database);
+    [return: UnsafeAccessorType(graphStore)]
+    private static extern object Store(GraphDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_DataStorage")]
-    private static extern GraphStorage DataStorage(GraphDatabase database);
+    [return: UnsafeAccessorType("Assimalign.Cohesion.Database.Graph.Internal.GraphStorage, Assimalign.Cohesion.Database.Graph")]
+    private static extern object DataStorage(GraphDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_activeBrackets")]
     private static extern ref Dictionary<StorageTransaction, (string Class, long Owner)> Brackets(Assimalign.Cohesion.Database.Storage.Storage storage);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_pageWriteLocks")]
@@ -87,11 +91,11 @@ internal sealed class GraphAllocationProbe
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "PagePinnedForWrite")]
     private static extern ref Action<PageId>? PageWrite(Assimalign.Cohesion.Database.Storage.Storage storage);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_OnLabelEntryRead")]
-    private static extern void SetLabelRead(GraphStore store, Action? value);
+    private static extern void SetLabelRead([UnsafeAccessorType(graphStore)] object store, Action? value);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_OnLabelIndexChanged")]
-    private static extern void SetLabelChanged(GraphStore store, Action? value);
+    private static extern void SetLabelChanged([UnsafeAccessorType(graphStore)] object store, Action? value);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_OnIndexDefinitionRead")]
-    private static extern void SetDefinitionRead(GraphStore store, Action? value);
+    private static extern void SetDefinitionRead([UnsafeAccessorType(graphStore)] object store, Action? value);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AfterApply")]
-    private static extern void SetApplied(GraphStore store, Action? value);
+    private static extern void SetApplied([UnsafeAccessorType(graphStore)] object store, Action? value);
 }

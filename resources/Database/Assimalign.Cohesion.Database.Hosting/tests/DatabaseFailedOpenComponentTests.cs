@@ -128,7 +128,7 @@ public sealed class DatabaseFailedOpenComponentTests
         var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions { ReopenOfflineDatabases = false });
         builder.AddEngine(engine);
         await using var application = builder.Build(guard.Token);
-        DataStorage(database).TakeOffline(StorageOfflineCause.CheckpointFailures, "SECRET-sentinel", new InvalidOperationException("SECRET-sentinel"));
+        ((Storage.Storage)DataStorage(database)).TakeOffline(StorageOfflineCause.CheckpointFailures, "SECRET-sentinel", new InvalidOperationException("SECRET-sentinel"));
         (await application.Context.GetHealthAsync("database/manual/offline", guard.Token)).Status.ShouldBe(DatabaseHealthStatus.Unhealthy);
         SetBeforeProvisioning(engine, _ => throw new DatabaseException("SECRET-sentinel",
             [new Diagnostic { Code = "CS06041", Message = "SECRET-sentinel", Severity = DiagnosticSeverity.Error }]));
@@ -241,7 +241,8 @@ public sealed class DatabaseFailedOpenComponentTests
     private static extern void SetBeforeProvisioning(SqlDatabaseEngine engine, Action<SqlDatabase>? action);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_DataStorage")]
-    private static extern Sql.Storage.SqlStorage DataStorage(SqlDatabase database);
+    [return: UnsafeAccessorType("Assimalign.Cohesion.Database.Sql.Internal.SqlStorage, Assimalign.Cohesion.Database.Sql")]
+    private static extern object DataStorage(SqlDatabase database);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_pendingReopens")]
     private static extern ref IReadOnlyList<ReopenState> Pending(DatabaseReopenService service);

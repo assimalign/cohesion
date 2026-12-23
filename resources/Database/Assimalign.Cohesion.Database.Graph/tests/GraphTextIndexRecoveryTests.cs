@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Transactions;
@@ -68,7 +69,7 @@ public sealed class GraphTextIndexRecoveryTests
             try { largeTree = database.Store.GetIndexIdentities(context.Snapshot).Single().Id; }
             finally { await database.Coordinator.RollbackAsync(context, token); }
             largeRoot = GraphTextIndexTests.ReadIndexRoot(database, largeTree);
-            database.DataStorage.GetOwnerIndexPages(largeTree).Count.ShouldBeGreaterThan(Graph.Storage.GraphStore.IndexReclaimPageLimit);
+            database.DataStorage.GetOwnerIndexPages(largeTree).Count.ShouldBeGreaterThan(GraphStore.IndexReclaimPageLimit);
         }
         if (drop || update) { CaptureIdentity(); }
         if (reclamation)

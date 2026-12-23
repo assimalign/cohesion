@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Graph.Language;
-using Assimalign.Cohesion.Database.Graph.Storage;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
 
@@ -48,7 +47,7 @@ internal static partial class GraphPlanExecutor
             }
 
             public global::Assimalign.Cohesion.Database.Graph.Internal.GraphPlanExecutor.EdgeTask Hop => _target.Hop;
-            public global::System.Collections.Generic.IAsyncEnumerator<global::Assimalign.Cohesion.Database.Graph.Storage.StoredGraphRelationship> Edges => _target.Edges;
+            public global::System.Collections.Generic.IAsyncEnumerator<global::Assimalign.Cohesion.Database.Graph.Internal.StoredGraphRelationship> Edges => _target.Edges;
         }
     }
     private sealed record RepeatTask(GraphPathSegment Segment, bool Forward, int Count, string[] Names, PathTask? Next) : PathTask;
