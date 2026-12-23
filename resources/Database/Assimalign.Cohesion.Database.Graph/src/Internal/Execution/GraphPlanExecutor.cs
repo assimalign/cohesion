@@ -200,7 +200,7 @@ internal static partial class GraphPlanExecutor
             {
                 if (database.Store.HasSearchIndexes)
                 { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token, operation.EnsureQueryBudget().Consume, operation.Updates.Charge).ConfigureAwait(false); }
-                else { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token).ConfigureAwait(false); }
+                else { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token, visit: null, reserve: null).ConfigureAwait(false); }
             }
             operation.Updates.DeletedRelationship(id.Value);
         }
@@ -216,7 +216,7 @@ internal static partial class GraphPlanExecutor
             {
                 if (database.Store.HasBudgetedIndexes)
                 { await database.Store.DeleteNodeAsync(id.Value, deletion.Detach, operation.Context, token, operation.EnsureQueryBudget().Consume, operation.Updates.Charge).ConfigureAwait(false); }
-                else { await database.Store.DeleteNodeAsync(id.Value, deletion.Detach, operation.Context, token).ConfigureAwait(false); }
+                else { await database.Store.DeleteNodeAsync(id.Value, deletion.Detach, operation.Context, token, visit: null, reserve: null).ConfigureAwait(false); }
             }
             operation.Updates.DeletedNode(id.Value);
         }

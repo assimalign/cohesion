@@ -12,13 +12,9 @@ using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
-/// <summary>Transactional graph records, label and relationship-type postings, adjacency, and exact or trigram node-property indexes over a shared coordinator.</summary>
-/// <remarks>
-/// <b>Shape (concrete-types plan, phase 4, #1260).</b> One sealed type with a private constructor
-/// behind <see cref="Open"/>: it replaces the former <c>IGraphStore</c> interface, the
-/// <c>GraphStore</c> static factory and their internal implementation (the triplet of
-/// <c>database-area.md</c> rule 1).
-/// </remarks>
+/// <summary>
+/// Transactional graph records, label and relationship-type postings, adjacency, and exact or trigram node-property indexes over a shared coordinator.
+/// </summary>
 [global::System.Diagnostics.DebuggerDisplay("GraphStore")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphStore.DebugView))]
 internal sealed partial class GraphStore
@@ -139,11 +135,7 @@ internal sealed partial class GraphStore
         private sealed class DebugView { public DebugView(DirectoryUndo value) { _ = value; } }
     }
 
-    /// <summary>Loads graph directories and physical B+Tree registrations.</summary>
-    /// <param name="storage">Graph file set.</param><param name="coordinator">Coordinator bound to the same file set.</param><returns>The graph store.</returns>
-    /// <exception cref="ArgumentNullException">A required dependency is null.</exception>
-    /// <exception cref="IndexFormatException">An index tree is in another B-tree page format.</exception>
-    /// <exception cref="StorageCorruptionException">A graph record is malformed, uses an unsupported format, or an unknown index-owner page fails checksum verification.</exception>
+    // The coordinator must be bound to the same file set as the graph directories and registered trees.
     public static GraphStore Open(GraphStorage storage, TransactionCoordinator coordinator)
     {
         ArgumentNullException.ThrowIfNull(storage);
@@ -162,10 +154,6 @@ internal sealed partial class GraphStore
     /// attaches the trees. Registration records carry no MVCC stamps, so they read the
     /// same before and after the scrub.
     /// </summary>
-    /// <param name="storage">Graph file set.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="storage"/> is null.</exception>
-    /// <exception cref="IndexFormatException">An index tree is in another B-tree page format.</exception>
-    /// <exception cref="StorageCorruptionException">A graph record or registration has an unsupported format (<c>CG06017</c>), or a persisted index registration is malformed.</exception>
     public static void EnsureIndexFormat(GraphStorage storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
@@ -202,20 +190,8 @@ internal sealed partial class GraphStore
             entry.Registration.Definition.Kind == IndexKind.Hnsw).Select(entry => VectorRegistration(entry.Registration)));
     }
 
-    /// <summary>Creates a node and maintains its label and property indexes.</summary>
-    /// <param name="labelIds">The nonempty catalog identity for each label. The caller resolves these identities from the catalog.</param>
-    /// <param name="node">The complete node with an identity reserved from the backing storage.</param><param name="context">Owning transaction.</param><param name="cancellationToken">Cancellation token.</param><returns>The created node.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="node"/> has null labels or properties, or <paramref name="labelIds"/> or <paramref name="context"/> is null.</exception>
-    /// <exception cref="ArgumentException">The identity already exists, a label or property key is null or whitespace, a label has no nonempty catalog identity, or a property value is not a supported scalar.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The identity is zero.</exception>
-    /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    /// <exception cref="GraphElementTooLargeException">The labels and properties exceed one graph record, or an indexed property value exceeds the index key.</exception>
-    /// <exception cref="TransactionAbortedException">The transaction ended while waiting for its writer lock.</exception>
-    public ValueTask<StoredGraphNode> CreateNodeAsync(StoredGraphNode node,
-        IReadOnlyDictionary<string, Guid> labelIds, TransactionContext context, CancellationToken cancellationToken = default)
-        => CreateNodeAsync(node, labelIds, context, cancellationToken, null, null);
-
+    // The engine reserves the node id and resolves each label to its stable catalog id.
+    // Record, label and property index changes belong to one statement.
     internal async ValueTask<StoredGraphNode> CreateNodeAsync(StoredGraphNode node,
         IReadOnlyDictionary<string, Guid> labelIds, TransactionContext context, CancellationToken cancellationToken,
         Action<int>? visit, Action<long>? reserve)
@@ -257,14 +233,8 @@ internal sealed partial class GraphStore
         return node;
     }
 
-    /// <summary>Finds a node visible to a snapshot.</summary>
-    /// <param name="id">Node identity.</param><param name="snapshot">Visibility snapshot.</param><returns>The visible node or null.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
     public StoredGraphNode? FindNode(ulong id, TransactionSnapshot snapshot) => Find(1, id, snapshot)?.Record.Node;
 
-    /// <summary>Finds a visible relationship.</summary>
-    /// <param name="id">Relationship identity.</param><param name="snapshot">Visibility snapshot.</param><returns>The visible relationship or null.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
     public StoredGraphRelationship? FindRelationship(ulong id, TransactionSnapshot snapshot) => Find(2, id, snapshot)?.Record.Relationship;
 
     // MERGE freshness uses the physical version, so a replacement that restores the same
@@ -275,14 +245,13 @@ internal sealed partial class GraphStore
         return found is null ? null : (found.Value.Reference.Writer, found.Value.Reference.Revision);
     }
 
-    /// <summary>Enumerates visible nodes in identity order, seeking MVCC label postings when a label is specified.</summary>
-    /// <param name="label">Optional label.</param><param name="snapshot">Visibility snapshot.</param><returns>The visible nodes.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="StorageCorruptionException">A selected record or label posting is malformed, or a required tree is missing.</exception>
+    /// <summary>
+    /// Enumerates visible nodes in identity order, seeking MVCC label postings when a label is specified.
+    /// </summary>
     public IReadOnlyList<StoredGraphNode> GetNodes(string? label, TransactionSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (label is not null) { return ScanLabel(label, snapshot); }
+        if (label is not null) { return ScanLabels([label], snapshot, CancellationToken.None); }
         return Ids(1).Select(id => FindNode(id, snapshot)).Where(node => node.HasValue)
             .Select(node => node!.Value).OrderBy(node => node.Id).ToArray();
     }
@@ -345,21 +314,10 @@ internal sealed partial class GraphStore
         }
     }
 
-    /// <summary>Atomically creates a relationship, its type posting and both endpoint adjacency entries.</summary>
-    /// <param name="relationship">The complete relationship with an identity reserved from the backing storage.</param>
-    /// <param name="typeId">The stable catalog identity of the relationship type; never a name hash. The store does not verify that this identity matches <c>relationship.Type</c>; the engine resolves it from the catalog.</param>
-    /// <param name="context">Owning transaction.</param><param name="cancellationToken">Cancellation token.</param><returns>The created relationship.</returns>
-    /// <exception cref="InvalidOperationException">An endpoint does not exist in the latest committed view, or <paramref name="context"/> is not active.</exception>
-    /// <exception cref="TransactionAbortedException">An endpoint was deleted after the transaction snapshot, or the transaction ended while waiting for its writer lock.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="relationship"/> has null properties, or <paramref name="context"/> is null.</exception>
-    /// <exception cref="ArgumentException">The identity already exists, the type identity is empty, the type or a property key is null or whitespace, or a property value is not a supported scalar.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The identity is zero.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    /// <exception cref="GraphElementTooLargeException">The type and properties exceed one graph record.</exception>
-    public ValueTask<StoredGraphRelationship> CreateRelationshipAsync(StoredGraphRelationship relationship, Guid typeId,
-        TransactionContext context, CancellationToken cancellationToken = default)
-        => CreateRelationshipAsync(relationship, typeId, context, cancellationToken, null);
-
+    // The engine reserves the relationship id and resolves typeId from the catalog.
+    // The store relies on it matching relationship.Type. A concurrent endpoint deletion
+    // after the snapshot aborts the transaction.
+    // The type posting and both adjacency entries are atomic with the relationship.
     internal async ValueTask<StoredGraphRelationship> CreateRelationshipAsync(StoredGraphRelationship relationship, Guid typeId,
         TransactionContext context, CancellationToken cancellationToken, Action<StoredGraphNode, StoredGraphNode>? validateEndpoints,
         Action<int>? visit = null, Action<long>? reserve = null)
@@ -403,15 +361,12 @@ internal sealed partial class GraphStore
         return record.Relationship!.Value;
     }
 
-    /// <summary>Seeks the shared B+Tree for a node's incident relationships; self-loops appear once.</summary>
-    /// <param name="nodeId">Node identity.</param><param name="snapshot">Visibility snapshot.</param><param name="cancellationToken">Cancellation token.</param><returns>Visible incident relationships ordered by identity.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    // The adjacency tree yields self-loops once. A detached delete needs identity order.
     public async ValueTask<IReadOnlyList<StoredGraphRelationship>> GetIncidentAsync(ulong nodeId, TransactionSnapshot snapshot,
         CancellationToken cancellationToken = default)
     {
         var result = new List<StoredGraphRelationship>();
-        await foreach (var edge in GetIncidentAsync(nodeId, GraphIncidentDirection.Both, null, snapshot, cancellationToken).ConfigureAwait(false))
+        await foreach (var edge in StreamIncidentRangeAsync(nodeId, GraphIncidentDirection.Both, null, snapshot, null, cancellationToken).ConfigureAwait(false))
         { result.Add(edge); }
         result.Sort(static (left, right) => left.Id.CompareTo(right.Id));
         return result;
@@ -449,26 +404,9 @@ internal sealed partial class GraphStore
         }
     }
 
-    /// <summary>Streams visible relationships from indexed endpoint, direction and catalog-type ranges.</summary>
-    /// <param name="nodeId">Incident node identity.</param>
-    /// <param name="direction">Direction relative to the incident node.</param>
-    /// <param name="typeIds">Catalog type identities, or null for all types; an empty collection matches nothing.</param>
-    /// <param name="snapshot">Visibility snapshot, retained by the caller throughout enumeration.</param>
-    /// <param name="cancellationToken">Cancels seeking and reading, including an empty lookup.</param>
-    /// <returns>Visible relationships, each identity once; ordering is unspecified across ranges.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="direction"/> is undefined.</exception>
-    /// <exception cref="StorageCorruptionException">A selected relationship record or adjacency key is malformed.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <remarks>Enumeration owns only B+Tree cursors. Disposal, cancellation and caller exceptions close them without taking a graph writer lock.</remarks>
-    public async IAsyncEnumerable<StoredGraphRelationship> GetIncidentAsync(ulong nodeId, GraphIncidentDirection direction,
-        IReadOnlyCollection<Guid>? typeIds, TransactionSnapshot snapshot,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        await foreach (var edge in StreamIncidentRangeAsync(nodeId, direction, typeIds, snapshot, null, cancellationToken).ConfigureAwait(false))
-        { yield return edge; }
-    }
-
+    // The caller holds the snapshot. A null filter includes every type, an empty one none.
+    // Each visible identity occurs once, with no order across ranges. Cursors close on
+    // cancellation or disposal without taking the graph writer lock.
     internal async IAsyncEnumerable<StoredGraphRelationship> StreamIncidentRangeAsync(ulong nodeId, GraphIncidentDirection direction,
         IReadOnlyCollection<Guid>? typeIds, TransactionSnapshot snapshot, Action<ulong>? reserve,
         [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -510,15 +448,7 @@ internal sealed partial class GraphStore
         }
     }
 
-    /// <summary>Deletes a node, atomically cascading incident relationships when requested.</summary>
-    /// <param name="id">Node identity.</param><param name="detach">Whether to cascade relationships.</param><param name="context">Owning transaction.</param><param name="cancellationToken">Cancellation token.</param><returns>A task representing deletion.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">A connected node is deleted without detach, or <paramref name="context"/> is not active.</exception>
-    /// <exception cref="TransactionAbortedException">The node or its incident relationships changed after the snapshot, or the transaction ended while waiting for its writer lock.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    public ValueTask DeleteNodeAsync(ulong id, bool detach, TransactionContext context, CancellationToken cancellationToken = default)
-        => DeleteNodeAsync(id, detach, context, cancellationToken, null, null);
-
+    // A detached delete removes the incident relationships atomically with the node.
     internal async ValueTask DeleteNodeAsync(ulong id, bool detach, TransactionContext context, CancellationToken cancellationToken,
         Action<int>? visit, Action<long>? reserve)
     {
@@ -554,15 +484,7 @@ internal sealed partial class GraphStore
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Deletes a relationship, its type posting and its adjacency entries atomically.</summary>
-    /// <param name="id">Relationship identity.</param><param name="context">Owning transaction.</param><param name="cancellationToken">Cancellation token.</param><returns>A task representing deletion.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
-    /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
-    /// <exception cref="TransactionAbortedException">The relationship changed after the transaction snapshot, or the transaction ended while waiting for its writer lock.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    public ValueTask DeleteRelationshipAsync(ulong id, TransactionContext context, CancellationToken cancellationToken = default)
-        => DeleteRelationshipAsync(id, context, cancellationToken, null, null);
-
+    // The type posting and both adjacency entries are deleted with the relationship.
     internal async ValueTask DeleteRelationshipAsync(ulong id, TransactionContext context, CancellationToken cancellationToken,
         Action<int>? visit, Action<long>? reserve)
     {

@@ -11,26 +11,10 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal sealed partial class GraphStore
 {
-    /// <summary>Replaces a node's labels and scalar properties with a new MVCC version.</summary>
-    /// <param name="id">The existing node identity.</param>
-    /// <param name="labels">The complete resulting label set.</param>
-    /// <param name="properties">The complete resulting property map.</param>
-    /// <param name="labelIds">The nonempty catalog identity for each resulting label.</param>
-    /// <param name="context">The owning transaction.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A replacement version even when the supplied values are identical, or null if absent.</returns>
-    /// <remarks>GQL filters pure no-op assignments before calling storage; every storage update publishes a replacement.</remarks>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="ArgumentException">A name, label catalog identity or scalar value is invalid.</exception>
-    /// <exception cref="InvalidOperationException">The transaction is not active.</exception>
-    /// <exception cref="TransactionAbortedException">The node changed since the snapshot.</exception>
-    /// <exception cref="GraphElementTooLargeException">The record or an index key is too large.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    public ValueTask<StoredGraphNode?> UpdateNodeAsync(ulong id, IReadOnlyList<string> labels,
-        IReadOnlyDictionary<string, object?> properties, IReadOnlyDictionary<string, Guid> labelIds,
-        TransactionContext context, CancellationToken cancellationToken = default)
-        => UpdateNodeAsync(id, labels, properties, labelIds, context, cancellationToken, null, null);
-
+    // The caller supplies the full label set, catalog ids and property map.
+    // A concurrent change since the snapshot aborts either update.
+    // GQL filters pure no-ops first. Each storage update publishes a new MVCC version
+    // even if the values are identical. An absent identity returns null.
     internal async ValueTask<StoredGraphNode?> UpdateNodeAsync(ulong id, IReadOnlyList<string> labels,
         IReadOnlyDictionary<string, object?> properties, IReadOnlyDictionary<string, Guid> labelIds,
         TransactionContext context, CancellationToken cancellationToken, Action<int>? visit, Action<long>? reserve)
@@ -84,23 +68,7 @@ internal sealed partial class GraphStore
         return node;
     }
 
-    /// <summary>Replaces a relationship's properties, preserving its identity, endpoints and type.</summary>
-    /// <param name="id">The existing relationship identity.</param>
-    /// <param name="properties">The complete resulting scalar property map.</param>
-    /// <param name="context">The owning transaction.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A replacement version even when the supplied values are identical, or null if absent.</returns>
-    /// <remarks>GQL filters pure no-op assignments before calling storage; every storage update publishes a replacement.</remarks>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="ArgumentException">A property name or scalar value is invalid.</exception>
-    /// <exception cref="InvalidOperationException">The transaction is not active.</exception>
-    /// <exception cref="TransactionAbortedException">The relationship changed since the snapshot.</exception>
-    /// <exception cref="GraphElementTooLargeException">The record is too large.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    public ValueTask<StoredGraphRelationship?> UpdateRelationshipAsync(ulong id,
-        IReadOnlyDictionary<string, object?> properties, TransactionContext context, CancellationToken cancellationToken = default)
-        => UpdateRelationshipAsync(id, properties, context, cancellationToken, null, null);
-
+    // The new version keeps its identity, endpoints and type, including for a no-op update.
     internal async ValueTask<StoredGraphRelationship?> UpdateRelationshipAsync(ulong id,
         IReadOnlyDictionary<string, object?> properties, TransactionContext context, CancellationToken cancellationToken,
         Action<int>? visit, Action<long>? reserve)

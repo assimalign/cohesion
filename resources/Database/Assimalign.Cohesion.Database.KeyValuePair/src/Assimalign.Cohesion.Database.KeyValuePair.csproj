@@ -12,9 +12,7 @@
 		     requirement. Protocol and Security arrive transitively through the
 		     root's child-root rollup). -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Connections" />
-		<!-- Direct (not just transitive via KeyValuePair.Storage): the engine's public
-		     options surface exposes StorageCommitDurability and its workers drive the
-		     Storage worker seams. -->
+		<!-- Engine options expose StorageCommitDurability and workers call Storage directly. -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Storage" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Types" />
 	</ItemGroup>

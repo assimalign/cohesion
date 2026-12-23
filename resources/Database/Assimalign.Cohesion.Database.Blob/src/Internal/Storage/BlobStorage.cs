@@ -7,7 +7,9 @@ using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Blob.Internal;
 
-/// <summary>Stores blob chunks and catalog records on the shared page, journal, and recovery kernel.</summary>
+/// <summary>
+/// Stores blob chunks and catalog records on the shared page, journal, and recovery kernel.
+/// </summary>
 [global::System.Diagnostics.DebuggerDisplay("BlobStorage {Name,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Blob.Internal.BlobStorage.DebugView))]
 internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
@@ -15,10 +17,9 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
     private BlobStorage(StorageStream data, StorageStream journal, StorageStream backup)
         : base(StorageModel.Blob, data, journal, backup) => Records = new BlobTransactionRecordSpace(this);
 
-    /// <summary>Gets the journal used by this storage and its logical transaction coordinator.</summary>
+    // The coordinator shares this journal. Storage owns it.
     public StorageJournal WriteAheadJournal => WriteAheadLog;
 
-    /// <summary>Gets the shared version store's record adapter.</summary>
     public TransactionRecordSpace Records { get; }
 
     internal Action<TransactionSequence, bool>? UndoScopesChanged { get; set; }
@@ -26,22 +27,7 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
     internal void RegisterWriteStream(TransactionContext context) => ((BlobTransactionRecordSpace)Records).RegisterWriteStream(context);
     internal void UnregisterWriteStream(TransactionContext context) => ((BlobTransactionRecordSpace)Records).UnregisterWriteStream(context);
 
-    /// <summary>Creates an empty blob file set.</summary>
-    /// <param name="data">The data stream.</param>
-    /// <param name="journal">The journal stream.</param>
-    /// <param name="backup">The backup stream.</param>
-    /// <param name="name">The logical database name.</param>
-    /// <returns>The initialized storage.</returns>
-    public static BlobStorage Create(StorageStream data, StorageStream journal, StorageStream backup, string name)
-        => Create(data, journal, backup, name, null);
-
-    /// <summary>Creates a blob file set with durability resolved before initialization.</summary>
-    /// <param name="data">The data stream.</param>
-    /// <param name="journal">The journal stream.</param>
-    /// <param name="backup">The backup stream.</param>
-    /// <param name="name">The logical database name.</param>
-    /// <param name="durability">The requested durability, or null to derive it from the backing store.</param>
-    /// <returns>The initialized storage.</returns>
+    // Resolve durability before either initial page is written.
     public static BlobStorage Create(StorageStream data, StorageStream journal, StorageStream backup, string name, StorageCommitDurability? durability)
     {
         var storage = new BlobStorage(data, journal, backup);
@@ -50,32 +36,9 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
         return storage;
     }
 
-    /// <summary>Creates an empty blob file set, taking ownership of the streams.</summary>
-    /// <param name="data">The data stream.</param>
-    /// <param name="journal">The journal stream.</param>
-    /// <param name="backup">The backup stream.</param>
-    /// <param name="name">The logical database name.</param>
-    /// <returns>The initialized storage.</returns>
-    public static BlobStorage Create(Stream data, Stream journal, Stream backup, string name)
-        => Create(new StorageStream(data), new StorageStream(journal), new StorageStream(backup), name);
-
-    /// <summary>Opens an existing blob file set through shared physical recovery.</summary>
-    /// <param name="data">The data stream.</param>
-    /// <param name="journal">The journal stream.</param>
-    /// <param name="backup">The backup stream.</param>
-    /// <param name="checkpointOnOpen">Whether to checkpoint immediately; engines pass false until logical recovery completes.</param>
-    /// <returns>The recovered storage.</returns>
-    public static BlobStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen = true)
-        => Open(data, journal, backup, checkpointOnOpen, null);
-
-    /// <summary>Opens a blob file set with durability resolved before recovery.</summary>
-    /// <param name="data">The data stream.</param>
-    /// <param name="journal">The journal stream.</param>
-    /// <param name="backup">The backup stream.</param>
-    /// <param name="checkpointOnOpen">Whether to checkpoint immediately.</param>
-    /// <param name="durability">The requested durability, or null to derive it from the backing store.</param>
-    /// <returns>The recovered storage.</returns>
-    /// <remarks>A read-only data stream opens a recovered probe: original bytes never change and mutations are refused (#1744).</remarks>
+    // Recovery needs the policy before its first flush. The engine defers checkpointing
+    // until it has read the transaction records that truncation would discard.
+    // A read-only data stream gives a recovered probe that refuses mutations (#1744).
     public static BlobStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability)
     {
         var storage = new BlobStorage(data, journal, backup);
@@ -84,66 +47,33 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
         return storage;
     }
 
-    /// <summary>Opens an existing blob file set, taking ownership of the streams.</summary>
-    /// <param name="data">The data stream.</param>
-    /// <param name="journal">The journal stream.</param>
-    /// <param name="backup">The backup stream.</param>
-    /// <param name="checkpointOnOpen">Whether to checkpoint immediately.</param>
-    /// <returns>The recovered storage.</returns>
-    public static BlobStorage Open(Stream data, Stream journal, Stream backup, bool checkpointOnOpen = true)
-        => Open(new StorageStream(data), new StorageStream(journal), new StorageStream(backup), checkpointOnOpen);
-
-    /// <summary>Inserts a stamped metadata record into the catalog's owner-zero pages.</summary>
-    /// <param name="transaction">The physical statement bracket.</param>
-    /// <param name="entry">The complete stamped record.</param>
-    /// <returns>The record's physical location.</returns>
+    /// <summary>
+    /// Inserts a stamped metadata record into the catalog's owner-zero pages.
+    /// </summary>
     public (PageId PageId, int SlotIndex) InsertEntry(StorageTransaction transaction, ReadOnlySpan<byte> entry)
         => InsertRecord(transaction, entry);
 
-    /// <summary>Reads a record through the kernel's checksum-validated page path.</summary>
-    /// <param name="pageId">The record's page.</param>
-    /// <param name="slotIndex">The record's slot.</param>
-    /// <returns>A copy of the record.</returns>
+    // All reads use the kernel page checksum.
     public ReadOnlyMemory<byte> ReadEntry(PageId pageId, int slotIndex) => ReadRecord(pageId, slotIndex);
 
-    /// <summary>Replaces a record within a physical statement bracket.</summary>
-    /// <param name="transaction">The physical statement bracket.</param>
-    /// <param name="pageId">The record's page.</param>
-    /// <param name="slotIndex">The record's slot.</param>
-    /// <param name="entry">The replacement bytes.</param>
     public void UpdateEntry(StorageTransaction transaction, PageId pageId, int slotIndex, ReadOnlySpan<byte> entry)
         => UpdateRecord(transaction, pageId, slotIndex, entry);
 
-    /// <summary>Reclaims a record, returning its page to the free map when empty.</summary>
-    /// <param name="transaction">The physical statement bracket.</param>
-    /// <param name="pageId">The record's page.</param>
-    /// <param name="slotIndex">The record's slot.</param>
+    // Deleting the last record returns the page to the free map.
     public void DeleteEntry(StorageTransaction transaction, PageId pageId, int slotIndex)
         => DeleteRecord(transaction, pageId, slotIndex);
 
-    /// <summary>Packs a page and slot into a stable, nonzero content location.</summary>
-    /// <param name="pageId">The page identifier.</param>
-    /// <param name="slotIndex">The slot index.</param>
-    /// <returns>The page in the high 48 bits and the slot in the low 16 bits.</returns>
+    // A nonzero location packs the page into the high 48 bits and the slot into the low 16.
     public static ulong PackLocation(PageId pageId, int slotIndex)
         => ((ulong)(long)pageId << 16) | checked((ushort)slotIndex);
 
-    /// <summary>Decodes a packed content location.</summary>
-    /// <param name="location">The packed location.</param>
-    /// <returns>The page and slot.</returns>
     public static (PageId PageId, int SlotIndex) UnpackLocation(ulong location)
         => ((PageId)(long)(location >> 16), (int)(location & 0xffff));
 
-    /// <summary>Opens a bounded-memory upload in the caller's logical transaction.</summary>
-    /// <param name="coordinator">The database's coordinator.</param>
-    /// <param name="context">The logical transaction spanning all chunks and metadata.</param>
-    /// <param name="complete">Publishes metadata and, for an automatic transaction, commits after successful disposal.</param>
-    /// <param name="abort">
-    /// Aborts the logical transaction after any upload failure, given the failure the stream then
-    /// throws to its caller, so an explicit transaction can report what aborted it.
-    /// </param>
-    /// <param name="cancellationToken">Cancellation retained for the upload's entire lifetime.</param>
-    /// <returns>A non-seekable writable stream holding one chunk buffer.</returns>
+    // The stream retains cancellation for its lifetime and holds one chunk buffer.
+    // On disposal complete publishes the metadata and commits an automatic transaction.
+    // On failure abort receives the same error the stream throws, so an explicit
+    // transaction can report what caused its abort.
     public Stream OpenWrite(TransactionCoordinator coordinator, TransactionContext context,
         Func<BlobContentReference, ValueTask> complete, Func<Exception, ValueTask> abort, CancellationToken cancellationToken = default)
     {
@@ -155,19 +85,13 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
         return new BlobWriteStream(this, coordinator, context, complete, abort, cancellationToken);
     }
 
-    /// <summary>Opens a bounded-memory download over an already-visible content reference.</summary>
-    /// <param name="content">The content selected by the caller's snapshot.</param>
-    /// <param name="onDispose">Releases the snapshot that pins the chain until the stream closes.</param>
-    /// <returns>A non-seekable readable stream.</returns>
+    // The caller pins a visible chain. onDispose releases the snapshot when the stream closes.
     public Stream OpenRead(BlobContentReference content, Func<ValueTask>? onDispose = null)
         => new BlobReadStream(this, content, onDispose);
 
-    /// <summary>Tombstones a chain one chunk per physical bracket, preserving snapshot readers until version purge.</summary>
-    /// <param name="coordinator">The database's coordinator.</param>
-    /// <param name="context">The logical deleting transaction.</param>
-    /// <param name="content">The chain being deleted or replaced.</param>
-    /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>A task representing the tombstone operation.</returns>
+    /// <summary>
+    /// Tombstones a chain one chunk per physical bracket, preserving snapshot readers until version purge.
+    /// </summary>
     public async ValueTask TombstoneContentAsync(TransactionCoordinator coordinator, TransactionContext context,
         BlobContentReference content, CancellationToken cancellationToken = default)
     {

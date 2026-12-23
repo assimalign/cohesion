@@ -197,13 +197,14 @@ the format and the precise scalar/array posting semantics.
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Documents`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Documents storage component
 
-The `src/Storage/` component stores immutable UTF-8 JSON content as chunk
+The component stores immutable UTF-8 JSON content as chunk
 chains over `Database.Storage`. `Database.Transactions` supplies the shared logical coordinator,
-version stamps, undo ledger, and recovery classification. The package has no dependency on the
+version stamps, undo ledger, and recovery classification. The storage component has no dependency on the
 document engine, Hosting or a serializer that discovers runtime types.
 
 The engine writes chunks through `DocumentStorage.WriteContentAsync` and publishes the
@@ -211,15 +212,10 @@ returned `DocumentContentReference` in the catalog within the same transaction.
 `ReadContent` validates integrity and returns the original
 bytes. JSON objects, arrays, and scalar roots are supported, including mixed document shapes.
 
-The streaming chunk helpers follow the Blob storage precedent. They transport bytes and require
-their caller to validate document syntax before publication; the engine uses the validated memory
-helper. Documents are currently materialized for query evaluation and limited to `Int32.MaxValue`
-content bytes. This is a format/implementation boundary rather than an eager allocation promise.
-
-The original `InsertDocument`, `ReadDocument`, `UpdateDocument`, and `DeleteDocument` methods are
-retained low-level, unstamped record helpers for existing consumers. They are not the engine's
-document write path and must not be mixed into engine-owned file sets. See [DESIGN.md](DESIGN.md)
-for the exact format, compatibility policy, and recovery order.
+The engine validates the complete JSON value before it writes a chunk. Query evaluation
+materializes documents in memory. The format allows up to `Int32.MaxValue` bytes per
+document. Available memory can impose a smaller limit. See [DESIGN.md](DESIGN.md)
+for the record format and recovery order.
 
 Offline refusals and unconfirmed commits expose their existing model code through Diagnostics,
 with unprefixed exception detail and the original cause. Failure tracing reads that carrier;

@@ -293,14 +293,13 @@ On create or open, a storage corruption report also carries `CD06103` for unreco
 
 ## Model component boundaries
 
-The catalog is internal to `Assimalign.Cohesion.Database.Documents`. Its implementation in
-`src/Internal/Catalog/` and the storage helpers in `src/Internal/Storage/` use the
-`Assimalign.Cohesion.Database.Documents.Internal` namespace. Public storage types live in `src/Storage/`.
+The engine's catalog and storage components are internal. Both `src/Internal/Catalog/`
+and `src/Internal/Storage/` use the `Assimalign.Cohesion.Database.Documents.Internal` namespace.
 The model namespace exposes `DocumentConstraintViolationException` for UNIQUE index violations.
 
 The engine owns storage strategies, entry codecs and catalog-aware persistence in
 `src/Internal/Engine/Storage/`. Record spaces and physical location packing belong to
-the storage layer, either under `src/Internal/Storage/` or within a public storage type.
+the storage layer in `src/Internal/Storage/`.
 
 The architecture test checks engine → catalog → storage → shared kernel by resolving symbols
 against the compiler's actual sources and references, including partial and generated types.
@@ -3497,7 +3496,7 @@ diagnostics with separate codes and message text.
 
 #### Catalog: Family and responsibilities
 
-`DocumentCatalog` depends on the Database root for ownership vocabulary, Documents.Storage for
+`DocumentCatalog` depends on the Database root for ownership vocabulary, `DocumentStorage` for
 record/content access, Database.Transactions for MVCC and statement brackets, Database.Indexing
 for B+Trees, and Database.Types for scalar key encoding. The engine uses this component and
 owns sessions, OQL planning/execution, lock acquisition, ownership enforcement, and
@@ -3656,7 +3655,7 @@ planner cannot infer completeness from the scalar prefix. Array-aware consumers 
 reject invalid paths with `ArgumentException`. The default metadata's formatting is safe.
 
 Kind 3 content chunks use the format in
-[Documents.Storage](DESIGN.md#storage-component).
+[document storage](DESIGN.md#storage-component).
 Collection IDs cannot be empty, names cannot be blank, document versions start at 1, content
 heads cannot be zero, and document lengths must be positive and fit in an Int32. Owner is the
 underlying `DatabaseObjectOwner` byte (`Adhoc = 0`, `Schema = 1`). Unknown kinds, versions, invalid
@@ -3937,8 +3936,7 @@ the `IndexFormatException` as its inner exception. Clean and crashed databases a
 byte-identical: gates precede all writes, using the recovered read-only preflight when replay is needed (#1744). There is no upgrade path (owner decision
 of 2026-10-02; #1152). The fence runs one way only: engines before #1194 check neither the page
 format nor anything this catalog changed, so they cannot detect a database this engine wrote and
-must not open one (owner review of #1194). Former raw, unstamped DocumentStorage stub files are unsupported
-as engine databases. Catalog format failures, including truncated physical registrations at the pre-scrub fence, reach the caller as
+must not open one (owner review of #1194). Catalog format failures, including truncated physical registrations at the pre-scrub fence, reach the caller as
 `DatabaseException` with `CD06105`. The engine reports physical corruption separately. Invalid JSON/numeric-domain input is rejected by the
 validated storage write helper before publication. Public package APIs require no reflection,
 dynamic code generation, or Microsoft.Extensions dependencies.
@@ -3946,13 +3944,14 @@ dynamic code generation, or Microsoft.Extensions dependencies.
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Documents`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Document storage design
 
 #### Storage: Composition and lifecycle
 
-Documents.Storage depends on Database.Storage for pages, checksums, file headers, journaling,
+`DocumentStorage` depends on `Database.Storage` for pages, checksums, file headers, journaling,
 write-back, and physical recovery, and on Database.Transactions for logical transactions and
 record-version bookkeeping. It duplicates none of those mechanisms. The engine supplies one
 coordinator for one storage instance. Catalog metadata and content occupy the same file set.
@@ -4002,9 +4001,8 @@ applications may encode them as ordinary strings or arrays.
 Validation occurs before any chunk write in `WriteContentAsync`. A malformed write creates no
 chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON bytes before
 reading property names for duplicate detection. Every backslash in parsed JSON belongs to
-a string or name, so this check needs no decoded string allocation. The raw `OpenWrite`
-stream also checks surrogate escapes across chunk boundaries and aborts a failed upload
-before publishing its reference. It leaves general JSON parsing to the caller.
+a string or name, so this check needs no decoded string allocation. `OpenWrite` takes the
+validated bytes and streams them to the chunk chain.
 `ReadContent` verifies the length, chain topology, complete checksum, JSON syntax, duplicate
 names and decimal domain. It relies on write-time Unicode validation and
 returns an independent byte array; changing it cannot mutate storage. The implementation uses
@@ -4096,9 +4094,7 @@ implicit scalar conversion: a number becoming a string changes its query/index t
 
 Changing the on-disk envelope, field ordering, scalar domain, or checksum requires a new format
 version and an explicit reader/writer compatibility design. Unknown versions fail closed; there
-is no automatic format migration. Files produced by the former unstamped `DocumentStorage` stub
-are not supported as engine file sets. Its retained low-level record APIs remain separately usable
-and do not validate or stamp data. They are intentionally excluded from engine composition.
+is no automatic format migration.
 
 Compiled-schema provisioning, compression, binary-JSON field-offset tables, encryption,
 replication, and a wire streaming protocol are outside this component's scope.
@@ -4287,7 +4283,7 @@ scanning a broad index merely to filter a tiny selective driver. Incomplete inpu
 driver; no unmeasured independence assumption supplies a combined cardinality.
 
 Catalog searches return deduplicated, snapshot-visible metadata in ordinal identity order.
-The executor merges those ordered identities before calling ReadDocument or parsing JSON,
+The executor merges those ordered identities before reading document content or parsing JSON,
 stopping when the intersection becomes empty. The full predicate, including unused conjuncts,
 is reapplied after the merge. Select, UPDATE, DELETE and INSERT/UPSERT SELECT share this path.
 Mutations still stage all selected identities before writes, preserving Halloween safety and

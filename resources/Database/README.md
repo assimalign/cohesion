@@ -147,7 +147,8 @@ The root session has lifecycle, state and transactions. Sql, Documents and Graph
 `DatabaseLanguageSession<TRequest>`; KeyValuePair uses `DatabaseExecutionSession<KeyValueRequest>`
 with an internal wire parser, and Blob has no execute member.
 
-All five engines keep their catalogs internal in `src/Internal/Catalog/`.
+All five engines keep the catalog in `src/Internal/Catalog/` and the storage component in
+`src/Internal/Storage/`. Both are internal.
 The model namespaces expose `SqlCatalogException`, `KeyValueCatalogException` and
 `DocumentConstraintViolationException`. Graph exposes its schema definitions through `GraphSchema`.
 Each model's Roslyn architecture test enforces engine → Catalog → Storage → shared kernel.
@@ -157,7 +158,7 @@ Each model's Roslyn architecture test enforces engine → Catalog → Storage �
 `src/Internal/Engine/Storage/` holds engine persistence composition: storage strategies,
 catalog-aware glue, and engine row/entry codecs. These types may use Catalog and engine types.
 Transaction record-space adapters and their physical location-packing helpers belong to the
-Storage layer (`src/Internal/Storage/`, or nested inside a public Storage type), since they bind
+storage layer in `src/Internal/Storage/`. They bind
 physical records to the shared transaction kernel without engine dependencies. The architecture
 test enforces both adapter and strategy placement across all five implemented models.
 

@@ -312,11 +312,19 @@ On create or open, a storage corruption report also carries `CB06004` for unreco
 
 ## Model component boundaries
 
-Catalog, Storage and the empty Security satellite projects are consolidated into Assimalign.Cohesion.Database.Blob. The Catalog component is internal. Public Storage types live under `src/Storage/` in the `Assimalign.Cohesion.Database.Blob.Storage` namespace. Internal component types live under src/Internal/Catalog and src/Internal/Storage and declare Assimalign.Cohesion.Database.Blob.Internal.
+The engine's catalog and storage components are internal. Both `src/Internal/Catalog/`
+and `src/Internal/Storage/` use the `Assimalign.Cohesion.Database.Blob.Internal` namespace.
 
-Engine-owned storage strategies, row/entry codecs and catalog-aware persistence glue live in src/Internal/Engine/Storage; the architecture test enforces strategy placement there. TransactionRecordSpace implementations and physical location-packing helpers belong to the Storage layer (src/Internal/Storage, or nested within a public Storage type); adapter placement is also enforced. This refines the original fold folder map without changing namespaces, members or behavior.
+The architecture test checks that the engine keeps storage strategies, codecs and
+catalog-aware persistence in `src/Internal/Engine/Storage/`. Transaction record spaces
+and helpers for packing physical locations belong to `src/Internal/Storage/`.
 
-The dependency direction remains engine → Catalog → Storage → shared kernel. Storage-folder types must reference neither Catalog-folder nor engine types; Catalog-folder types must reference no engine types. The build exports the actual compiler inputs, and this model's architecture test recompiles them with Roslyn and checks resolved type/member symbols by their declaring source folders, including partial and generated types. Referenced types also pass a per-layer containing-assembly allowlist seeded from the retired satellite csprojs at a64426436: Storage permits shared Storage, Transactions, Indexing and the actual BCL reference pack; Catalog additionally permits the area root and Types. Engine code is unrestricted. See the area README for the common placement and assembly rules. Build-generated resource accessors and assembly metadata are shared infrastructure, outside the three layers. No new shipped-assembly visibility grant, wire or disk format, diagnostic code, or behavior is introduced.
+The dependency direction is engine → catalog → storage → shared kernel. Storage cannot
+reference the catalog or the engine. The catalog cannot reference the engine. The architecture
+test uses Roslyn to resolve references against the compiler inputs, including partial and
+generated types. It checks source folders and the assembly rules in the
+[area README](../../README.md). Generated resource accessors and assembly metadata are
+shared infrastructure.
 
 
 ## String comparison and collation (#1025)
@@ -330,7 +338,7 @@ content; configurable blob-name collation is deferred.
 
 ## Composition and lifetime
 
-The engine owns one Blob.Storage file set, one TransactionCoordinator, and one Blob.Catalog
+The engine owns one `BlobStorage` file set, one `TransactionCoordinator` and one `BlobCatalog`
 per logical database. Metadata and content share the same data file and journal so a blob’s
 head pointer and its chunk chain commit together. All paging, CRC checks, page allocation, WAL records, recovery,
 transaction coordination, locks, and version reclamation come from the shared kernels.
@@ -564,9 +572,7 @@ flowchart TD
     Reader["Reader snapshot"] --> Old
 ```
 
-The authoritative byte layouts are documented in
-[Blob.Storage DESIGN](DESIGN.md#storage-component) and
-[Blob.Catalog DESIGN](DESIGN.md#catalog-component).
+The [storage](#storage-component) and [catalog](#catalog-component) sections specify the byte layouts.
 Both use kernel slotted pages and a 16-byte prefix: little-endian UInt64 writer at offset 0
 and UInt64 deleter at offset 8. The record kind at offset 16 distinguishes container metadata
 (1), blob metadata (2), and chunks (3). Metadata uses owner-zero pages; content uses nonzero
@@ -1633,7 +1639,7 @@ The Catalog component is internal to `Assimalign.Cohesion.Database.Blob` and liv
 ### Catalog: Blob catalog design
 
 The catalog keeps container definitions and blob properties as first-class versioned records.
-It shares one Blob.Storage file set and one TransactionCoordinator with the content chains.
+It shares one `BlobStorage` file set and one TransactionCoordinator with the content chains.
 This gives metadata and content a single commit decision, including after a crash.
 
 The catalog and storage components live in `Database.Blob`. Arrows below show their
@@ -1650,7 +1656,7 @@ flowchart LR
 | Component or package | Role |
 | --- | --- |
 | `src/Internal/Catalog/` in `Database.Blob` | Metadata format, directory, snapshot selection |
-| `src/Storage/` in `Database.Blob` | Metadata record access and chunk storage |
+| `src/Internal/Storage/` in `Database.Blob` | Metadata record access and chunk storage |
 | `Assimalign.Cohesion.Database.Transactions` | Shared coordinator, snapshots, undo and purge ledger |
 | `Assimalign.Cohesion.Database.Storage` | Pages, page CRC, storage brackets and journal |
 | `Assimalign.Cohesion.Database` | Shared object ownership vocabulary |
@@ -1711,7 +1717,7 @@ same principles as PostgreSQL's single-visible-version chain rule
 At open, the catalog scans only owner-zero metadata pages into a directory from ordinal
 container names and `(container identity, blob name)` pairs to version locations. Chunk pages
 have nonzero owners. Listing consults this directory and rereads candidate metadata through
-Blob.Storage; it never scans chunk content. Each reread takes the kernel page path, including
+`BlobStorage`. It never scans chunk content. Each reread takes the kernel page path, including
 CRC validation. Candidate writer stamps and logical identities must still match, so reclaimed
 slots or pages cannot make stale directory entries address a different record.
 Lookups discard reclaimed references and remove directory keys whose final reference has been
@@ -1774,7 +1780,7 @@ Identities cannot be empty. All fields below occur sequentially starting at offs
 | Created time | Signed 64-bit UTC ticks since 0001-01-01, then signed 16-bit offset minutes |
 | Modified time | Same 10-byte encoding as created time |
 | Content checksum | Unsigned 32-bit CRC-32C |
-| Head location | Unsigned 64-bit packed chunk record reference, as defined by Blob.Storage |
+| Head location | Unsigned 64-bit packed chunk record reference, as defined by `BlobStorage` |
 
 A head of zero is valid exactly when content length is zero. There is no trailing padding or
 extension area. Unknown versions, kinds, invalid ownership, truncated fields, or trailing bytes
@@ -1782,7 +1788,7 @@ raise `BlobCatalogException`. Kernel corruption and I/O errors remain kernel err
 never interpreted as absent metadata. Individual metadata records must fit one kernel page;
 the content they reference has no corresponding one-page limit.
 
-The [Blob.Storage design](DESIGN.md#storage-component)
+The [storage design](DESIGN.md#storage-component)
 defines location packing and the separate chunk record format. The Blob engine preserves the
 original created time across replacements and enforces `DROP CONTAINER` ownership restrictions.
 The catalog intentionally has no provisioning, hosting, wire protocol, or security policy.
@@ -1799,7 +1805,8 @@ Serialization uses explicit BCL primitives with no reflection or generated runti
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Blob`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Blob storage design
 
@@ -1951,10 +1958,6 @@ uses static calls and BCL types, with no reflection or `Microsoft.Extensions.*`.
 Container ownership, listing, security, transport, and schema provisioning are
 outside this component.
 
-
-## Public assembly identity changes
-
-`BlobContentReference` and `BlobStorage` moved from the Storage assembly to `Assimalign.Cohesion.Database.Blob` and kept their `Assimalign.Cohesion.Database.Blob.Storage` namespace. The move preserved their members, diagnostics and serialized representations. Consumers must reference the model assembly and recompile because the satellite supplied no type forwarders. The catalog types are internal to the model. Empty Security (and Cache Catalog/Storage) projects had no public types.
 
 ## Checkpoint progress observations (#1284)
 

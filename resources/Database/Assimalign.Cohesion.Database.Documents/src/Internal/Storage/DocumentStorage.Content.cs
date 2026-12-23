@@ -20,9 +20,7 @@ internal sealed partial class DocumentStorage
     internal Action? BeforeContentChunkWrite { get; set; }
     internal Action? BeforeContentValidation { get; set; }
 
-    /// <summary>Validates one UTF-8 JSON value against the persisted document format.</summary>
-    /// <param name="content">The complete JSON document.</param>
-    /// <exception cref="JsonException">JSON is malformed, contains invalid UTF-8 or an unpaired surrogate in a string or property name, duplicates a property, or contains a number outside the decimal domain.</exception>
+    // Reject malformed Unicode in names and values, duplicate properties and numbers outside the decimal domain.
     public static void ValidateContent(ReadOnlyMemory<byte> content)
         => ValidateContentCore(content, writing: true);
 
@@ -36,15 +34,8 @@ internal sealed partial class DocumentStorage
         Validate(document.RootElement);
     }
 
-    /// <summary>Validates and writes a complete JSON value as a transactional chunk chain.</summary>
-    /// <param name="coordinator">The coordinator bound to this storage.</param>
-    /// <param name="context">The caller-owned active logical transaction; this method neither commits nor rolls it back, including on failure.</param>
-    /// <param name="content">One UTF-8 JSON value.</param>
-    /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>The immutable content reference for catalog publication.</returns>
-    /// <exception cref="JsonException">The content is outside the document format, including invalid Unicode in a string or property name.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    /// <remarks>The caller must abort the transaction after a failure to undo any chunks already written.</remarks>
+    // Validate before writing the first chunk. The caller owns logical completion and
+    // must abort on failure to undo any chunks already written.
     public async ValueTask<DocumentContentReference> WriteContentAsync(TransactionCoordinator coordinator,
         TransactionContext context, ReadOnlyMemory<byte> content, CancellationToken cancellationToken = default)
     {
@@ -58,17 +49,14 @@ internal sealed partial class DocumentStorage
         {
             result = reference;
             return default;
-        }, static () => ValueTask.CompletedTask, cancellationToken, contentValidated: true))
+        }, static () => ValueTask.CompletedTask, cancellationToken))
         {
             await write.WriteAsync(content, cancellationToken).ConfigureAwait(false);
         }
         return result;
     }
 
-    /// <summary>Reads and integrity-checks one complete content chain.</summary>
-    /// <param name="content">The content reference selected through a visible catalog version.</param>
-    /// <returns>The exact originally supplied UTF-8 bytes.</returns>
-    /// <exception cref="StorageCorruptionException">The chain length, checksum, or JSON format is invalid.</exception>
+    // Verify length, checksum and JSON format before returning the original bytes.
     public ReadOnlyMemory<byte> ReadContent(DocumentContentReference content)
         => ReadContentCore(content, validate: true);
 
@@ -99,10 +87,8 @@ internal sealed partial class DocumentStorage
         return result;
     }
 
-    /// <summary>Inserts an unstamped physical index registration on dedicated owner-one pages.</summary>
-    /// <param name="transaction">The statement bracket that changes the tree root.</param>
-    /// <param name="entry">The registration, including the zero stamp prefix.</param>
-    /// <returns>The physical registration location.</returns>
+    // Physical registrations have a zero stamp prefix and use owner-one pages.
+    // Insert the registration in the same bracket that changes the root.
     public (PageId PageId, int SlotIndex) InsertIndexRegistration(StorageTransaction transaction, ReadOnlySpan<byte> entry)
         => InsertRecord(transaction, 1, entry);
 

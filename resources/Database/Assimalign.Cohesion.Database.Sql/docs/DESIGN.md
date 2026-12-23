@@ -3312,17 +3312,20 @@ write execution will need a different storage/buffering design.
 
 The SQL engine, catalog and storage share the `Assimalign.Cohesion.Database.Sql` assembly.
 The catalog and storage internals live in `src/Internal/Catalog/` and `src/Internal/Storage/`
-under `Assimalign.Cohesion.Database.Sql.Internal`. The public `SqlStorage` class lives
-in `src/Storage/` under `Assimalign.Cohesion.Database.Sql.Storage`. The architecture
+under `Assimalign.Cohesion.Database.Sql.Internal`. The architecture
 test counts `src/Exceptions/SqlCatalogException.cs` as part of the catalog.
 
 Engine-owned storage strategies, row codecs and catalog-aware persistence code live
 in `src/Internal/Engine/Storage/`. The Storage layer owns `TransactionRecordSpace`
-implementations and helpers that pack physical locations, either in
-`src/Internal/Storage/` or nested inside a public Storage type. The architecture test
+implementations and helpers that pack physical locations in `src/Internal/Storage/`. The architecture test
 enforces both strategy and adapter placement.
 
-The dependency direction remains engine → Catalog → Storage → shared kernel. Storage-folder types must reference neither Catalog-folder nor engine types; Catalog-folder types must reference no engine types. The build exports the actual compiler inputs, and this model's architecture test recompiles them with Roslyn and checks resolved type/member symbols by their declaring source folders, including partial and generated types. Referenced types also pass a per-layer containing-assembly allowlist seeded from the retired satellite csprojs at a64426436: Storage permits shared Storage, Transactions, Indexing and the actual BCL reference pack; Catalog additionally permits the area root and Types. Engine code is unrestricted. See the area README for the common placement and assembly rules. Build-generated resource accessors and assembly metadata are shared infrastructure, outside the three layers. No new shipped-assembly visibility grant, wire or disk format, diagnostic code, or behavior is introduced.
+The dependency direction is engine → catalog → storage → shared kernel. Storage cannot
+reference the catalog or the engine. The catalog cannot reference the engine. The architecture
+test uses Roslyn to resolve references against the compiler inputs, including partial and
+generated types. It checks source folders and the assembly rules in the
+[area README](../../README.md). Generated resource accessors and assembly metadata are
+shared infrastructure.
 
 
 ## RETURNING execution (#1117)
@@ -12248,33 +12251,22 @@ For the creation records and validation order see [SQL creation](#sql-creation).
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Sql`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Sql storage design
 
-The SQL model's *storage layout* component (area architecture:
-[docs/resources/Database/DESIGN.md](../../../../docs/resources/Database/DESIGN.md) §3.3 — every model brings a layout,
-never its own paging/WAL). This component is deliberately thin: `SqlStorage` derives
-from the kernel's `Storage` base and re-exposes the protected record operations as a
-public row-oriented surface. All hard invariants (write-ahead ordering, recovery
-replay, buffer-pool behavior, per-owner record chains) live in — and are documented
-by — `Assimalign.Cohesion.Database.Storage`.
+The engine uses `SqlStorage`, a subclass of the shared `Storage` type, for rows and
+catalog records. A SQL row fits a variable-length slot addressed by page and slot number.
+The [storage kernel](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md) owns
+write-ahead ordering, recovery, the buffer pool and the page format.
 
-#### Storage: Why-this-not-that
-
-- **A facade, not a layout engine.** SQL rows are "variable-length byte sequences
-  addressed by (page, slot)" — exactly the substrate's slotted-page unit — so the
-  SQL layout adds no page format of its own. The component exposes a model-specific surface (rather than
-  the engine using `Storage` directly) because the base class's record operations
-  are `protected` by design: models opt into the record surface they actually
-  expose, and `SqlStorage` is where the SQL model does that, plus where a
-  SQL-specific layout would grow if one ever became necessary.
 - **Row placement is owner-chained.** `InsertRow(transaction, ownerId, row)` passes
   the owning table's object id through to the substrate's per-owner record chains,
   giving each table page locality: table scans (`GetUnitIterator(objectId)`) touch
   only that table's pages. `DROP TABLE` durably retires the identity in the catalog;
   SQL's version-purge worker releases at most 32 owned data/index pages per batch after
-  Build and the old-reader horizon. The public row operations that write refuse
+  Build and the old-reader horizon. Row writes refuse
   owner zero, which belongs to the catalog. An update or a delete checks the owner
   of the target page before it takes the page. The transactional
   `FreeOwnerPages` accepts a positive batch bound. Recovered page headers rebuild
@@ -12284,19 +12276,15 @@ by — `Assimalign.Cohesion.Database.Storage`.
   `_sync` and releases it before any data-page batch. Review crash tests cover
   active-batch interruption and final retirement in synchronous/grouped modes,
   and process-crash persistence for None.
-- **The journal is a public composition seam.** `WriteAheadJournal` returns the
-  storage's `StorageJournal`, matching Documents, Graph, and Blob storage.
-  The engine's transaction coordinator uses this same journal for the manager's
-  journal-bound transaction log and open-time recovery analysis. Storage brackets
-  write page images there too. `Open(..., checkpointOnOpen: false)` lets the
-  engine analyze the recovered journal before a checkpoint truncates the records
-  it needs for classification (see `SqlStorageStrategy`). Storage retains
-  ownership of the journal; composers coordinate journal writes and checkpoints
-  through their transaction coordinator and must not dispose it independently.
+- **The coordinator shares the storage journal.** Both transaction lifecycle
+  records and page images go to `WriteAheadJournal`. The strategy passes
+  `checkpointOnOpen: false` so recovery can classify writers before a checkpoint
+  truncates the journal. The coordinator orders journal writes and checkpoints.
+  Storage owns the journal and disposes it.
 
 #### Storage: Error model
 
-The durability-aware `SqlStorage.Open` accepts a cancellation token (49a), passed to physical
+The engine passes its cancellation token through `SqlStorage.Open` to physical
 recovery. Journal initialization and all replay passes, plus the page-header scan, observe it.
 A canceled open disposes its streams and keeps its journal, so replay is repeatable. Logical
 scrub cancellation belongs to the SQL engine and transaction coordinator; SQL fences an

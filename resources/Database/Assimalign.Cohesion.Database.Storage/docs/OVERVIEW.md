@@ -4,7 +4,7 @@ The physical storage kernel of the Cohesion Data Platform: fixed-size pages, a b
 pool with pin-counted caching, slotted-page record layout, a free-space map, and the
 journal (write-ahead log) that provides durability. Every database model (SQL,
 Documents, Graph, Blob, KeyValuePair) composes this project for its on-disk
-representation — model-specific layouts live in the Storage components of each `Database.{Model}` engine project (`src/Storage`, `src/Internal/Storage`), never here.
+representation. Each engine keeps its layout in `src/Internal/Storage/`.
 
 ## Scope
 
@@ -80,19 +80,9 @@ and the Storage components inside each `Database.{Model}` engine assembly.
 
 ## Usage
 
-Models derive a thin facade from `Storage` (see `SqlStorage` in the SQL engine's
-`src/Storage/` component, namespace `Assimalign.Cohesion.Database.Sql.Storage`, for the canonical example):
-
-```csharp
-public sealed class SqlStorage : Storage
-{
-    // The model is fixed per storage: the base keeps it in a field its constructor sets.
-    private SqlStorage(StorageStream data, StorageStream journal, StorageStream backup)
-        : base(StorageModel.Sql, data, journal, backup) { }
-
-    // static Create(...)/Open(...) factories call InitializeNew/OpenExisting
-}
-```
+Each engine derives an internal type from `Storage`. The SQL engine, for example,
+binds `SqlStorage` to `StorageModel.Sql`. Its factories pass the data, journal
+and backup streams to the base constructor and call `InitializeNew` or `OpenExisting`.
 
 See [DESIGN.md](DESIGN.md) for the architecture and the decisions behind it.
 

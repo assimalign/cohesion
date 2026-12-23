@@ -1678,7 +1678,7 @@ one pass. The bytes the pre-image shares with the page keep their value througho
 records beside the failed bracket's inserts never change at all. The copy is bracketed by the
 buffer-pool frame's restore sequence, a sequence lock: the restore makes it odd before the copy and
 even again after, and the three pinned record reads (`TryReadRecord`, the unit iterator, and the
-protected `ReadRecord` behind the model storages' `ReadEntry`, `ReadRow` and `ReadDocument`) load
+protected `ReadRecord` behind the model storages' `ReadEntry` and `ReadRow`) load
 it before and after each read (with `Volatile.ReadBarrier` between the read and the second load),
 wait while it is odd, and read again when it moved. That covers what the single copy does not: a
 committed record the failed bracket rewrote in place, and the failed bracket's own records, which
@@ -2373,7 +2373,7 @@ Paths use `<project>/...` as shorthand for
 |---|---|
 | Shared Storage, every set | `Storage/src/Storage.cs` ReadHeader (file format and checkpoint chains); `Storage/src/Journal/StorageJournal.cs` DecodeRecord (verified journal frame format) |
 | Shared Indexing | `Indexing/src/BTreeIndexManager.cs` EnsureFormat and `Indexing/src/BTreeIndex.cs` EnsureFormat, reading every registered root |
-| Graph | `Graph/src/Storage/GraphStore.cs` EnsureIndexFormat (entity headers via `Graph/src/Internal/Storage/GraphRecordCodec.cs`, registration version at `Graph/src/Storage/GraphStore.Indexes.cs`, roots) and `Graph/src/Internal/Catalog/GraphCatalog.cs` EnsureFormat (every catalog record version via `Graph/src/Internal/Catalog/GraphCatalogCodec.cs`) |
+| Graph | `Graph/src/Internal/Storage/GraphStore.cs` EnsureIndexFormat (entity headers via `Graph/src/Internal/Storage/GraphRecordCodec.cs`, registration version at `Graph/src/Internal/Storage/GraphStore.Indexes.cs`, roots) and `Graph/src/Internal/Catalog/GraphCatalog.cs` EnsureFormat (every catalog record version via `Graph/src/Internal/Catalog/GraphCatalogCodec.cs`) |
 | Documents | `Documents/src/Internal/Catalog/DocumentCatalog.cs` EnsureIndexFormat (metadata kind/version headers via `Documents/src/Internal/Catalog/DocumentCatalogCodec.cs` EnsureHeader and EnsureVersion, registrations at `Documents/src/Internal/Catalog/DocumentCatalog.Indexes.cs`, and roots) |
 | SQL | `Sql/src/Internal/Engine/Storage/SqlCreation.cs` Load checks catalog record versions via `SqlCatalog.Open`, the format marker, creation state and registered roots via `SqlDatabase.EnsureIndexFormats` |
 | KeyValuePair | `KeyValuePair/src/KeyValueDatabase.cs` checks the entry-space marker and primary registration and root. `KeyValueCreation` checks bootstrap state in the same storage. |

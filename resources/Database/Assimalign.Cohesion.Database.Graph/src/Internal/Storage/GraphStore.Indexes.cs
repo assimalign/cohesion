@@ -51,9 +51,6 @@ internal sealed partial class GraphStore
         yield return Composite(GraphRecordCodec.Key(value), node);
     }
 
-    /// <summary>Tests whether an exact property index is visible.</summary>
-    /// <param name="label">Node label.</param><param name="propertyKey">Property name.</param><param name="snapshot">Visibility snapshot.</param><returns>True when an index is visible.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
     public bool HasIndex(string label, string propertyKey, TransactionSnapshot snapshot)
     {
         // Checked here, not only per definition: a store without index definitions never reads one.
@@ -61,32 +58,7 @@ internal sealed partial class GraphStore
         return Definition(label, propertyKey, snapshot) is not null;
     }
 
-    /// <summary>
-    /// Lists every exact or text property index visible to a snapshot in one pass over the index
-    /// definitions, so a planner can match many labels and property keys without a lookup per pair.
-    /// </summary>
-    /// <param name="snapshot">Visibility snapshot.</param><returns>The visible indexes, each label/property/kind once.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
-    public IReadOnlyList<StoredGraphIndex> GetIndexes(TransactionSnapshot snapshot)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        var definitions = Definitions(snapshot);
-        var indexes = new StoredGraphIndex[definitions.Length];
-        for (int i = 0; i < definitions.Length; i++) { indexes[i] = new StoredGraphIndex(definitions[i].Label!, definitions[i].PropertyKey!, definitions[i].Revision == 1); }
-        return indexes;
-    }
-
-    /// <summary>Builds a transactional B+Tree for a node label and property.</summary>
-    /// <param name="label">Node label.</param><param name="propertyKey">Property name.</param><param name="context">Owning transaction.</param><param name="cancellationToken">Cancellation token.</param><returns>A task representing index creation.</returns>
-    /// <exception cref="InvalidOperationException">An index already exists for this label/property pair, or <paramref name="context"/> is not active.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
-    /// <exception cref="ArgumentException">The label or property name is null or whitespace.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    /// <exception cref="TransactionAbortedException">The transaction ended while waiting for its writer lock.</exception>
-    /// <exception cref="GraphElementTooLargeException">The names exceed one graph record, or an existing node's value exceeds the index key.</exception>
-    public ValueTask CreateIndexAsync(string label, string propertyKey, TransactionContext context, CancellationToken cancellationToken = default)
-        => CreateIndexAsync(label, propertyKey, context, null, null, cancellationToken, false);
-
+    // Both definition names and existing property values must fit their storage limits.
     internal async ValueTask CreateIndexAsync(string label, string propertyKey, TransactionContext context,
         Action<int>? visit, Action<long>? reserve, CancellationToken cancellationToken, bool text = false)
     {
@@ -192,15 +164,8 @@ internal sealed partial class GraphStore
         await _coordinator.RollbackAsync(fence, CancellationToken.None).ConfigureAwait(false);
     }
 
-    /// <summary>Drops a node-property index definition; older snapshots retain its tree.</summary>
-    /// <param name="label">Node label.</param><param name="propertyKey">Property name.</param><param name="context">Owning transaction.</param><param name="cancellationToken">Cancellation token.</param><returns>A task representing index deletion.</returns>
-    /// <exception cref="InvalidOperationException">No visible index exists for this label/property pair, or <paramref name="context"/> is not active.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    /// <exception cref="TransactionAbortedException">The index changed after the transaction snapshot, or the transaction ended while waiting for its writer lock.</exception>
-    public async ValueTask DropIndexAsync(string label, string propertyKey, TransactionContext context, CancellationToken cancellationToken = default)
-        => await DropIndexAsync(label, propertyKey, context, cancellationToken, false).ConfigureAwait(false);
-
+    // A concurrent change since the snapshot aborts the drop. Older snapshots
+    // retain the tree after its definition is dropped.
     internal async ValueTask DropIndexAsync(string label, string propertyKey, TransactionContext context, CancellationToken cancellationToken, bool text)
     {
         using var mutation = await EnterMutationAsync(context, cancellationToken).ConfigureAwait(false);
@@ -220,22 +185,7 @@ internal sealed partial class GraphStore
         ScheduleIndexReclamation(definition.Id);
     }
 
-    /// <summary>Seeks an exact scalar property value through its B+Tree.</summary>
-    /// <param name="label">Node label.</param><param name="propertyKey">Property name.</param><param name="value">Scalar value.</param><param name="snapshot">Visibility snapshot.</param><param name="cancellationToken">Cancellation token.</param><returns>The matching visible nodes.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">No visible index exists for this label/property pair.</exception>
-    /// <exception cref="ArgumentException">The scalar bound is not a supported scalar.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    /// <remarks>A value too long for the index key matches nothing: no write can store one.</remarks>
-    public async ValueTask<IReadOnlyList<StoredGraphNode>> SearchIndexAsync(string label, string propertyKey, object? value,
-        TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
-    {
-        var result = new List<StoredGraphNode>();
-        await foreach (var node in StreamIndexAsync(label, propertyKey, value, snapshot, cancellationToken).ConfigureAwait(false))
-        { result.Add(node); }
-        return result;
-    }
-
+    // A value too long for an index key matches nothing because no write can store it.
     internal async IAsyncEnumerable<StoredGraphNode> StreamIndexAsync(string label, string propertyKey, object? value,
         TransactionSnapshot snapshot, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken,
         Action? visit = null, Action<long>? reserve = null)
@@ -258,10 +208,9 @@ internal sealed partial class GraphStore
         }
     }
 
-    /// <summary>Scrubs unproven index writers after coordinator record recovery and before checkpoint.</summary>
-    /// <param name="writers">Aborted or uncommitted writers.</param><param name="cancellationToken">Cancellation token.</param><returns>A task representing recovery.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="writers"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <summary>
+    /// Scrubs unproven index writers after coordinator record recovery and before checkpoint.
+    /// </summary>
     public async ValueTask RecoverIndexesAsync(IReadOnlySet<TransactionSequence> writers, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(writers);
@@ -509,7 +458,9 @@ internal sealed partial class GraphStore
         private readonly GraphStore _store;
         private readonly ulong _id;
 
-        /// <summary>Initializes a new instance of the <see cref="IndexUndo"/> class.</summary>
+        /// <summary>
+        /// Initializes a new instance of the <see cref="IndexUndo"/> class.
+        /// </summary>
         /// <param name="store">The graph store whose index registry resolves the index.</param>
         /// <param name="id">The identity of the index the undo entries target.</param>
         public IndexUndo(GraphStore store, ulong id)

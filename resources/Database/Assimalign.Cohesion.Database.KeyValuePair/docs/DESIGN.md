@@ -278,17 +278,20 @@ diagnosis or its exception type.
 
 Catalog and Storage are components of `Assimalign.Cohesion.Database.KeyValuePair`.
 The catalog exposes only `KeyValueCatalogException`, in `src/Exceptions/` under the
-model namespace. The public `KeyValueStorage` class in `src/Storage/` declares
-`Assimalign.Cohesion.Database.KeyValuePair.Storage`. The implementations under
-`src/Internal/Catalog/` and `src/Internal/Storage/` declare
+model namespace. The engine keeps its catalog in `src/Internal/Catalog/` and
+its storage in `src/Internal/Storage/`. Both are internal and use
 `Assimalign.Cohesion.Database.KeyValuePair.Internal`.
 
 Engine-owned storage strategies, entry codecs and bootstrap validation live in
 `src/Internal/Engine/Storage`. The Storage layer owns `TransactionRecordSpace` implementations
-and physical location helpers, either under `src/Internal/Storage` or nested in a public
-Storage type. The architecture test enforces strategy and adapter placement.
+and physical location helpers in `src/Internal/Storage/`. The architecture test enforces strategy and adapter placement.
 
-The dependency direction remains engine → Catalog → Storage → shared kernel. Storage-folder types must reference neither Catalog-folder nor engine types; Catalog-folder types must reference no engine types. The build exports the actual compiler inputs, and this model's architecture test recompiles them with Roslyn and checks resolved type/member symbols by their declaring source folders, including partial and generated types. Referenced types also pass a per-layer containing-assembly allowlist seeded from the retired satellite csprojs at a64426436: Storage permits shared Storage, Transactions, Indexing and the actual BCL reference pack; Catalog additionally permits the area root and Types. Engine code is unrestricted. See the area README for the common placement and assembly rules. Build-generated resource accessors and assembly metadata are shared infrastructure, outside the three layers. No new shipped-assembly visibility grant, wire or disk format, diagnostic code, or behavior is introduced.
+The dependency direction is engine → catalog → storage → shared kernel. Storage cannot
+reference the catalog or the engine. The catalog cannot reference the engine. The architecture
+test uses Roslyn to resolve references against the compiler inputs, including partial and
+generated types. It checks source folders and the assembly rules in the
+[area README](../../README.md). Generated resource accessors and assembly metadata are
+shared infrastructure.
 
 
 The key-value engine (area architecture:
@@ -1662,27 +1665,18 @@ Tuple-codec encode/decode only; no reflection, no serialization frameworks.
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.KeyValuePair`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: KeyValuePair storage design
 
 #### Storage: Design intent
 
-A thin model-storage component: it types a storage file set as
-`StorageModel.KeyValue` and exposes the kernel's protected record surface under
-entry-flavored names (`InsertEntry`/`ReadEntry`/`UpdateEntry`/`DeleteEntry`). The
-key-value model deliberately brings **no model-specific physical layout** — the
-generality bet of the second model is that the shared substrate (slotted pages,
-per-owner record chains, WAL, recovery) serves an ordered key-value store
-as-is, and this component is where that bet is visibly small.
+`KeyValueStorage` binds `StorageModel.KeyValue` to the shared kernel. It uses
+the kernel's slotted pages, owner chains, journal and recovery. The engine
+uses `InsertEntry`, `ReadEntry`, `UpdateEntry` and `DeleteEntry` to work with
+the kernel's protected record operations.
 
-#### Storage: Why-this-not-that
-
-- **A `Storage` subclass, not a wrapper.** `SqlStorage` set the family shape: the
-  kernel's record operations are `protected`, and the model component is the
-  sanctioned way to expose the subset a model composes. A wrapper would duplicate
-  the surface; a public kernel record API would invite models to bypass their
-  engines.
 - **Record boundaries.** The executor and version store own entry encoding.
   Storage checks the reserved catalog owner on entry insert, update and delete.
   Only the catalog adapter writes that chain. Statistics use the owner-zero insert
@@ -1700,18 +1694,9 @@ coordinator disposal, an online database saves changed registrations through the
 same interlock, then disposes storage. A failed undo leaves its writer in flight,
 preventing a truncating close checkpoint. Offline disposal writes nothing.
 
-`WriteAheadJournal` publicly returns the storage's `StorageJournal` so a
-transaction coordinator can share the storage's write-ahead log. Storage owns
-the journal. Callers coordinate writes and checkpoints through the transaction
-coordinator and do not dispose the journal separately.
-
-#### Storage: Non-goals
-
-- Model-specific page layouts (adjacency pages, blob streams) — the key-value
-  model needs none.
-- Public access to the kernel's full record surface — only what the engine
-  composes is exposed, including the journal contract required for transaction
-  coordination. Paging, buffer management, and WAL implementation remain private.
+The coordinator uses `WriteAheadJournal` to share the storage's journal.
+The storage owns the journal and disposes it. Paging, buffer management
+and journal implementation belong to the shared kernel.
 
 #### Storage: AOT posture
 

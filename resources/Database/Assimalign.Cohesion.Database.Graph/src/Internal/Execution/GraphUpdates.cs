@@ -453,7 +453,7 @@ internal sealed class GraphUpdates : IDisposable
         IReadOnlyCollection<Guid>? typeIds, CancellationToken token)
     {
         var result = new List<StoredGraphRelationship>();
-        await foreach (var edge in _database.Store.GetIncidentAsync(id, direction, typeIds, ReadSnapshot, token).ConfigureAwait(false))
+        await foreach (var edge in _database.Store.StreamIncidentRangeAsync(id, direction, typeIds, ReadSnapshot, null, token).ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
             result.Add(_relationships.TryGetValue(edge.Id, out var updated)

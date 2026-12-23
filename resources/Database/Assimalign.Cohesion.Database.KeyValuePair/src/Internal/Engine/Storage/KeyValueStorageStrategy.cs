@@ -46,7 +46,7 @@ internal abstract class KeyValueStorageStrategy
         if (resume || !DatabaseCreation.IsComplete(data) || StorageRecoveryJournal.RequiresRecovery(journal, data.Length))
         {
             using var view = KeyValueStorage.Open(DatabaseCreation.Borrow(data), DatabaseCreation.Borrow(journal),
-                DatabaseCreation.Borrow(backup), checkpointOnOpen: false);
+                DatabaseCreation.Borrow(backup), checkpointOnOpen: false, durability: null);
             KeyValueCreation.Validate(name, view, data, resume);
         }
         return KeyValueStorage.Open(data, journal, backup, checkpointOnOpen: false, durability);

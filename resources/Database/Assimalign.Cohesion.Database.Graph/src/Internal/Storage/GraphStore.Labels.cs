@@ -96,9 +96,6 @@ internal sealed partial class GraphStore
         }
     }
 
-    private IReadOnlyList<StoredGraphNode> ScanLabel(string label, TransactionSnapshot snapshot)
-        => ScanLabels([label], snapshot, CancellationToken.None);
-
     // Sorted union of label ranges, decoding a visible identity once even when it has several
     // selected labels. Conjunctions instead anchor on the cheapest required label and retain
     // the complete expression as a residual, so a common label adds no range work.

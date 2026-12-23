@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -27,17 +26,7 @@ internal sealed class DocumentWriteStream : Stream
     private uint _checksum = Crc32C.Begin();
     private bool _disposed;
     private bool _failed;
-    private DocumentUnicode _unicode;
 
-    /// <summary>
-    /// Initializes a new instance of the <see cref="DocumentWriteStream"/> class.
-    /// </summary>
-    /// <param name="storage">The document storage that receives the uploaded chunks.</param>
-    /// <param name="coordinator">The database's coordinator.</param>
-    /// <param name="context">The logical transaction spanning all chunks and metadata.</param>
-    /// <param name="complete">Publishes metadata and, for an automatic transaction, commits after successful disposal.</param>
-    /// <param name="abort">Aborts the logical transaction after any upload failure.</param>
-    /// <param name="lifetimeCancellation">Cancellation retained for the upload's entire lifetime.</param>
     public DocumentWriteStream(
         DocumentStorage storage,
         TransactionCoordinator coordinator,
@@ -54,8 +43,6 @@ internal sealed class DocumentWriteStream : Stream
         _lifetimeCancellation = lifetimeCancellation;
         _storage.RegisterWriteStream(context);
     }
-
-    internal bool ContentValidated { get; init; }
 
     public override bool CanRead => false;
     public override bool CanSeek => false;
@@ -154,10 +141,6 @@ internal sealed class DocumentWriteStream : Stream
         {
             return;
         }
-        if (!ContentValidated && !_unicode.TryAppendEscapes(_buffer.AsSpan(0, _buffered)))
-        {
-            throw new JsonException(ErrorMessages.DocumentUnicodeInvalid);
-        }
 
         // Admission can now wait for checkpoint recovery. Retain upload lifetime
         // cancellation during Flush/Dispose too, including a distinct per-call token.
@@ -237,7 +220,6 @@ internal sealed class DocumentWriteStream : Stream
         {
             await PersistBufferAsync(default).ConfigureAwait(false);
             _lifetimeCancellation.ThrowIfCancellationRequested();
-            if (_unicode.NeedsLowSurrogate) { throw new JsonException(ErrorMessages.DocumentUnicodeInvalid); }
             await _complete(new DocumentContentReference(_head, _length, Crc32C.Finalize(_checksum))).ConfigureAwait(false);
         }
         catch

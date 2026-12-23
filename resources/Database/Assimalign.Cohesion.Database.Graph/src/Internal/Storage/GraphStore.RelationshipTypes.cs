@@ -59,9 +59,6 @@ internal sealed partial class GraphStore
         token.ThrowIfCancellationRequested();
     }
 
-    internal IReadOnlyList<StoredGraphRelationship> ScanRelationshipTypes(IReadOnlyList<string> types, TransactionSnapshot snapshot, CancellationToken token)
-        => StreamRelationshipTypes(types, snapshot, token).ToArray();
-
     // Merge selected name/token ranges in identity order. A self-loop has exactly one type
     // posting; historical versions and recreated names cannot duplicate a visible identity.
     internal IEnumerable<StoredGraphRelationship> StreamRelationshipTypes(IReadOnlyList<string> types, TransactionSnapshot snapshot,

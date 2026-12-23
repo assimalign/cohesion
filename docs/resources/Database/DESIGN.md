@@ -220,12 +220,12 @@ govern these public types.
 | Blob | `BlobDatabase` | containers of streamed large objects (`BlobContainer`) + metadata catalog | [Container API](../../../resources/Database/Assimalign.Cohesion.Database.Blob/docs/DESIGN.md#sessions-concurrency-and-ownership) |
 | KeyValuePair | `KeyValueDatabase` | one ordered key space, point and range operations | [Typed requests and wire commands](../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#typed-execution-and-the-wire-command-grammar) |
 
-Each model assembly includes a catalog for schema and metadata and a storage
-component for model-specific layouts over the shared kernel. Internal types under
-`src/Internal/Catalog/` and `src/Internal/Storage/` use the model namespace plus
-`.Internal`. Public storage types live in `src/Storage/`.
+Each of the five model assemblies keeps its catalog and storage internal.
+`src/Internal/Catalog/` holds metadata and `src/Internal/Storage/` defines the
+model's record layout on the shared kernel. Both use the model namespace plus
+`.Internal`.
 
-All five catalogs are internal. KeyValuePair keeps index registrations and its entry-space
+KeyValuePair keeps index registrations and its entry-space
 format marker in the catalog. SQL and KeyValuePair expose `SqlCatalogException` and
 `KeyValueCatalogException` in their model namespaces. Documents exposes
 `DocumentConstraintViolationException`. The public Graph definition types belong to

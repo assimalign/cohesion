@@ -152,7 +152,7 @@ The Catalog component is internal to `Assimalign.Cohesion.Database.Blob` and liv
 ### Catalog: Blob catalog
 
 The catalog persists the containers and blob metadata of one logical database. It depends on the Database
-root for the ownership vocabulary, Blob.Storage for record access, and the shared Storage and
+root for the ownership vocabulary, `BlobStorage` for record access, and the shared Storage and
 Transactions kernels for durability and MVCC.
 
 The engine opens `BlobCatalog` after the database coordinator has scrubbed recovered records. Container
@@ -174,20 +174,20 @@ See [DESIGN.md](DESIGN.md) for the directory, format, and recovery rules.
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Blob`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Blob storage
 
-The `src/Storage/` component supplies chunk streams and the record
+The component supplies chunk streams and the record
 adapter used by the Blob engine and catalog. It references the shared
 `Database.Storage` and `Database.Transactions` packages. Pages, page checksums,
 free-space tracking, journal framing, physical recovery, locks, snapshots, and
 logical recovery remain kernel responsibilities.
 
-Create or open one `BlobStorage` file set, construct a `TransactionCoordinator`
-with its `WriteAheadJournal` and `Records`, then perform the coordinator's normal
-recovery sequence before accepting operations. Catalog records and chunks share
-this file set and logical transaction. Metadata uses owner-zero pages, so catalog
+The engine creates or opens one `BlobStorage` file set. It binds the coordinator to
+`WriteAheadJournal` and `Records` and runs recovery before accepting operations.
+Catalog records and chunks share the file set and logical transaction. Metadata uses owner-zero pages, so catalog
 listing does not scan blob content.
 
 `OpenWrite` returns a forward-only stream holding one chunk buffer. Its completion

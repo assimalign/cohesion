@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Linq;
 using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Shouldly;
 using Xunit;
