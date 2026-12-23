@@ -25,7 +25,7 @@ public sealed partial class SqlCatalog
 
     private void ReplaceFunctionAttempt(SqlCatalogFunction previous, SqlCatalogFunction replacement,
         SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken,
-        ulong? expectedGeneration = null)
+        ulong? expectedGeneration)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string key = replacement.Signature;
@@ -415,7 +415,7 @@ public sealed partial class SqlCatalog
         => WriteAsync(() => DropDefinitionAttempt(directory, key, cancellationToken, publication, actualObject, requestedParameterTypes), cancellationToken);
 
     private void DropDefinitionAttempt<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication, string actualObject, IReadOnlyList<string>? requestedParameterTypes = null)
+        SqlCatalogScriptPublication? publication, string actualObject, IReadOnlyList<string>? requestedParameterTypes)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (Writer())

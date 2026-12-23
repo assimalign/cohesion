@@ -62,6 +62,7 @@ public sealed class SqlCatalogWriterRaceTests
                     retained[i] = await PreparedCatalogIndexes.CreateAsync(catalog, storage, anchors[i], new IndexDefinition("stay"));
                 }
                 ulong baseline = catalog.DdlGeneration;
+                var finished = new int[steps + 1];
                 using var barrier = new Barrier(writers + readers);
 
                 // Act
@@ -74,7 +75,7 @@ public sealed class SqlCatalogWriterRaceTests
                 identities.Order().ShouldBe(Enumerable.Range(1, identities.Count).Select(value => (ulong)value));
                 catalog.NextReservedIdentity.ShouldBe((ulong)identities.Count + 1);
                 values.Order().ShouldBe(Enumerable.Range(1, writers * steps * draws).Select(value => (long)value));
-                samples.Count.ShouldBe(readers * steps * draws);
+                samples.Count.ShouldBeGreaterThanOrEqualTo(readers * steps * draws);
                 foreach (var (step, before, snapshot, after) in samples)
                 {
                     int complete = 0;
@@ -145,6 +146,7 @@ public sealed class SqlCatalogWriterRaceTests
                                     break;
                             }
                             for (int draw = 0; draw < draws; draw++) { values.Add(catalog.AllocateSequence(numbers, token)); }
+                            Interlocked.Increment(ref finished[step]);
                         }
                     }
                     finally { barrier.RemoveParticipant(); }
@@ -158,8 +160,9 @@ public sealed class SqlCatalogWriterRaceTests
                         for (int step = 1; step <= steps; step++)
                         {
                             barrier.SignalAndWait(token);
-                            for (int sample = 0; sample < draws; sample++)
+                            for (int sample = 0; sample < draws || Volatile.Read(ref finished[step]) < writers; sample++)
                             {
+                                token.ThrowIfCancellationRequested();
                                 ulong before = catalog.DdlGeneration;
                                 var snapshot = catalog.CaptureSnapshot();
                                 ulong after = catalog.DdlGeneration;

@@ -175,7 +175,15 @@ public sealed class SqlCatalogSchedulingTests
                 handedOff.Set();
             }
             await ExpectStopAsync(stopped.Task, writer, token);
-            await DedicatedTestTask.Run(read, token).WaitAsync(token);
+            await DedicatedTestTask.Run(() =>
+            {
+                if (!checkpoint)
+                {
+                    // A checkpoint owns the gate. Confirmation must leave it available.
+                    using var lease = TransactionCheckpointInterlock.ForStorage(storage).Enter("Probe", cancellationToken: token);
+                }
+                read();
+            }, token).WaitAsync(token);
             writer.IsCompleted.ShouldBeFalse();
         }
         finally
@@ -455,12 +463,13 @@ public sealed class SqlCatalogSchedulingTests
         var catalog = SqlTestCatalog.Open(storage);
         var id = new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int64), false);
         ulong expected = catalog.DdlGeneration + 1;
-        var first = await catalog.ReserveStatementTableAsync("dbo", "first", [id], null, [], null, null, token);
+        var first = await catalog.ReserveStatementTableAsync("dbo", "first", [id], null, [], null, null, ifNotExists: false, token);
         var log = storage.WriteAheadJournal;
         log.LastLsn.ShouldBeGreaterThan(log.DurableLsn);
 
         // Act
         ulong observed = 0;
+        SqlCatalogTable? second = null;
         await ReadWhileBlockedAsync(storage, data, journal, false, () =>
         {
             observed = catalog.DdlGeneration;
@@ -468,26 +477,30 @@ public sealed class SqlCatalogSchedulingTests
         }, () =>
         {
             catalog.CaptureSnapshot().Tables.ShouldBeEmpty();
-            catalog.NextReservedIdentity.ShouldBe(first.ObjectId + 1);
+            catalog.NextReservedIdentity.ShouldBe(first!.ObjectId + 1);
             catalog.BindingGeneration.Definition.ShouldBe(expected);
+            second = catalog.ReserveStatementTableAsync("dbo", "second", [id], null, [], null, null, ifNotExists: false, token).GetAwaiter().GetResult();
         }, token);
 
         // Assert
         observed.ShouldBe(expected);
-        log.DurableLsn.ShouldBe(log.LastLsn);
-        var second = await catalog.ReserveStatementTableAsync("dbo", "second", [id], null, [], null, null, token);
+        second.ShouldNotBeNull().ObjectId.ShouldBe(first!.ObjectId + 1);
         log.LastLsn.ShouldBeGreaterThan(log.DurableLsn);
-        await catalog.SaveScriptStateAsync(new SqlCatalogScriptState(new string('b', 64), expected + 1), token);
+        catalog.DdlGeneration.ShouldBe(expected + 1);
+        log.DurableLsn.ShouldBe(log.LastLsn);
+        var third = await catalog.ReserveStatementTableAsync("dbo", "third", [id], null, [], null, null, ifNotExists: false, token);
+        log.LastLsn.ShouldBeGreaterThan(log.DurableLsn);
+        await catalog.SaveScriptStateAsync(new SqlCatalogScriptState(new string('b', 64), expected + 2), token);
         log.DurableLsn.ShouldBe(log.LastLsn);
         // The grouped gate has seen no requests on this synchronous storage.
         // A stale pending LSN would notify it even though the journal is durable.
         int requests = 0;
         storage.CommitDurability = StorageCommitDurability.Grouped;
         storage.OnCommitPending = () => { requests++; storage.FlushPendingCommits(); };
-        catalog.DdlGeneration.ShouldBe(expected + 1);
+        catalog.DdlGeneration.ShouldBe(expected + 2);
         catalog.ConfirmReservation();
         requests.ShouldBe(0);
-        catalog.NextReservedIdentity.ShouldBe(second.ObjectId + 1);
+        catalog.NextReservedIdentity.ShouldBe(third!.ObjectId + 1);
         storage.EnsureCommitDurable(log.LastLsn);
         requests.ShouldBe(1);
     }

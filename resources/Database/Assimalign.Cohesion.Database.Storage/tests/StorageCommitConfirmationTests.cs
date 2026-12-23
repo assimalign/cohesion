@@ -21,6 +21,117 @@ namespace Assimalign.Cohesion.Database.Storage.Tests;
 public sealed class StorageCommitConfirmationTests
 {
     /// <summary>
+    /// A notification from the append itself or a failure while ending the bracket
+    /// must leave the committed image for recovery.
+    /// </summary>
+    /// <param name="inline">Whether to request inline confirmation.</param>
+    /// <param name="failAtFree">Whether the failure comes from a pending page release.</param>
+    [Theory(DisplayName = "Cohesion Test [Storage] - Commit after append fences the storage and releases the bracket on any failure")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Commit_PostAppendFailure_ShouldFenceAndRecoverCommittedChanges(bool inline, bool failAtFree)
+    {
+        // Arrange
+        string name = "commit-" + Guid.NewGuid().ToString("N");
+        using var events = new EventSourceRecorder(StorageEventSource.Log, EventLevel.Error);
+        using var storage = TornStorage.Create(name: name);
+        var row = storage.Insert("before");
+        var release = (PageId)storage.FillPages(1)[0];
+        using var transaction = storage.BeginTransaction();
+        storage.Update(transaction, row.PageId, row.SlotIndex, "after!");
+        var fault = new InvalidOperationException("Commit hook failed.");
+        long observed = 0;
+        void Fail()
+        {
+            // Make the commit survive the simulated crash even for a deferred bracket.
+            observed = storage.Log.LastLsn;
+            storage.Log.EnsureDurable(observed);
+            throw fault;
+        }
+        if (failAtFree)
+        {
+            storage.Delete(transaction, release, 0);
+            storage.FreeSpaceMap.Freed = _ => Fail();
+        }
+        else
+        {
+            // The update touches one page. Rearm after its delta for the commit frame.
+            storage.CheckpointJournalSize = 1;
+            storage.OnCheckpointNeeded = () => storage.OnCheckpointNeeded = Fail;
+        }
+
+        // Act
+        var failure = Should.Throw<StorageOfflineException>(() => transaction.Commit(inline));
+
+        // Assert
+        failure.CommitRecordWritten.ShouldBeTrue();
+        failure.InnerException.ShouldBeSameAs(fault);
+        storage.IsOffline.ShouldBeTrue();
+        storage.OfflineError.ShouldNotBeNull().CommitRecordWritten.ShouldBeFalse();
+        observed.ShouldBeGreaterThan(0);
+        transaction.CommitRecordLsn.ShouldBe(observed);
+        transaction.IsActive.ShouldBeFalse();
+        storage.HasActiveTransactions.ShouldBeFalse();
+        storage.IsPageWriteLocked(row.PageId).ShouldBeFalse();
+        storage.IsPageWriteLocked(release).ShouldBeFalse();
+        transaction.Dispose();
+        var images = storage.CaptureDurable();
+        storage.Dispose();
+        var reported = events.Events.Where(e => e.EventId == 11 && Equals(e.Payload![0], name)).ShouldHaveSingleItem();
+        reported.Payload.ShouldBe([name, transaction.Sequence, observed, fault.Message]);
+        using var reopened = TornStorage.Open(images);
+        reopened.Read(row.PageId, row.SlotIndex).ShouldBe("after!");
+        reopened.CountRecords(7).ShouldBe(failAtFree ? 0 : 1);
+    }
+
+    /// <summary>
+    /// A notification on a page delta precedes the commit record, so disposal still rolls back.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Storage] - Commit rolls back after a page record notification fails")]
+    public void Commit_PageNotificationFailed_ShouldAllowRollback()
+    {
+        // Arrange
+        using var storage = TornStorage.Create();
+        var row = storage.Insert("before");
+        using var transaction = storage.BeginTransaction();
+        storage.Update(transaction, row.PageId, row.SlotIndex, "after!");
+        var fault = new InvalidOperationException("Page hook failed.");
+        storage.CheckpointJournalSize = 1;
+        storage.OnCheckpointNeeded = () => throw fault;
+
+        // Act
+        var failure = Should.Throw<InvalidOperationException>(() => transaction.Commit());
+
+        // Assert
+        failure.ShouldBeSameAs(fault);
+        storage.Log.ReadAll()[^1].Type.ShouldBe(JournalRecordType.PageDelta);
+        storage.IsOffline.ShouldBeFalse();
+        transaction.CommitRecordLsn.ShouldBe(0);
+        transaction.IsActive.ShouldBeTrue();
+        transaction.Dispose();
+        storage.HasActiveTransactions.ShouldBeFalse();
+        storage.IsPageWriteLocked(row.PageId).ShouldBeFalse();
+        storage.Read(row.PageId, row.SlotIndex).ShouldBe("before");
+        using var reopened = TornStorage.Open(storage.CaptureDurable());
+        reopened.Read(row.PageId, row.SlotIndex).ShouldBe("before");
+    }
+
+    /// <summary>
+    /// A flagged outcome must retain an actual offline failure.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Storage] - CommitUnconfirmed requires an offline failure")]
+    public void CommitUnconfirmed_NullOfflineError_ShouldRefuse()
+    {
+        // Act
+        var failure = Should.Throw<ArgumentNullException>(() => StorageOfflineException.CommitUnconfirmed(null!));
+
+        // Assert
+        failure.ParamName.ShouldBe("offline");
+    }
+
+    /// <summary>
     /// A pending or aborted transaction cannot confirm an unrelated record.
     /// </summary>
     /// <param name="rollback">Whether to roll back before asking for confirmation.</param>

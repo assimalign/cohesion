@@ -30,7 +30,7 @@ public sealed class SqlTableReclamationContextTests
         { CheckpointJournalSize = 0, CheckpointInterval = TimeSpan.FromHours(1), MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("db", ceiling.Token);
         await using var reader = await database.CreateSessionAsync(ceiling.Token);
-        // Exercise both heap access paths while the catalog monitor is available.
+        // Exercise both heap access paths while the catalog image monitor is available.
         await reader.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY, payload INT)", cancellationToken: ceiling.Token);
         await reader.ExecuteAsync("INSERT INTO t VALUES (1, 7)", cancellationToken: ceiling.Token);
         var gate = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database));
@@ -41,6 +41,7 @@ public sealed class SqlTableReclamationContextTests
         });
         held.Wait(ceiling.Token);
         var retrying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? second = null;
         var writing = DedicatedTestTask.Run(() =>
         {
             SynchronizationContext.SetSynchronizationContext(new GateWaitSignal(queued));
@@ -57,7 +58,18 @@ public sealed class SqlTableReclamationContextTests
             await retrying.Task.WaitAsync(ceiling.Token);
             writing.IsCompleted.ShouldBeFalse();
             database.Catalog.Namespaces.ShouldNotContain(item => item.Name == "waiting");
-            // Assert: _sync is available while the original physical holder still runs.
+            // Another writer must get through _writer and return an incomplete operation.
+            var returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            second = DedicatedTestTask.Run(() =>
+            {
+                var pending = database.Catalog.CreateSchemaAsync(new Catalog.SqlCatalogNamespace("second"), ceiling.Token);
+                pending.IsCompleted.ShouldBeFalse();
+                returned.SetResult();
+                return pending.AsTask();
+            }, ceiling.Token);
+            await returned.Task.WaitAsync(ceiling.Token);
+            second.IsCompleted.ShouldBeFalse();
+            // Assert: _sync remains available while both writers wait outside _writer.
             holder.IsCompleted.ShouldBeFalse();
             await JournalAdmissionPauseTests.ReadRowsAsync(reader, "SELECT * FROM t", 1, ceiling.Token);
             reader.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe("scan");
@@ -72,8 +84,10 @@ public sealed class SqlTableReclamationContextTests
             gate.JournalSizeLimit = 0; release.Set();
             await holder.WaitAsync(ceiling.Token);
             await writing.WaitAsync(ceiling.Token);
+            if (second is not null) { await second.WaitAsync(ceiling.Token); }
         }
         database.Catalog.Namespaces.ShouldContain(item => item.Name == "waiting");
+        database.Catalog.Namespaces.ShouldContain(item => item.Name == "second");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - A data pause interrupts reclamation acquisition under its run lock (#1283)")]
@@ -163,7 +177,7 @@ public sealed class SqlTableReclamationContextTests
             await queued.Task.WaitAsync(guard.Token);
             application = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, guard.Token);
 
-            // Act: this thread holds neither the data gate nor a catalog monitor.
+            // Act: the data gate, _writer and _sync are all free on this thread.
             capture = DedicatedTestTask.Run(() => reclamation.CaptureOpenContextsForTesting(() => barrierWaiting.TrySetResult()));
             await barrierWaiting.Task.WaitAsync(guard.Token);
             capture.IsCompleted.ShouldBeFalse();

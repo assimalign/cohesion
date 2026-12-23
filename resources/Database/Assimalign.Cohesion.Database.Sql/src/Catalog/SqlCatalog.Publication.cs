@@ -9,6 +9,10 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
 {
+    // Test fault for publications that have no definition callback. Never run
+    // test code under the image monitor.
+    internal static Exception? PublicationFault { get; set; }
+
     // Check before even a cached allocation or a reentrant writer acquisition.
     private object Writer(bool allocating = false)
     {
@@ -84,30 +88,17 @@ public sealed partial class SqlCatalog
             if (awaitDurability) { written.ConfirmCommit(); }
             lock (_sync)
             {
-                try { publish(); }
-                catch (Exception failure)
+                try
                 {
-                    // Refuse reads of a partial image before releasing the monitor.
-                    // Taking storage offline can acquire the journal lock, so do it outside.
-                    _publicationFailure = failure;
-                    throw;
+                    if (PublicationFault is { } fault) { throw fault; }
+                    publish();
                 }
+                catch (Exception failure) { throw FenceCommitted(failure); }
                 _pendingReservationLsn = awaitDurability ? 0 : lsn;
             }
         }
-        catch (StorageOfflineException offline) when (appended && offline.CommitRecordWritten) { throw; }
-        catch (Exception failure) when (appended)
-        {
-            // Every failure after append can leave the image behind recovery.
-            // Even an offline refusal at gate exit must report the uncertain outcome.
-            try { _storage.TakeOffline(StorageOfflineCause.ProvisioningFailure, ErrorMessages.CatalogPublicationFailed, failure); }
-            catch (Exception fence)
-            {
-                // No caller may continue against a committed, unfenced image.
-                Environment.FailFast(nameof(Write), fence);
-            }
-            throw new TransactionCommitUnconfirmedException(ErrorMessages.CatalogPublicationFailed, _storage.OfflineError ?? failure);
-        }
+        catch (StorageOfflineException offline) when (offline.CommitRecordWritten) { throw; }
+        catch (Exception failure) when (appended) { throw FenceCommitted(failure); }
         finally
         {
             if (!appended && added is not null)
@@ -115,5 +106,16 @@ public sealed partial class SqlCatalog
                 foreach (var table in added) { _keptReadVersions.Remove(table); }
             }
         }
+    }
+
+    private StorageOfflineException FenceCommitted(Exception failure)
+    {
+        try { _storage.TakeOffline(StorageOfflineCause.ProvisioningFailure, ErrorMessages.CatalogPublicationFailed, failure); }
+        catch (Exception fence)
+        {
+            // No caller may continue against a committed, unfenced image.
+            Environment.FailFast(nameof(Write), fence);
+        }
+        return StorageOfflineException.CommitUnconfirmed(_storage.OfflineError!);
     }
 }

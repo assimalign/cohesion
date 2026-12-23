@@ -3357,7 +3357,11 @@ columns, and :2378 uses 42P16 for multiple primary keys. Repeated FK child colum
 rejected more strictly than PostgreSQL; repeated referenced columns are also refused with
 CS01019 (PostgreSQL tablecmds.c:13982-13989 uses 42830). CREATE TABLE IF NOT EXISTS
 skips declaration checks when the table exists, preserving it unchanged (PostgreSQL
-parse_utilcmd.c:202). The live invalid-statement conformance corpus checks both execution
+parse_utilcmd.c:202). Ad hoc CREATE TABLE IF NOT EXISTS also checks for a table under
+`_writer` at each attempt to reserve and publish. A competing table wins the name
+without a self-commit by the loser. A loser that reserved an identity confirms it and
+retires any private trees. A view or sequence with the same name still conflicts.
+The live invalid-statement conformance corpus checks both execution
 boundaries, statement atomicity, connection usability, existing CS00005 type limits and
 CS05017 aggregate placement. No public API or persisted representation changes.
 
@@ -5987,7 +5991,9 @@ dependency direction (src/backend/catalog/pg_constraint.c:304-324). Typed extern
 blocks this metadata change too. SQL namespace checks stay in planning/execution, preserving the
 bare catalog API's independent use. Reads and DML in missing namespaces retain CS01014;
 CREATE TABLE, unguarded DROP TABLE, ALTER TABLE and table-qualified CREATE/DROP INDEX use
-CS01028 (3F000). DROP TABLE IF EXISTS retains its no-op and declared-script absence receipt.
+CS01028 (3F000). DROP TABLE IF EXISTS checks for absence again after the exclusive
+table lock. Absence at either check gives the same no-op and declared-script absence
+receipt. A different table with that name requires a retry (CS04064).
 PostgreSQL anchors are namespace.c:673-683,3605-3616, tablecmds.c:1498-1506,4534-4539,
 utility.c:1480-1483 and namespace.c:526-531.
 
@@ -6282,7 +6288,9 @@ survive CASE, COALESCE and sets, including scalar-subquery and function outputs 
 `src/backend/nodes/nodeFuncs.c:327-336,389-480`, `src/backend/parser/parse_coerce.c:1648-1678`).
 OR REPLACE compares that full contract and may append columns only, following PostgreSQL `src/backend/commands/view.c:266-325`.
 Table and column renames guard textual relation names. Tables with virtual columns
-rewrite dependent bodies and rebind them against a proposed catalog snapshot.
+rewrite dependent view and function bodies and rebind them against a proposed catalog
+snapshot. If another publication advances the DDL generation first, the executor
+prepares those bodies again as described under [renames](#alter-table-renames-and-column-facets-1122).
 Other tables refuse dependent reads.
 Dependency collection retains stored table identities and referenced input columns, including
 predicates and nested queries, along with direct view/function/domain identities. ORDER BY
@@ -6320,10 +6328,20 @@ SqlBoundTable binds separate default and missing-value arrays;
 all row decode paths use the frozen array. Reads never run an insert-time function default.
 
 Rename takes the target Exclusive lock, then incoming child Exclusive locks in ObjectId order,
-including stale-definition and ownership checks after waits. The existing lock manager detects
-cycles among related DDL; a victim leaves no publication and permits retry. Catalog renames
-pre-encode and rewrite the table, affected FK records and column index metadata in one catalog
-transaction, then publish the complete cache directory and generation. IDs, physical ordinals,
+including stale-definition and ownership checks after waits. The lock manager detects
+cycles among related DDL. A victim leaves no publication and permits retry.
+
+For a table with virtual columns, the executor records the DDL generation before
+preparing dependent views and functions. Rebinding can run application code, so it
+runs outside both catalog monitors. If publication finds a different generation,
+the executor keeps its grants, reads the generation again, refreshes the shared
+definitions and prepares the dependents again. That order covers a concurrent rename
+whose function records are visible before its cache refresh. Cancellation stops the
+retry loop. Only a successful publication counts as a self-commit.
+
+Catalog renames pre-encode and rewrite the table, affected FK records, dependent
+definitions and column index metadata in one catalog transaction, then publish
+the complete cache directory and generation. IDs, physical ordinals,
 rows, identity counters and physical index registrations remain stable. Generated object names
 stay unchanged. Table-name changes with retained declared-script object claims refuse with
 CS03302 naming the script, preserving forward-only receipt verification. CHECK column-reference tokens are rewritten and canonically rendered/rebound
@@ -7702,7 +7720,12 @@ description + exported registrations), the engine binds them.
 
 - **DDL flow.** CREATE INDEX takes the table's Exclusive lock (DDL-blocking
   build — in-flight writers finish first, Indexing's documented no-online-rebuild
-  posture), builds inside bounded gated brackets, walks **every stored version** and
+  posture). Under the grant it checks the table identity and the index and constraint
+  names again. IF NOT EXISTS skips an index that appeared during the wait. A new table
+  identity or a missing or replaced key, included or predicate column requires a retry
+  (CS04064) before any tree is reserved. Physical ordinals determine column identity,
+  so an unrelated ADD COLUMN allows the build to proceed on the current definition.
+  The build uses bounded gated brackets, walks **every stored version** and
   inserts entries carrying the version's original writer/deleter stamps — so
   snapshots older than the index read exactly what the row scan shows them —
   then confirms the data journal through the build and persists metadata and
@@ -8094,13 +8117,11 @@ section (`RecordTransactionCommit`, `src/backend/access/transam/xact.c:1470-1583
 (`src/backend/storage/file/fd.c:3966-3987`), because a retried fsync can report success for
 writes the operating system already dropped. The engine stops the database, not the process:
 
-- The statement whose commit flush failed gets `DatabaseTransactionCommitUnconfirmedException`
-  (the kernel's `TransactionCommitUnconfirmedException` inside it, and the storage's
-  `StorageOfflineException` inside that). Its message leads with `CS04004` on every path, the
-  explicit COMMIT and an auto-commit statement's own commit alike (owner decision 24 of
-  2026-10-06, #1272: `SqlDatabase.CreateUnconfirmedCommit`, through the root's
-  `DatabaseTransactionCommitUnconfirmedException.Create(code, database, cause)`); before #1272
-  these paths carried the kernel's message alone.
+- The caller receives `DatabaseTransactionCommitUnconfirmedException` with `CS04004`.
+  A failed logical commit carries the kernel's `TransactionCommitUnconfirmedException`
+  with the storage failure inside it. A catalog commit carries the flagged
+  `StorageOfflineException` directly, including during database creation or a
+  sequence reservation in an explicit transaction.
 - Every failure after a commit record was appended fences storage, including an exception from
   the grouped durability callback or a handle losing durable-flush support. Catalog commits and
   script receipt updates use this same storage fail-stop path. Cached catalog reads also refuse once
@@ -8113,7 +8134,7 @@ writes the operating system already dropped. The engine stops the database, not 
   `AddColumnAsync`, `DropConstraintAsync`, `DropColumnAsync`, `DropTableAsync`, the catalog's
   `CreateIndexAsync` and `DropIndexAsync`) is recorded on the statement's metrics
   (`SqlStatementMetrics.SelfCommits`, through `SqlPlanExecutor.SelfCommitAsync`), and a bracket
-  whose commit record was appended before its flush failed is flagged
+  whose commit record was appended before it failed is flagged
   (`StorageOfflineException.CommitRecordWritten`). A DDL statement that committed at least one
   recorded catalog change, or whose failing bracket had written its commit record, gets
   `DatabaseTransactionCommitUnconfirmedException` led by `CS04004`: part of it may survive.
@@ -11124,8 +11145,12 @@ object grants, `TruncateSnapshotGate` where needed, `_writer`, storage gate, `_s
 `Writer()` checks `ThrowIfWriteNested` before any attempt to take `_writer`, even
 for cached allocation. A writer can wait for a busy gate, a checkpoint handed to
 the releasing lease, or confirmation. A journal pause follows the
-[journal admission backstop](#journal-admission-backstop-1283-en-c2). `_sync` is a leaf. Code holding it does no I/O,
-takes no other lock and invokes no external callbacks.
+[journal admission backstop](#journal-admission-backstop-1283-en-c2). The image
+monitor `_sync` is a leaf with one exception. If publication fails, the writer
+takes the storage offline before releasing `_sync`. A reader therefore finds a
+complete image or an offline catalog. The fence can wait for the journal's
+medium lock. No holder of a journal lock takes `_sync`, and the offline callbacks
+stop the other storage and abandon lock waits without taking it.
 
 | State in a live catalog | Change | Read |
 | --- | --- | --- |
@@ -11176,16 +11201,14 @@ key writer's intent grant on the child. Definition leases protect dependency che
 TRUNCATE and rewrite also order snapshot admission with `TruncateSnapshotGate`
 and the publication marker. Reclamation fences readers after unpublication.
 
-A failure after append through publication makes the outcome unconfirmed. If
-publication itself throws, record the failure before releasing `_sync`. Image
-reads that check availability then refuse even while the writer is still taking
-the storage offline outside both the image monitor and admission. A
-`StorageOfflineException` marked `CommitRecordWritten` already carries that
-result. For any other failure, including an offline refusal at gate release,
-the writer takes storage offline with `ProvisioningFailure` and reports
-`TransactionCommitUnconfirmedException` with the latched error. If fencing
-itself fails the process stops with `Environment.FailFast`. Only reopen can
-resolve the journal outcome and rebuild the image.
+Any failure after append through publication makes the writer's outcome
+unconfirmed. Storage flags the writer's `StorageOfflineException` with
+`CommitRecordWritten` if the bracket or confirmation fails. The catalog passes
+that exception through. For any other failure after append, the catalog fences
+the storage with `ProvisioningFailure` and throws a flagged copy of the latched
+error. A publication failure takes this path under `_sync`. Waiting readers
+receive the unflagged offline error. If the fence itself fails, the process stops
+with `Environment.FailFast`. Reopening resolves the outcome and rebuilds the image.
 
 #### Catalog: Fixed-length characters (#1437)
 
@@ -12005,9 +12028,13 @@ FK target names and local/key column lists, then commit those records, generatio
 script receipt in one storage transaction. Cache publication follows commit. Existing index
 registrations and identity counters are keyed by ObjectId and remain valid. Constraint/index
 names remain unchanged. The engine supplies canonical CHECK text and proves its binding before
-publication; Catalog requires a complete CHECK map but remains SQL-agnostic. A stale expected
-table or any collision fails before publication. The engine takes the target Exclusive lock and
-then child locks in ascending ObjectId order, rechecking identity and ownership after waits.
+publication. The catalog requires a complete CHECK map and remains SQL-agnostic.
+Under `_writer` a stale target raises CS04064. With a current target, a generation
+mismatch returns null to the executor before opening a bracket. This keeps
+concurrent renames of different tables from overwriting each other's edits to a shared
+view or function. A name collision fails before publication. The engine takes the target
+Exclusive lock and then child locks in ascending ObjectId order, rechecking identity
+and ownership after waits.
 
 #### Catalog: Constraint persistence
 

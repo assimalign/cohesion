@@ -44,7 +44,6 @@ public sealed partial class SqlPhysicalMaintenanceTests
             }
             database.Catalog.AbandonTableAs(owner);
             var pending = (Dictionary<ulong, SqlReclamationIntent>)typeof(SqlCatalog).GetField("_pendingReclamations", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(database.Catalog)!;
-            var sync = typeof(SqlCatalog).GetField("_sync", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(database.Catalog)!;
             var current = new SqlReclamationIntent(old.PageId, old.SlotIndex);
             int batches = 0;
             database.TableReclamation.BeforeBatch = (id, _) =>
@@ -54,7 +53,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
                 if (batches != 1) { return; }
                 // Replace the durable kind-14 receipt after capture. Inserting first
                 // guarantees a different location as well as a new intent identity.
-                lock (sync)
+                lock (CatalogWriter(database.Catalog))
                 {
                     using var admission = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database))
                         .Enter("RepublishReclamation", cancellationToken: guard.Token, waitForAdmission: false);
@@ -63,7 +62,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
                     SqlTestCatalog.Delete(SqlTestCatalog.Storage(database), bracket, old.PageId, old.SlotIndex);
                     bracket.Commit();
                     current = new SqlReclamationIntent(location.PageId, location.SlotIndex);
-                    pending[owner] = current;
+                    lock (CatalogMonitor(database.Catalog)) { pending[owner] = current; }
                 }
                 throw new InvalidOperationException("republished between worker passes");
             };

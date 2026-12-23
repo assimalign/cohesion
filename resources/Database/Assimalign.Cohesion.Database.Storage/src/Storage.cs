@@ -2716,43 +2716,58 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             }
         }
 
-        long commitLsn = _journal!.AppendCommit(transaction.Sequence);
-        transaction.CommitRecordLsn = commitLsn;
-        _consistency?.CommitRecordAppended(transaction.Sequence);
-
-        if (awaitDurability)
+        try
         {
-            ConfirmCommit(transaction, durability, inline: true);
+            long commitLsn = _journal!.AppendCommit(transaction);
+            _consistency?.CommitRecordAppended(transaction.Sequence);
+            if (awaitDurability)
+            {
+                AwaitCommitDurable(commitLsn, durability);
+            }
+            CompleteCommitted(transaction);
         }
-
-        CompleteCommitted(transaction);
+        catch (Exception failure) when (transaction.CommitRecordLsn != 0)
+        {
+            // Every failure after append, including a notification in AppendCommit,
+            // must fence the storage before the bracket can be mistaken for an abort.
+            throw UnconfirmedCommit(transaction, failure);
+        }
     }
 
     internal void ConfirmCommit(StorageTransaction transaction)
-        => ConfirmCommit(transaction, CommitDurability, inline: false);
-
-    private void ConfirmCommit(StorageTransaction transaction, StorageCommitDurability durability, bool inline)
     {
+        var durability = CommitDurability;
         long commitLsn = transaction.CommitRecordLsn;
         try
         {
             // A flush outside the group gate can cover a deferred record without
             // notifying the gate. In that case even signaling a worker is unnecessary.
-            if (!inline && _journal!.DurableLsn >= commitLsn) { return; }
+            if (_journal!.DurableLsn >= commitLsn) { return; }
             AwaitCommitDurable(commitLsn, durability);
         }
         catch (Exception failure)
         {
-            // Every failure after append leaves recovery to decide the outcome, including
-            // a throwing group notification or a handle that lost its flush capability.
-            // Fence before another writer can use unconfirmed cached state. Only an inline
-            // wait still owns the page locks and must finish the bracket here.
-            var offline = OfflineError ?? GoOffline(StorageOfflineException.Create(StorageOfflineCause.JournalFlush,
-                ErrorMessages.CommitConfirmation, failure));
-            if (inline) { CompleteCommitted(transaction); }
-            StorageEventSource.Log.StorageCommitUnconfirmed(this, transaction.Sequence, commitLsn, offline);
-            throw StorageOfflineException.CommitUnconfirmed(offline);
+            // The bracket has ended. Every confirmation failure still requires the fence.
+            throw UnconfirmedCommit(transaction, failure);
         }
+    }
+
+    private StorageOfflineException UnconfirmedCommit(StorageTransaction transaction, Exception failure)
+    {
+        var offline = OfflineError ?? GoOffline(StorageOfflineException.Create(StorageOfflineCause.JournalFlush,
+            ErrorMessages.CommitConfirmation, failure));
+        lock (_transactionLock)
+        {
+            // A failed free may have retired the writer without ending the bracket.
+            // Leave any remaining frees to recovery. A deferred wait already ended it.
+            if (_activeBrackets.ContainsKey(transaction))
+            {
+                if (transaction.IsActive) { ReleasePageWriteLocks(transaction); }
+                EndBracket(transaction);
+            }
+        }
+        StorageEventSource.Log.StorageCommitUnconfirmed(this, transaction.Sequence, transaction.CommitRecordLsn, offline);
+        return StorageOfflineException.CommitUnconfirmed(offline);
     }
 
     /// <summary>

@@ -63,7 +63,7 @@ internal sealed class SqlTableReclamation
     // Tests wait for an in-flight discovery pin to roll back and capture while
     // still excluding the next discovery. Waiting for HasWork alone leaves a
     // gap before enumeration and can wait forever behind a leaked builder.
-    // Call without a data apply gate or catalog monitor: reclamation holds this
+    // Release the data gate, _writer and _sync first. Reclamation holds this
     // run lock while waiting for the data gate and later accesses the catalog.
     // The snapshot excludes reclamation pins, not other background/application work.
     internal IReadOnlyList<TransactionContext> CaptureOpenContextsForTesting(Action? waiting = null)

@@ -263,7 +263,7 @@ public sealed class SqlSequenceTests
         catalog.AllocateSequence(recreated).ShouldBe(1);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Sequence: reservation faults release the catalog monitor and never return an uncovered value")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Sequence: reservation faults release the catalog writer monitor and never return an uncovered value")]
     [InlineData(false, false)][InlineData(true, false)][InlineData(false, true)][InlineData(true, true)]
     public async Task AllocateSequence_ReservationHookThrows_ShouldReleaseAndRecover(bool afterCommit, bool identity)
     {
@@ -485,7 +485,7 @@ public sealed class SqlSequenceTests
             {
                 entering.Signal();
                 // Every session must finish catalog-dependent planning before the
-                // first allocator holds the catalog monitor at reservation commit.
+                // first allocator holds _writer at reservation commit.
                 entering.Wait(timeout.Token);
             }
         };

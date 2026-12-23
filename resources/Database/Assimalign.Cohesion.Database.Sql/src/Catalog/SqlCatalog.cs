@@ -12,7 +12,6 @@ using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
-using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
@@ -44,8 +43,9 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 /// consume a cached value. Reads do not require independent write admission.
 /// </para>
 /// <para>
-/// A commit whose record was appended but whose durability was not confirmed takes
-/// this catalog's storage offline. Every subsequent catalog read and mutation throws
+/// Any failure after the commit record is appended takes the storage offline.
+/// The writer receives a <see cref="StorageOfflineException"/> with
+/// <see cref="StorageOfflineException.CommitRecordWritten"/> set. Subsequent reads and mutations throw
 /// <see cref="StorageOfflineException"/> until the database is reopened: its cached
 /// identities, generations and record locations may no longer describe durable state.
 /// </para>
@@ -96,7 +96,9 @@ public sealed partial class SqlCatalog
     private readonly Dictionary<ulong, SqlReclamationIntent> _pendingReclamations = new();
     // Order: object grants, TruncateSnapshotGate when needed, _writer, storage
     // admission, _sync. A writer can wait for admission, the checkpoint run at
-    // release and confirmation. Readers never take _writer. Keep _sync a leaf.
+    // release and confirmation. Readers never take _writer. The only exception
+    // to keeping _sync a leaf is fencing a failed publication before readers
+    // can enter. They see a complete image or an offline catalog.
     // Read the image under either monitor and publish changes under both.
     // Reader caches and the pending reservation LSN always use _sync.
     // Allocation counters and the closed flag use _writer alone.
@@ -105,7 +107,6 @@ public sealed partial class SqlCatalog
     private ulong _nextObjectId = 1;
     private ulong _ddlGeneration;
     private long _pendingReservationLsn;
-    private volatile Exception? _publicationFailure;
     private SqlCatalogSnapshot? _snapshot;
     private int _recordSpaceFormatVersion;
     private Collation _defaultCollation = Collation.Binary;
@@ -176,7 +177,7 @@ public sealed partial class SqlCatalog
         {
             ThrowIfOffline();
             // Captures contain immutable definitions. Share one until a committed definition
-            // or storage-owner publication invalidates it under this same catalog monitor.
+            // or storage-owner publication invalidates it under _sync.
             return _snapshot ??= new SqlCatalogSnapshot(_tables.Values.Select(slot => slot.Table), _indexes.Values.Select(slot => slot.Index), _defaultCollation, _functions.Values.Select(slot => slot.Value), _domains.Values.Select(slot => slot.Value), _namespaces.Values.Select(slot => slot.Value), _views.Values.Select(slot => slot.Value)) { Sequences = _sequences.Count == 0 ? [] : VisibleSequences() };
         }
     }
@@ -287,14 +288,8 @@ public sealed partial class SqlCatalog
     private void InitializeDefaultCollation(Collation collation)
     {
         ArgumentNullException.ThrowIfNull(collation);
-        // The engine opens the catalog before configuring admission. A standalone
-        // caller can supply a storage that already has a pending checkpoint.
-        WriteAsync(() => InitializeDefaultCollationAttempt(collation), CancellationToken.None)
-            .AsTask().GetAwaiter().GetResult();
-    }
-
-    private void InitializeDefaultCollationAttempt(Collation collation)
-    {
+        // The engine opens the catalog before configuring checkpoint admission,
+        // so this write cannot encounter a pause and needs no retry loop.
         ThrowIfOffline();
         if (collation.Id == _defaultCollation.Id) { return; }
         lock (Writer())
@@ -1133,7 +1128,7 @@ public sealed partial class SqlCatalog
         IReadOnlyList<BTreeIndexRegistration> registrations,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication,
-        bool sessionDrop = false)
+        bool sessionDrop)
     {
         ArgumentNullException.ThrowIfNull(registrations);
         cancellationToken.ThrowIfCancellationRequested();
@@ -1222,7 +1217,7 @@ public sealed partial class SqlCatalog
     public ValueTask SetRecordSpaceFormatVersionAsync(int version, CancellationToken cancellationToken = default)
         => WriteAsync(() => SetRecordSpaceFormatVersionAttempt(version, cancellationToken), cancellationToken);
 
-    private void SetRecordSpaceFormatVersionAttempt(int version, CancellationToken cancellationToken = default)
+    private void SetRecordSpaceFormatVersionAttempt(int version, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
         cancellationToken.ThrowIfCancellationRequested();
@@ -1445,10 +1440,6 @@ public sealed partial class SqlCatalog
         if (_storage.OfflineError is { } offline)
         {
             throw offline;
-        }
-        if (_publicationFailure is { } failure)
-        {
-            throw new TransactionCommitUnconfirmedException(ErrorMessages.CatalogPublicationFailed, failure);
         }
     }
 
@@ -2273,13 +2264,13 @@ public sealed partial class SqlCatalog
 
     // Only the executor can guarantee a following owner reservation or publication.
     // Public reservations, script receipts and CTAS abandonment intents stand alone.
-    internal ValueTask<SqlCatalogTable> ReserveStatementTableAsync(string schema, string name,
+    internal ValueTask<SqlCatalogTable?> ReserveStatementTableAsync(string schema, string name,
         IReadOnlyList<SqlCatalogColumn> columns, IReadOnlyList<string>? primaryKeyColumns,
         IReadOnlyList<SqlCatalogConstraint> constraints, string? owningSchema,
-        SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
-        => ReserveTableCoreAsync(schema, name, columns, primaryKeyColumns, constraints,
+        SqlCatalogScriptPublication? publication, bool ifNotExists, CancellationToken cancellationToken)
+        => WriteAsync(() => ReserveTableCoreAttempt(schema, name, columns, primaryKeyColumns, constraints,
             owningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, owningSchema,
-            cancellationToken, publication, awaitDurability: publication is not null);
+            cancellationToken, publication, prepareOwner: false, awaitDurability: publication is not null, ifNotExists), cancellationToken);
 
     // A failed statement still consumes its identity. A reader of the public durable
     // generation must also wait if it gets here before the next catalog commit.
@@ -2308,13 +2299,11 @@ public sealed partial class SqlCatalog
         DatabaseObjectOwner owner,
         string? owningSchema,
         CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication,
-        bool prepareOwner = false,
-        bool awaitDurability = true)
+        SqlCatalogScriptPublication? publication)
         => WriteAsync(() => ReserveTableCoreAttempt(schema, name, columns, primaryKeyColumns, constraints, owner, owningSchema, cancellationToken,
-            publication, prepareOwner, awaitDurability), cancellationToken);
+            publication, prepareOwner: false, awaitDurability: true, ifNotExists: false)!, cancellationToken);
 
-    private SqlCatalogTable ReserveTableCoreAttempt(
+    private SqlCatalogTable? ReserveTableCoreAttempt(
         string schema,
         string name,
         IReadOnlyList<SqlCatalogColumn> columns,
@@ -2324,8 +2313,9 @@ public sealed partial class SqlCatalog
         string? owningSchema,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication,
-        bool prepareOwner = false,
-        bool awaitDurability = true)
+        bool prepareOwner,
+        bool awaitDurability,
+        bool ifNotExists)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -2335,6 +2325,11 @@ public sealed partial class SqlCatalog
         lock (Writer())
         {
             ThrowIfOffline();
+            if (ifNotExists && _tables.ContainsKey((schema, name)))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return null;
+            }
             if (RelationExists(schema, name))
             {
                 if (_sequences.ContainsKey((schema, name))) { throw RelationNameCollision(schema, name); }
@@ -2455,15 +2450,31 @@ public sealed partial class SqlCatalog
         bool replaceExisting,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
-        => WriteAsync(() => PublishTableCoreAttempt(table, indexes, registrations, replaceExisting, cancellationToken, publication), cancellationToken);
+        => WriteAsync(() =>
+        {
+            PublishTableCoreAttempt(table, indexes, registrations, replaceExisting, cancellationToken, publication, ifNotExists: false);
+        }, cancellationToken);
 
-    private void PublishTableCoreAttempt(
+    // Reservation does not lock a name. Decide again under _writer, including on
+    // admission retries, so a losing CREATE can retire its unpublished trees.
+    internal ValueTask<bool> PublishStatementTableAsync(
+        SqlCatalogTable table,
+        IReadOnlyList<SqlCatalogIndex> indexes,
+        IReadOnlyList<BTreeIndexRegistration> registrations,
+        bool replaceExisting,
+        SqlCatalogScriptPublication? publication,
+        bool ifNotExists,
+        CancellationToken cancellationToken)
+        => WriteAsync(() => PublishTableCoreAttempt(table, indexes, registrations, replaceExisting, cancellationToken, publication, ifNotExists), cancellationToken);
+
+    private bool PublishTableCoreAttempt(
         SqlCatalogTable table,
         IReadOnlyList<SqlCatalogIndex> indexes,
         IReadOnlyList<BTreeIndexRegistration> registrations,
         bool replaceExisting,
         CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
+        SqlCatalogScriptPublication? publication,
+        bool ifNotExists)
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(indexes);
@@ -2480,6 +2491,11 @@ public sealed partial class SqlCatalog
             _tables.TryGetValue((table.Schema, table.Name), out TableSlot? existing);
             if (!replaceExisting && existing is not null)
             {
+                if (ifNotExists)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return false;
+                }
                 throw new SqlCatalogException("CS03049", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                     ErrorMessages.RenameTableCollision, table.Schema, table.Name));
             }
@@ -2559,6 +2575,7 @@ public sealed partial class SqlCatalog
             });
         }
         foreach (ulong owner in completedOwners) { EndIndexBuild(owner, true); }
+        return true;
     }
 
     /// <summary>

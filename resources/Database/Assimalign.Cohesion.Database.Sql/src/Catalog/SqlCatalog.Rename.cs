@@ -121,17 +121,23 @@ public sealed partial class SqlCatalog
         return RenameCoreAsync(expected, columnName, newName, checkExpressions, publication, cancellationToken);
     }
 
-    internal ValueTask<SqlCatalogTable> RenameCoreAsync(SqlCatalogTable expected, string? columnName, string newName,
+    // Direct catalog callers supply no dependent image, so a generation retry cannot occur.
+    private ValueTask<SqlCatalogTable> RenameCoreAsync(SqlCatalogTable expected, string? columnName, string newName,
+        IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+        => WriteAsync(() => RenameCoreAttempt(expected, columnName, newName, checkExpressions, publication, cancellationToken,
+            null, null, null, null)!, cancellationToken);
+
+    internal ValueTask<SqlCatalogTable?> TryRenameAsync(SqlCatalogTable expected, string? columnName, string newName,
         IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken,
-        IReadOnlyList<SqlCatalogColumn>? rewrittenColumns = null, ulong? expectedGeneration = null,
-        SqlCatalogView[]? rewrittenViews = null, SqlCatalogFunction[]? rewrittenFunctions = null)
+        IReadOnlyList<SqlCatalogColumn> rewrittenColumns, ulong? expectedGeneration,
+        SqlCatalogView[]? rewrittenViews, SqlCatalogFunction[]? rewrittenFunctions)
         => WriteAsync(() => RenameCoreAttempt(expected, columnName, newName, checkExpressions, publication, cancellationToken,
             rewrittenColumns, expectedGeneration, rewrittenViews, rewrittenFunctions), cancellationToken);
 
-    private SqlCatalogTable RenameCoreAttempt(SqlCatalogTable expected, string? columnName, string newName,
+    private SqlCatalogTable? RenameCoreAttempt(SqlCatalogTable expected, string? columnName, string newName,
         IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken,
-        IReadOnlyList<SqlCatalogColumn>? rewrittenColumns = null, ulong? expectedGeneration = null,
-        SqlCatalogView[]? rewrittenViews = null, SqlCatalogFunction[]? rewrittenFunctions = null)
+        IReadOnlyList<SqlCatalogColumn>? rewrittenColumns, ulong? expectedGeneration,
+        SqlCatalogView[]? rewrittenViews, SqlCatalogFunction[]? rewrittenFunctions)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(checkExpressions);
@@ -145,8 +151,7 @@ public sealed partial class SqlCatalog
                 throw new SqlCatalogException("CS04064", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogRenameCoreAsyncSqlCatalog, expected.Schema, expected.Name));
             }
             if (expectedGeneration is null) { EnsureNoViewReads(expected, columnName, rename: true); }
-            else if (expectedGeneration != DdlGeneration)
-            { throw new SqlCatalogException("CS04064", ErrorMessages.FunctionReplacementConflict); }
+            else if (expectedGeneration != DdlGeneration) { return null; }
             if (columnName is null)
             {
                 if (RelationExists(expected.Schema, newName))

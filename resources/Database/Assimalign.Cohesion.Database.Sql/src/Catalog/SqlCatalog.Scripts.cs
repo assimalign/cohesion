@@ -54,7 +54,7 @@ public sealed partial class SqlCatalog
         string name,
         string contentHash,
         int statementCount,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (Writer())
@@ -99,7 +99,7 @@ public sealed partial class SqlCatalog
 
     private void CompleteScriptStatementAttempt(
         SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(publication);
         cancellationToken.ThrowIfCancellationRequested();
@@ -135,7 +135,7 @@ public sealed partial class SqlCatalog
 
     private void SaveScriptStateAttempt(
         SqlCatalogScriptState state,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(state);
         cancellationToken.ThrowIfCancellationRequested();

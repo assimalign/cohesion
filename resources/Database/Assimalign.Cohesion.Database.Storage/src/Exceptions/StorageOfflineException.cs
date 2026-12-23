@@ -76,18 +76,16 @@ public sealed class StorageOfflineException : StorageException
     public StorageOfflineCause Cause { get; }
 
     /// <summary>
-    /// Gets whether this bracket appended its commit record before confirmation failed
-    /// or was refused (#1243, #1252).
-    /// Such a commit ended committed in memory and is decided by the reopen's recovery: it
-    /// survives exactly when the record reached the journal file (stable storage, for a durable
-    /// flush). An engine reports it as unconfirmed, never as refused, because a caller told
-    /// "refused" would not look for effects that can survive.
+    /// Gets whether this operation failed after its commit record was appended.
     /// </summary>
     /// <remarks>
-    /// A bracket confirming its own record sets this flag both for an inline wait in
-    /// <see cref="StorageTransaction.Commit(bool)"/> and for <see cref="StorageTransaction.ConfirmCommit"/>.
+    /// Any failure after the append sets this flag, including a failure to finish
+    /// the bracket, confirm it with <see cref="StorageTransaction.ConfirmCommit"/>
+    /// or publish its changes. The bracket ends committed in memory. Recovery
+    /// determines whether the commit survived. An engine reports this outcome as
+    /// unconfirmed so the caller knows to check for effects before retrying.
     /// A refusal of another operation, including <see cref="Storage.EnsureCommitDurable"/>,
-    /// leaves it clear.
+    /// leaves the flag clear.
     /// </remarks>
     public bool CommitRecordWritten { get; private init; }
 
@@ -209,11 +207,17 @@ public sealed class StorageOfflineException : StorageException
         => new(offline.Message, offline.Cause, offline.InnerException!);
 
     /// <summary>
-    /// Creates the exception a storage commit throws when its commit record was appended and the
-    /// drain or durable flush that was to confirm it then failed or was refused:
-    /// <see cref="CommitRecordWritten"/> is set.
+    /// Creates the exception for any failure after a commit record was appended.
     /// </summary>
-    /// <param name="offline">The exception the flush threw.</param>
-    internal static StorageOfflineException CommitUnconfirmed(StorageOfflineException offline)
-        => new(offline.Message, offline.Cause, offline.InnerException!) { CommitRecordWritten = true };
+    /// <param name="offline">The failure that took the storage offline.</param>
+    /// <returns>
+    /// A new exception with <see cref="CommitRecordWritten"/> set and the same
+    /// message, cause and inner exception as <paramref name="offline"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="offline"/> is null.</exception>
+    public static StorageOfflineException CommitUnconfirmed(StorageOfflineException offline)
+    {
+        ArgumentNullException.ThrowIfNull(offline);
+        return new StorageOfflineException(offline.Message, offline.Cause, offline.InnerException!) { CommitRecordWritten = true };
+    }
 }

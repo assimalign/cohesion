@@ -1982,20 +1982,21 @@ caller that tells the causes apart reads the enum, never the message:
   resident and on-disk pages still work; the engines refuse every operation of an offline
   database before it reaches the storage, with the area root's `DatabaseOfflineException`
   (`Database` DESIGN.md, "Error model"; each engine's DESIGN.md, "Storage operations").
-- **A commit whose record was appended ends committed in memory.** `CommitTransaction`
-  appends the commit record. If the inline wait fails, the bracket ends committed
-  before the exception propagates. If a deferred confirmation fails, the bracket has
-  already released its page locks and active count and left its pages as written.
-  The bracket cannot be rolled back. Its commit record may already be on the media,
-  and a rollback record could not be written anyway. The bracket must end because
-  leaving it active would block the close. Whether it committed is decided by the reopen's
-  recovery: if the record's bytes reached the media it is redone, otherwise none of its changes is.
-  The transaction layer reports it as committed-unconfirmed (`Database.Transactions` DESIGN.md).
-  Either form of confirmation sets `StorageOfflineException.CommitRecordWritten`
-  on failure. A refusal of a different operation leaves it clear. The engine
-  reports a self-committing statement whose bracket this was (a catalog write, an index build)
-  as unconfirmed, never as refused. Before the #1243 review SQL DDL whose effect survived the
-  reopen was reported as `DatabaseOfflineException`, which reads as "nothing happened".
+- **A commit whose record was appended ends committed in memory.** The journal
+  records the commit LSN on the bracket as it buffers the frame, before any
+  notification can throw. Any failure after that point takes the storage offline,
+  including a failure in a checkpoint notification, the consistency check, an
+  inline or deferred confirmation, or a pending free. `UnconfirmedCommit` releases
+  any remaining page write locks and removes the bracket from the active set if
+  it is still there, so close can finish. Recovery decides the pending frees and
+  replays the bracket if the commit record survived. Rolling the pages back in
+  memory would contradict a surviving record.
+  The exception for this operation carries `StorageOfflineException.CommitRecordWritten`.
+  A refusal of a different operation leaves it clear. The engine reports a flagged
+  failure as `DatabaseTransactionCommitUnconfirmedException`. This also covers a
+  physical statement bracket in `TransactionCoordinator.ApplyStatementAsync` even
+  when its logical transaction has no commit record. The conservative report lets
+  the caller check the outcome after recovery.
 - **Group-commit waiters are released.** Going offline abandons the group-commit gate: every
   commit waiting on it wakes at once instead of waiting out its window for a flush that will
   never come, and its own durability request then gets the offline refusal, unless its LSN was
@@ -2828,9 +2829,10 @@ page write locks held. After `Commit(false)`, any thread can call
 Confirmation uses the bracket's own commit LSN and can be repeated. A durable
 prefix covering the record requires no I/O even on a storage that went offline
 later. An active or rolled-back bracket has nothing to confirm and raises
-`StorageTransactionException`. Both waits share one failure path. A failed wait
-takes the storage offline, reports event 11 for the bracket and sets
-`CommitRecordWritten` on the thrown exception. `Storage.EnsureCommitDurable(lsn)`
+`StorageTransactionException`. Any failure after the append, whether in
+`Commit` or `ConfirmCommit`, takes the storage offline, reports event 11 for the
+bracket and sets `CommitRecordWritten` on the thrown exception.
+`Storage.EnsureCommitDurable(lsn)`
 can also apply the policy to another record, such as a logical commit. Its offline
 refusal leaves that flag clear. MVCC visibility, joins, and constraint enforcement
 do not read this setting.
@@ -2912,9 +2914,9 @@ it. A commit that awaits durability on a journal whose handle cannot flush durab
 refuses a durable mode on such a store first, but the public `CommitDurability` setter does not
 check, and a handle's capability can change under the storage) is refused with
 `NotSupportedException` before any page record is journaled: the bracket stays active and the
-caller's rollback agrees with recovery. And a durable wait that fails after the commit record
-was appended ends the bracket committed and takes the storage offline before the failure
-propagates. This includes a durable handle that throws `NotSupportedException` during the
+caller's rollback agrees with recovery. Any failure after the commit record was appended
+ends the bracket committed and takes the storage offline before the failure propagates.
+This includes a durable handle that throws `NotSupportedException` during the
 actual flush and a grouped-commit notification that throws: callers have not published
 their cached metadata or record locations, and a retry could reuse stale state (B2 review).
 The existing journal latch, `OnOffline` hook and `CommitRecordWritten` exception flag apply
@@ -3468,7 +3470,7 @@ session enables.
 | 8 | `PendingCommitsFlushed` | Verbose | `GroupCommit` | `database`, `durableLsn` | the gate's `FlushPending` (a flush worker's `FlushPendingCommits`), when it flushed |
 | 9 | `GroupCommitWindowMissed` | Verbose | `GroupCommit` | `database`, `lsn`, `windowMilliseconds` | the gate's `AwaitDurable`: the window passed before a group flush covered the commit, so the committer requested the journal flush itself (a no-op when another flush covered it first; a zero window does this on every grouped commit); not for a wait the storage going offline abandoned |
 | 10 | `StorageOffline` | Error | — | `database`, `cause` (the `StorageOfflineCause` name), `exceptionType`, `exceptionMessage` (of the failure that took it offline: the I/O error, or the engine worker's last failure) | `RaiseOffline`, once per instance, before `OnOffline` runs; for an engine give-up the root source writes its `DatabaseTakenOffline` too |
-| 11 | `StorageCommitUnconfirmed` | Error | — | `database`, `transactionSequence`, `commitLsn`, `exceptionMessage` (the failure that prevented confirmation, as event 10 writes it) | Inline or deferred confirmation failed. The storage goes offline, the bracket ends committed and recovery decides |
+| 11 | `StorageCommitUnconfirmed` | Error | — | `database`, `transactionSequence`, `commitLsn`, `exceptionMessage` (the failure that took the storage offline, as event 10 writes it) | `Commit` or `ConfirmCommit` failed after the commit record was appended. The storage goes offline, the bracket ends committed and recovery decides |
 | 12 | `ShutdownFlushSkipped` | Warning | — | `database`, `reason` (`Offline: <cause>`) | `ShutdownFlush` of an offline storage, which writes nothing |
 | 13 | `BufferPoolExhausted` | Error | — | `database`, `capacity` | the pool's eviction, when every resident page is pinned |
 | 14 | `DirtyPageEvicted` | Verbose | `BufferPool` | `database`, `pageId`, `pageLsn` | the pool's eviction of a dirty page, written back on the thread that needed the frame (a pin miss or a shrink) |
@@ -3533,12 +3535,12 @@ in a page's chain of journal records found by recovery, naming both LSNs — car
 `PageId`), `StorageFormatException` (a file set in another on-disk format, coded
 `CK06001`, carrying the found and supported versions), `StorageOfflineException` (a
 durable flush of the journal or the data file, a write of the journal's append buffer or a
-header slot write failed, or the engine gave up on the storage (owner decision 25), and the
-storage writes nothing more until it is reopened, coded `CK06002`, carrying the I/O failure
-or the engine worker's last failure; `Cause` names which; `Find` locates one in an
-inner-exception or aggregate chain, and
-`CommitRecordWritten` says the throwing bracket appended its commit record before confirmation
-failed), and `JournalException` (journal framing violations: a record whose frame would exceed
+header slot write failed, a commit failed after append, or the engine gave up on the storage
+(owner decision 25), and the storage writes nothing more until it is reopened, coded
+`CK06002`, carrying the underlying failure and its `Cause`. `Find` locates one in an
+inner-exception or aggregate chain, and `CommitRecordWritten` identifies any failure
+after the operation's commit record was appended), and `JournalException` (journal
+framing violations: a record whose frame would exceed
 2 GiB; since #1252 a failed append no longer raises it) all derive from it, so consumers can
 catch the family or the specific failure.
 Foreign-storage transaction refusals remain `StorageTransactionException` under that child

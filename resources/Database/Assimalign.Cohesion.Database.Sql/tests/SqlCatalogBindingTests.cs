@@ -40,7 +40,7 @@ public sealed class SqlCatalogBindingTests
     }
 
     /// <summary>
-    /// A sequence reservation waiting outside the catalog monitor must let DELETE bind its index.
+    /// A sequence reservation waiting outside _writer must let DELETE bind its index.
     /// </summary>
     /// <returns>The asynchronous test.</returns>
     [Fact(DisplayName = "Cohesion Test [Sql] - DELETE rebuilds a cold index binding while a sequence waits for catalog admission")]
@@ -219,7 +219,7 @@ public sealed class SqlCatalogBindingTests
                     catalogGate.ObserveAdmissionPause().ShouldBeTrue();
                     reserving = DedicatedTestTask.Run(() => JournalAdmissionPauseTests.ReadRowsAsync(writer,
                         "SELECT CAST(nextval('s') AS INT)", 1, token), token);
-                    // The refusal reports the wait. Retrying outside the monitor is silent.
+                    // The refusal reports the wait. Retrying outside _writer is silent.
                     await WaitForEventAsync(events, reserving, item => item.EventId == 25 &&
                         item.Payload is { Count: 3 } payload && Equals(payload[0], SqlTestCatalog.Storage(database).Name.ToString()) &&
                         Equals(payload[1], "SqlCatalog") && Equals(payload[2], (long)sequence.ObjectId), token);

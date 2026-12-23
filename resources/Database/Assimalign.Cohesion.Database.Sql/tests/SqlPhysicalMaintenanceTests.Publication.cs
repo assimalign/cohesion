@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -146,8 +147,11 @@ public sealed partial class SqlPhysicalMaintenanceTests
             failure.ShouldNotBeNull();
             database.CatalogStorage.IsOffline.ShouldBeTrue();
             database.DataStorage.IsOffline.ShouldBeTrue();
-            failure.ShouldBeOfType<TransactionCommitUnconfirmedException>();
-            failure.InnerException.ShouldBeSameAs(database.CatalogStorage.OfflineError);
+            var offline = failure.ShouldBeOfType<StorageOfflineException>();
+            offline.CommitRecordWritten.ShouldBeTrue();
+            offline.Cause.ShouldBe(database.CatalogStorage.OfflineError!.Cause);
+            offline.Message.ShouldBe(database.CatalogStorage.OfflineError.Message);
+            failure.InnerException.ShouldBeSameAs(injected);
             database.CatalogStorage.OfflineError!.InnerException.ShouldBeSameAs(injected);
             database.CatalogStorage.OfflineError.Message.ShouldContain("Catalog publication failed after its commit", Case.Sensitive);
         }

@@ -53,7 +53,7 @@ public sealed partial class SqlCatalog
         => WriteAsync(() => CreateSequenceAttempt(schema, name, options, cancellationToken, ownerTableId, ownerColumn), cancellationToken);
 
     private SqlCatalogSequence CreateSequenceAttempt(string schema, string name, SqlSequenceOptions options,
-        CancellationToken cancellationToken = default, ulong ownerTableId = 0, string? ownerColumn = null)
+        CancellationToken cancellationToken, ulong ownerTableId, string? ownerColumn)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -91,7 +91,7 @@ public sealed partial class SqlCatalog
         => WriteAsync<SqlCatalogSequence?>(() => CreateSequenceIfAbsentAttempt(schema, name, options, ifNotExists, cancellationToken, ownership), cancellationToken);
 
     private SqlCatalogSequence? CreateSequenceIfAbsentAttempt(string schema, string name,
-        Func<SqlSequenceOptions> options, bool ifNotExists, CancellationToken cancellationToken, Func<(ulong Table, string? Column)>? ownership = null)
+        Func<SqlSequenceOptions> options, bool ifNotExists, CancellationToken cancellationToken, Func<(ulong Table, string? Column)>? ownership)
     {
         lock (Writer())
         {
@@ -115,7 +115,7 @@ public sealed partial class SqlCatalog
         => WriteAsync(() => AlterSequenceAttempt(expected, options, restart, cancellationToken, ownership), cancellationToken);
 
     private SqlCatalogSequence AlterSequenceAttempt(SqlCatalogSequence expected, SqlSequenceOptions options,
-        long? restart = null, CancellationToken cancellationToken = default, (ulong Table, string? Column)? ownership = null)
+        long? restart, CancellationToken cancellationToken, (ulong Table, string? Column)? ownership)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(options);
@@ -161,7 +161,7 @@ public sealed partial class SqlCatalog
     internal ValueTask DropSequenceAsync(SqlCatalogSequence expected, CancellationToken cancellationToken = default)
         => WriteAsync(() => DropSequenceAttempt(expected, cancellationToken), cancellationToken);
 
-    private void DropSequenceAttempt(SqlCatalogSequence expected, CancellationToken cancellationToken = default)
+    private void DropSequenceAttempt(SqlCatalogSequence expected, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(expected);
         cancellationToken.ThrowIfCancellationRequested();
@@ -247,7 +247,7 @@ public sealed partial class SqlCatalog
     internal ValueTask DropSequencesAsync(IReadOnlyList<SqlCatalogSequence> sequences, CancellationToken cancellationToken, bool cascade = false)
         => WriteAsync(() => DropSequencesAttempt(sequences, cancellationToken, cascade), cancellationToken);
 
-    private void DropSequencesAttempt(IReadOnlyList<SqlCatalogSequence> sequences, CancellationToken cancellationToken, bool cascade = false)
+    private void DropSequencesAttempt(IReadOnlyList<SqlCatalogSequence> sequences, CancellationToken cancellationToken, bool cascade)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (Writer())

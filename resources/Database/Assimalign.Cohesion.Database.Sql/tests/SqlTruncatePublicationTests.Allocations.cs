@@ -35,7 +35,7 @@ public sealed partial class SqlTruncatePublicationTests
 
         // Act: isolate the extra per-binding check from the join's existing buffers and locks.
         // Keep the minimum of three equal rounds, as the other allocation probes do: the first
-        // contended entry of the catalog lock (the background reclamation lane takes it too)
+        // contended entry of _sync (the background reclamation lane takes it too)
         // inflates the lock once and charges that allocation to this thread. A per-call
         // allocation shows in every round (2,000 calls a round), never in only one.
         long allocated = long.MaxValue;

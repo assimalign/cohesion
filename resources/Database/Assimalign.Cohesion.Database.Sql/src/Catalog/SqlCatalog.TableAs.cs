@@ -11,23 +11,9 @@ public sealed partial class SqlCatalog
     internal ValueTask<SqlCatalogTable?> ReserveTableAsAsync(string schema, string name,
         IReadOnlyList<SqlCatalogColumn> columns, string? owningSchema, SqlCatalogScriptPublication? publication,
         bool ifNotExists, CancellationToken cancellationToken)
-        => WriteAsync<SqlCatalogTable?>(() => ReserveTableAsAttempt(schema, name, columns, owningSchema, publication, ifNotExists, cancellationToken), cancellationToken);
-
-    private SqlCatalogTable? ReserveTableAsAttempt(string schema, string name,
-        IReadOnlyList<SqlCatalogColumn> columns, string? owningSchema, SqlCatalogScriptPublication? publication,
-        bool ifNotExists, CancellationToken cancellationToken)
-    {
-        lock (Writer())
-        {
-            ThrowIfOffline();
-            cancellationToken.ThrowIfCancellationRequested();
-            if (ifNotExists && _tables.ContainsKey((schema, name))) { return null; }
-            // The reentrant writer monitor keeps the existence check and reservation together.
-            return ReserveTableCoreAttempt(schema, name, columns, [], [],
-                owningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, owningSchema,
-                cancellationToken, publication, prepareOwner: true);
-        }
-    }
+        => WriteAsync(() => ReserveTableCoreAttempt(schema, name, columns, [], [],
+            owningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, owningSchema,
+            cancellationToken, publication, prepareOwner: true, awaitDurability: true, ifNotExists), cancellationToken);
 
     // A failed or losing build can no longer publish. Keep its durable intent discoverable
     // until reclamation finishes, just as it is after reopen. This volatile cleanup also
@@ -47,18 +33,5 @@ public sealed partial class SqlCatalog
 
     internal ValueTask<bool> PublishTableAsAsync(SqlCatalogTable table, bool ifNotExists,
         SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
-        => WriteAsync(() => PublishTableAsAttempt(table, ifNotExists, publication, cancellationToken), cancellationToken);
-
-    private bool PublishTableAsAttempt(SqlCatalogTable table, bool ifNotExists,
-        SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
-    {
-        lock (Writer())
-        {
-            ThrowIfOffline();
-            cancellationToken.ThrowIfCancellationRequested();
-            if (ifNotExists && _tables.ContainsKey((table.Schema, table.Name))) { return false; }
-            PublishTableCoreAttempt(table, [], [], false, cancellationToken, publication);
-            return true;
-        }
-    }
+        => PublishStatementTableAsync(table, [], [], replaceExisting: false, publication, ifNotExists, cancellationToken);
 }

@@ -291,10 +291,15 @@ public sealed class StorageTransaction : IDisposable
     /// confirm through this record, either with <see cref="ConfirmCommit"/> or as
     /// part of another operation such as an outer logical commit. The write-ahead
     /// rule still protects stolen pages.
+    /// Once the commit record is appended, any failure takes the storage offline
+    /// and ends the bracket committed. Recovery decides whether the commit survived.
     /// </remarks>
     /// <exception cref="StorageTransactionException">The transaction is not active.</exception>
     /// <exception cref="NotSupportedException">An inline commit requested a durable flush on a journal that cannot provide one.</exception>
-    /// <exception cref="StorageOfflineException">The storage is offline or a journal write or confirmation failed.</exception>
+    /// <exception cref="StorageOfflineException">
+    /// The storage is offline. Any failure after appending the commit record sets
+    /// <see cref="StorageOfflineException.CommitRecordWritten"/>.
+    /// </exception>
     public void Commit(bool awaitDurability)
     {
         ThrowIfCompleted();
@@ -314,7 +319,8 @@ public sealed class StorageTransaction : IDisposable
     /// </remarks>
     /// <exception cref="StorageTransactionException">The transaction is still active or was rolled back.</exception>
     /// <exception cref="StorageOfflineException">
-    /// Confirmation failed. The storage is offline and <see cref="StorageOfflineException.CommitRecordWritten"/>
+    /// Confirmation failed. As with any failure after the commit record was appended,
+    /// the storage is offline and <see cref="StorageOfflineException.CommitRecordWritten"/>
     /// is true. Recovery determines whether the commit survived.
     /// </exception>
     public void ConfirmCommit()

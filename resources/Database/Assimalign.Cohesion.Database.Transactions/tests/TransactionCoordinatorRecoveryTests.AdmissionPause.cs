@@ -422,7 +422,7 @@ public partial class TransactionCoordinatorRecoveryTests
     [InlineData(2)]
     public async Task Enter_NestedHolderCrossesThreshold_ShouldDrainEveryExit(int exit)
     {
-        // Arrange: take a catalog writer monitor before the gate.
+        // Arrange: model the key/value catalog's writer permit before entering the gate.
         using var storage = CoordinatorStorage.Create();
         await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
         var gate = TransactionCheckpointInterlock.ForStorage(storage);
