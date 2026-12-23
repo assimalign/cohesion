@@ -6,6 +6,8 @@ namespace Assimalign.Cohesion.Database.Storage.Internal;
 
 using Assimalign.Cohesion.Database.Storage.Units;
 
+using SlotFormat = Assimalign.Cohesion.Database.Storage.Internal.StorageHeaderSlotFormat;
+
 /// <summary>
 /// The layout of page 0 (the identity block and the two alternating header slots) and of
 /// the checkpoint anchor's overflow pages, with their composition and validation
@@ -43,13 +45,19 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// </remarks>
 internal static class StorageHeaderPage
 {
-    /// <summary>The offset of <see cref="StorageFileHeader"/> in page 0.</summary>
+    /// <summary>
+    /// The offset of <see cref="StorageFileHeader"/> in page 0.
+    /// </summary>
     internal const int IdentityOffset = Page.HeaderSize;
 
-    /// <summary>The offset of <see cref="StorageFileHeader.Magic"/> in page 0, the same in every storage format.</summary>
+    /// <summary>
+    /// The offset of <see cref="StorageFileHeader.Magic"/> in page 0, the same in every storage format.
+    /// </summary>
     internal const int MagicOffset = IdentityOffset;
 
-    /// <summary>The offset of <see cref="StorageFileHeader.FormatVersion"/> in page 0, the same in every storage format.</summary>
+    /// <summary>
+    /// The offset of <see cref="StorageFileHeader.FormatVersion"/> in page 0, the same in every storage format.
+    /// </summary>
     internal const int FormatVersionOffset = IdentityOffset + sizeof(int);
 
     // Offsets inside the identity block (StorageFileHeader's field offsets).
@@ -63,14 +71,20 @@ internal static class StorageHeaderPage
     private const int blockChecksumOffset = 168;
     private const int nameCapacity = 128;
 
-    /// <summary>The size of one header slot.</summary>
-    internal const int SlotSize = 3584;
+    /// <summary>
+    /// The size of one header slot.
+    /// </summary>
+    internal const int SlotSize = SlotFormat.SlotSize;
 
-    /// <summary>The offset of header slot 0 in page 0.</summary>
-    internal const int Slot0Offset = 512;
+    /// <summary>
+    /// The offset of header slot 0 in page 0.
+    /// </summary>
+    internal const int Slot0Offset = SlotFormat.Slot0Offset;
 
-    /// <summary>The offset of header slot 1 in page 0.</summary>
-    internal const int Slot1Offset = 4608;
+    /// <summary>
+    /// The offset of header slot 1 in page 0.
+    /// </summary>
+    internal const int Slot1Offset = SlotFormat.Slot1Offset;
 
     /// <summary>
     /// The size of page 0's leading 4 KiB block — the page header, the identity block and slot
@@ -78,37 +92,27 @@ internal static class StorageHeaderPage
     /// </summary>
     internal const int LeadingBlockSize = Slot0Offset + SlotSize;
 
-    private const int slotMagicValue = 0x544F4C53; // "SLOT"
-    private const int slotMagicOffset = 0;
-    private const int slotChecksumOffset = 4;
-    private const int slotGenerationOffset = 8;
-    private const int slotLsnFloorOffset = 16;
-    private const int slotSequenceFloorOffset = 24;
-    private const int slotTotalPagesOffset = 32;
-    private const int slotFreePagesOffset = 40;
-    private const int slotModifiedOffset = 48;
-    private const int slotAnchorCountOffset = 56;
-    private const int slotAnchorInlineOffset = 60;
-    private const int slotAnchorChainHeadOffset = 64;
-    private const int slotAnchorChainPagesOffset = 72;
-    private const int slotIdentityOffset = 80;
-    private const int slotHeaderSize = slotIdentityOffset + StorageFileHeader.ByteSize;
-
-    /// <summary>The most anchor sequences a slot holds itself.</summary>
-    internal const int InlineAnchorCapacity = (SlotSize - slotHeaderSize) / sizeof(long);
+    /// <summary>
+    /// The most anchor sequences a slot holds itself.
+    /// </summary>
+    internal const int InlineAnchorCapacity = SlotFormat.InlineAnchorCapacity;
 
     private const int anchorGenerationOffset = Page.HeaderSize;
     private const int anchorSlotOffset = Page.HeaderSize + 8;
     private const int anchorCountOffset = Page.HeaderSize + 12;
     private const int anchorNextOffset = Page.HeaderSize + 16;
     private const int anchorIndexOffset = Page.HeaderSize + 24;
-    private const int anchorEntriesOffset = Page.HeaderSize + 32;
+    private const int anchorEntriesOffset = SlotFormat.AnchorEntriesOffset;
 
-    /// <summary>The most anchor sequences one anchor page holds.</summary>
-    internal const int AnchorPageCapacity = (Page.Size - anchorEntriesOffset) / sizeof(long);
+    /// <summary>
+    /// The most anchor sequences one anchor page holds.
+    /// </summary>
+    internal const int AnchorPageCapacity = SlotFormat.AnchorPageCapacity;
 
-    /// <summary>Gets the offset of a header slot in page 0.</summary>
-    internal static int SlotOffset(int slot) => slot == 0 ? Slot0Offset : Slot1Offset;
+    /// <summary>
+    /// Gets the offset of a header slot in page 0.
+    /// </summary>
+    internal static int SlotOffset(int slot) => SlotFormat.SlotOffset(slot);
 
     /// <summary>
     /// Composes a new identity block (<see cref="StorageFileHeader"/>) with its checksum.
@@ -197,7 +201,7 @@ internal static class StorageHeaderPage
     /// Gets the copy of the identity block a verified header slot carries.
     /// </summary>
     internal static ReadOnlySpan<byte> SlotIdentity(ReadOnlySpan<byte> slot)
-        => slot.Slice(slotIdentityOffset, StorageFileHeader.ByteSize);
+        => slot.Slice(SlotFormat.IdentityOffset, StorageFileHeader.ByteSize);
 
     /// <summary>
     /// Composes a header slot: its fields, a copy of the identity block, its inline anchor
@@ -217,25 +221,25 @@ internal static class StorageHeaderPage
 
         slot = slot[..SlotSize];
         slot.Clear();
-        BinaryPrimitives.WriteInt32LittleEndian(slot[slotMagicOffset..], slotMagicValue);
-        BinaryPrimitives.WriteInt64LittleEndian(slot[slotGenerationOffset..], state.Generation);
-        BinaryPrimitives.WriteInt64LittleEndian(slot[slotLsnFloorOffset..], state.LsnFloor);
-        BinaryPrimitives.WriteInt64LittleEndian(slot[slotSequenceFloorOffset..], state.SequenceFloor);
-        BinaryPrimitives.WriteInt64LittleEndian(slot[slotTotalPagesOffset..], state.TotalPageCount);
-        BinaryPrimitives.WriteInt64LittleEndian(slot[slotFreePagesOffset..], state.FreePageCount);
-        BinaryPrimitives.WriteInt64LittleEndian(slot[slotModifiedOffset..], state.ModifiedAtUtcTicks);
-        BinaryPrimitives.WriteInt32LittleEndian(slot[slotAnchorCountOffset..], state.AnchorCount);
-        BinaryPrimitives.WriteInt32LittleEndian(slot[slotAnchorInlineOffset..], state.AnchorInlineCount);
-        BinaryPrimitives.WriteInt64LittleEndian(slot[slotAnchorChainHeadOffset..], state.AnchorChainHead);
-        BinaryPrimitives.WriteInt32LittleEndian(slot[slotAnchorChainPagesOffset..], state.AnchorChainPageCount);
-        identity.CopyTo(slot[slotIdentityOffset..]);
+        BinaryPrimitives.WriteInt32LittleEndian(slot[SlotFormat.MagicOffset..], SlotFormat.MagicValue);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.GenerationOffset..], state.Generation);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.LsnFloorOffset..], state.LsnFloor);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.SequenceFloorOffset..], state.SequenceFloor);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.TotalPagesOffset..], state.TotalPageCount);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.FreePagesOffset..], state.FreePageCount);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.ModifiedOffset..], state.ModifiedAtUtcTicks);
+        BinaryPrimitives.WriteInt32LittleEndian(slot[SlotFormat.AnchorCountOffset..], state.AnchorCount);
+        BinaryPrimitives.WriteInt32LittleEndian(slot[SlotFormat.AnchorInlineOffset..], state.AnchorInlineCount);
+        BinaryPrimitives.WriteInt64LittleEndian(slot[SlotFormat.AnchorChainHeadOffset..], state.AnchorChainHead);
+        BinaryPrimitives.WriteInt32LittleEndian(slot[SlotFormat.AnchorChainPagesOffset..], state.AnchorChainPageCount);
+        identity.CopyTo(slot[SlotFormat.IdentityOffset..]);
 
         for (int i = 0; i < inlineAnchor.Length; i++)
         {
-            BinaryPrimitives.WriteInt64LittleEndian(slot[(slotHeaderSize + i * sizeof(long))..], inlineAnchor[i]);
+            BinaryPrimitives.WriteInt64LittleEndian(slot[(SlotFormat.HeaderSize + i * sizeof(long))..], inlineAnchor[i]);
         }
 
-        BinaryPrimitives.WriteUInt32LittleEndian(slot[slotChecksumOffset..], ComputeSlotChecksum(slot));
+        BinaryPrimitives.WriteUInt32LittleEndian(slot[SlotFormat.ChecksumOffset..], SlotFormat.ComputeSlotChecksum(slot));
     }
 
     /// <summary>
@@ -243,46 +247,17 @@ internal static class StorageHeaderPage
     /// anchor description that is consistent with the slot's and the pages' capacities. A slot
     /// that was never written, or whose write a crash tore, fails.
     /// </summary>
-    internal static bool TryReadSlot(ReadOnlySpan<byte> slot, out StorageHeaderSlot? state)
+    internal static bool TryReadSlot(ReadOnlySpan<byte> page0, int index, out StorageHeaderSlot? state)
     {
-        state = null;
-        slot = slot[..SlotSize];
-
-        if (BinaryPrimitives.ReadInt32LittleEndian(slot[slotMagicOffset..]) != slotMagicValue
-            || BinaryPrimitives.ReadUInt32LittleEndian(slot[slotChecksumOffset..]) != ComputeSlotChecksum(slot))
+        if (!SlotFormat.TryReadSlot(page0, index, out var fields))
         {
+            state = null;
             return false;
         }
 
-        var candidate = new StorageHeaderSlot(
-            Generation: BinaryPrimitives.ReadInt64LittleEndian(slot[slotGenerationOffset..]),
-            LsnFloor: BinaryPrimitives.ReadInt64LittleEndian(slot[slotLsnFloorOffset..]),
-            SequenceFloor: BinaryPrimitives.ReadInt64LittleEndian(slot[slotSequenceFloorOffset..]),
-            TotalPageCount: BinaryPrimitives.ReadInt64LittleEndian(slot[slotTotalPagesOffset..]),
-            FreePageCount: BinaryPrimitives.ReadInt64LittleEndian(slot[slotFreePagesOffset..]),
-            ModifiedAtUtcTicks: BinaryPrimitives.ReadInt64LittleEndian(slot[slotModifiedOffset..]),
-            AnchorCount: BinaryPrimitives.ReadInt32LittleEndian(slot[slotAnchorCountOffset..]),
-            AnchorInlineCount: BinaryPrimitives.ReadInt32LittleEndian(slot[slotAnchorInlineOffset..]),
-            AnchorChainHead: BinaryPrimitives.ReadInt64LittleEndian(slot[slotAnchorChainHeadOffset..]),
-            AnchorChainPageCount: BinaryPrimitives.ReadInt32LittleEndian(slot[slotAnchorChainPagesOffset..]));
-
-        int overflow = candidate.AnchorCount - candidate.AnchorInlineCount;
-        bool consistent = candidate.Generation > 0
-            && candidate.LsnFloor >= 0
-            && candidate.SequenceFloor >= 0
-            && candidate.AnchorInlineCount >= 0
-            && candidate.AnchorInlineCount <= InlineAnchorCapacity
-            && overflow >= 0
-            && candidate.AnchorChainPageCount == (overflow + AnchorPageCapacity - 1) / AnchorPageCapacity
-            && (overflow == 0 ? candidate.AnchorChainHead == 0 : candidate.AnchorChainHead > 0)
-            && (overflow == 0 || candidate.AnchorInlineCount == InlineAnchorCapacity);
-
-        if (!consistent)
-        {
-            return false;
-        }
-
-        state = candidate;
+        state = new StorageHeaderSlot(fields.Generation, fields.LsnFloor, fields.SequenceFloor,
+            fields.TotalPageCount, fields.FreePageCount, fields.ModifiedAtUtcTicks, fields.AnchorCount,
+            fields.AnchorInlineCount, fields.AnchorChainHead, fields.AnchorChainPageCount);
         return true;
     }
 
@@ -293,7 +268,7 @@ internal static class StorageHeaderPage
     {
         for (int i = 0; i < destination.Length; i++)
         {
-            destination[i] = BinaryPrimitives.ReadInt64LittleEndian(slot[(slotHeaderSize + i * sizeof(long))..]);
+            destination[i] = BinaryPrimitives.ReadInt64LittleEndian(slot[(SlotFormat.HeaderSize + i * sizeof(long))..]);
         }
     }
 
@@ -403,15 +378,6 @@ internal static class StorageHeaderPage
         state = Crc32C.Append(state, block[..blockChecksumOffset]);
         state = Crc32C.AppendZeros(state, sizeof(uint));
         state = Crc32C.Append(state, block[(blockChecksumOffset + sizeof(uint))..]);
-        return Crc32C.Finalize(state);
-    }
-
-    private static uint ComputeSlotChecksum(ReadOnlySpan<byte> slot)
-    {
-        uint state = Crc32C.Begin();
-        state = Crc32C.Append(state, slot[..slotChecksumOffset]);
-        state = Crc32C.AppendZeros(state, sizeof(uint));
-        state = Crc32C.Append(state, slot[(slotChecksumOffset + sizeof(uint))..SlotSize]);
         return Crc32C.Finalize(state);
     }
 }

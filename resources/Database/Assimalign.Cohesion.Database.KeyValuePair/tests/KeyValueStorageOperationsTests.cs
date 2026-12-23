@@ -34,8 +34,8 @@ public sealed class KeyValueStorageOperationsTests
     /// <summary>
     /// The commit's journal fsync fails: the caller gets the unconfirmed commit, and from then on
     /// every operation — a new session, a command, BEGIN, COMMIT and ROLLBACK of an open
-    /// transaction, over the wire too — is refused with CV06102, and nothing reaches either file
-    /// set, through the workers' passes and the sessions' close included. The root bases' checks
+    /// transaction, over the wire too — is refused with CV06102, and nothing reaches storage
+    /// afterwards, through the workers' passes and the sessions' close included. The root bases' checks
     /// come first (concrete-types plan §6.4): BEGIN on the session holding the open transaction is
     /// refused as already active, a canceled token is refused before the offline refusal, and the
     /// transaction whose session closed reports Faulted. Reopening the database runs recovery,
@@ -78,21 +78,17 @@ public sealed class KeyValueStorageOperationsTests
         }
 
         var dataAtTheFailure = strategy.Capture(name);
-        var catalogAtTheFailure = strategy.Capture(name, catalog: true);
 
-        // The catalog file set went offline with the data set, before anything read either
-        // state: the storage's own flag, not the instance's. Every worker then runs a pass, with a
-        // checkpoint due by size, before any session operation.
-        bool catalogOfflineAtOnce = database.CatalogStorage.IsOffline;
+        // Check storage directly before any session operation, then run every worker
+        // with a checkpoint due by size.
+        bool offlineAtOnce = database.DataStorage.IsOffline;
         database.DataStorage.CheckpointJournalSize = 1;
-        database.CatalogStorage.CheckpointJournalSize = 1;
         foreach (var worker in harness.Engine.Workers.OfType<DatabaseEngineWorker>())
         {
             worker.RunIteration(CancellationToken.None).ShouldBeTrue(worker.Fault?.ToString());
         }
 
         var dataAfterTheWorkers = strategy.Capture(name);
-        var catalogAfterTheWorkers = strategy.Capture(name, catalog: true);
         var refusals = new List<DatabaseOfflineException>
         {
             await Should.ThrowAsync<DatabaseOfflineException>(async () => await database.CreateSessionAsync()),
@@ -134,7 +130,6 @@ public sealed class KeyValueStorageOperationsTests
         var closedState = open.State;
         await session.DisposeAsync();
         var dataBeforeTheReopen = strategy.Capture(name);
-        var catalogBeforeTheReopen = strategy.Capture(name, catalog: true);
 
         var reopened = await harness.Engine.OpenDatabaseAsync(name);
         await using var observer = await reopened.CreateSessionAsync();
@@ -159,16 +154,14 @@ public sealed class KeyValueStorageOperationsTests
         late.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06102");
         harness.Engine.State.ShouldBe(EngineState.Running);
 
-        // Assert: nothing reached either file set after the failure, from the workers or the close.
-        catalogOfflineAtOnce.ShouldBeTrue();
+        // Assert: nothing reached storage after the failure, from the workers or the close.
+        offlineAtOnce.ShouldBeTrue();
         dataAfterTheWorkers.Data.ShouldBe(dataAtTheFailure.Data);
         dataAfterTheWorkers.Journal.ShouldBe(dataAtTheFailure.Journal);
-        catalogAfterTheWorkers.Data.ShouldBe(catalogAtTheFailure.Data);
-        catalogAfterTheWorkers.Journal.ShouldBe(catalogAtTheFailure.Journal);
+        dataAfterTheWorkers.Backup.ShouldBe(dataAtTheFailure.Backup);
         dataBeforeTheReopen.Data.ShouldBe(dataAtTheFailure.Data);
         dataBeforeTheReopen.Journal.ShouldBe(dataAtTheFailure.Journal);
-        catalogBeforeTheReopen.Data.ShouldBe(catalogAtTheFailure.Data);
-        catalogBeforeTheReopen.Journal.ShouldBe(catalogAtTheFailure.Journal);
+        dataBeforeTheReopen.Backup.ShouldBe(dataAtTheFailure.Backup);
 
         // Assert: the reopen is a new, online instance, and recovery decided.
         reopened.ShouldNotBeSameAs(database);
@@ -178,63 +171,15 @@ public sealed class KeyValueStorageOperationsTests
     }
 
     /// <summary>
-    /// The data set's journal fsync fails on a commit while the catalog set still holds the pages
-    /// the database's creation wrote. With no engine call in between, the catalog set is already
-    /// offline, and a pass of every worker changes neither of its files. A second database of the
-    /// same engine shows the pass would have written such pages (#1243 review).
+    /// A journal fsync fails during a checkpoint with a writer in flight.
+    /// Workers and the pending writer must leave all files untouched.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Offline: a failed data journal fsync stops the catalog file set at once, before any engine call")]
-    public async Task Commit_DataJournalFsyncFails_ShouldStopTheCatalogFileSetAtOnce()
+    /// <returns>The asynchronous test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - A failed checkpoint flush stops all writes and refuses a pending commit")]
+    public async Task Checkpoint_JournalFsyncFails_ShouldRefusePendingCommitAsync()
     {
-        // Arrange: quiet workers, so only the passes the test runs write anything back.
-        const string name = "data-fails";
-        const string control = "control";
-        var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
-        await using var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", QuietOptions(strategy));
-        var database = await engine.CreateDatabaseAsync(name);
-        var controlDatabase = await engine.CreateDatabaseAsync(control);
-        await using var session = await database.CreateSessionAsync();
-
-        // Act: the data journal's fsync fails on the commit.
-        int unspent;
-        using (var failures = FaultInjectingJournalStorageStrategy.FailJournalFlushes(1, databaseName: name))
-        {
-            await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () =>
-                await database.PutAsync(session, Bytes("key"), Bytes("value")));
-            unspent = failures.Remaining;
-        }
-
-        bool catalogOfflineAtOnce = database.CatalogStorage.IsOffline;
-        var catalogAtTheFailure = strategy.Capture(name, catalog: true);
-        var controlCatalogBefore = strategy.Capture(control, catalog: true);
-        database.CatalogStorage.CheckpointJournalSize = 1;
-        foreach (var worker in engine.Workers.OfType<DatabaseEngineWorker>())
-        {
-            worker.RunIteration(CancellationToken.None).ShouldBeTrue(worker.Fault?.ToString());
-        }
-
-        var catalogAfterTheWorkers = strategy.Capture(name, catalog: true);
-        var controlCatalogAfter = strategy.Capture(control, catalog: true);
-
-        // Assert
-        unspent.ShouldBe(0);
-        catalogOfflineAtOnce.ShouldBeTrue();
-        catalogAfterTheWorkers.Data.ShouldBe(catalogAtTheFailure.Data);
-        catalogAfterTheWorkers.Journal.ShouldBe(catalogAtTheFailure.Journal);
-        controlCatalogAfter.Data.ShouldNotBe(controlCatalogBefore.Data);
-        controlDatabase.IsOffline.ShouldBeFalse();
-    }
-
-    /// <summary>
-    /// The catalog set's journal fsync fails during its checkpoint. The data set goes offline in
-    /// the same moment: with no engine call in between a pass of every worker changes neither of
-    /// its files, and a transaction that wrote before the failure cannot commit (#1243 review).
-    /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Offline: a failed catalog journal fsync stops the data file set at once and refuses a pending commit")]
-    public async Task Checkpoint_CatalogJournalFsyncFails_ShouldStopTheDataFileSetAtOnce()
-    {
-        // Arrange: dirty data pages, and a transaction with a pending write.
-        const string name = "catalog-fails";
+        // Arrange
+        const string name = "checkpoint-fails";
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
         await using var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", QuietOptions(strategy));
         var database = await engine.CreateDatabaseAsync(name);
@@ -245,11 +190,11 @@ public sealed class KeyValueStorageOperationsTests
         var pending = await other.BeginTransactionAsync();
         await database.PutAsync(other, Bytes("c"), Bytes("3"));
 
-        // Act: the catalog journal's fsync fails as its checkpoint flushes the checkpoint record.
+        // Act
         int unspent;
-        using (var failures = FaultInjectingJournalStorageStrategy.FailJournalFlushes(1, databaseName: name, catalog: true))
+        using (var failures = FaultInjectingJournalStorageStrategy.FailJournalFlushes(1, databaseName: name))
         {
-            Should.Throw<StorageOfflineException>(() => database.CatalogStorage.Checkpoint());
+            Should.Throw<StorageOfflineException>(() => database.CheckpointDataStorage(CancellationToken.None));
             unspent = failures.Remaining;
         }
 
@@ -269,12 +214,13 @@ public sealed class KeyValueStorageOperationsTests
         dataOfflineAtOnce.ShouldBeTrue();
         dataAfterTheWorkers.Data.ShouldBe(dataAtTheFailure.Data);
         dataAfterTheWorkers.Journal.ShouldBe(dataAtTheFailure.Journal);
+        dataAfterTheWorkers.Backup.ShouldBe(dataAtTheFailure.Backup);
         commit.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06102");
         engine.OfflineDatabases.ShouldBe([(DatabaseName)name]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Buffer pool: the data file set gets the 32 MiB default and the catalog a 1 MiB pool")]
-    public async Task BufferPoolCapacity_Default_ShouldSizeTheDataFileSetAndKeepTheCatalogSmall()
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - The database has one 32 MiB buffer pool by default")]
+    public async Task BufferPoolCapacity_Default_ShouldSizeOnePoolPerDatabaseAsync()
     {
         // Arrange
         var (engine, database) = await CreateAsync();
@@ -283,7 +229,7 @@ public sealed class KeyValueStorageOperationsTests
         // Act & Assert
         new KeyValueDatabaseEngineOptions().BufferPoolCapacity.ShouldBe(32L * 1024 * 1024);
         database.DataStorage.BufferPoolCapacity.ShouldBe(4096);
-        database.CatalogStorage.BufferPoolCapacity.ShouldBe(KeyValueDatabaseEngine.CatalogBufferPoolPages);
+        engine.GetStorageSnapshot().ShouldHaveSingleItem().ShouldBeSameAs(database.DataStorage);
         database.DataStorage.CheckpointJournalSize.ShouldBe(256L * 1024 * 1024);
         new KeyValueDatabaseEngineOptions().CheckpointInterval.ShouldBe(TimeSpan.FromMinutes(5));
     }

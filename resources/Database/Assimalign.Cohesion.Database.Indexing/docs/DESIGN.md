@@ -1841,12 +1841,13 @@ headers before roots; Graph checks entity/registration and root formats before c
 Graph carries CK06101 in `DatabaseException.Diagnostics`. FormatOrderIntegrationTests in
 each model repeats the open and compares every file byte (#1809, #1644).
 
-Every engine runs its format checks against Storage's shared recovered read-only view (#1744).
-The view uses the same commit selection, page-image decoder and LSN-chain checks as physical
-recovery. Catalog and data sets, metadata, registrations and roots pass before writable handles
-open. Refusal preserves every original file, including an unclean journal; acceptance discards
-the probe and runs normal recovery. Torn current-format pages are reconstructed before checking
-the tree format. Each engine has process-exit refusal and current-format recovery tests.
+When replay can change pages, engines use Storage's recovered read-only view for format
+checks (#1744). It applies the same commit selection, page-image decoder and LSN-chain checks
+as physical recovery. Metadata, registrations and roots pass before replay writes anything.
+KeyValuePair borrows its three streams for the probe. Refusal preserves every file, including
+a dirty journal. Acceptance discards the probe and runs normal recovery. Torn pages are
+reconstructed before checking the tree format. Each engine has process-exit refusal and
+current-format recovery tests.
 
 **The fence against older engines is the model markers.** An engine before #1194
 reads neither the page stamp nor the format-2 layout, so it can be stopped only by

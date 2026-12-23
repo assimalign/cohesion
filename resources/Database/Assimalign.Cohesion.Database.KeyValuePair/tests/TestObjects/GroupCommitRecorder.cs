@@ -16,7 +16,7 @@ internal sealed class GroupCommitRecorder : EventListener
 
     private int Count(string database, int id) => _events.Count(written => written.EventId == id
         && written.Payload is { Count: > 0 } payload
-        && (Equals(payload[0], database) || Equals(payload[0], database + "/catalog")));
+        && Equals(payload[0], database));
 
     protected override void OnEventSourceCreated(EventSource eventSource)
     {

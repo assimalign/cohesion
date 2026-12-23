@@ -20,9 +20,7 @@ namespace Assimalign.Cohesion.Database;
 /// A database's file sets are keyed as a database directory holds them on disk
 /// (<see cref="DatabaseFileNames"/>, #1392): by its storage name, the lower case of its name, so
 /// every spelling of the name reaches the same files, and by the set's name inside it, so no file
-/// set of one database can be another database. Until #1392 a catalog set was keyed
-/// <c>{name}.catalog</c>, which a database named <c>sales.catalog</c> shared with the catalog of
-/// <c>sales</c>.
+/// set of one database can be another database.
 /// </para>
 /// <para>
 /// A storage disposes its streams when it closes, and a <see cref="MemoryStream"/> keeps its bytes

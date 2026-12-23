@@ -24,7 +24,11 @@
   <data name="CommandArityInvalid" xml:space="preserve"><value>{0} takes the form: {1}.</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
   <data name="CreationSidecarMissing" xml:space="preserve"><value>Database '{0}' has incomplete data, journal or backup files. Preserve all files and restore the complete file set from backup; a missing sidecar cannot safely be replaced.</value></data>
-  <data name="DatabaseCatalogMissing" xml:space="preserve"><value>Database '{0}' has a data set but its catalog is missing or incomplete. Preserve all storage and restore the complete database from backup; an empty catalog cannot recover the entries.</value></data>
+  <data name="CatalogOwnerReserved" xml:space="preserve"><value>The page owner {0} is reserved for key-value catalog records.</value></data>
+  <data name="CatalogRecordStampInvalid" xml:space="preserve"><value>A key-value catalog record must begin with 16 zero bytes.</value></data>
+  <data name="CatalogLocationInvalid" xml:space="preserve"><value>The stored location does not identify a key-value catalog record.</value></data>
+  <data name="DatabaseBootstrapIncomplete" xml:space="preserve"><value>Creation of database '{0}' did not finish. Declare it on the engine builder with AddDatabase so the engine finishes creation at startup, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.</value></data>
+  <data name="DatabaseBootstrapInvalid" xml:space="preserve"><value>Database '{0}' has inconsistent creation metadata. Preserve all files and restore the complete database from backup.</value></data>
   <data name="DatabaseCreationIncomplete" xml:space="preserve"><value>Database '{0}' is incomplete because creation stopped before both initial data pages were flushed. Clear this incomplete data set with DropDatabaseAsync, then call CreateDatabaseAsync again.</value></data>
   <data name="PrimaryIndexRegistrationInvalid" xml:space="preserve"><value>The primary index registration has an invalid physical owner or shape.</value></data>
   <data name="IndexReclamationNoProgress" xml:space="preserve"><value>Index owner reclamation made no progress while allocated pages remained.</value></data>
@@ -54,13 +58,15 @@
   <data name="ResolveStatementBracketDatabase" xml:space="preserve"><value>Transaction {0} has no statement bracket applying on this database.</value></data>
   <data name="EngineCreateDatabaseFilesDatabase" xml:space="preserve"><value>A database with name '{0}' already exists.</value></data>
   <data name="DatabaseEngineOpenDatabaseFailure" xml:space="preserve"><value>Database '{0}' does not exist.</value></data>
-  <data name="EngineRefuseStorageFormatDatabase" xml:space="preserve"><value>Database '{0}' cannot be opened: its {1} file set '{2}' was refused. {3}</value></data>
+  <data name="EngineRefuseStorageFormatDatabase" xml:space="preserve"><value>Database '{0}' cannot be opened: its data file was refused. {1}</value></data>
   <data name="EngineDisposeAsyncCoreAggregate" xml:space="preserve"><value>One or more key-value databases failed to close.</value></data>
   <data name="BeginTransactionCoreAsyncDatabase" xml:space="preserve"><value>IsolationLevel.Serializable is not supported by the key-value engine yet: serialization-conflict detection is a post-MVP feature, and the session contract forbids running weaker than requested. Use IsolationLevel.Snapshot or IsolationLevel.ReadCommitted.</value></data>
   <data name="KeyValueDeleteRequestArgument" xml:space="preserve"><value>The key cannot be empty.</value></data>
   <data name="KeyValuePutRequestArgument" xml:space="preserve"><value>OnlyIfAbsent and ExpectedETag are contradictory conditions: one expects no entry, the other expects a specific one.</value></data>
   <data name="KeyValueScanRequestArgument" xml:space="preserve"><value>A prefix scan cannot combine with explicit start/end bounds.</value></data>
   <data name="KeyValueScanRequestArgument2" xml:space="preserve"><value>The scan limit cannot be negative.</value></data>
+  <data name="CatalogRecordDuplicate" xml:space="preserve"><value>Duplicate catalog record of kind {0}.</value></data>
+  <data name="CatalogRecordTrailingBytes" xml:space="preserve"><value>Catalog record of kind {0} contains trailing bytes.</value></data>
   <data name="KeyValueCatalogLoadKeyValueCatalog" xml:space="preserve"><value>Malformed catalog record of kind {0}.</value></data>
   <data name="DatabaseServerSessionAbortFailure" xml:space="preserve"><value>The server is shutting down.</value></data>
   <data name="ServerSessionExecuteAsyncProtocol" xml:space="preserve"><value>Malformed component encoding for parameter '{0}'.</value></data>
@@ -117,7 +123,8 @@
   <data name="FunctionNullValueRequired" xml:space="preserve"><value>A NULL function argument cannot be read as a non-nullable primitive.</value></data>
   <data name="SessionOperationActive" xml:space="preserve"><value>Another command or transaction begin is already active on this session.</value></data>
   <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
-  <data name="RecoveryInterrupted" xml:space="preserve"><value>Database '{0}' closed before transaction recovery completed. Its journal is retained for the next open.</value></data>
+  <data name="CreationInterrupted" xml:space="preserve"><value>Creation of database '{0}' did not finish. If the next open fails, follow the instructions in its error message.</value></data>
+  <data name="RecoveryInterrupted" xml:space="preserve"><value>Database '{0}' could not finish opening during recovery or the checks that follow it.</value></data>
   <data name="RootForeignEntry" xml:space="preserve">
     <value>Engine root directory '{0}' has mode {1} and holds the foreign entry '{2}'. The engine will not change the mode of a directory holding it. Use 0700 or 0750, with no group write and no access to others. If the directory belongs to this engine, run chmod 700 "{0}", or point RootPath at a new subdirectory, which the engine creates with mode 0700.</value>
   </data>

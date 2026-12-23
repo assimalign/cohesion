@@ -4028,8 +4028,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         int newestSlot = -1;
         for (int slot = 0; slot < 2; slot++)
         {
-            var bytes = page0.AsSpan(StorageHeaderPage.SlotOffset(slot), StorageHeaderPage.SlotSize);
-            if (StorageHeaderPage.TryReadSlot(bytes, out var candidate) && (newest is null || candidate!.Generation > newest.Generation))
+            if (StorageHeaderPage.TryReadSlot(page0, slot, out var candidate) && (newest is null || candidate!.Generation > newest.Generation))
             {
                 newest = candidate;
                 newestSlot = slot;
@@ -4097,7 +4096,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         // from replay too. A chain rewritten before a crashed slot update is no longer live;
         // only the newest slot's chain is required to verify for open to succeed.
         int olderSlot = 1 - newestSlot;
-        if (StorageHeaderPage.TryReadSlot(page0.AsSpan(StorageHeaderPage.SlotOffset(olderSlot), StorageHeaderPage.SlotSize), out var older))
+        if (StorageHeaderPage.TryReadSlot(page0, olderSlot, out var older))
         {
             try
             {
