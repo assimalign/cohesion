@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -169,7 +170,7 @@ public sealed class SqlStorageOperationsTests
             await target.ExecuteAsync("CREATE INDEX ix_t1_val ON t1 (val)");
         }
 
-        // Act: the data journal's fsync fails on the commit.
+        // Act: the journal's fsync fails on the commit.
         int unspent;
         using (var failures = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1, databaseName: name))
         {
@@ -371,13 +372,13 @@ public sealed class SqlStorageOperationsTests
     }
 
     /// <summary>
-    /// Decision 77 removes DROP's post-publication data bracket. A later storage failure belongs
-    /// to maintenance; an already confirmed DROP stays successful and its durable intent survives.
+    /// A storage failure during maintenance leaves a confirmed DROP successful and its
+    /// durable intent available for reclamation on reopen.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: a confirmed DROP survives a later maintenance failure and reclaims on reopen")]
     public async Task DropTable_OfflineAfterCatalogCommit_ShouldRemainConfirmedAndResumeCleanup()
     {
-        // Arrange: a table to drop, and a second database whose failed fsync supplies the offline error.
+        // Arrange a table with rows to reclaim.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         const string name = "ddl";
         var strategy = new FaultInjectingJournalSqlStorageStrategy(durable: true);
@@ -388,16 +389,6 @@ public sealed class SqlStorageOperationsTests
             await setup.ExecuteAsync("CREATE TABLE t (id INT NOT NULL)");
             await setup.ExecuteAsync("INSERT INTO t (id) VALUES (1), (2)");
         }
-
-        var failed = await engine.CreateDatabaseAsync("failed");
-        await using (var setup = await failed.CreateSessionAsync())
-        {
-            await setup.ExecuteAsync("CREATE TABLE f (id INT NOT NULL)");
-            using var failures = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1, databaseName: "failed");
-            await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () => await setup.ExecuteAsync("INSERT INTO f (id) VALUES (1)"));
-        }
-
-        var offlineError = failed.DataStorage.OfflineError.ShouldNotBeNull();
 
         // An older statement fences reclamation without holding the write gate.
         await using var ddl = await database.CreateSessionAsync();
@@ -411,7 +402,9 @@ public sealed class SqlStorageOperationsTests
             database.TableReclamation.ReclaimedPages.ShouldBe(0);
 
             // Act: storage goes offline after DROP returned, before reclamation.
-            database.DataStorage.TakeOffline(offlineError);
+            var failure = new IOException("Injected journal flush failure.");
+            database.DataStorage.TakeOffline(StorageOfflineCause.WriteAheadFlushFailures, "Journal flush worker failed.", failure).ShouldBeTrue();
+            database.DataStorage.OfflineError.ShouldNotBeNull().InnerException.ShouldBeSameAs(failure);
         }
         finally { database.TableReclamation.ExitStatement(epoch); }
         var reopened = await engine.OpenDatabaseAsync(name);
@@ -436,8 +429,7 @@ public sealed class SqlStorageOperationsTests
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: a CREATE TABLE refused after its identity reservation and before its publish is offline, not unconfirmed")]
     public async Task Ddl_OfflineAfterTheReservationBeforeThePublish_ShouldBeOfflineNotUnconfirmed()
     {
-        // Arrange: a table whose identity the test measures from, and a second database whose
-        // failed fsync supplies the offline error.
+        // Arrange a table whose identity the test measures from.
         const string name = "ddl";
         var strategy = new FaultInjectingJournalSqlStorageStrategy(durable: true);
         await using var engine = SqlDatabaseEngine.Create("sql-engine", QuietOptions(strategy));
@@ -448,16 +440,6 @@ public sealed class SqlStorageOperationsTests
         }
 
         database.Catalog.TryGetTable("dbo", "t", out var existing).ShouldBeTrue();
-        var failed = await engine.CreateDatabaseAsync("failed");
-        await using (var setup = await failed.CreateSessionAsync())
-        {
-            await setup.ExecuteAsync("CREATE TABLE f (id INT NOT NULL)");
-            using var failures = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1, databaseName: "failed");
-            await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () => await setup.ExecuteAsync("INSERT INTO f (id) VALUES (1)"));
-        }
-
-        var offlineError = failed.DataStorage.OfflineError.ShouldNotBeNull();
-
         // Hold CREATE after both identity reservations, before its first tree bracket.
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
@@ -470,7 +452,9 @@ public sealed class SqlStorageOperationsTests
             create.IsCompleted.ShouldBeFalse();
 
             // Act
-            database.DataStorage.TakeOffline(offlineError);
+            var failure = new IOException("Injected journal flush failure.");
+            database.DataStorage.TakeOffline(StorageOfflineCause.WriteAheadFlushFailures, "Journal flush worker failed.", failure).ShouldBeTrue();
+            database.DataStorage.OfflineError.ShouldNotBeNull().InnerException.ShouldBeSameAs(failure);
         }
         finally { release.Set(); }
         var refused = await Should.ThrowAsync<DatabaseException>(async () => await create.WaitAsync(_timeout));
@@ -718,7 +702,7 @@ public sealed class SqlStorageOperationsTests
     }
 
     /// <summary>
-    /// Under a sustained write load the journal-size trigger keeps the data file set's journal
+    /// Under a sustained write load the journal-size trigger keeps the journal
     /// near its configured size: the checkpoint worker wakes on the size and the coordinator's
     /// checkpoint waits for the statement apply gate, so the load cannot keep it out (#1254).
     /// The bounds are ratios to the configured size and to what was written, never an absolute

@@ -180,10 +180,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     // FileStream) may still hold them. Guarded by _syncRoot.
     private bool _unflushed;
 
-    // Set once, by the first failed drain or durable flush (or by the owning storage when a
-    // durable flush of its data file or its header slot write failed, or another file set of the
-    // database went offline); never cleared. It is the owning storage's latch too: its
-    // OfflineError reads this one, so the first error is the storage's whichever path set it.
+    // Set once by the first failed drain or durable flush, or by the owning storage.
+    // The storage reads this latch through OfflineError, so both keep the first error.
     // Guarded by _syncRoot for writes.
     private StorageOfflineException? _offline;
 
@@ -485,11 +483,9 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     public bool IsOffline => OfflineError is not null;
 
     /// <summary>
-    /// Takes the journal offline on behalf of its owner, when a durable flush of the owner's
-    /// data file failed (#1243), its header slot write failed (#1268), or another file set of
-    /// the database went offline: from now on the journal refuses every append, flush and
-    /// checkpoint, and the records still in the append buffer are never written. The first error
-    /// to take the journal offline is kept.
+    /// Takes the journal offline on behalf of its owner. The journal keeps the first error,
+    /// refuses every subsequent append, flush and checkpoint, and leaves any records still
+    /// in the append buffer unwritten.
     /// </summary>
     /// <param name="error">The error that took the owner offline.</param>
     internal void TakeOffline(StorageOfflineException error)
@@ -520,7 +516,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// Invoked exactly once, with the error that took the journal offline, after the call that
     /// took it offline released the journal's lock and before that call returns or throws: so a
     /// caller that sees the failure sees it after the owner was told. The owning storage uses it
-    /// to raise <see cref="Storage.OnOffline"/>; the handler may take other journals' locks.
+    /// to raise <see cref="Storage.OnOffline"/>.
     /// </summary>
     internal Action<StorageOfflineException>? Offline;
 

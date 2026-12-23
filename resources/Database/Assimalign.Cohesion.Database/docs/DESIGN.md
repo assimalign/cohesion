@@ -876,7 +876,7 @@ ordinary storage transaction contention is retried as busy.
     `DefaultWorkerFailureMinimumPasses` = 3, at least one), the base asks the owning engine to
     give up on it (internal `DatabaseEngine.GiveUpOnDatabase`, then the leaf's
     `protected abstract TakeDatabaseOfflineCore`). The leaf finds the database in its
-    lock-free published snapshot, never waiting for its registry lock, and takes its data
+    lock-free published snapshot, never waiting for its registry lock, and takes its
     storage offline with `Storage.TakeOffline(StorageOfflineCause, string, Exception)`;
     the storage's `OnOffline` hook ends the database's lock waits. The cause names the worker:
     `CheckpointFailures`, `PageWriteBackFailures`, `WriteAheadFlushFailures` or
@@ -941,10 +941,11 @@ ordinary storage transaction contention is retried as busy.
     server refuses only the failing database meanwhile ("A failing worker refuses its database
     alone", below).
   - *Journal admission (#1283).* The limit still defaults to 4x CheckpointJournalSize
-    (1 GiB at the default trigger, or with the trigger off). After provisioning and before
-    publishing a database, each model calls `ConfigureJournalAdmission` for the data
-    interlock.
-    IsJournalAdmissionPaused folds pure live-state reads for health. Reaching half the limit
+    (1 GiB at the default trigger, or with the trigger off). Before publishing a database,
+    each model calls `ConfigureJournalAdmission(database, journalSizeLimit, storage)`.
+    The database and the engine's weak-key registry share the storage's checkpoint interlock.
+    `IsJournalAdmissionPaused` reads its live pause state without starting a pause.
+    Reaching half the limit
     requests a checkpoint even with the size trigger off. SQL statements wait for it before
     starting a write bracket. They may keep model grants, a snapshot pin, the DDL metadata lease
     and a script's apply lease. They release catalog locks and any publication gate before
@@ -954,11 +955,10 @@ ordinary storage transaction contention is retried as busy.
     the backstop before server disposal or worker joins, then before individual database cleanup.
     Engine entry points reject new work while model operations and unpublished
     intent discard drain before storage disposal.
-    Its weak-key admission registry cannot retain failed unpublished instances and removes
-    closed databases rather than retaining their storages;
-    late registration during engine close has pausing disabled immediately. It also composes each
-    storage offline hook to wake paused
-    callers before forwarding its safety fence; undo can drain. Checkpoint
+    Closing a database removes its entry. Weak keys let the engine release unpublished
+    instances after a construction failure. Registration during engine close disables
+    pausing immediately. When admission is enabled, the interlock wraps the storage's
+    offline hook to wake paused callers before the model ends lock waits. Undo can drain. Checkpoint
     failures and page write-back failures count toward the existing offline window while paused too.
     Persistent failures take the database offline at the window; the two-failure journal-cap path
     remains for a single admitted bracket that crosses J. The offline transition wakes all parked

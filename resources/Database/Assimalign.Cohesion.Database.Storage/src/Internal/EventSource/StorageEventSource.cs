@@ -359,8 +359,7 @@ internal sealed class StorageEventSource : EventSource
     }
 
     /// <summary>
-    /// Writes that a storage went offline: a device operation failed, another file set of the
-    /// database went offline, or its engine gave up on it.
+    /// Reports that the storage went offline and records the cause of the failure.
     /// </summary>
     /// <param name="storage">The storage.</param>
     /// <param name="error">The error that took it offline; its inner exception is the failure written.</param>

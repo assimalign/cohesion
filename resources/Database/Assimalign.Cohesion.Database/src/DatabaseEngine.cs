@@ -149,38 +149,32 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// <returns>The current instances; the base filters closing instances and copies the collection.</returns>
     protected abstract IReadOnlyList<DatabaseInstance> GetOpenDatabasesCore();
 
-    /// <summary>Configures the per-storage journal admission backstop and attaches its live state to a database.</summary>
+    /// <summary>
+    /// Configures journal admission for the database's storage and attaches its live state to the database.
+    /// </summary>
     /// <param name="database">The newly constructed database, before publication to callers.</param>
-    /// <param name="journalSizeLimit">The engine's resolved journal limit, in bytes.</param>
-    /// <param name="storages">Every independently checkpointed storage belonging to the database.</param>
-    /// <exception cref="ArgumentNullException">A database, storage array or storage is null.</exception>
+    /// <param name="journalSizeLimit">The engine's resolved journal limit in bytes, or zero to disable the backstop.</param>
+    /// <param name="storage">The database's storage.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="database"/> or <paramref name="storage"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The limit is negative.</exception>
     /// <exception cref="InvalidOperationException">Admission was already configured for this database.</exception>
-    protected void ConfigureJournalAdmission(DatabaseInstance database, long journalSizeLimit, params Storage.Storage[] storages)
+    protected void ConfigureJournalAdmission(DatabaseInstance database, long journalSizeLimit, Storage.Storage storage)
     {
         ArgumentNullException.ThrowIfNull(database);
-        ArgumentNullException.ThrowIfNull(storages);
+        ArgumentNullException.ThrowIfNull(storage);
         ArgumentOutOfRangeException.ThrowIfNegative(journalSizeLimit);
-        foreach (var storage in storages) { ArgumentNullException.ThrowIfNull(storage); }
-        var admissions = new TransactionCheckpointInterlock[storages.Length];
-        for (int i = 0; i < storages.Length; i++)
-        {
-            var storage = storages[i];
-            var admission = TransactionCheckpointInterlock.ForStorage(storage);
-            admissions[i] = admission;
-        }
-        database.AttachJournalAdmission(admissions);
-        foreach (var admission in admissions) { admission.JournalSizeLimit = journalSizeLimit; }
+        var admission = TransactionCheckpointInterlock.ForStorage(storage);
+        database.AttachJournalAdmission(admission);
+        admission.JournalSizeLimit = journalSizeLimit;
         bool closing;
         // Model construction may hold its registry lock. Root _sync protects only
         // membership; it never spans gate notifications, model work or joins.
         lock (_sync)
         {
             closing = IsDisposed || database.IsClosing;
-            if (!closing) { _journalAdmissions.Add(database, admissions); }
+            if (!closing) { _journalAdmissions.Add(database, admission); }
         }
-        if (closing)
-        { foreach (var admission in admissions) { admission.JournalSizeLimit = 0; } }
+        if (closing) { admission.JournalSizeLimit = 0; }
     }
 
     internal void DetachJournalAdmission(DatabaseInstance database)
@@ -228,7 +222,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     private readonly List<DatabaseServer> _servers = [];
     // Weak keys also cover a model's construction failure after admission was
     // attached but before the instance was published to its database registry.
-    private readonly ConditionalWeakTable<DatabaseInstance, TransactionCheckpointInterlock[]> _journalAdmissions = new();
+    private readonly ConditionalWeakTable<DatabaseInstance, TransactionCheckpointInterlock> _journalAdmissions = new();
     private readonly List<Thread> _threads = [];
     private readonly CancellationTokenSource _stop = new();
 
@@ -790,7 +784,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
                 servers = [.. _servers];
                 workers = [.. _workers];
                 threads = [.. _threads];
-                admissions = _journalAdmissions.SelectMany(static entry => entry.Value).ToArray();
+                admissions = _journalAdmissions.Select(static entry => entry.Value).ToArray();
             }
 
             // Disable the backstop before servers or worker joins so accepted
@@ -1170,11 +1164,10 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Gets the storage error that took an open database offline, for a name and engine state
-    /// <see cref="GetOfflineError"/> checked: the error of the first of the database's storages to
-    /// go offline, or null when the database is online, not open, or closing.
+    /// <see cref="GetOfflineError"/> checked.
     /// </summary>
     /// <param name="name">The name of the database; never empty.</param>
-    /// <returns>The error, or null.</returns>
+    /// <returns>The error, or null when the database is online, not open, or closing.</returns>
     protected abstract StorageOfflineException? GetOfflineErrorCore(DatabaseName name);
 
     /// <summary>
@@ -1182,8 +1175,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// 2026-10-06): a worker's failures of it lasted <see cref="WorkerFailureWindow"/> across at
     /// least <see cref="WorkerFailureMinimumPasses"/> failed passes in a row (owner decision 42 of
     /// 2026-10-07), or its journal passed the engine's cap while its checkpoints kept failing. The
-    /// leaf takes the
-    /// database's storages offline through
+    /// leaf takes the database's storage offline through
     /// <see cref="Storage.Storage.TakeOffline(StorageOfflineCause, string, Exception)"/>, so the
     /// database goes offline exactly as after a failed durable flush (#1243).
     /// </summary>

@@ -933,7 +933,7 @@ For the window between the close and the forget the workers skip the database:
 false for it, and the version-purge worker skips it in its pass and in its trigger wait, as do
 the flush and write-back workers. The checkpointer skips it through the model's `IsCheckpointDue`, which is false for a closed
 database (the pass is the engines' shared one, and its `IsOpen` check covers only a checkpoint
-that raced the close). A close that was not idle leaves the data journal untruncated: when its
+that raced the close). A close that was not idle leaves the journal untruncated: when its
 retry of a deferred undo still fails, the close keeps that writer in flight (#1226), so the closed
 data set stays due for a checkpoint it refuses. Before the skips, the version-purge worker failed
 on the closed database's disposed coordinator every pass (24 failed passes in half a second at

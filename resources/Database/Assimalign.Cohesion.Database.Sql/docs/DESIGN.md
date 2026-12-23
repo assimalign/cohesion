@@ -7277,7 +7277,7 @@ project reference or InternalsVisibleTo change is required.
   this) and scrubs every unproven writer's stamps out of the record space —
   the open-time bulk form of `VersionStore.PurgeWriterAsync`, one pass
   instead of one scan per writer because the in-memory ledger died with the
-  process; the checkpoint worker checkpoints data storages *through the
+  process; the checkpoint worker checkpoints each database *through the
   coordinator*, so truncating checkpoint records carry in-flight logical
   sequences. Auto-commit DDL self-commits in catalog brackets and interlocks with
   row writers through table-grain intent locks (below).
@@ -7667,7 +7667,7 @@ pre-images. Whole-process live-heap deltas cannot isolate those structures acros
 `CREATE [UNIQUE] INDEX` / `DROP INDEX` are end-to-end: dialect (the DIALECT.md
 matrix), plan nodes, catalog metadata, and B+Tree trees through
 `Database.Indexing`'s manager — **on the same database file set** (index pages
-ride the data storage's transactional page surface; no new file assets). The
+use the storage's transactional page operations). The
 engine is the Indexing child root's first real consumer; the split of duties is
 unchanged: the tree is physical, the catalog owns persistence (schema
 description + exported registrations), the engine binds them.
@@ -8041,7 +8041,7 @@ the open test read only the registration, so the version-purge worker failed on 
 and the checkpointer on its disposed journal once it was due, and the engine stayed `Faulted` for
 good (the closed-database fault the Blob model's phase-4 review found; `SqlEngineContractTests`,
 `SqlDatabaseServerTests`). The checkpointer's skip covers a close that is not idle too: when the
-close keeps a writer in flight (a deferred undo it could not finish, #1226), the data journal
+close keeps a writer in flight (a deferred undo it could not finish, #1226), the journal
 stays untruncated and the closed storage refuses its checkpoint with
 `StorageTransactionException`, which the open test does not cover, so without the skip a
 checkpoint failure recorded for the database before the close would never end
@@ -11402,7 +11402,7 @@ abandonment reclamation. Nonparallel stress runs for a minimum interval and then
 complete-read, build and concurrent reclamation counters all move, with a 90-second hang guard.
 NativeAOT smoke copies rows and verifies no-data evaluation suppression over the wire.
 Tests pin snapshots before builder commit, between commit and publication, and after publication;
-actual data-journal flush counts stay zero through every copy bracket and advance at builder commit.
+journal flush counts stay zero through every copy bracket and advance at builder commit.
 Abandonment tests capture the owner through TableAsStage, assert it is listed pending while a
 statement pin prevents reclamation, and assert HasOwnerPages is false after the pin ends and the
 worker drains. Destination assignment is tested independently of source evaluation: a conversion

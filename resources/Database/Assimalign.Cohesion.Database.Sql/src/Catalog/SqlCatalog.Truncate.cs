@@ -397,23 +397,6 @@ public sealed partial class SqlCatalog
         }
     }
 
-    private void AppendOrderedTruncations(IReadOnlyList<SqlCatalogTable> retired, IReadOnlyList<SqlCatalogTable> replacements,
-        TransactionSequence marker)
-    {
-        // Snapshot admission serializes monotonically increasing markers. The caller
-        // supplies this publication's owners in ascending identity order.
-        var previous = _orderedTruncations;
-        // Snapshot descriptions already live in the retired-owner directory under
-        // _sync. Keep this lock-free visibility vector to three scalar identities.
-        var next = new (ulong ObjectId, ulong ReplacementObjectId, TransactionSequence Marker)[previous.Length + retired.Count];
-        Array.Copy(previous, next, previous.Length);
-        for (int index = 0; index < retired.Count; index++)
-        {
-            next[previous.Length + index] = (retired[index].ObjectId, replacements[index].ObjectId, marker);
-        }
-        Volatile.Write(ref _orderedTruncations, next);
-    }
-
     private void RemoveOrderedTruncation(ulong objectId)
     {
         var previous = _orderedTruncations;

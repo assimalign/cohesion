@@ -27,11 +27,6 @@ public enum PageType : byte
     Index = 2,
 
     /// <summary>
-    /// A catalog (system metadata) page.
-    /// </summary>
-    Catalog = 3,
-
-    /// <summary>
     /// A partition metadata page.
     /// </summary>
     Partition = 4,
