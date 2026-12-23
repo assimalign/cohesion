@@ -5,6 +5,7 @@
 `GraphSchema` describes how to create the declared elements and indexes in an
 empty database. The declaration has no connection, catalog access or execution
 state. A caller can inspect `Name` and `Statements` without loading the engine.
+[Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md) compares these commands with the live database at each start and applies the differences.
 
 Each arrow points to a direct project reference.
 

@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph;
+using Assimalign.Cohesion.Database.Graph.AotSample;
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Indexing;
@@ -22,6 +24,9 @@ var database = await engine.OpenDatabaseAsync("app", CancellationToken.None);
 await using var session = await database.CreateSessionAsync(CancellationToken.None);
 var parameters = new Dictionary<string, object?> { ["xs"] = Enumerable.Range(0, 317).ToArray() };
 int checks = 0;
+
+await SchemaSmoke.RunAsync();
+checks += 3;
 
 var declared = (await RowsAsync("SHOW OBJECT OWNERSHIP")).Single();
 if (!Equals(declared[5], "declared_price") || !Equals(declared[6], "Schema") || !Equals(declared[7], "app"))

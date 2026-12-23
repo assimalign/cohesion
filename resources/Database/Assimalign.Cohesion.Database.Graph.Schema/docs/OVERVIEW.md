@@ -7,6 +7,8 @@ returns one complete statement.
 
 ## Declare and run a schema
 
+Use [Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md) to apply the declaration each time the engine starts.
+
 This example uses the [Graph engine](../../Assimalign.Cohesion.Database.Graph/docs/OVERVIEW.md)
 to run the statements by hand. It adds the `Person` node type and the `KNOWS`
 edge type together, then creates the `Person_Email` index.

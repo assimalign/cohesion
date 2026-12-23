@@ -429,6 +429,12 @@ later declared scripts can change them. A table and its secondary
 indexes can have different owners. The [ownership rules](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1)
 distinguish a direct index drop from the effects of changing its table.
 
+`Database.Graph.Schema` turns a C# declaration of node types, edge types and indexes
+into GQL commands. [Database.Graph.Schema.Migrations](../../../resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
+registers one script callback. At each start it compares those commands with the graph
+type, indexes and owners exposed by SHOW. The engine runs the differences in Apply
+mode or refuses pending work in Verify mode. The comparison needs no stored history.
+
 The internal `DatabaseAdminEndpointService` uses private Web routes for health, readiness and
 liveness. `DatabaseApplicationContext.GetHealthAsync` reports on engines, databases and the
 host's accept gate. The process check belongs only to HTTP.

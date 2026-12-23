@@ -3461,7 +3461,7 @@ Names are single path components, directory lookup is case insensitive, and enum
 persisted databases not yet open in memory. Root-builder `AddGraphEngine` captures a deferred
 engine factory without Hosting dependencies. Engine packages ship in the App.Database framework;
 Graph.Client ships separately as a NuGet-only package, with all solution, CI and release-inventory
-entries. Model security policies, replication and compiled-schema provisioning remain out of scope. The graph server uses the shared authenticator rather than adding
+entries. Model security policies and replication are outside the engine. The graph server uses the shared authenticator rather than adding
 graph-specific authentication contracts.
 No reflection or runtime code generation is used.
 
@@ -3889,6 +3889,10 @@ remain caller-owned, including their nested components. All four named database
 operations take `DatabaseName`. Empty and default names are rejected.
 
 ### Provisioning declared databases
+
+[Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/DESIGN.md) registers
+a `Script` callback for a C# declaration. It reads the graph type, indexes and ownership
+and returns the GQL needed at that point in the build.
 
 After attaching the workers and stopped servers, the build opens each database in
 declaration order. Apply creates a missing database and can restart an unfinished creation.
@@ -4331,8 +4335,8 @@ Catalog disposal and flushing remain owned by the engine and its shared storage/
 
 #### Catalog: Scope
 
-The catalog supplies no server-scope names, security checks, wire client, replication, or
-compiled schema provisioning. Graph index create/drop must coordinate catalog metadata with
+The catalog supplies no server-scope names, security checks, wire client or replication.
+Graph index create/drop must coordinate catalog metadata with
 the corresponding physical store change; publishing only one side is not an engine operation.
 
 

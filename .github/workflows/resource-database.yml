@@ -128,6 +128,7 @@ jobs:
             'Assimalign.Cohesion.Database.Graph.Language',
             'Assimalign.Cohesion.Database.Graph.Protocol',
             'Assimalign.Cohesion.Database.Graph.Schema',
+            'Assimalign.Cohesion.Database.Graph.Schema.Migrations',
             'Assimalign.Cohesion.Database.Hosting',
             'Assimalign.Cohesion.Database.Indexing',
             'Assimalign.Cohesion.Database.KeyValuePair',
@@ -185,6 +186,7 @@ jobs:
   #   AOT-compiled build that loses a code path fails the job;
   # - the Documents client guard, which drives OQL and document commands through real servers
   #   over InMemory and TCP, checking typed failures and pooled session reuse.
+  # - the Graph guard, which applies C# declarations, verifies an unchanged graph and upgrades it.
   # - the shared TCP guard, which authenticates and exchanges Ping/Pong with every model.
   # - the Text guard, which checks analysis, analyzer identities and immutable vector values.
   # All guard projects set PublishAot. Each publish step fails on any IL2xxx/IL3xxx warning in its
@@ -275,6 +277,28 @@ jobs:
           & (Join-Path $output "Assimalign.Cohesion.Database.Documents.AotSample")
           if ($LASTEXITCODE -ne 0) {
             throw "Database.Documents.AotSample reported a failed check (exit code $LASTEXITCODE)."
+          }
+
+      - name: Publish and run the Graph NativeAOT guard
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP "graph-aot-sample"
+          $log = dotnet publish "./resources/Database/Assimalign.Cohesion.Database.Graph/samples/Assimalign.Cohesion.Database.Graph.AotSample/Assimalign.Cohesion.Database.Graph.AotSample.csproj" `
+              --configuration Release `
+              --runtime linux-x64 `
+              --output $output `
+              --nologo -m:2 2>&1
+          $log | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            throw "NativeAOT publish of Database.Graph.AotSample failed with exit code $LASTEXITCODE."
+          }
+          if ($log -match "warning IL[23][0-9]{3}") {
+            throw "NativeAOT publish of Database.Graph.AotSample reported IL2xxx/IL3xxx warnings."
+          }
+
+          & (Join-Path $output "Assimalign.Cohesion.Database.Graph.AotSample")
+          if ($LASTEXITCODE -ne 0) {
+            throw "Database.Graph.AotSample reported a failed check (exit code $LASTEXITCODE)."
           }
 
       - name: Publish and run the shared TCP NativeAOT guard

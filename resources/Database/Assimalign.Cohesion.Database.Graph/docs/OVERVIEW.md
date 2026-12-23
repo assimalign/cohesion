@@ -101,8 +101,8 @@ live in the same assembly and compose the shared kernel. It is `net11.0`, AOT co
 reflection nor `Microsoft.Extensions.*`. `GraphDatabaseServer` dispatches scalar GQL, mutations,
 catalog `SHOW`, and path queries to the same engine. The separate NuGet-only
 [Graph.Client](../../Assimalign.Cohesion.Database.Graph.Client/docs/OVERVIEW.md) package supplies
-pooled value execution with composite encoding and path streaming. Security policy integration, replication and
-compiled-schema provisioning remain outside this phase. See [DESIGN.md](DESIGN.md) for lifecycle,
+pooled value execution with composite encoding and path streaming. Security policy integration
+and replication are outside the engine. See [DESIGN.md](DESIGN.md) for lifecycle,
 isolation, traversal bounds and the disk format.
 
 For real path results, pass `GraphPathsQueryRequest.FromGql(...)` to the existing session
@@ -135,6 +135,10 @@ on `DatabaseSession`.
 GQL linear composition executes LET, FILTER, FOR/UNWIND, RETURN ... NEXT and Cypher WITH over streaming owned slot bindings for reads and bounded materialized mutation-target tables. Projection boundaries retain only carried columns, including entity kinds and aggregate types; statements observe their own source-ordered writes. See [planning and bounds](DESIGN.md#planning-execution-and-bounds).
 
 ## Declare a database
+
+Use [Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md) to declare
+nodes, edges and indexes in C# with `database.Schema(...)`. The build compares the
+declaration with the live database at the callback's place in the script order.
 
 The build opens `shop` or creates it, then asks the callback for work. This example checks
 the index name in the fourth column of `SHOW INDEXES`.
