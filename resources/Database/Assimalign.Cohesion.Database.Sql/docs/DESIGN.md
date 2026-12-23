@@ -6987,7 +6987,7 @@ project reference or InternalsVisibleTo change is required.
     table with dropped columns the refusal counts them and names the remedy,
     calling RewriteTableAsync (or recreating the table and copying its rows), since a fresh owner starts
     without dropped ordinals (`SqlCatalogDroppedColumnTests`: a two-column table
-    reaches the bound after 1,588 ADD/DROP cycles, where PostgreSQL stops at
+    reaches the bound after about 1,580 ADD/DROP cycles, where PostgreSQL stops at
     "tables can have at most 1600 columns", `tablecmds.c:7445-7452`).
     Compacting the layout would need a rewrite that moves every version to the
     new layout and rebuilds every index and version-store location, which is
@@ -11735,7 +11735,7 @@ dropped list.
   below. When a table that has dropped columns outgrows the record, the refusal
   counts them and recommends RewriteTableAsync or recreating and copying the table;
   both publish a fresh physical owner without dropped ordinals (`EncodeTable`; a
-  two-column table reaches the limit after 1,588 ADD/DROP cycles).
+  two-column table reaches the limit after about 1,580 ADD/DROP cycles).
   RewriteTableAsync compacts the layout through the recoverable replacement described
   below; older snapshots retain the original physical owner and layout.
 - **Every alteration carries the layout.** ADD/DROP COLUMN and ADD/DROP CONSTRAINT
