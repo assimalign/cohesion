@@ -358,6 +358,18 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         finally { _statementTimer = null; _statementCallerToken = default; }
     }
 
+    private IDisposable? EnterDdlStatement(SqlQueryRequest request)
+        => _provisioningSchema is null && IsSelfCommitting(request)
+            ? _database.DdlInterlock.EnterStatement(_database.Name.ToString()) : null;
+
+    private async ValueTask<DatabaseResult> ExecuteAfterAdmissionAsync(ValueTask admission, SqlQueryRequest request,
+        CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt)
+    {
+        await admission.ConfigureAwait(false);
+        using var ddl = EnterDdlStatement(request);
+        return await ExecuteStatementAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false);
+    }
+
     private async ValueTask<DatabaseResult> ExecuteUntimedRequestAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt)
     {
         _database.ThrowIfOffline();
@@ -375,12 +387,16 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     { _database.DdlInterlock.CheckDefinitionAdmission(_database.Name.ToString()); }
                     else { _database.DdlInterlock.CheckForDefinition(_database.Name.ToString()); }
                 }
-                // Do not take DDL leases or object grants behind a pending checkpoint.
-                // A pause that starts later is handled by the individual writer.
-                await _database.Catalog.WaitForAdmissionAsync(cancellationToken).ConfigureAwait(false);
+                // Wait before taking any DDL lease or object grant. Keep the
+                // pause awaiter out of the state saved by every suspended query.
+                var admission = _database.Catalog.WaitForAdmissionAsync(cancellationToken);
+                if (!admission.IsCompletedSuccessfully)
+                {
+                    return await ExecuteAfterAdmissionAsync(admission, request, cancellationToken, scriptReceipt).ConfigureAwait(false);
+                }
+                admission.GetAwaiter().GetResult();
             }
-            using var ddl = _provisioningSchema is null && IsSelfCommitting(request)
-                ? _database.DdlInterlock.EnterStatement(_database.Name.ToString()) : null;
+            using var ddl = EnterDdlStatement(request);
             return await ExecuteStatementAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false);
         }
         catch (Exception exception) when (_database.TranslateFailure(exception, selfCommitted: SelfCommitted(request, previousMetrics)) is var translated
