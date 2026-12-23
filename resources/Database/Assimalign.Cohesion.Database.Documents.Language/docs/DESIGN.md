@@ -1257,7 +1257,7 @@ a no-op; an existing schema-owned index still refuses removal. All snapshot conf
 The dialect page and execution conformance corpus carry the same executable contract.
 
 Array-index catalog DDL rendering quotes individual source, projection and WHEN path segments
-when needed, including keyword, punctuated and Unicode names admitted by the typed catalog API.
+when needed, including keywords and names containing punctuation or Unicode characters.
 The engine's catalog round-trip corpus binds the rendered syntax back to the same canonical paths
 and filter descriptor, including integer subscripts and doubled identifier/string quotes (#1530).
 

@@ -5,11 +5,12 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
-/// <summary>Reports invalid graph metadata or a conflicting catalog definition.</summary>
+/// <summary>
+/// Reports invalid graph metadata or a conflicting catalog definition.
+/// </summary>
 internal sealed class GraphCatalogException : Exception
 {
-    /// <summary>Gets the structured diagnostics; empty when none were supplied.</summary>
-    public IReadOnlyList<Diagnostic> Diagnostics { get; } = Array.Empty<Diagnostic>();
+    public IReadOnlyList<Diagnostic> Diagnostics { get; }
 
     // Only snapshot changes are retryable; caller errors and malformed records are distinct.
     internal bool IsConflict { get; init; }
@@ -25,13 +26,4 @@ internal sealed class GraphCatalogException : Exception
             Severity = DiagnosticSeverity.Error,
         }]);
     }
-
-    /// <summary>Initializes a catalog error.</summary>
-    /// <param name="message">The error description.</param>
-    public GraphCatalogException(string message) : base(message) { }
-
-    /// <summary>Initializes a catalog error with the underlying decoding cause.</summary>
-    /// <param name="message">The error description.</param>
-    /// <param name="innerException">The underlying error.</param>
-    public GraphCatalogException(string message, Exception innerException) : base(message, innerException) { }
 }

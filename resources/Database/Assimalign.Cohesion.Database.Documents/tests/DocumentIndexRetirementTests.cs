@@ -10,6 +10,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Testing;

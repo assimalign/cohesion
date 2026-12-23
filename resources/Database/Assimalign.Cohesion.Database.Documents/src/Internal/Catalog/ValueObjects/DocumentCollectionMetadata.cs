@@ -2,11 +2,10 @@ using System;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-/// <summary>Identifies a collection and the authority that owns its definition.</summary>
-/// <param name="Id">The stable identity, distinct from any previously dropped collection with the same name.</param>
-/// <param name="Name">The case-sensitive collection name.</param>
-/// <param name="Owner">The authority that created the collection.</param>
-/// <param name="OwningSchema">The schema name for a schema-owned collection; otherwise null.</param>
+/// <summary>
+/// Collection names are case-sensitive. A new collection gets a fresh identity even when its
+/// name is reused. Only a schema-owned collection has an owning schema name.
+/// </summary>
 internal readonly record struct DocumentCollectionMetadata(
     Guid Id,
     string Name,

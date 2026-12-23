@@ -8,7 +8,8 @@ using Assimalign.Cohesion.Database.Documents.Protocol;
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 /// <summary>
-/// Describes a tree, full-text, vector, planar or geospatial index with ordered, case-sensitive document key paths.
+/// Describes a tree, full-text, vector, planar or geospatial index with ordered, case-sensitive
+/// document key paths.
 /// </summary>
 internal readonly record struct DocumentIndexMetadata
 {
@@ -16,38 +17,10 @@ internal readonly record struct DocumentIndexMetadata
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     private readonly DocumentSpatialIndexOptions? _spatialOptions;
 
-    /// <summary>Initializes a single-path nonunique index definition.</summary>
-    /// <param name="collectionId">The collection identity.</param>
-    /// <param name="name">The ordinal index name.</param>
-    /// <param name="path">The leading path.</param>
-    /// <param name="objectId">The physical generation identity.</param>
-    /// <exception cref="ArgumentException">The path is null, empty or not a valid document field path.</exception>
-    public DocumentIndexMetadata(Guid collectionId, string name, string path, ulong objectId)
-        : this(collectionId, name, new string[] { path }, false, objectId) { }
-
-    /// <summary>Initializes an immutable index definition.</summary>
-    /// <param name="collectionId">The collection identity.</param>
-    /// <param name="name">The ordinal index name.</param>
-    /// <param name="paths">The ordered key paths.</param>
-    /// <param name="isUnique">Whether valued scalar keys must be unique.</param>
-    /// <param name="objectId">The physical generation identity.</param>
-    /// <exception cref="ArgumentNullException">The paths are null.</exception>
-    /// <exception cref="ArgumentException">A path is null, empty or not a valid document field path.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The path count is outside 1..32.</exception>
-    public DocumentIndexMetadata(Guid collectionId, string name, IReadOnlyList<string> paths, bool isUnique, ulong objectId)
-        : this(collectionId, name, ScalarKeys(paths), isUnique, false, objectId) { }
-
-    /// <summary>Initializes a typed index definition with at most one DISTINCT array key.</summary>
-    /// <param name="collectionId">The collection identity.</param>
-    /// <param name="name">The ordinal index name.</param>
-    /// <param name="keys">One to 32 ordered normalized keys.</param>
-    /// <param name="isUnique">Whether valued scalar keys must be unique; array indexes cannot be unique.</param>
-    /// <param name="includeMissing">Whether a MISSING leading scalar key is indexed; must be false for a leading array key.</param>
-    /// <param name="objectId">The physical generation identity.</param>
-    /// <exception cref="ArgumentNullException">The key list or a key is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The key count is outside 1..32.</exception>
-    /// <exception cref="DocumentCatalogException">Multiple array keys, a UNIQUE array index, or
-    /// includeMissing with a leading array key is requested (CD03025).</exception>
+    /// <summary>
+    /// Snapshots 1 to 32 ordered keys. A DISTINCT array key can occur only once and
+    /// precludes UNIQUE. A leading array key also precludes INCLUDE MISSING (CD03025).
+    /// </summary>
     public DocumentIndexMetadata(Guid collectionId, string name, IReadOnlyList<DocumentIndexKey> keys,
         bool isUnique, bool includeMissing, ulong objectId)
     {
@@ -69,9 +42,6 @@ internal readonly record struct DocumentIndexMetadata
         IncludeMissing = includeMissing;
         ObjectId = objectId;
     }
-
-    private static DocumentIndexKey[] ScalarKeys(IReadOnlyList<string> paths)
-    { ArgumentNullException.ThrowIfNull(paths); return paths.Select(DocumentIndexKey.Scalar).ToArray(); }
 
     // These on-disk codes identify simple v1 and english v1 with accents preserved.
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
@@ -105,37 +75,39 @@ internal readonly record struct DocumentIndexMetadata
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     internal ulong NullOwner => ObjectId | (1UL << 63);
 
-    /// <summary>Gets the collection identity.</summary>
     public Guid CollectionId { get; }
-    /// <summary>Gets the ordinal index name.</summary>
     public string Name { get; }
-    /// <summary>Gets the leading scalar path, or an empty string for an array index or a default definition.</summary>
+    /// <summary>
+    /// The leading scalar path is empty for an array index or a default definition.
+    /// </summary>
     public string Path => Paths is not { Count: > 0 } ? string.Empty : Paths[0];
-    /// <summary>Gets ordered scalar paths, or an empty list for an array index.
-    /// Array-aware consumers use <see cref="Keys"/>.</summary>
+    /// <summary>
+    /// Scalar paths are empty for an array index. Use <see cref="Keys"/> to inspect mixed keys.
+    /// </summary>
     public IReadOnlyList<string> Paths { get; }
-    /// <summary>Gets the immutable ordered key descriptors.</summary>
     public IReadOnlyList<DocumentIndexKey> Keys { get; }
-    /// <summary>Gets whether valued scalar keys must be unique.</summary>
+    /// <summary>
+    /// Uniqueness applies to valued scalar keys.
+    /// </summary>
     public bool IsUnique { get; }
-    /// <summary>Gets whether documents with a MISSING leading scalar key are indexed.
-    /// This flag cannot be true when the leading key is an array key.</summary>
+    /// <summary>
+    /// A leading array key cannot include MISSING documents.
+    /// </summary>
     public bool IncludeMissing { get; }
-    /// <summary>Gets the physical generation identity.</summary>
+    /// <summary>
+    /// The physical owner distinguishes successive builds of the same named index.
+    /// </summary>
     public ulong ObjectId { get; }
 
     /// <summary>
-    /// Compares index definitions, including analyzer, vector and spatial options and the values of their ordered keys.
+    /// Compares index definitions, including analyzer, vector and spatial options and the values of their
+    /// ordered keys.
     /// </summary>
-    /// <param name="other">The other definition.</param>
-    /// <returns>Whether every definition field is equal.</returns>
     public bool Equals(DocumentIndexMetadata other) => CollectionId == other.CollectionId && Name == other.Name &&
         ObjectId == other.ObjectId && _spatialOptions == other._spatialOptions && Dimension == other.Dimension && Similarity == other.Similarity &&
         AnalyzerId == other.AnalyzerId && IsUnique == other.IsUnique && IncludeMissing == other.IncludeMissing &&
         (ReferenceEquals(Keys, other.Keys) || Keys is not null && other.Keys is not null && Keys.SequenceEqual(other.Keys));
 
-    /// <summary>Computes a hash from the definition fields and path values.</summary>
-    /// <returns>The value hash.</returns>
     public override int GetHashCode()
     {
         var hash = new HashCode();

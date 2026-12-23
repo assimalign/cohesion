@@ -465,7 +465,7 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
   - `TransactionRecordSpace` (protected constructor): the five model storages each supply one
     from their own assemblies, and the coordinator drives them;
   - `RecordVersionIndex` (protected constructor): Indexing's `BTreeRecordVersionIndex` and the
-    Documents.Catalog and Graph.Storage index-undo adapters, which the version store's ledger
+    `DocumentCatalog` and `GraphStore` index-undo adapters, which the version store's ledger
     calls back;
   - `VersionStore` (`private protected` constructor): both leaves, `RecordSpaceVersionStore` and
     the in-memory store `VersionStore.CreateInMemory()` returns, live here, so only this
@@ -1330,7 +1330,7 @@ The seam follows the executable differences between the original implementations
   `(pageId << 16) | (ushort)slotIndex`, but the ledger treats it as an opaque identity.
 - `RecordVersionIndex` supplies stamp-checked erase and clear-deleter operations
   over encoded key bytes. Indexing's `BTreeRecordVersionIndex` adapts `BTreeIndex` to this
-  contract, and Documents.Catalog and Graph.Storage supply their own adapters. Indexing
+  contract, and `DocumentCatalog` and `GraphStore` supply their own adapters. Indexing
   already references Transactions; the reverse reference would form a cycle. The ledger
   copies keys at registration, keeps index undo in the same physical bracket as record
   undo, and retries the same entries on failure.

@@ -12,22 +12,23 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 public sealed class DocumentIndexDocumentationTests
 {
     [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Metadata XML documents scalar path guards and array path shape (#1530)")]
-    public void MetadataXml_PublicContracts_ShouldDescribePathValidationAndArrayShape()
+    public void MetadataXml_IndexKeys_ShouldDescribePathValidationAndArrayShape()
     {
         // Arrange.
         string project = ProjectDirectory();
         string source = File.ReadAllText(Path.Combine(project, "src/Internal/Catalog/ValueObjects/DocumentIndexMetadata.cs"));
 
         // Act.
-        var single = Documentation(source, "public DocumentIndexMetadata(Guid collectionId, string name, string path,");
-        var paths = Documentation(source, "public DocumentIndexMetadata(Guid collectionId, string name, IReadOnlyList<string> paths,");
+        string key = File.ReadAllText(Path.Combine(project, "src/Internal/Catalog/ValueObjects/DocumentIndexKey.cs"));
+        var scalar = Documentation(key, "public static DocumentIndexKey Scalar(");
+        var array = Documentation(key, "public static DocumentIndexKey DistinctArray(");
         var path = Documentation(source, "public string Path =>");
         var seek = Documentation(File.ReadAllText(Path.Combine(project, "src/Internal/Catalog/DocumentCatalog.Indexes.cs")),
             "public async ValueTask<IReadOnlyList<DocumentCatalogEntry>> SearchIndexAsync(Guid collectionId, string indexName,\n        IReadOnlyList<object> equalityPrefix,");
 
         // Assert.
-        single.Elements("exception").ShouldContain(node => (string?)node.Attribute("cref") == "ArgumentException");
-        paths.Elements("exception").ShouldContain(node => (string?)node.Attribute("cref") == "ArgumentException");
+        scalar.Elements("exception").ShouldContain(node => (string?)node.Attribute("cref") == "ArgumentException");
+        array.Elements("exception").ShouldContain(node => (string?)node.Attribute("cref") == "ArgumentException");
         path.Value.ShouldContain("array index", Case.Sensitive);
         seek.Elements("exception").Single(node => (string?)node.Attribute("cref") == "ArgumentException")
             .Value.ShouldContain("key count", Case.Sensitive);
@@ -43,7 +44,7 @@ public sealed class DocumentIndexDocumentationTests
         var compare = Documentation(source, "public static DocumentIndexPredicate Compare(");
         var logical = new[] { "And", "Or", "Not" }.Select(name => Documentation(source, "public static DocumentIndexPredicate " + name + "("));
 
-        // Assert: these guards intentionally remain ArgumentException in the typed API.
+        // Assert
         string constants = compare.Elements("exception").Single(node => (string?)node.Attribute("cref") == "ArgumentException").Value;
         constants.ShouldContain("Double", Case.Sensitive);
         constants.ShouldContain("Single", Case.Sensitive);

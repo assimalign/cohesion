@@ -43,7 +43,7 @@ public sealed class StorageOpenFailureTests
         var faults = strategy.Faults("test");
         faults.RottenPage = target;
         Exception cause = new IOException("Injected registration device failure.");
-        faults.WrapCorruption = _ => wrapped ? new Internal.DocumentCatalogException("Registration read failed.", cause) : cause;
+        faults.WrapCorruption = _ => wrapped ? new Internal.DocumentCatalogException("CD06105", "Registration read failed.", cause) : cause;
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("test", CancellationToken.None).AsTask());

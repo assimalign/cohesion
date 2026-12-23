@@ -1,11 +1,14 @@
 using System;
 
-
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-/// <summary>A normalized scalar path or DISTINCT array projection owned by the catalog.</summary>
-/// <remarks>Array variable names are removed by binding. Element paths are relative to one element;
-/// an empty element path denotes the element itself. No engine expression or callback is persisted.</remarks>
+/// <summary>
+/// A normalized scalar path or DISTINCT array projection owned by the catalog.
+/// </summary>
+/// <remarks>
+/// Array variable names are removed by binding. Element paths are relative to one element.
+/// An empty element path denotes the element itself. No engine expression or callback is persisted.
+/// </remarks>
 internal sealed record DocumentIndexKey
 {
     private DocumentIndexKey(string path, string? arraySource, DocumentIndexPredicate? when)
@@ -15,30 +18,33 @@ internal sealed record DocumentIndexKey
         When = when;
     }
 
-    /// <summary>Gets the document path, or the element-relative projection path for an array key.</summary>
+    /// <summary>
+    /// An array projection is relative to one element. A scalar path is relative to the document.
+    /// </summary>
     public string Path { get; }
-    /// <summary>Gets the document path of the array source, or null for a scalar key.</summary>
+    /// <summary>
+    /// A scalar key has no array source.
+    /// </summary>
     public string? ArraySource { get; }
-    /// <summary>Gets the element-relative filter, or null to include every element.</summary>
+    /// <summary>
+    /// A null filter includes every element.
+    /// </summary>
     public DocumentIndexPredicate? When { get; }
 
-    /// <summary>Creates a document-path key.</summary>
-    /// <param name="path">The lossless dotted/bracket document path.</param>
-    /// <returns>The immutable key descriptor.</returns>
-    /// <exception cref="ArgumentException">The path is invalid.</exception>
+    /// <summary>
+    /// Scalar keys use the lossless dotted or bracketed document path.
+    /// </summary>
+    /// <exception cref="ArgumentException">The path is empty or invalid.</exception>
     public static DocumentIndexKey Scalar(string path)
     {
         DocumentIndexKeys.ValidatePath(path);
         return new DocumentIndexKey(path, null, null);
     }
 
-    /// <summary>Creates a DISTINCT ARRAY projection with an optional WHEN filter.</summary>
-    /// <param name="sourcePath">The document path of the array.</param>
-    /// <param name="elementPath">The element-relative path, or empty for the element itself.</param>
-    /// <param name="when">The element-relative filter; only TRUE admits an element.</param>
-    /// <returns>The immutable key descriptor.</returns>
-    /// <exception cref="ArgumentNullException">The element path is null.</exception>
-    /// <exception cref="ArgumentException">A path is invalid.</exception>
+    /// <summary>
+    /// A DISTINCT array key admits an element only when the optional WHEN predicate evaluates to TRUE.
+    /// </summary>
+    /// <exception cref="ArgumentException">The source or element path is invalid.</exception>
     public static DocumentIndexKey DistinctArray(string sourcePath, string elementPath = "", DocumentIndexPredicate? when = null)
     {
         DocumentIndexKeys.ValidatePath(sourcePath);

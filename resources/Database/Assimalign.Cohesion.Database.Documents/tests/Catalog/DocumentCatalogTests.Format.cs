@@ -12,6 +12,7 @@ using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -90,13 +91,13 @@ public sealed partial class DocumentCatalogTests
     public void Equals_EquivalentPathLists_ShouldHaveValueEquality()
     {
         // Arrange.
-        string[] paths = ["a", "b.c"];
+        DocumentIndexKey[] paths = [DocumentIndexKey.Scalar("a"), DocumentIndexKey.Scalar("b.c")];
         var id = Guid.NewGuid();
-        var first = new DocumentIndexMetadata(id, "ix", paths, true, 10);
-        var second = new DocumentIndexMetadata(id, "ix", ["a", "b.c"], true, 10);
+        var first = new DocumentIndexMetadata(id, "ix", paths, true, false, 10);
+        var second = new DocumentIndexMetadata(id, "ix", [DocumentIndexKey.Scalar("a"), DocumentIndexKey.Scalar("b.c")], true, false, 10);
 
         // Act.
-        paths[0] = "changed";
+        paths[0] = DocumentIndexKey.Scalar("changed");
 
         // Assert.
         first.ShouldBe(second);
@@ -108,7 +109,7 @@ public sealed partial class DocumentCatalogTests
     [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Copies preserve planar options independently of the path list")]
     public void With_PlanarMetadata_ShouldPreserveOptionsAndPaths()
     {
-        var plain = new DocumentIndexMetadata(Guid.NewGuid(), "ix", "p", 10);
+        var plain = new DocumentIndexMetadata(Guid.NewGuid(), "ix", [DocumentIndexKey.Scalar("p")], false, false, 10);
         var options = new DocumentPlanarOptions(-128, 256, 12);
         var original = plain with { Planar = options };
 
@@ -139,7 +140,7 @@ public sealed partial class DocumentCatalogTests
     [InlineData(-180, 180, 25)]
     public void Equals_OnePlanarOptionChanged_ShouldDiffer(double min, double max, int bits)
     {
-        var original = new DocumentIndexMetadata(Guid.NewGuid(), "ix", "p", 10)
+        var original = new DocumentIndexMetadata(Guid.NewGuid(), "ix", [DocumentIndexKey.Scalar("p")], false, false, 10)
         { Planar = new DocumentPlanarOptions(-180, 180, 26) };
 
         var changed = original with { Planar = new DocumentPlanarOptions(min, max, bits) };

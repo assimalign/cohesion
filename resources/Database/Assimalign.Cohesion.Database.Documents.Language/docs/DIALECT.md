@@ -203,8 +203,8 @@ The [identifier evaluates as a document field](https://github.com/couchbase/quer
 sarging keeps index-key fields distinct from query aliases
 ([formalizer.go:361-378](https://github.com/couchbase/query/blob/6d40d1dd/expression/formalizer.go#L361-L378),
 [481](https://github.com/couchbase/query/blob/6d40d1dd/expression/formalizer.go#L481)).
-Catalog PATH/PATHS preserve the document-relative keys for CREATE INDEX replay and agree with
-the typed DocumentCatalog.CreateIndexAsync path API.
+Use PATH and PATHS in COHESION_SCHEMA.INDEXES to read the document-relative keys
+when recreating an index with CREATE INDEX.
 META on an UNNEST variable, comprehension variable or unknown name is refused with CD05001
 before evaluation. A standalone ORDER BY projection alias keeps precedence, including
 SELECT x AS items FROM items ORDER BY items.
@@ -1855,7 +1855,7 @@ standard .NET argument guards retain their own contracts.
 OQL syntax and evaluation are unchanged. Engine state and result-access refusals carry the
 [model producer diagnostics](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#model-failure-producer-completion);
 the existing wire formatter includes the code once and keeps exception detail code-free.
-Direct catalog failures preserve their concrete exception type and non-null Diagnostics.
+The engine reports catalog failures through `DatabaseException.Diagnostics`.
 No SQLSTATE mapping, protocol version or storage format is added.
 
 ## Engine-registered function calls

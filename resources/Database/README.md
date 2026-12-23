@@ -147,10 +147,9 @@ The root session has lifecycle, state and transactions. Sql, Documents and Graph
 `DatabaseLanguageSession<TRequest>`; KeyValuePair uses `DatabaseExecutionSession<KeyValueRequest>`
 with an internal wire parser, and Blob has no execute member.
 
-Each model owns its engine, catalog and storage. SQL and KeyValuePair keep their
-catalogs in `src/Internal/Catalog/` and expose only `SqlCatalogException` and
-`KeyValueCatalogException`, respectively, in their model namespaces. Documents and
-Graph provide public catalog types in `src/Catalog/`. The Blob catalog is internal.
+All five engines keep their catalogs internal in `src/Internal/Catalog/`.
+The model namespaces expose `SqlCatalogException`, `KeyValueCatalogException` and
+`DocumentConstraintViolationException`. Graph exposes its schema definitions through `GraphSchema`.
 Each model's Roslyn architecture test enforces engine → Catalog → Storage → shared kernel.
 `.Language` (where implemented), `.Protocol`, `.Client`, SQL `.Schema` and optional
 `.Tcp` are separate projects.

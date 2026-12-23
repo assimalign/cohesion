@@ -48,12 +48,9 @@ internal sealed partial class DocumentCatalog
     internal Action<bool>? BeforeIndexKeysRead { get; set; }
     internal Action<string, object, long>? IndexBuildStateCaptured { get; set; }
 
-    /// <summary>Lists visible index definitions in ordinal name order.</summary>
-    /// <param name="collectionId">The collection identity.</param>
-    /// <param name="snapshot">The visibility snapshot.</param>
-    /// <returns>The visible definitions.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="DocumentCatalogException">A persisted catalog record is malformed.</exception>
+    /// <summary>
+    /// Lists visible index definitions in ordinal name order.
+    /// </summary>
     public IReadOnlyList<DocumentIndexMetadata> GetIndexes(Guid collectionId, TransactionSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -72,76 +69,12 @@ internal sealed partial class DocumentCatalog
         }
     }
 
-    /// <summary>Builds a nonunique B+Tree and publishes its definition in the supplied transaction.</summary>
-    /// <param name="collectionId">The collection identity.</param>
-    /// <param name="name">The new index name.</param>
-    /// <param name="path">The document field path.</param>
-    /// <param name="context">The active transaction; the caller holds the database writer lock.</param>
-    /// <param name="cancellationToken">Cancels the build.</param>
-    /// <returns>The new index definition.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is null or white space, or <paramref name="path"/> is not a document field path.</exception>
-    /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
-    /// <exception cref="DocumentCatalogException">
-    /// The collection is absent, the index already exists, an existing document's indexed scalar
-    /// encodes beyond the index key limit, the encoded definition exceeds 8,092 bytes (CD03026), or
-    /// build workspace exceeds the configured statement memory budget (CD05018).
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the build applied.</exception>
-    /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the build was applied.</exception>
-    public async ValueTask<DocumentIndexMetadata> CreateIndexAsync(Guid collectionId, string name, string path,
-        TransactionContext context, CancellationToken cancellationToken = default)
-        => await CreateIndexAsync(collectionId, name, [path], false, context, cancellationToken).ConfigureAwait(false);
-
-    /// <summary>Builds a composite index and checks valued scalar uniqueness before publication.</summary>
-    /// <param name="collectionId">The collection identity.</param>
-    /// <param name="name">The new ordinal index name.</param>
-    /// <param name="paths">One to 32 ordered document paths.</param>
-    /// <param name="isUnique">Whether keys containing only valued scalars must be unique.</param>
-    /// <param name="context">The active transaction; the caller holds the database writer lock.</param>
-    /// <param name="cancellationToken">Cancels the build.</param>
-    /// <returns>The published index definition.</returns>
-    /// <exception cref="ArgumentNullException">The paths or context are null.</exception>
-    /// <exception cref="ArgumentException">A name or path is invalid.</exception>
-    /// <exception cref="DatabaseException">The path count is zero or exceeds 32 (CD03022).</exception>
-    /// <exception cref="DocumentCatalogException">The collection is absent, the name exists, a key exceeds 1024 bytes,
-    /// the encoded definition exceeds 8,092 bytes (CD03026), or build workspace exceeds
-    /// the configured statement memory budget (CD05018).</exception>
-    /// <exception cref="DocumentConstraintViolationException">A UNIQUE key is duplicate or non-scalar.</exception>
-    /// <exception cref="InvalidOperationException">The context is not active.</exception>
-    /// <exception cref="TransactionAbortedException">The transaction ended before publication.</exception>
-    /// <exception cref="OperationCanceledException">The build was canceled.</exception>
-    public async ValueTask<DocumentIndexMetadata> CreateIndexAsync(Guid collectionId, string name, IReadOnlyList<string> paths,
-        bool isUnique, TransactionContext context, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(paths);
-        return await CreateIndexAsync(collectionId, name, paths.Select(DocumentIndexKey.Scalar).ToArray(),
-            isUnique, false, context, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>Builds a typed index with DISTINCT array postings and optional leading MISSING inclusion.</summary>
-    /// <param name="collectionId">The collection identity.</param>
-    /// <param name="name">The ordinal index name.</param>
-    /// <param name="keys">One to 32 keys, containing at most one DISTINCT array projection.</param>
-    /// <param name="isUnique">Whether scalar keys are unique; must be false for array indexes.</param>
-    /// <param name="includeMissing">Whether to index a MISSING leading scalar key; must be false for a leading array key.</param>
-    /// <param name="context">The active transaction; the caller holds the database writer lock.</param>
-    /// <param name="cancellationToken">Cancels extraction or physical application.</param>
-    /// <returns>The new index definition.</returns>
-    /// <exception cref="ArgumentNullException">The keys, a key, or context are null.</exception>
-    /// <exception cref="ArgumentException">The name is invalid.</exception>
-    /// <exception cref="DatabaseException">The key count is outside 1..32 (CD03022).</exception>
-    /// <exception cref="DocumentCatalogException">The array definition is unsupported (CD03025), a key exceeds
-    /// 1024 bytes, the encoded definition exceeds 8,092 bytes (CD03026), the collection is absent, the name exists,
-    /// or build workspace exceeds the configured statement memory budget (CD05018).</exception>
-    /// <exception cref="DocumentConstraintViolationException">A UNIQUE key is duplicate or non-scalar.</exception>
-    /// <exception cref="InvalidOperationException">The context is not active.</exception>
-    /// <exception cref="TransactionAbortedException">The transaction ended before publication.</exception>
-    /// <exception cref="OperationCanceledException">The build was canceled.</exception>
-    public async ValueTask<DocumentIndexMetadata> CreateIndexAsync(Guid collectionId, string name, IReadOnlyList<DocumentIndexKey> keys,
-        bool isUnique, bool includeMissing, TransactionContext context, CancellationToken cancellationToken = default)
-        => await CreateIndexAsync(collectionId, name, keys, isUnique, includeMissing, 0, context, cancellationToken).ConfigureAwait(false);
-
+    /// <summary>
+    /// The caller holds the database writer lock through the build and publication.
+    /// A definition has 1 to 32 keys (CD03022), at most one DISTINCT array key (CD03025)
+    /// and at most 8,092 encoded bytes (CD03026). Scalar index keys fit in 1,024 bytes.
+    /// The build charges workspace to the statement memory grant (CD05018).
+    /// </summary>
     internal async ValueTask<DocumentIndexMetadata> CreateIndexAsync(Guid collectionId, string name, IReadOnlyList<DocumentIndexKey> keys,
         bool isUnique, bool includeMissing, byte analyzerId, TransactionContext context, CancellationToken cancellationToken,
         ushort dimension = 0, DocumentSimilarity similarity = default, DocumentSpatialIndexOptions? spatial = null)
@@ -388,17 +321,9 @@ internal sealed partial class DocumentCatalog
         return metadata;
     }
 
-    /// <summary>Tombstones an index definition, retaining its tree for older snapshots.</summary>
-    /// <param name="collectionId">The collection identity.</param>
-    /// <param name="name">The index name.</param>
-    /// <param name="context">The active transaction.</param>
-    /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>A task representing the operation.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="context"/> is null.</exception>
-    /// <exception cref="DocumentCatalogException">The index does not exist in the transaction's snapshot.</exception>
-    /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
-    /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>
+    /// <summary>
+    /// Tombstones an index definition, retaining its tree for older snapshots.
+    /// </summary>
     public async ValueTask DeleteIndexAsync(Guid collectionId, string name, TransactionContext context,
         CancellationToken cancellationToken = default)
     {
@@ -419,48 +344,11 @@ internal sealed partial class DocumentCatalog
         if (definition.Dimension != 0) { ScheduleIndexRetirement(definition.NullOwner); }
     }
 
-    /// <summary>Seeks a scalar key range and returns visible documents in ordinal identity order.</summary>
-    /// <param name="collectionId">The collection identity.</param>
-    /// <param name="indexName">The visible index name.</param>
-    /// <param name="lower">The inclusive or exclusive scalar lower bound, or null for unbounded.</param>
-    /// <param name="includeLower">Whether the lower bound is included.</param>
-    /// <param name="upper">The scalar upper bound, or null for unbounded.</param>
-    /// <param name="includeUpper">Whether the upper bound is included.</param>
-    /// <param name="snapshot">The visibility snapshot shared with the residual predicate.</param>
-    /// <param name="cancellationToken">Cancels iteration.</param>
-    /// <returns>The matching visible metadata.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="indexName"/> or <paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="ArgumentException">A bound is not a scalar an index key can encode.</exception>
-    /// <exception cref="DocumentCatalogException">
-    /// The index is not visible in <paramref name="snapshot"/>, its physical tree is missing, or a
-    /// persisted catalog record is malformed.
-    /// </exception>
-    /// <exception cref="StorageCorruptionException">A matching entry's catalog page failed its checksum or is malformed.</exception>
-    /// <exception cref="StorageIOException">A matching entry's catalog page could not be read.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled during the iteration.</exception>
-    public async ValueTask<IReadOnlyList<DocumentCatalogEntry>> SearchIndexAsync(Guid collectionId, string indexName,
-        object? lower, bool includeLower, object? upper, bool includeUpper, TransactionSnapshot snapshot,
-        CancellationToken cancellationToken = default)
-        => await SearchIndexAsync(collectionId, indexName, [], lower, includeLower, upper, includeUpper,
-            snapshot, cancellationToken).ConfigureAwait(false);
-
-    /// <summary>Seeks a leading equality prefix and a range on the next key component.</summary>
-    /// <param name="collectionId">The collection identity.</param>
-    /// <param name="indexName">The visible index name.</param>
-    /// <param name="equalityPrefix">Ordered scalar values for leading paths.</param>
-    /// <param name="lower">The next component's lower bound, or null.</param>
-    /// <param name="includeLower">Whether the lower bound is inclusive.</param>
-    /// <param name="upper">The next component's upper bound, or null.</param>
-    /// <param name="includeUpper">Whether the upper bound is inclusive.</param>
-    /// <param name="snapshot">The visibility snapshot.</param>
-    /// <param name="cancellationToken">Cancels iteration.</param>
-    /// <returns>Visible candidate documents in ordinal identity order; apply the residual predicate.</returns>
-    /// <exception cref="ArgumentNullException">The name, prefix or snapshot is null.</exception>
+    /// <summary>
+    /// Seeks an equality prefix and a range on the next component. A null bound leaves that end unrestricted.
+    /// Apply the residual predicate to the candidates in ordinal document order using the same snapshot.
+    /// </summary>
     /// <exception cref="ArgumentException">The bounds are not scalar or exceed the index's key count.</exception>
-    /// <exception cref="DocumentCatalogException">The definition or tree is absent or malformed.</exception>
-    /// <exception cref="StorageCorruptionException">A matching entry's catalog page failed its checksum or is malformed.</exception>
-    /// <exception cref="StorageIOException">A matching entry's catalog page could not be read.</exception>
-    /// <exception cref="OperationCanceledException">Iteration was canceled.</exception>
     public async ValueTask<IReadOnlyList<DocumentCatalogEntry>> SearchIndexAsync(Guid collectionId, string indexName,
         IReadOnlyList<object> equalityPrefix, object? lower, bool includeLower, object? upper, bool includeUpper,
         TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
@@ -559,13 +447,9 @@ internal sealed partial class DocumentCatalog
     }
 
     /// <summary>
-    /// Removes abandoned writers from B+Trees, including spatial, full-text and vector indexes before recovery checkpointing.
+    /// Removes abandoned writers from B+Trees, including spatial, full-text and vector indexes before
+    /// recovery checkpointing.
     /// </summary>
-    /// <param name="writers">The uncommitted writers identified by shared recovery.</param>
-    /// <param name="cancellationToken">Cancels the scrub.</param>
-    /// <returns>A task representing the scrub.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="writers"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled; the scrub's storage bracket is rolled back.</exception>
     public async ValueTask RecoverIndexesAsync(IReadOnlySet<TransactionSequence> writers, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(writers);
@@ -993,10 +877,8 @@ internal sealed partial class DocumentCatalog
         private readonly DocumentIndexMetadata _metadata;
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="IndexUndo"/> class.
+        /// Undo resolves the current physical tree from the catalog when it runs.
         /// </summary>
-        /// <param name="catalog">The catalog that resolves the index's physical tree when an undo runs.</param>
-        /// <param name="metadata">The metadata of the index whose entries are undone.</param>
         public IndexUndo(DocumentCatalog catalog, DocumentIndexMetadata metadata)
         {
             _catalog = catalog;

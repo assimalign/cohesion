@@ -355,7 +355,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         foreach (var document in visible)
         {
             await DataStorage.TombstoneContentAsync(Coordinator, operation.Context, Content(document), token).ConfigureAwait(false);
-            await Catalog.DeleteDocumentAsync(collection.Id, document.Id, operation.Context, token).ConfigureAwait(false);
+            await Catalog.DeleteDocumentAsync(collection.Id, document.Id, operation.Context, token, long.MaxValue).ConfigureAwait(false);
         }
         foreach (var index in Catalog.GetIndexes(collection.Id, operation.Context.Snapshot))
         {
@@ -471,7 +471,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         TransactionCommitUnconfirmedException unconfirmed => DatabaseTransactionCommitUnconfirmedException.Create(OfflineCode, Name, unconfirmed),
         _ when DatabaseFailure.IsStorageOperationFailure(error) => CodedFailure("CD06104", error),
         _ when DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexException>(error) is not null => CodedFailure("CD06105", error),
-        DocumentCatalogException catalog => CodedFailure(catalog.Code ?? "CD06105", catalog),
+        DocumentCatalogException catalog => CodedFailure(catalog.Code, catalog),
         InsufficientExecutionStackException stack => new DatabaseException(ErrorMessages.StatementTooComplex,
             [new Types.Diagnostic { Code = "CD05021", Message = ErrorMessages.StatementTooComplex, Severity = Types.DiagnosticSeverity.Error }], stack),
         _ => error,

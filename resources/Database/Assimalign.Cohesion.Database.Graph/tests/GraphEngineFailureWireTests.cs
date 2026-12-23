@@ -61,7 +61,7 @@ public sealed class GraphEngineFailureWireTests
         Exception cause = kind switch
         {
             0 => new IndexException("Injected index read failure."),
-            1 => new GraphCatalogException("Injected malformed catalog record."),
+            1 => new GraphCatalogException("CG06006", "Injected malformed catalog record."),
             2 => GraphCatalog.Conflict(),
             4 => new IndexCorruptionException("graph index", 42, 0),
             _ => new ObjectDisposedException("graph storage"),
@@ -130,7 +130,7 @@ public sealed class GraphEngineFailureWireTests
         await using var engine = GraphDatabaseEngine.Create("failure-translation", new());
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         var conflict = GraphCatalog.Conflict();
-        var malformed = new GraphCatalogException("Malformed metadata.");
+        var malformed = new GraphCatalogException("CG06006", "Malformed metadata.");
         var disposed = new ObjectDisposedException("resource");
 
         // Act
