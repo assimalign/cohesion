@@ -128,12 +128,20 @@ intentional — the provider can't efficiently maintain a recursive size
 without walking the tree on every query, and callers that care about
 directory-scoped usage can compute it through enumeration.
 
+## Exclusive file creation
+
+`CreateFile` uses `FileMode.CreateNew` so the operating system checks the name
+and creates the file in one exclusive step. A separate existence check
+leaves time for another caller to create and write the file before an
+overwriting open truncates it. With `CreateNew`, an existing file or
+directory causes `Conflict` and stays intact. Windows denies access to a
+directory with that name in place of reporting it, so `CreateFile` looks for
+one after such a failure.
+
 ## Auto-parent creation
 
-`System.IO.FileInfo.Create` throws `DirectoryNotFoundException` if any
-intermediate directory is missing. The provider explicitly calls
-`info.Directory.Create()` before delegating to `Create()` so the public
-contract (auto-create on `CreateFile("a/b/c/leaf.txt")`) holds.
+`CreateFile("a/b/c/leaf.txt")` calls `parent.Create()` if `a/b/c` is
+missing. This creates the directory chain before opening `leaf.txt`.
 
 `CopyFile` and `Move` apply the same fix-up on the destination side. The
 source-side existence check happens first so a missing source still
