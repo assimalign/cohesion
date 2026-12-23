@@ -141,7 +141,7 @@ public sealed class SqlFullTextDurabilityTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - A stored analyzer version mismatch refuses open without file changes")]
-    public async Task OpenDatabaseAsync_UnknownAnalyzerVersion_ShouldPreserveBothFileSets()
+    public async Task OpenDatabaseAsync_UnknownAnalyzerVersion_ShouldPreserveTheFileSet()
     {
         var storage = new CrashCaptureSqlStorageStrategy();
         await using (var engine = SqlDatabaseEngine.Create("version", new() { StorageStrategy = storage }))

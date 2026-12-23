@@ -469,8 +469,8 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         // Assert: the recovered view exposed the marker before any write.
         message.ShouldContain($"Database '{testDatabase}' uses data-storage format {version}");
         AssertSameBytes(crashed.GetDurableImage(testDatabase).Data, dataImage.Data, "data file");
-        AssertSameBytes(crashed.GetDurableImage(testDatabase).Journal, dataImage.Journal, "data journal");
-        AssertSameBytes(crashed.GetDurableImage(testDatabase).Backup, dataImage.Backup, "data backup");
+        AssertSameBytes(crashed.GetDurableImage(testDatabase).Journal, dataImage.Journal, "journal");
+        AssertSameBytes(crashed.GetDurableImage(testDatabase).Backup, dataImage.Backup, "backup");
 
         // Correct the forged marker using the storage directly. Retain the journal
         // across disposal so the next open can classify the uncommitted writer.

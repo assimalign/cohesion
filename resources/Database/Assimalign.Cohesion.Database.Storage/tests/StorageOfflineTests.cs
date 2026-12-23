@@ -272,64 +272,44 @@ public sealed class StorageOfflineTests
     }
 
     /// <summary>
-    /// Two storages of one database (a data and a catalog file set) are wired to take each other
-    /// offline from <see cref="Storage.OnOffline"/>. A journal fsync of the first fails: the second
-    /// is offline before the failing call returns, each hook runs exactly once, and the hook runs
-    /// outside the failing journal's lock, so another thread can take that lock meanwhile (the
-    /// handlers of two storages failing together cannot deadlock). Nothing more reaches the
-    /// second storage's files (#1243 review).
+    /// A failed journal flush raises <see cref="Storage.OnOffline"/> once, outside the
+    /// journal locks. No further writes reach either file, including during shutdown.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Storage] - Offline: OnOffline takes a second file set offline at once, once, outside the journal lock")]
-    public void OnOffline_JournalFlushFails_ShouldTakeTheOtherFileSetOfflineAtOnce()
+    [Fact(DisplayName = "Cohesion Test [Storage] - Offline: OnOffline runs once outside the journal locks after a failed flush")]
+    public void OnOffline_JournalFlushFails_ShouldBeRaisedOnceOutsideTheJournalLocks()
     {
-        // Arrange: the second storage holds a dirty page its write-back would write.
-        var firstPoint = new CrashPoint();
-        var secondPoint = new CrashPoint();
-        var first = TornStorage.Create(firstPoint, journalWriteThrough: false);
-        var second = TornStorage.Create(secondPoint, journalWriteThrough: false);
-        second.Insert("dirty");
-        int firstRaised = 0;
-        int secondRaised = 0;
-        bool secondOfflineInTheHook = false;
+        // Arrange
+        var point = new CrashPoint();
+        var storage = TornStorage.Create(point, journalWriteThrough: false);
+        storage.Insert("dirty");
+        var journal = storage.Log;
+        var raised = new System.Collections.Generic.List<StorageOfflineException>();
         bool journalLockFreeInTheHook = false;
-        first.OnOffline = error =>
+        storage.OnOffline = error =>
         {
-            firstRaised++;
-            second.TakeOffline(error);
-            secondOfflineInTheHook = second.IsOffline;
-            // A flush takes the journal's lock (and is refused): it completes only if the hook
-            // does not hold that lock. It runs on a thread of its own: started with Task.Run it
-            // waited behind parallel test classes' pool work for over 4 s on 4 cores.
-            journalLockFreeInTheHook = Task.Factory.StartNew(
-                () => Record.Exception(() => first.Log.Flush()),
-                CancellationToken.None,
-                TaskCreationOptions.LongRunning,
-                TaskScheduler.Default).Wait(TimeSpan.FromSeconds(10));
+            raised.Add(error);
+            // A flush on another thread takes both journal locks before refusing the write.
+            var probe = DedicatedTestTask.Run(() => Record.Exception(() => journal.Flush()));
+            journalLockFreeInTheHook = probe.Wait(TimeSpan.FromSeconds(10)) &&
+                probe.GetAwaiter().GetResult() is StorageOfflineException;
         };
-        second.OnOffline = error =>
-        {
-            secondRaised++;
-            first.TakeOffline(error);
-        };
-        long lsn = first.Log.AppendBegin(7);
-        first.JournalFaults.FailNextFlush();
+        long lsn = journal.AppendBegin(7);
+        storage.JournalFaults.FailNextFlush();
 
         // Act
-        var error = Should.Throw<StorageOfflineException>(() => first.Log.EnsureDurable(lsn));
-        int secondWritesAtTheFailure = secondPoint.Writes;
-        int writtenBack = second.WriteBackDirtyPages(64);
-        var refusal = Should.Throw<StorageOfflineException>(() => second.BeginTransaction());
-        second.Dispose();
+        var error = Should.Throw<StorageOfflineException>(() => journal.EnsureDurable(lsn));
+        int writesAtTheFailure = point.Writes;
+        int writtenBack = storage.WriteBackDirtyPages(64);
+        var refusal = Should.Throw<StorageOfflineException>(() => storage.BeginTransaction());
+        storage.Dispose();
 
         // Assert
-        firstRaised.ShouldBe(1);
-        secondRaised.ShouldBe(1);
-        secondOfflineInTheHook.ShouldBeTrue();
+        raised.ShouldHaveSingleItem().ShouldBeSameAs(error);
         journalLockFreeInTheHook.ShouldBeTrue();
-        second.OfflineError.ShouldBeSameAs(error);
+        storage.OfflineError.ShouldBeSameAs(error);
         refusal.InnerException.ShouldBeSameAs(error.InnerException);
         writtenBack.ShouldBe(0);
-        secondPoint.Writes.ShouldBe(secondWritesAtTheFailure);
+        point.Writes.ShouldBe(writesAtTheFailure);
     }
 
     /// <summary>
@@ -424,10 +404,11 @@ public sealed class StorageOfflineTests
         // Act
         var error = Should.Throw<StorageOfflineException>(() => storage.Checkpoint());
         Should.Throw<StorageOfflineException>(() => storage.Checkpoint());
-        storage.TakeOffline(error);
+        bool taken = storage.TakeOffline(StorageOfflineCause.CheckpointFailures, "checkpoint failed", error);
         storage.Dispose();
 
         // Assert
+        taken.ShouldBeFalse();
         raised.ShouldHaveSingleItem().ShouldBeSameAs(error);
         error.CommitRecordWritten.ShouldBeFalse();
     }

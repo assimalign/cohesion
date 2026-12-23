@@ -648,7 +648,7 @@ public sealed class SqlWorkerResilienceTests
     /// <summary>
     /// The checkpointer skips a database its holder closed, rather than only tolerating its
     /// disposed storage (the closed-database fix, concrete-types plan §6.4 "Sql at P4"). A close
-    /// that is not idle leaves the data journal untruncated: here another storage bracket holds
+    /// that is not idle leaves the journal untruncated: here another storage bracket holds
     /// every data page through the close, so the rolled-back transaction's deferred undo still
     /// fails when the close retries it, and the close keeps its writer in flight (#1226). The
     /// closed data set then stays due for a checkpoint that can never run, and the storage refuses

@@ -139,12 +139,9 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     // chain alone, so rewriting one slot never touches the pages the other slot reads.
     private readonly List<long>[] _anchorChains = [new List<long>(), new List<long>()];
 
-    // The offline latch of a storage that has no journal yet. Once the journal is attached, its
-    // latch is the storage's only one: every path that takes the storage offline (a failed drain
-    // or fsync of the journal, a failed data-file fsync, a failed header slot write, another file
-    // set of the database) sets it, it keeps the first error, and OfflineError reads it, so the
-    // error OnOffline was raised with is the one OfflineError reports for the life of the
-    // instance (#1243, #1252, #1268).
+    // The offline latch until the journal is attached. From then on every path to offline
+    // uses the journal's latch. OfflineError reports the first error, the one OnOffline
+    // was raised with, for the life of the instance (#1243, #1252, #1268).
     private StorageOfflineException? _offline;
 
     // The hook raised once when the storage goes offline, and 1 once it was raised.
@@ -414,28 +411,6 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     public bool IsOffline => OfflineError is not null;
 
     /// <summary>
-    /// Takes this storage offline because another file set of the same database went offline:
-    /// an engine whose database spans several storages (a data set and a catalog set) stops
-    /// writing to all of them when one fails, so no file of the database changes after the
-    /// failure, closing included. Has no effect on a storage already offline.
-    /// </summary>
-    /// <param name="error">The error that took the other file set offline.</param>
-    /// <remarks>
-    /// Engines call it from the other storage's <see cref="OnOffline"/>, so the second file set
-    /// goes offline when the first does, not when something next reads either state.
-    /// </remarks>
-    public void TakeOffline(StorageOfflineException error)
-    {
-        ArgumentNullException.ThrowIfNull(error);
-
-        // At once on a storage already offline, without the journal's lock (see OnOffline).
-        if (!IsOffline)
-        {
-            Latch(error);
-        }
-    }
-
-    /// <summary>
     /// Takes this storage offline because its engine gave up on it (owner decision 25 of
     /// 2026-10-06): a background worker's work on the storage failed as many times in a row as the
     /// engine allows, or the journal grew past the engine's hard cap while its checkpoints kept
@@ -468,8 +443,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// Called outside every storage lock. It waits for the journal's medium lock, then latches
     /// under its append lock, so it still waits for an in-flight fsync; an engine
     /// therefore calls it on a thread of its own, never on a background worker's, whose other
-    /// databases would wait with it. Like <see cref="TakeOffline(StorageOfflineException)"/> it
-    /// returns at once on a storage already offline, without the journal's lock.
+    /// databases would wait with it. If the storage is already offline, the call returns
+    /// at once without taking the journal's lock.
     /// </remarks>
     public bool TakeOffline(StorageOfflineCause cause, string reason, Exception failure)
     {
@@ -491,26 +466,18 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Gets or sets the hook invoked once, with the error, when this storage goes offline: a
-    /// durable flush of its journal or its data file failed (#1243), a write of the journal failed
-    /// (#1252), a write of its file header failed after the slot write was issued (#1268),
-    /// <see cref="TakeOffline(StorageOfflineException)"/> was called, or its engine gave up on it
-    /// (<see cref="TakeOffline(StorageOfflineCause, string, Exception)"/>, owner decision 25). An
-    /// engine whose database spans several storages takes the others offline from it, so none of
-    /// them is written after the failure.
+    /// Gets or sets the hook invoked once with <see cref="OfflineError"/> when the storage
+    /// goes offline, including when its engine calls
+    /// <see cref="TakeOffline(StorageOfflineCause, string, Exception)"/>.
     /// </summary>
     /// <remarks>
     /// <para>
     /// Raised by the call that took the storage offline, before that call returns or throws, so
     /// whoever sees the failure sees it after the hook ran. It runs outside this storage's
-    /// journal lock and group-commit lock, which is what lets a handler take another storage
-    /// offline even while that storage is going offline through its own hook: the two storages
-    /// never wait on each other's journal. It may run while the failing call holds this
-    /// storage's header, transaction or buffer-pool lock, so a handler must not call back into
-    /// this storage, except <see cref="TakeOffline(StorageOfflineException)"/>, which returns at once on a storage
-    /// already offline. It should only take other storages offline, or end the database's lock
-    /// waits (the transaction coordinator's <c>AbandonLockWaits</c>, which does no lock-table work
-    /// on the calling thread), and must not throw.
+    /// journal and group-commit locks, but the failing call may hold the storage's header,
+    /// transaction or buffer-pool lock. A handler may end the database's lock waits through
+    /// the transaction coordinator's <c>AbandonLockWaits</c>, which does no lock-table work on
+    /// the calling thread. It must never call back into the storage or throw.
     /// </para>
     /// <para>
     /// Set it before the storage does any work; a storage already offline when it is set does

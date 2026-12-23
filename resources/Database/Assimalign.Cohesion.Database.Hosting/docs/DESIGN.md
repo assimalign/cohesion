@@ -2,8 +2,8 @@
 
 ## Journal admission health (#1283)
 
-DatabaseInstance.IsJournalAdmissionPaused folds pure reads of live per-storage admission state;
-health reads do not create pauses. The checkpoint worker and admission paths observe thresholds.
+`DatabaseInstance.IsJournalAdmissionPaused` reads the database's live pause state without
+starting a pause. The checkpoint worker and admission paths observe thresholds.
 Health is Degraded while paused, with journalAdmissionPauseCode=CK06006,
 journalAdmissionPausedDatabaseCount and journalAdmissionPausedDatabases. Existing health
 transition events 14/15 use reason JournalAdmissionPaused:CK06006. Worker faults can also
