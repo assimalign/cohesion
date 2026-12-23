@@ -3064,7 +3064,7 @@ verified under every test.
 The review also closed two neighbouring holes in the same class: the pool refuses a
 page whose overflow header does not fit its buffer (otherwise `Page.AsSpan()` would size
 a span past the buffer from page content), and the SQL catalog refuses a table, index or
-registration definition that encodes past `SlottedPage.MaxRecordSize` with a
+registration definition that does not fit one catalog record with a
 `SqlCatalogException` before touching storage, where it used to fail half-way through a
 relocation with a raw `SlottedPageException`.
 
