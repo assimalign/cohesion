@@ -1629,7 +1629,7 @@ standard .NET argument guards retain their own contracts.
 GQL syntax and evaluation are unchanged. Engine state and result-access refusals carry the
 [model producer diagnostics](../../Assimalign.Cohesion.Database.Graph/docs/DESIGN.md#model-failure-producer-completion);
 the existing wire formatter includes the code once and keeps exception detail code-free.
-Direct catalog failures preserve their concrete exception type and non-null Diagnostics.
+The engine reports catalog failures through `DatabaseException.Diagnostics`.
 No SQLSTATE mapping, protocol version or storage format is added.
 
 The result-header size guard uses the same `CG02013` value-limit diagnostic as row-size

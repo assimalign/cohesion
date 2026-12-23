@@ -156,7 +156,7 @@ public sealed class GraphTextIndexRecoveryTests
             bool indexed = boundary is "commit-record" or "committed" or "drop-catalog" or "drop-tree" or "update" or "committed-update" or "delete";
             var indexes = await GraphSchema.Open(recovered, reader).GetIndexesAsync(token);
             indexes.Count.ShouldBe(indexed ? 1 : 0);
-            if (indexed) { (indexes[0].Kind == Catalog.GraphIndexKind.Text).ShouldBe(text); }
+            if (indexed) { (indexes[0].Kind == GraphIndexKind.Text).ShouldBe(text); }
             (await GraphTextIndexTests.RowsAsync(reader, GraphTextIndexTests.Query("CONTAINS"), "abc")).Select(row => row[0])
                 .ShouldBe(boundary == "committed-update" ? [2L] : new object?[] { 1L, 2L });
             (await GraphTextIndexTests.RowsAsync(reader, GraphTextIndexTests.Query("ENDS WITH"), "xyz")).Select(row => row[0])

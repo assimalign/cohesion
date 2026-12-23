@@ -1227,12 +1227,22 @@ to the original failed statement.
 
 ## Model component boundaries
 
-Catalog, Storage and the empty Security satellite projects are consolidated into Assimalign.Cohesion.Database.Graph. Public Catalog and Storage types keep their existing namespaces and live under src/Catalog and src/Storage; their assembly identity is now Assimalign.Cohesion.Database.Graph. Internal component types live under src/Internal/Catalog and src/Internal/Storage and declare Assimalign.Cohesion.Database.Graph.Internal.
+The catalog is internal to `Assimalign.Cohesion.Database.Graph`. Its implementation in
+`src/Internal/Catalog/` and the storage helpers in `src/Internal/Storage/` use the
+`Assimalign.Cohesion.Database.Graph.Internal` namespace. Public storage types live in `src/Storage/`.
+`GraphSchema` uses public label, relationship type, property key, index and constraint metadata
+in the model namespace. These definitions and the index enums live in `src/ValueObjects/`.
 
-Engine-owned storage strategies, row/entry codecs and catalog-aware persistence glue live in src/Internal/Engine/Storage; the architecture test enforces strategy placement there. TransactionRecordSpace implementations and physical location-packing helpers belong to the Storage layer (src/Internal/Storage, or nested within a public Storage type); adapter placement is also enforced. This refines the original fold folder map without changing namespaces, members or behavior.
+The engine owns storage strategies, entry codecs and catalog-aware persistence in
+`src/Internal/Engine/Storage/`. Record spaces and physical location packing belong to
+the storage layer, either under `src/Internal/Storage/` or within a public storage type.
 
-The dependency direction remains engine → Catalog → Storage → shared kernel. Storage-folder types must reference neither Catalog-folder nor engine types; Catalog-folder types must reference no engine types. The build exports the actual compiler inputs, and this model's architecture test recompiles them with Roslyn and checks resolved type/member symbols by their declaring source folders, including partial and generated types. Referenced types also pass a per-layer containing-assembly allowlist seeded from the retired satellite csprojs at a64426436: Storage permits shared Storage, Transactions, Indexing and the actual BCL reference pack; Catalog additionally permits the area root and Types. Graph Storage also permits Types for index-key encoding, historically available through its Indexing reference. Engine code is unrestricted. See the area README for the common placement and assembly rules. Build-generated resource accessors and assembly metadata are shared infrastructure, outside the three layers. No new shipped-assembly visibility grant, wire or disk format, diagnostic code, or behavior is introduced.
-
+The architecture test checks engine → catalog → storage → shared kernel by resolving symbols
+against the compiler's actual sources and references, including partial and generated types.
+It treats the public schema definitions as part of the catalog layer.
+Storage can reference shared Storage, Transactions, Indexing and the platform reference pack.
+The catalog can also reference the Database root and Types. Generated resources and assembly
+metadata are shared infrastructure.
 
 ## String comparison and collation (#1025)
 
@@ -1259,7 +1269,7 @@ shared Storage, Transactions and Indexing rather than another pager, journal or 
 | `Database.Graph` | Engine, sessions, typed operations, planning, scalar/path execution, and graph protocol server |
 | `Database.Graph.Client` | NuGet-only scalar and path client over the shared connection pool; references Graph.Protocol and Database.Client |
 | `Database.Graph.Language` | ISO GQL subset, AST and syntax/capability diagnostics |
-| `Catalog/` in Database.Graph | Snapshot-visible labels, types, property keys, index metadata and ownership |
+| `Internal/Catalog/` in Database.Graph | Snapshot-visible labels, types, property keys, index metadata and ownership |
 | `Storage/` in Database.Graph | Record encoding, kernel adapter, adjacency and property B+Trees |
 
 The engine references the area root, transport abstraction and its model packages; the protocol
@@ -1300,7 +1310,7 @@ an identity. Database-local IDs must always be paired with the correct session.
 
 | Page owner / kind | Payload after the stamp |
 | --- | --- |
-| Owner 0, catalog | Catalog-specific version, discriminant and encoded definition; see Graph.Catalog's format |
+| Owner 0, catalog | Catalog record version, discriminant and encoded definition |
 | Owner 2, kind 1 | Common graph header, label count and (string, catalog GUID) pairs, then scalar property map |
 | Owner 2, kind 2 | Common graph header, source ID, target ID, catalog type GUID, type string, scalar property map |
 | Owner 2, kinds 1 and 2, overflow | Common header, endpoints for relationships, overflow marker, byte count and head location |
@@ -3328,8 +3338,7 @@ These are ArgumentException (ArgumentNullException for null) caller-contract fai
 leave an explicit transaction active. Session binding/null checks also precede admission.
 GQL never calls these public argument guards: its planner validates inserted label/type names,
 property keys, finite literals and parameter values before the executor uses the core methods.
-Invalid wire text therefore receives a located parse/planning diagnostic. Direct schema and
-catalog APIs validate metadata identities, names, ownership and types as documented in XML.
+Invalid wire text therefore receives a located parse/planning diagnostic. `GraphSchema` and the internal catalog validate metadata identities, names, ownership and types.
 
 ## Lifecycle and delivery
 
@@ -4193,8 +4202,6 @@ and 1 MiB bounds include the notice. See [wire policy](../../Assimalign.Cohesion
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.Graph`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
-
 ### Catalog: Graph catalog design
 
 #### Catalog: Intent and dependencies
@@ -4222,12 +4229,8 @@ flowchart LR
     Store --> Kernel["Database.Storage"]
 ```
 
-#### Catalog: Public seam and ownership
+#### Catalog: Definition ownership
 
-`GraphCatalog.Open` returns the sealed `GraphCatalog`, which has a private constructor; its
-record and codec are internal. The former `IGraphCatalog` interface, `GraphCatalog` static
-factory and internal `DefaultGraphCatalog` collapsed into it (concrete-types plan, phase 4,
-#1260).
 Every mutation takes the caller's `TransactionContext`, and none commits it. The caller
 holds the database definition lock to serialize DDL and detect conflicting writes before
 publication. Reads use the caller's snapshot.
@@ -4378,15 +4381,15 @@ packages; no model-specific paging, journal, lock manager or B+Tree is implement
 
 #### Storage: Physical layout and adjacency
 
-The shared file header persists `StorageModel.Graph`. Slotted data pages carry an owner
-identifier: owner 0 is Graph.Catalog metadata, owner 1 is physical B+Tree registrations,
-and owner 2 contains nodes, relationships and logical property-index definitions.
+The shared file header persists `StorageModel.Graph`. On slotted data pages, owner 0 holds
+the catalog and owner 1 holds physical B+Tree registrations. Owner 2 holds nodes,
+relationships and logical property-index definitions.
 Shared B+Tree pages use the kernel's `PageType.Index` format.
 
 One relationship record contains both directed endpoint identities and the relationship type's
 catalog GUID, supplied explicitly to CreateRelationshipAsync by the Graph engine. The store does
 not verify that this ID matches relationship.Type; the engine resolves that pairing from the catalog.
-The store does not reference Graph.Catalog or hash names. One shared adjacency B+Tree, registered under object
+The store does not reference `GraphCatalog` or hash names. One shared adjacency B+Tree, registered under object
 ID UInt64.MaxValue and name graph, maps (node, direction, type ID, relationship ID) to the packed
 physical location. Keys occupy 33 bytes: UInt64 node (big-endian), direction byte (1 outgoing,
 2 incoming), 16-byte GUID (big-endian), UInt64 relationship (big-endian). Every relationship has
@@ -4739,13 +4742,6 @@ committed view, so property updates do not conflict with insertion. Snapshot pin
 old versions from purge.
 
 
-## Public assembly identity changes
-
-The following public types move from their Catalog or Storage assembly into Assimalign.Cohesion.Database.Graph. Their namespaces, members, diagnostic codes and serialized representations are unchanged. Public members whose signatures expose these types also reference their new assembly identity. Consumers must replace satellite project/package/assembly references with the model reference and recompile; assembly-qualified type names change. No type forwarding or compatibility assembly is supplied. Empty Security (and Cache Catalog/Storage) projects had no public types.
-
-- From `Assimalign.Cohesion.Database.Graph.Catalog`: `Assimalign.Cohesion.Database.Graph.Catalog.GraphCatalog`, `Assimalign.Cohesion.Database.Graph.Catalog.GraphCatalogException`, `Assimalign.Cohesion.Database.Graph.Catalog.GraphIndexMetadata`, `Assimalign.Cohesion.Database.Graph.Catalog.GraphLabelMetadata`, `Assimalign.Cohesion.Database.Graph.Catalog.GraphPropertyKeyMetadata`, `Assimalign.Cohesion.Database.Graph.Catalog.GraphRelationshipTypeMetadata`.
-- From `Assimalign.Cohesion.Database.Graph.Storage`: `Assimalign.Cohesion.Database.Graph.Storage.GraphElementTooLargeException`, `Assimalign.Cohesion.Database.Graph.Storage.GraphIncidentDirection`, `Assimalign.Cohesion.Database.Graph.Storage.GraphStorage`, `Assimalign.Cohesion.Database.Graph.Storage.GraphStore`, `Assimalign.Cohesion.Database.Graph.Storage.StoredGraphIndex`, `Assimalign.Cohesion.Database.Graph.Storage.StoredGraphNode`, `Assimalign.Cohesion.Database.Graph.Storage.StoredGraphRelationship`.
-
 ## Checkpoint progress observations (#1284)
 
 The checkpoint lane rechecks the storage's due predicate after dispatch. A foreground holder
@@ -4942,12 +4938,10 @@ Memory accounting leases, query accounting and path frontiers use explicit const
 
 ## Direct catalog diagnostic carriers
 
-`GraphCatalogException` keeps its existing base class and public constructors and adds
-`public IReadOnlyList<Diagnostic> Diagnostics { get; }`. The collection is never null; existing
-public constructors leave it empty. Internal catalog producers attach `CG06006` for malformed catalog data, `CG03003` for invalid catalog schema, and `CG04007` for a catalog snapshot conflict.
-Exception types, message text, locations and inner causes remain intact. Engine boundaries
-retain these diagnostics while applying their existing corruption/I/O translation. No catalog
-format, protocol layout or version changes.
+The internal `GraphCatalogException` distinguishes malformed metadata (`CG06006`),
+invalid schema input (`CG03003`) and a snapshot conflict (`CG04007`).
+The engine reports a `DatabaseTransactionAbortedException` for the conflict and a
+`DatabaseException` for the other two, retaining the cause.
 
 ## Shared lifecycle diagnostic completion
 

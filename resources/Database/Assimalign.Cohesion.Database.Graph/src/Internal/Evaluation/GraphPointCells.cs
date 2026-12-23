@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 using System.Linq;
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Graph.Catalog;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;

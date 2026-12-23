@@ -587,7 +587,7 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
         try { return GetDatabaseFiles(name, create); }
         catch (Exception error)
         {
-            var failure = DatabaseFailure.TranslateOpenFailure<Catalog.DocumentCatalogException>(
+            var failure = DatabaseFailure.TranslateOpenFailure<DocumentCatalogException>(
                 name, create, error, "CD06104", DocumentDatabase.OfflineCode,
                 "CD06105", RefuseInterruptedCreation);
             if (failure is null) { throw; }

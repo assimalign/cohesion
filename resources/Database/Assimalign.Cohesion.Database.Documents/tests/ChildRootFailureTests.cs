@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Documents.Catalog;
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -25,7 +25,7 @@ public sealed class ChildRootFailureTests
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         var transaction = explicitTransaction ? await session.BeginTransactionAsync(cancellationToken: CancellationToken.None) : null;
-        Exception cause = catalog ? new DocumentCatalogException("Injected catalog failure.") : new StorageIOException("Injected read failure.");
+        Exception cause = catalog ? new DocumentCatalogException("CD06105", "Injected catalog failure.") : new StorageIOException("Injected read failure.");
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(() => database.RunAsync<int>(session,

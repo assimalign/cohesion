@@ -6,16 +6,15 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-public sealed partial class DocumentCatalog
+internal sealed partial class DocumentCatalog
 {
     // The engine supplies the analyzer. Catalog only handles encoded postings.
     internal Func<ReadOnlyMemory<byte>, DocumentIndexMetadata, CancellationToken, Action<long>?, DocumentText>? AnalyzeText { get; set; }

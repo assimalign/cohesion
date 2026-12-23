@@ -137,16 +137,16 @@ GQL linear composition executes LET, FILTER, FOR/UNWIND, RETURN ... NEXT and Cyp
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.Graph`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The [internal catalog](DESIGN.md#model-component-boundaries) lives in `src/Internal/Catalog/`.
+`GraphSchema` uses public label, relationship type, property key, index and constraint metadata
+in the model namespace. These definitions and the index enums live in `src/ValueObjects/`.
 
-### Catalog: Graph catalog
-
-The `src/Catalog/` component provides durable discovery and definition metadata
+`GraphCatalog` stores discovery and definition metadata
 for one logical graph database. It records node labels, relationship types, property keys, and
 named exact and trigram node indexes and full-text, vector and point indexes over labels or relationship types. Labels and relationship types carry `DatabaseObjectOwner` and
 an optional owning schema.
 
-Open the catalog with `GraphCatalog.Open(storage, coordinator)` after the shared coordinator
+The engine opens the catalog after the shared coordinator
 has analyzed and scrubbed recovery. Reads take a `TransactionSnapshot`; writes take an active
 `TransactionContext` and join that transaction without committing it. The engine holds the
 definition lock and coordinates changes to graph data and physical indexes.
@@ -202,7 +202,7 @@ to the frozen `GraphNodeId` and `GraphRelationshipId` contracts and plans traver
 
 Dependencies are `Database.Storage`, `Database.Transactions` and `Database.Indexing`.
 There is no dependency on the Graph root, its catalog or Hosting.
-Owner-zero pages remain available to `Graph.Catalog` through the low-level record seam.
+Owner-zero pages remain available to the graph catalog through the low-level record seam.
 
 See [DESIGN.md](DESIGN.md) for the binary format, adjacency costs, numeric index
 semantics, transaction lifecycle, recovery sequence and current limits.
@@ -233,10 +233,9 @@ replacement identity still invalidates the old reference. This fixes the defect 
 ## Confirmed decode failures (#1372)
 
 Storage's D1 seqlock confirms private record copies before models decode them. Malformed
-copies report the existing corruption code with page and slot. Direct catalog APIs retain
-their model exception type and cause; engine boundaries use the common corruption exception. The shared version store rejects records shorter than its
-16-byte stamp header and retains failed undo/prune work for retry. StorageCorruptionException
-adds a record-scoped constructor and nullable SlotIndex. Formats and wire frames are unchanged.
+copies cause a corruption exception with the page, slot and decoding cause. The version
+store rejects records shorter than the 16-byte stamp header and retains failed undo
+and prune work for retry.
 
 ## Query resource budgets (#1533)
 
@@ -311,11 +310,10 @@ paths retain their allocation and exception-identity behavior.
 
 Private execution accounting uses explicit constructors, with unchanged lease ownership, budgets and path results. Internal helpers follow the folder and asynchronous naming conventions; see [DESIGN.md](DESIGN.md).
 
-## Direct catalog diagnostics
+## Catalog failures
 
-`GraphCatalogException.Diagnostics` is non-null and preserves the existing catalog error identities
-without changing exception ancestry or message text. See [DESIGN.md](DESIGN.md#direct-catalog-diagnostic-carriers)
-for producer codes and the legacy public-constructor contract.
+The engine reports catalog failures through `DatabaseException`. See the
+[catalog diagnostics](DESIGN.md#direct-catalog-diagnostic-carriers) for codes and causes.
 
 ## Shared lifecycle diagnostic completion
 

@@ -10,24 +10,30 @@ using Xunit;
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 
 public sealed class CatalogDecodeLocationTests
 {
-    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Exceptions: legacy constructors retain caller messages and causes (#1470)")]
-    public void Exception_LegacyConstructors_ShouldRetainCallerContract()
+    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Exceptions: catalog failures retain codes, messages and causes (#1470)")]
+    public void Exception_CatalogFailure_ShouldRetainCodeMessageAndCause()
     {
+        // Arrange
         var cause = new InvalidOperationException("caller cause");
-        var plain = new DocumentCatalogException("caller message");
-        var wrapped = new DocumentCatalogException("caller message", cause);
+
+        // Act
+        var plain = new DocumentCatalogException("CD06105", "caller message");
+        var wrapped = new DocumentCatalogException("CD06105", "caller message", cause);
+
+        // Assert
         plain.Message.ShouldBe("caller message");
         plain.InnerException.ShouldBeNull();
-        plain.Diagnostics.ShouldBeEmpty();
+        plain.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
         wrapped.Message.ShouldBe("caller message");
         wrapped.InnerException.ShouldBeSameAs(cause);
-        wrapped.Diagnostics.ShouldBeEmpty();
+        wrapped.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
     }
 
     /// <summary>

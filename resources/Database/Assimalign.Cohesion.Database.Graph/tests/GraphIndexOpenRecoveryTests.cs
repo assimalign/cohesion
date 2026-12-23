@@ -28,7 +28,7 @@ public sealed class GraphIndexOpenRecoveryTests
         await database.DisposeAsync();
         var faults = strategy.Faults("test");
         var denied = new UnauthorizedAccessException("Registration read denied.");
-        var wrapper = new Catalog.GraphCatalogException("Registration read failed.", denied);
+        var wrapper = new Internal.GraphCatalogException("CG06006", "Registration read failed.", denied);
         faults.RottenPage = registration;
         faults.WrapCorruption = _ => wrapper;
 
@@ -39,7 +39,12 @@ public sealed class GraphIndexOpenRecoveryTests
         // Assert
         faults.RottenPageReads.ShouldBeGreaterThan(0);
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
-        failure.InnerException.ShouldBeSameAs(wrapper);
+        failure.Message.ShouldBe("Database 'test' could not be opened because a storage operation failed. " +
+            "Retry OpenDatabaseAsync after the condition is resolved. " + wrapper.Message);
+        var formatFailure = failure.InnerException.ShouldBeOfType<DatabaseException>();
+        formatFailure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
+        formatFailure.InnerException.ShouldBeSameAs(wrapper);
+        wrapper.InnerException.ShouldBeSameAs(denied);
         engine.TryGetDatabase("test", out _).ShouldBeFalse();
         await engine.OpenDatabaseAsync("test", CancellationToken.None);
     }

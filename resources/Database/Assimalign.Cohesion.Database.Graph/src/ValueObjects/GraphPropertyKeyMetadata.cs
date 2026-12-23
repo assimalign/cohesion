@@ -2,7 +2,7 @@ using System;
 
 using Assimalign.Cohesion.Database.Types;
 
-namespace Assimalign.Cohesion.Database.Graph.Catalog;
+namespace Assimalign.Cohesion.Database.Graph;
 
 /// <summary>A property key declared by a label or relationship type.</summary>
 /// <param name="DefinitionId">The owning label or relationship type identity.</param>

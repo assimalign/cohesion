@@ -565,7 +565,7 @@ public sealed class OqlExecutionConformanceTests
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
-        failure.InnerException.ShouldBeOfType<Catalog.DocumentCatalogException>();
+        failure.InnerException.ShouldBeOfType<Internal.DocumentCatalogException>();
         (await session.ExecuteAsync("SELECT * FROM items", cancellationToken: CancellationToken.None)).Status.ShouldBe(DatabaseResultStatus.Success);
     }
 

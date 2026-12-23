@@ -3,14 +3,13 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Transactions;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-public sealed partial class DocumentCatalog
+internal sealed partial class DocumentCatalog
 {
     // Instance-local progress seam, after the cursor released every page/latch and
     // before reading metadata. Tests can commit concurrent mutations at this point.

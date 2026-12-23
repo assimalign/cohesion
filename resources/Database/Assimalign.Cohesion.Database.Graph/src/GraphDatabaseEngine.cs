@@ -580,7 +580,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
         try { return GetDatabaseFiles(name, create); }
         catch (Exception error)
         {
-            var failure = DatabaseFailure.TranslateOpenFailure<Catalog.GraphCatalogException>(
+            var failure = DatabaseFailure.TranslateOpenFailure<GraphCatalogException>(
                 name, create, error, "CG06006", GraphDatabase.OfflineCode,
                 "CG06006", RefuseInterruptedCreation);
             if (failure is null) { throw; }

@@ -3,7 +3,7 @@ using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents;
 
 /// <summary>A document index constraint refused a write or an index build.</summary>
 public sealed class DocumentConstraintViolationException : DatabaseException

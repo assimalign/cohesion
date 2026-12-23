@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;
 

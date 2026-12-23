@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Internal;
-using Assimalign.Cohesion.Database.Graph.Catalog;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -129,7 +128,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
             GraphStore.EnsureIndexFormat(storage);
             GraphCatalog.EnsureFormat(storage);
         }
-        catch (GraphCatalogException exception) when (exception.Diagnostics.Count != 0)
+        catch (GraphCatalogException exception)
         {
             if (exception.Diagnostics is [{ Code: "CG06019" }, ..])
             {

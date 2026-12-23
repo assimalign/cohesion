@@ -5,31 +5,24 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
-namespace Assimalign.Cohesion.Database.Graph.Catalog;
+namespace Assimalign.Cohesion.Database.Graph.Internal;
 
-/// <summary>The durable, snapshot-visible definitions of one logical graph database.</summary>
+/// <summary>
+/// The durable, snapshot-visible definitions of one logical graph database.
+/// </summary>
 /// <remarks>
-/// <para>
 /// Mutations join the supplied transaction without committing it. The caller holds the
 /// database's definition lock and handles any graph data affected by a definition change.
-/// Existing schema-owned definitions refuse all alterations and drops. Initial marked
-/// definitions support the ownership enforcement seam; compiled provisioning is separate.
-/// </para>
-/// <para>
-/// <b>Shape (concrete-types plan, phase 4, #1260).</b> One sealed type with a private
-/// constructor behind <see cref="Open"/>: it replaces the former <c>IGraphCatalog</c> interface,
-/// the <c>GraphCatalog</c> static factory and their internal implementation (the triplet of
-/// <c>database-area.md</c> rule 1).
-/// </para>
+/// Schema-owned definitions refuse all alterations and drops. Each encoded definition
+/// must fit in one slotted-page record.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("GraphCatalog")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Catalog.GraphCatalog.DebugView))]
-public sealed partial class GraphCatalog
+[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphCatalog.DebugView))]
+internal sealed partial class GraphCatalog
 {
     private readonly GraphStorage _storage;
     private readonly TransactionCoordinator _coordinator;
@@ -54,12 +47,9 @@ public sealed partial class GraphCatalog
     private GraphCatalog(GraphStorage storage, TransactionCoordinator coordinator)
         => (_storage, _coordinator) = (storage, coordinator);
 
-    /// <summary>Loads the catalog after shared recovery has scrubbed abandoned writers.</summary>
-    /// <param name="storage">The database's graph storage.</param>
-    /// <param name="coordinator">The coordinator bound to that storage.</param>
-    /// <returns>The snapshot-visible catalog.</returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="GraphCatalogException">Persisted metadata is malformed.</exception>
+    /// <summary>
+    /// Attach the catalog after recovery has scrubbed abandoned writers.
+    /// </summary>
     public static GraphCatalog Open(GraphStorage storage, TransactionCoordinator coordinator)
     {
         ArgumentNullException.ThrowIfNull(storage);
@@ -110,103 +100,53 @@ public sealed partial class GraphCatalog
         }
     }
 
-    /// <summary>Finds a visible label by its ordinal name.</summary>
-    /// <param name="name">The case-sensitive name.</param>
-    /// <param name="snapshot">The reader's snapshot.</param>
-    /// <returns>The definition, or null.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="snapshot"/> is null.</exception>
     public GraphLabelMetadata? FindLabel(string name, TransactionSnapshot snapshot)
         => Find(1, Guid.Empty, name, snapshot)?.Record.Label;
 
-    /// <summary>Finds a visible label by its stable identity.</summary>
-    /// <param name="id">The definition identity.</param>
-    /// <param name="snapshot">The reader's snapshot.</param>
-    /// <returns>The visible definition, or null if absent or of another kind.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="GraphCatalogException">Persisted metadata is malformed.</exception>
     public GraphLabelMetadata? FindLabel(Guid id, TransactionSnapshot snapshot)
         => FindDefinition(id, snapshot, 1)?.Record.Label;
 
-    /// <summary>Lists visible label definitions in ordinal name order.</summary>
-    /// <param name="snapshot">The reader's snapshot.</param>
-    /// <returns>The visible definitions.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
+    /// <summary>
+    /// Lists visible label definitions in ordinal name order.
+    /// </summary>
     public IReadOnlyList<GraphLabelMetadata> GetLabels(TransactionSnapshot snapshot)
         => List(1, null, snapshot).Select(item => item.Record.Label!.Value).ToArray();
 
-    /// <summary>Finds a visible relationship type by its ordinal name.</summary>
-    /// <param name="name">The case-sensitive name.</param>
-    /// <param name="snapshot">The reader's snapshot.</param>
-    /// <returns>The definition, or null.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="snapshot"/> is null.</exception>
     public GraphRelationshipTypeMetadata? FindRelationshipType(string name, TransactionSnapshot snapshot)
         => Find(2, Guid.Empty, name, snapshot)?.Record.RelationshipType;
 
-    /// <summary>Finds a visible relationship type by its stable identity.</summary>
-    /// <param name="id">The definition identity.</param>
-    /// <param name="snapshot">The reader's snapshot.</param>
-    /// <returns>The visible definition, or null if absent or of another kind.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="GraphCatalogException">Persisted metadata is malformed.</exception>
     public GraphRelationshipTypeMetadata? FindRelationshipType(Guid id, TransactionSnapshot snapshot)
         => FindDefinition(id, snapshot, 2)?.Record.RelationshipType;
 
-    /// <summary>Lists visible relationship type definitions in ordinal name order.</summary>
-    /// <param name="snapshot">The reader's snapshot.</param>
-    /// <returns>The visible definitions.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
+    /// <summary>
+    /// Lists visible relationship type definitions in ordinal name order.
+    /// </summary>
     public IReadOnlyList<GraphRelationshipTypeMetadata> GetRelationshipTypes(TransactionSnapshot snapshot)
         => List(2, null, snapshot).Select(item => item.Record.RelationshipType!.Value).ToArray();
 
-    /// <summary>Creates or alters a label definition in the supplied transaction.</summary>
-    /// <param name="label">The complete definition.</param>
-    /// <param name="context">The active logical transaction.</param>
-    /// <param name="cancellationToken">Cancels the mutation.</param>
-    /// <returns>A task representing the mutation.</returns>
-    /// <exception cref="ArgumentException">The definition is invalid.</exception>
-    /// <exception cref="GraphCatalogException">The identity or name conflicts with an existing definition.</exception>
-    /// <exception cref="GraphElementTooLargeException">The encoded catalog record exceeds one slotted-page record.</exception>
-    /// <exception cref="DatabaseObjectLockedException">The existing definition is owned by a schema.</exception>
     public ValueTask SaveLabelAsync(GraphLabelMetadata label, TransactionContext context, CancellationToken cancellationToken = default)
         => SaveDefinitionAsync(new CatalogRecord(label: label), context, cancellationToken);
 
-    /// <summary>Creates or alters a relationship type definition in the supplied transaction.</summary>
-    /// <param name="relationshipType">The complete definition.</param>
-    /// <param name="context">The active logical transaction.</param>
-    /// <param name="cancellationToken">Cancels the mutation.</param>
-    /// <returns>A task representing the mutation.</returns>
-    /// <exception cref="ArgumentException">The definition is invalid.</exception>
-    /// <exception cref="GraphCatalogException">The identity or name conflicts with an existing definition.</exception>
-    /// <exception cref="GraphElementTooLargeException">The encoded catalog record exceeds one slotted-page record.</exception>
-    /// <exception cref="DatabaseObjectLockedException">The existing definition is owned by a schema.</exception>
     public ValueTask SaveRelationshipTypeAsync(GraphRelationshipTypeMetadata relationshipType, TransactionContext context, CancellationToken cancellationToken = default)
         => SaveDefinitionAsync(new CatalogRecord(relationshipType: relationshipType), context, cancellationToken);
 
-    /// <summary>Drops a label and its property/index metadata in the supplied transaction.</summary>
-    /// <param name="id">The stable definition identity.</param>
-    /// <param name="context">The active logical transaction.</param>
-    /// <param name="cancellationToken">Cancels the mutation.</param>
-    /// <returns>A task representing the mutation.</returns>
-    /// <exception cref="DatabaseObjectLockedException">The definition is owned by a schema.</exception>
-    /// <exception cref="GraphCatalogException">A full-text index also covers another definition (CG03003).</exception>
+    /// <summary>
+    /// The drop includes child properties and indexes. A full-text index spanning another
+    /// definition blocks it (CG03003).
+    /// </summary>
     public ValueTask DeleteLabelAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default)
         => DeleteDefinitionAsync(1, id, context, cancellationToken);
 
-    /// <summary>Drops a relationship type and its property/index metadata in the supplied transaction.</summary>
-    /// <param name="id">The stable definition identity.</param>
-    /// <param name="context">The active logical transaction.</param>
-    /// <param name="cancellationToken">Cancels the mutation.</param>
-    /// <returns>A task representing the mutation.</returns>
-    /// <exception cref="DatabaseObjectLockedException">The definition is owned by a schema.</exception>
-    /// <exception cref="GraphCatalogException">A full-text index also covers another definition (CG03003).</exception>
+    /// <summary>
+    /// The drop includes child properties and indexes. A full-text index spanning another
+    /// definition blocks it (CG03003).
+    /// </summary>
     public ValueTask DeleteRelationshipTypeAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default)
         => DeleteDefinitionAsync(2, id, context, cancellationToken);
 
-    /// <summary>Lists a definition's property keys and effective named/unnamed constraints in ordinal name order.</summary>
-    /// <param name="definitionId">The label or relationship-type identity.</param>
-    /// <param name="snapshot">The visibility snapshot.</param>
-    /// <returns>The visible property definitions.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
+    /// <summary>
+    /// Lists a definition's property keys and effective named/unnamed constraints in ordinal name order.
+    /// </summary>
     public IReadOnlyList<GraphPropertyKeyMetadata> GetPropertyKeys(Guid definitionId, TransactionSnapshot snapshot)
     {
         var declared = GetDeclaredPropertyKeys(definitionId, snapshot);
@@ -274,15 +214,9 @@ public sealed partial class GraphCatalog
         }
     }
 
-    /// <summary>Creates or alters property metadata on an existing mutable definition.</summary>
-    /// <param name="property">The complete property definition.</param>
-    /// <param name="context">The active logical transaction.</param>
-    /// <param name="cancellationToken">Cancels the mutation.</param>
-    /// <returns>A task representing the mutation.</returns>
-    /// <exception cref="ArgumentException">The property metadata is invalid.</exception>
-    /// <exception cref="GraphCatalogException">The owning definition is absent, or a named type rule or graph-type declaration conflicts (CG03009).</exception>
-    /// <exception cref="GraphElementTooLargeException">The encoded catalog record exceeds one slotted-page record.</exception>
-    /// <exception cref="DatabaseObjectLockedException">The owning definition is schema-owned.</exception>
+    /// <summary>
+    /// A competing named type rule or graph type declaration blocks the property change (CG03009).
+    /// </summary>
     public ValueTask SavePropertyKeyAsync(GraphPropertyKeyMetadata property, TransactionContext context, CancellationToken cancellationToken = default)
         => SavePropertyKeyAsync(property, context, cancellationToken, null, null);
 
@@ -299,14 +233,9 @@ public sealed partial class GraphCatalog
         return SaveAsync(record, EnsureUnchanged(3, property.DefinitionId, property.Name, context), context, cancellationToken);
     }
 
-    /// <summary>Drops property metadata from an existing mutable definition.</summary>
-    /// <param name="definitionId">The label or relationship-type identity.</param>
-    /// <param name="name">The property key.</param>
-    /// <param name="context">The active logical transaction.</param>
-    /// <param name="cancellationToken">Cancels the mutation.</param>
-    /// <returns>A task representing the mutation.</returns>
-    /// <exception cref="GraphCatalogException">The owning definition is absent.</exception>
-    /// <exception cref="DatabaseObjectLockedException">The owning definition is schema-owned.</exception>
+    /// <summary>
+    /// A stale property or parent must fail the drop before a tombstone is written.
+    /// </summary>
     public ValueTask DeletePropertyKeyAsync(Guid definitionId, string name, TransactionContext context, CancellationToken cancellationToken = default)
     {
         EnsureActive(context);
@@ -315,11 +244,9 @@ public sealed partial class GraphCatalog
         return DeleteAsync([EnsureUnchanged(3, definitionId, name, context)], context, cancellationToken);
     }
 
-    /// <summary>Lists index definitions belonging to a label or relationship type in ordinal name order.</summary>
-    /// <param name="labelId">The label or type identity.</param>
-    /// <param name="snapshot">The visibility snapshot.</param>
-    /// <returns>The visible index definitions.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
+    /// <summary>
+    /// Lists index definitions belonging to a label or relationship type in ordinal name order.
+    /// </summary>
     public IReadOnlyList<GraphIndexMetadata> GetIndexes(Guid labelId, TransactionSnapshot snapshot)
         => IndexesFor(labelId, snapshot).Select(item => item.Record.Index!.Value).ToArray();
 
@@ -359,58 +286,40 @@ public sealed partial class GraphCatalog
         }
     }
 
-    /// <summary>Finds an index by its database-wide, ordinal name.</summary>
-    /// <param name="name">The schema-rule name.</param>
-    /// <param name="snapshot">The visibility snapshot.</param>
-    /// <returns>The visible index, or null when absent or a constraint owns the name.</returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="GraphCatalogException">Persisted metadata is malformed.</exception>
+    /// <summary>
+    /// A constraint sharing the requested name yields no index.
+    /// </summary>
     public GraphIndexMetadata? FindIndex(string name, TransactionSnapshot snapshot)
         => FindSchemaRule(name, snapshot)?.Record.Index;
 
-    /// <summary>Lists all database indexes in ordinal name order.</summary>
-    /// <param name="snapshot">The visibility snapshot.</param>
-    /// <returns>The visible indexes.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
+    /// <summary>
+    /// Lists all database indexes in ordinal name order.
+    /// </summary>
     public IReadOnlyList<GraphIndexMetadata> GetIndexes(TransactionSnapshot snapshot)
         => List(4, null, snapshot).Select(item => item.Record.Index!.Value).ToArray();
 
-    /// <summary>Finds a constraint by its database-wide, ordinal name.</summary>
-    /// <param name="name">The schema-rule name.</param>
-    /// <param name="snapshot">The visibility snapshot.</param>
-    /// <returns>The visible constraint, or null when absent or an index owns the name.</returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="GraphCatalogException">Persisted metadata is malformed.</exception>
+    /// <summary>
+    /// An index sharing the requested name yields no constraint.
+    /// </summary>
     public GraphConstraintMetadata? FindConstraint(string name, TransactionSnapshot snapshot)
         => FindSchemaRule(name, snapshot)?.Record.Constraint;
 
-    /// <summary>Lists all database constraints in ordinal name order.</summary>
-    /// <param name="snapshot">The visibility snapshot.</param>
-    /// <returns>The visible constraints.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
+    /// <summary>
+    /// Lists all database constraints in ordinal name order.
+    /// </summary>
     public IReadOnlyList<GraphConstraintMetadata> GetConstraints(TransactionSnapshot snapshot)
         => List(5, null, snapshot).Select(item => item.Record.Constraint!.Value).ToArray();
 
-    /// <summary>Lists constraints belonging to one definition in ordinal name order.</summary>
-    /// <param name="definitionId">The owning label or relationship-type identity.</param>
-    /// <param name="snapshot">The visibility snapshot.</param>
-    /// <returns>The visible constraints.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
+    /// <summary>
+    /// Lists constraints belonging to one definition in ordinal name order.
+    /// </summary>
     public IReadOnlyList<GraphConstraintMetadata> GetConstraints(Guid definitionId, TransactionSnapshot snapshot)
         => List(5, definitionId, snapshot).Select(item => item.Record.Constraint!.Value).ToArray();
 
-    /// <summary>Creates an independently named type or existence constraint.</summary>
-    /// <param name="constraint">The constraint definition.</param>
-    /// <param name="context">The active transaction; the caller holds the database writer lock and validates existing data.</param>
-    /// <param name="cancellationToken">Cancels the mutation.</param>
-    /// <returns>Completion of the mutation.</returns>
-    /// <exception cref="ArgumentException">The metadata is invalid.</exception>
-    /// <exception cref="GraphCatalogException">The name is taken, the owner is missing, a constraint conflicts, or the snapshot is stale.</exception>
-    /// <exception cref="DatabaseObjectLockedException">The owning definition is schema-owned.</exception>
-    /// <exception cref="GraphElementTooLargeException">The encoded metadata exceeds one record.</exception>
-    public ValueTask CreateConstraintAsync(GraphConstraintMetadata constraint, TransactionContext context, CancellationToken cancellationToken = default)
-        => CreateConstraintAsync(constraint, context, cancellationToken, null, null);
-
+    /// <summary>
+    /// A named type or existence constraint shares its namespace with indexes.
+    /// Check the owning definition and competing rules against the writer's snapshot.
+    /// </summary>
     internal async ValueTask CreateConstraintAsync(GraphConstraintMetadata constraint, TransactionContext context, CancellationToken cancellationToken,
         Action? consume, Action<long>? reserve)
     {
@@ -442,13 +351,9 @@ public sealed partial class GraphCatalog
         await SaveAsync(record, null, context, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Tombstones a named constraint without changing other constraints or property metadata.</summary>
-    /// <param name="name">The database-wide constraint name.</param>
-    /// <param name="context">The active transaction whose caller holds the database writer lock.</param>
-    /// <param name="cancellationToken">Cancels the mutation.</param>
-    /// <returns>Completion of the mutation; absent constraints are unchanged.</returns>
-    /// <exception cref="GraphCatalogException">The snapshot is stale.</exception>
-    /// <exception cref="DatabaseObjectLockedException">The owning definition is schema-owned.</exception>
+    /// <summary>
+    /// Tombstones a named constraint without changing other constraints or property metadata.
+    /// </summary>
     public ValueTask DeleteConstraintAsync(string name, TransactionContext context, CancellationToken cancellationToken = default)
     {
         EnsureActive(context);
@@ -464,15 +369,9 @@ public sealed partial class GraphCatalog
     private static GraphCatalogException ConstraintConflict(string property)
         => new("CG03009", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConstraintConflict, property)) { IsCallerError = true };
 
-    /// <summary>Publishes named index metadata alongside the physical graph-store index.</summary>
-    /// <param name="index">The complete index definition.</param>
-    /// <param name="context">The active transaction that also owns the physical index change.</param>
-    /// <param name="cancellationToken">Cancels the mutation.</param>
-    /// <returns>A task representing the mutation.</returns>
-    /// <exception cref="ArgumentException">The index metadata is invalid.</exception>
-    /// <exception cref="GraphCatalogException">The label is absent or the name identifies another property or index kind.</exception>
-    /// <exception cref="GraphElementTooLargeException">The encoded catalog record exceeds one slotted-page record.</exception>
-    /// <exception cref="DatabaseObjectLockedException">The label is schema-owned.</exception>
+    /// <summary>
+    /// Publishes named index metadata alongside the physical graph-store index.
+    /// </summary>
     public ValueTask SaveIndexAsync(GraphIndexMetadata index, TransactionContext context, CancellationToken cancellationToken = default)
     {
         if (index.Kind is GraphIndexKind.FullText or GraphIndexKind.Vector or GraphIndexKind.Point) { throw new ArgumentException(ErrorMessages.TextIndexKindInvalid, nameof(index)); }
@@ -500,14 +399,9 @@ public sealed partial class GraphCatalog
         return SaveAsync(record, prior, context, cancellationToken);
     }
 
-    /// <summary>Tombstones named index metadata alongside the physical graph-store index.</summary>
-    /// <param name="labelId">The label identity.</param>
-    /// <param name="name">The index name.</param>
-    /// <param name="context">The active transaction that also owns the physical index change.</param>
-    /// <param name="cancellationToken">Cancels the mutation.</param>
-    /// <returns>A task representing the mutation.</returns>
-    /// <exception cref="GraphCatalogException">The label is absent.</exception>
-    /// <exception cref="DatabaseObjectLockedException">The label is schema-owned.</exception>
+    /// <summary>
+    /// Tombstones named index metadata alongside the physical graph-store index.
+    /// </summary>
     public ValueTask DeleteIndexAsync(Guid labelId, string name, TransactionContext context, CancellationToken cancellationToken = default)
     {
         EnsureActive(context);
@@ -937,7 +831,7 @@ public sealed partial class GraphCatalog
 
     private sealed class DebugView
     {
-        public DebugView(global::Assimalign.Cohesion.Database.Graph.Catalog.GraphCatalog value)
+        public DebugView(global::Assimalign.Cohesion.Database.Graph.Internal.GraphCatalog value)
         {
             _ = value;
         }

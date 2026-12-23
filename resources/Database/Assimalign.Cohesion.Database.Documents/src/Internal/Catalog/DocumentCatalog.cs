@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
@@ -12,25 +11,19 @@ using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-/// <summary>The snapshot-visible collection and document metadata of one logical database.</summary>
+/// <summary>
+/// The snapshot-visible collection and document metadata of one logical database.
+/// </summary>
 /// <remarks>
-/// <para>
 /// Mutations join the supplied logical transaction and do not commit it. The caller
 /// acquires model locks and resolves write conflicts before invoking a mutation.
 /// Listing uses the metadata directory and never traverses document content.
-/// </para>
-/// <para>
-/// <b>Shape (concrete-types plan, phase 4, #1260).</b> One sealed type with a private
-/// constructor behind <see cref="Open"/>: it replaces the former <c>IDocumentCatalog</c>
-/// interface, the <c>DocumentCatalog</c> static factory and their internal implementation (the
-/// triplet of <c>database-area.md</c> rule 1).
-/// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("DocumentCatalog")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalog.DebugView))]
-public sealed partial class DocumentCatalog
+[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Internal.DocumentCatalog.DebugView))]
+internal sealed partial class DocumentCatalog
 {
     private readonly DocumentStorage _storage;
     private readonly TransactionCoordinator _coordinator;
@@ -52,14 +45,10 @@ public sealed partial class DocumentCatalog
         _coordinator = coordinator;
     }
 
-    /// <summary>Loads recovered metadata and durably detaches abandoned index registrations or inserts orphan receipts before admitting operations.</summary>
-    /// <param name="storage">The same storage that holds chunk records.</param>
-    /// <param name="coordinator">The coordinator bound to that storage and its record space.</param>
-    /// <returns>The database's metadata catalog.</returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="DocumentCatalogException">Persisted catalog metadata is malformed or unsupported.</exception>
-    /// <exception cref="IndexFormatException">A tree, full-text, vector, planar or geospatial index uses an unsupported page format.</exception>
-    /// <exception cref="StorageCorruptionException">A registration or unknown index-owner page fails integrity verification.</exception>
+    /// <summary>
+    /// Use the coordinator bound to the same storage and record space. Before admitting operations,
+    /// attach live trees and durably detach abandoned registrations or insert orphan receipts.
+    /// </summary>
     public static DocumentCatalog Open(DocumentStorage storage, TransactionCoordinator coordinator)
     {
         ArgumentNullException.ThrowIfNull(storage);
@@ -116,10 +105,6 @@ public sealed partial class DocumentCatalog
     /// <see cref="Open"/> checks again as it attaches the indexes. Registration records
     /// carry no MVCC stamps, so they read the same before and after the recovery scrub.
     /// </summary>
-    /// <param name="storage">The storage that holds the index registrations and trees.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="storage"/> is null.</exception>
-    /// <exception cref="IndexFormatException">A tree, full-text, vector, planar or geospatial index uses an unsupported page format.</exception>
-    /// <exception cref="DocumentCatalogException">A metadata header or index registration is malformed or unsupported.</exception>
     public static void EnsureIndexFormat(DocumentStorage storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
@@ -151,12 +136,6 @@ public sealed partial class DocumentCatalog
         HnswIndexManager.EnsureFormat(storage, live.Where(item => item.Definition.Kind == IndexKind.Hnsw).Select(GraphRegistration));
     }
 
-    /// <summary>Finds a collection visible through a snapshot.</summary>
-    /// <param name="name">The case-sensitive collection name.</param>
-    /// <param name="snapshot">The reader's visibility snapshot.</param>
-    /// <returns>The visible collection, or null.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="DocumentCatalogException">A persisted catalog record is malformed.</exception>
     public DocumentCollectionMetadata? FindCollection(string name, TransactionSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -167,11 +146,9 @@ public sealed partial class DocumentCatalog
         }
     }
 
-    /// <summary>Lists collections visible through a snapshot, ordered by ordinal name.</summary>
-    /// <param name="snapshot">The reader's visibility snapshot.</param>
-    /// <returns>The visible collection metadata.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="DocumentCatalogException">A persisted catalog record is malformed.</exception>
+    /// <summary>
+    /// Lists collections visible through a snapshot, ordered by ordinal name.
+    /// </summary>
     public IReadOnlyList<DocumentCollectionMetadata> GetCollections(TransactionSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -189,18 +166,6 @@ public sealed partial class DocumentCatalog
         }
     }
 
-    /// <summary>Creates or replaces a collection metadata version in the supplied transaction.</summary>
-    /// <param name="collection">The complete collection metadata.</param>
-    /// <param name="context">The logical transaction owning the mutation.</param>
-    /// <param name="cancellationToken">Cancels the operation before physical application.</param>
-    /// <returns>A task representing the operation.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// The collection identity or name is invalid, or a schema-owned collection names no owning schema.
-    /// </exception>
-    /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
-    /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>
     public async ValueTask SaveCollectionAsync(DocumentCollectionMetadata collection, TransactionContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -223,16 +188,9 @@ public sealed partial class DocumentCatalog
         await SaveAsync(new CatalogRecord(collection, null), previous, context, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Tombstones a collection metadata version in the supplied transaction.</summary>
-    /// <param name="collectionId">The stable collection identity.</param>
-    /// <param name="context">The logical transaction owning the mutation.</param>
-    /// <param name="cancellationToken">Cancels the operation before physical application.</param>
-    /// <returns>A task representing the operation.</returns>
-    /// <remarks>The caller handles ownership enforcement and deletion of contained documents.</remarks>
-    /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
-    /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
-    /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>
+    /// <summary>
+    /// The caller enforces ownership and deletes the contained documents in the same transaction.
+    /// </summary>
     public async ValueTask DeleteCollectionAsync(Guid collectionId, TransactionContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -252,13 +210,6 @@ public sealed partial class DocumentCatalog
         await DeleteAsync(previous, context, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Finds a document metadata version visible through a snapshot.</summary>
-    /// <param name="collectionId">The stable collection identity.</param>
-    /// <param name="name">The case-sensitive document name.</param>
-    /// <param name="snapshot">The reader's visibility snapshot.</param>
-    /// <returns>The visible document metadata, or null.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="DocumentCatalogException">A persisted catalog record is malformed.</exception>
     public DocumentCatalogEntry? FindDocument(Guid collectionId, string name, TransactionSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -269,13 +220,9 @@ public sealed partial class DocumentCatalog
         }
     }
 
-    /// <summary>Lists visible document metadata, optionally filtered by an ordinal name prefix.</summary>
-    /// <param name="collectionId">The stable collection identity.</param>
-    /// <param name="prefix">The case-sensitive name prefix, or null for all names.</param>
-    /// <param name="snapshot">The reader's visibility snapshot.</param>
-    /// <returns>The visible document metadata ordered by ordinal name.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
-    /// <exception cref="DocumentCatalogException">A persisted catalog record is malformed.</exception>
+    /// <summary>
+    /// Lists visible documents in ordinal name order with an optional ordinal prefix.
+    /// </summary>
     public IReadOnlyList<DocumentCatalogEntry> GetDocuments(Guid collectionId, string? prefix, TransactionSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -355,22 +302,11 @@ public sealed partial class DocumentCatalog
         return names;
     }
 
-    /// <summary>Creates or replaces document metadata in the supplied transaction.</summary>
-    /// <param name="document">The complete document metadata and chunk head reference.</param>
-    /// <param name="context">The logical transaction owning the mutation.</param>
-    /// <param name="cancellationToken">Cancels the operation before physical application.</param>
-    /// <returns>A task representing the operation.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
-    /// <exception cref="ArgumentException">The document identity, name, or length is invalid.</exception>
-    /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
-    /// <exception cref="DocumentCatalogException">An indexed scalar, full-text term or text vector exceeds
-    /// its index limit, the required analyzer is unavailable, a point falls outside the planar extent (CD02032),
-    /// or vector or spatial maintenance exceeds the statement grant (CD05018).</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
-    /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>
-    public ValueTask SaveDocumentAsync(DocumentCatalogEntry document, TransactionContext context, CancellationToken cancellationToken = default)
-        => SaveDocumentAsync(document, context, cancellationToken, long.MaxValue);
-
+    /// <summary>
+    /// Saves the chunk reference and maintains the indexes in the writer's transaction.
+    /// Index maintenance shares the remaining statement grant (CD05018). A point outside
+    /// the planar extent fails with CD02032. Text terms and vectors have separate size limits.
+    /// </summary>
     internal async ValueTask SaveDocumentAsync(DocumentCatalogEntry document, TransactionContext context, CancellationToken cancellationToken,
         long remainingMemory)
     {
@@ -389,22 +325,11 @@ public sealed partial class DocumentCatalog
         await SaveAsync(new CatalogRecord(null, document), previous, context, cancellationToken, remainingMemory).ConfigureAwait(false);
     }
 
-    /// <summary>Tombstones document metadata in the supplied transaction.</summary>
-    /// <param name="collectionId">The stable collection identity.</param>
-    /// <param name="name">The case-sensitive document name.</param>
-    /// <param name="context">The logical transaction owning the mutation.</param>
-    /// <param name="cancellationToken">Cancels the operation before physical application.</param>
-    /// <returns>A task representing the operation.</returns>
-    /// <remarks>The caller tombstones the content chain in the same logical transaction.</remarks>
-    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="context"/> is null.</exception>
-    /// <exception cref="DocumentCatalogException">The catalog cannot extract the existing document's index keys or full-text terms,
-    /// or vector or spatial maintenance exceeds the statement grant (CD05018).</exception>
-    /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
-    /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>
-    public ValueTask DeleteDocumentAsync(Guid collectionId, string name, TransactionContext context, CancellationToken cancellationToken = default)
-        => DeleteDocumentAsync(collectionId, name, context, cancellationToken, long.MaxValue);
-
+    /// <summary>
+    /// The caller tombstones the content chain in the same logical transaction.
+    /// Rebuilding index keys and text terms needs the existing content, and vector
+    /// and spatial maintenance use the remaining statement grant (CD05018).
+    /// </summary>
     internal async ValueTask DeleteDocumentAsync(Guid collectionId, string name, TransactionContext context, CancellationToken cancellationToken,
         long remainingMemory)
     {
@@ -717,7 +642,7 @@ public sealed partial class DocumentCatalog
 
     private sealed class DebugView
     {
-        public DebugView(global::Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalog value)
+        public DebugView(global::Assimalign.Cohesion.Database.Documents.Internal.DocumentCatalog value)
         {
             _ = value;
         }

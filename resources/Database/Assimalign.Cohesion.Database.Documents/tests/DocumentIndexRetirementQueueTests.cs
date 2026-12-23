@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
 namespace Assimalign.Cohesion.Database.Documents.Tests;
 
 [Collection("Document index concurrency")]

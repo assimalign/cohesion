@@ -225,11 +225,11 @@ component for model-specific layouts over the shared kernel. Internal types unde
 `src/Internal/Catalog/` and `src/Internal/Storage/` use the model namespace plus
 `.Internal`. Public storage types live in `src/Storage/`.
 
-SQL and KeyValuePair have internal catalogs. KeyValuePair keeps its index registrations
-and entry-space format marker in `src/Internal/Catalog/`. Each of these catalogs exposes
-only its exception, `SqlCatalogException` or `KeyValueCatalogException`, in the model
-namespace under `src/Exceptions/`. Documents and Graph also expose public catalog types
-in `src/Catalog/`. The Blob catalog is entirely internal.
+All five catalogs are internal. KeyValuePair keeps index registrations and its entry-space
+format marker in the catalog. SQL and KeyValuePair expose `SqlCatalogException` and
+`KeyValueCatalogException` in their model namespaces. Documents exposes
+`DocumentConstraintViolationException`. The public Graph definition types belong to
+`GraphSchema` and live in `src/ValueObjects/`.
 
 The dependency direction is engine → Catalog → Storage → shared kernel. Storage
 must use no catalog or engine types, and the catalog must use no engine types.

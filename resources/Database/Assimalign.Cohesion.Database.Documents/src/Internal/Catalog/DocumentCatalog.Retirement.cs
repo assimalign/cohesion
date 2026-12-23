@@ -7,13 +7,12 @@ using System.Text;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing.Internal;
-using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-public sealed partial class DocumentCatalog
+internal sealed partial class DocumentCatalog
 {
     // Apply gate -> registry -> catalog monitor, as in Graph. Failure rebuilds only
     // take registry/catalog monitors and never wait for apply admission under them.

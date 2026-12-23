@@ -1,6 +1,5 @@
 using System;
 
-using Assimalign.Cohesion.Database.Graph.Catalog;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
@@ -64,11 +63,11 @@ internal sealed record CatalogRecord
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Graph.Catalog.GraphLabelMetadata? Label => _target.Label;
-        public global::Assimalign.Cohesion.Database.Graph.Catalog.GraphRelationshipTypeMetadata? RelationshipType => _target.RelationshipType;
-        public global::Assimalign.Cohesion.Database.Graph.Catalog.GraphPropertyKeyMetadata? Property => _target.Property;
-        public global::Assimalign.Cohesion.Database.Graph.Catalog.GraphIndexMetadata? Index => _target.Index;
-        public global::Assimalign.Cohesion.Database.Graph.Catalog.GraphConstraintMetadata? Constraint => _target.Constraint;
+        public global::Assimalign.Cohesion.Database.Graph.GraphLabelMetadata? Label => _target.Label;
+        public global::Assimalign.Cohesion.Database.Graph.GraphRelationshipTypeMetadata? RelationshipType => _target.RelationshipType;
+        public global::Assimalign.Cohesion.Database.Graph.GraphPropertyKeyMetadata? Property => _target.Property;
+        public global::Assimalign.Cohesion.Database.Graph.GraphIndexMetadata? Index => _target.Index;
+        public global::Assimalign.Cohesion.Database.Graph.GraphConstraintMetadata? Constraint => _target.Constraint;
         public GraphTypeDeclaration? GraphType => _target.GraphType;
         public GraphNodeTypeDeclaration? NodeType => _target.NodeType;
         public GraphEdgeTypeDeclaration? EdgeType => _target.EdgeType;
