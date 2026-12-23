@@ -269,10 +269,10 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-An explicit create in a directory without its data file reports CK06004.
+Without a data file, an explicit create reports CV06106 for an empty directory or
+only empty sidecars and CK06004 for journal or backup bytes or foreign entries.
 A direct storage open reports CK06005 if the data file is absent. In-memory and file-backed
-strategies share the same condition identities. The orphan-directory format text is resourced
-through this assembly's existing Engine binding; no new public helper or reference is required.
+strategies share the same condition identities.
 
 ## Model failure producer completion
 

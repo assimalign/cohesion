@@ -57,5 +57,6 @@ The parent kills the process, then verifies temp sweeping, unpublished-owner rec
 the unchanged source and successful retry. Neither stop introduces durable state (#1789).
 
 The `database-lease-probe` mode exercises the [file ownership rules](../../../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
-in a child process with Unix file locking disabled. It verifies that all five models preserve
-the files when they cannot prove exclusive ownership for a restart or drop.
+in a child process with Unix file locking disabled. In all five models, a declared
+restart preserves the files without proof of exclusive ownership. An explicit drop
+still removes them.

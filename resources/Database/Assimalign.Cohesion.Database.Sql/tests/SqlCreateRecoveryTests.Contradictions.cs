@@ -144,7 +144,13 @@ public sealed partial class SqlCreateRecoveryTests
         }
         var image = strategy.GetDurableImage("sales");
         if (fault == "partial-page") { image.Data = [.. image.Data, 1]; }
-        if (fault == "torn-before-marker") { image.Data[StorageHeaderSlotFormat.Slot1Offset] = 1; }
+        if (fault == "torn-before-marker")
+        {
+            // The namespace commit establishes a resumable prefix, but a torn
+            // completion slot requires the format marker to have committed too.
+            image = await CaptureCreationAsync("dbo", Collation.Binary, StorageCommitDurability.Synchronous, token);
+            image.Data[StorageHeaderSlotFormat.Slot1Offset] = 1;
+        }
         StorageHeaderSlotFormat.TryReadSlot(image.Data, 0, out var first).ShouldBeTrue();
         first.Generation.ShouldBe(1L);
         WriteImage(image);
@@ -173,7 +179,7 @@ public sealed partial class SqlCreateRecoveryTests
         FormatProbeCrash.AssertUnchanged(_root, before);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - A short primary restarts only on declaration with empty sidecars")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - A verified slot or journal protects even a short primary from restart")]
     [InlineData(0, false, false)]
     [InlineData(1, false, false)]
     [InlineData(Page.Size - 1, false, false)]
@@ -183,13 +189,14 @@ public sealed partial class SqlCreateRecoveryTests
     [InlineData(1, true, true)]
     public async Task CreateDatabaseAsync_IncompleteInitialPages_ShouldPreserveEvidenceOrFollowTheRemedyAsync(int length, bool sidecars, bool journal)
     {
-        // Arrange: retain only the original, generation-one header.
+        // Arrange: only the full page carries a verified generation-one slot.
         var token = TestTimeout.Token();
         string directory = Directory.CreateDirectory(Path.Combine(_root, "sales")).FullName;
         var image = await CaptureCreationAsync("empty", Collation.Binary, StorageCommitDurability.Synchronous, token);
         StorageHeaderSlotFormat.TryReadSlot(image.Data, 0, out var first).ShouldBeTrue();
         first.Generation.ShouldBe(1L);
         image.Data.AsSpan(StorageHeaderSlotFormat.Slot1Offset, StorageHeaderSlotFormat.SlotSize).ContainsAnyExcept((byte)0).ShouldBeFalse();
+        bool preserve = journal || length == Page.Size;
         File.WriteAllBytes(Path.Combine(directory, "sql.dat"), length == Page.Size ? image.Data[..Page.Size] : new byte[length]);
         if (sidecars)
         {
@@ -213,19 +220,20 @@ public sealed partial class SqlCreateRecoveryTests
             create.Message.ShouldBe(open.Message);
             create.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
             open.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
-            open.Message.ShouldContain(journal ? "Preserve all files and restore the complete file set from backup"
-                : "DropDatabaseAsync, then call CreateDatabaseAsync again", Case.Sensitive);
-            open.Message.ShouldNotContain(journal ? "DropDatabaseAsync" : "restore", Case.Sensitive);
+            open.Message.ShouldContain(preserve ? "Preserve all files and restore the complete file set from backup"
+                : "DropDatabaseAsync and then CreateDatabaseAsync to start again", Case.Sensitive);
+            open.Message.ShouldNotContain(preserve ? "DropDatabaseAsync" : "restore", Case.Sensitive);
             engine.TryGetDatabase("sales", out _).ShouldBeFalse();
         }
         FormatProbeCrash.AssertUnchanged(_root, before);
-        if (journal)
+        if (preserve)
         {
             var refusal = await Should.ThrowAsync<DatabaseException>(async () =>
             {
                 await using var unexpected = await Declare(Collation.Binary).BuildAsync(token);
             });
             refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
+            refusal.Message.ShouldContain("Preserve all files and restore the complete file set from backup", Case.Sensitive);
             FormatProbeCrash.AssertUnchanged(_root, before);
             return;
         }

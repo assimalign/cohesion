@@ -1445,9 +1445,8 @@ lost acknowledged commits. No sidecar is silently recreated, even beside an empt
 database. Preserve ambiguous files and restore a complete backup. This follows Neo4j's
 missing-log refusal (community/configuration/src/main/java/org/neo4j/configuration/GraphDatabaseSettings.java:697-698;
 community/kernel/src/main/java/org/neo4j/kernel/recovery/Recovery.java:1146-1153).
-A declaration can restart with any subset of the three files when the data file is
-absent or at most one page and the journal and backup are absent or empty. This
-includes empty sidecars alone and every intermediate step of a stopped restart.
+Before any header slot verifies, only a declared create can start over, subject to
+the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create).
 Explicit open and create name `DropDatabaseAsync` then `CreateDatabaseAsync`.
 With surviving sidecar bytes and no data file, finish a known drop or preserve all
 files and restore the complete set from backup. A clean-close journal beside a

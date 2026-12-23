@@ -272,7 +272,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         AssertUnchanged(before);
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - CREATE DATABASE: every accepted crash image contains dbo")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - CREATE DATABASE: every crash image completes through a declaration with dbo")]
     public async Task CreateDatabaseAsync_EveryCrashPoint_ShouldPublishDboBeforeCurrentFormat()
     {
         // Arrange
@@ -294,22 +294,19 @@ public sealed class SqlDataStorageFormatTests : IDisposable
             string root = Path.Combine(_rootPath, point.ToString(System.Globalization.CultureInfo.InvariantCulture));
             bool exists = image.StorageExists(testDatabase);
             bool ready = false;
-            bool shortPrimary = false;
-            bool unwrittenPage = false;
             if (exists)
             {
                 string directory = Directory.CreateDirectory(Path.Combine(root, testDatabase)).FullName;
                 image.WriteDurableImages(testDatabase, directory);
-                var data = image.GetDurableImage(testDatabase).Data;
-                shortPrimary = data.Length <= Page.Size;
-                unwrittenPage = data.Length == 2 * Page.Size && !data.AsSpan(Page.Size).ContainsAnyExcept((byte)0);
-                ready = !shortPrimary && StorageHeaderSlotFormat.TryReadSlot(data, 1, out var slot) && slot.Generation > 1;
-                if (shortPrimary) { preHeader++; }
+                var files = image.GetDurableImage(testDatabase);
+                ready = StorageHeaderSlotFormat.TryReadSlot(files.Data, 1, out var slot) && slot.Generation > 1;
+                if (!ready && !StorageHeaderSlotFormat.TryReadSlot(files.Data, 0, out _)) { preHeader++; }
+                bool unfinished = !ready && files.Journal.Length == 0 && files.Backup.Length == 0;
                 if (ready) { established++; }
                 var before = FormatProbeCrash.Snapshot(root);
                 await using var engine = SqlDatabaseEngine.Create("creation-image", new() { RootPath = root });
                 var refused = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync(testDatabase, token));
-                refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(shortPrimary ? "CS03401" : "CK03001");
+                refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(unfinished ? "CS03401" : "CK03001");
                 FormatProbeCrash.AssertUnchanged(root, before);
                 if (ready)
                 {
@@ -321,7 +318,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
                 {
                     var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync(testDatabase, token));
                     failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
-                    failure.Message.ShouldContain(unwrittenPage ? "Preserve all files" : "CreateDatabaseAsync", Case.Sensitive);
+                    failure.Message.ShouldContain("CreateDatabaseAsync", Case.Sensitive);
                     FormatProbeCrash.AssertUnchanged(root, before);
                 }
             }
@@ -332,16 +329,6 @@ public sealed class SqlDataStorageFormatTests : IDisposable
                 sql.Options.RootPath = root;
                 sql.AddDatabase(testDatabase);
             });
-            if (unwrittenPage)
-            {
-                // Extension can reach disk before the initial data page. The directory
-                // has two pages, but page one cannot establish a valid creation prefix.
-                var before = FormatProbeCrash.Snapshot(root);
-                var failure = Should.Throw<DatabaseException>(() => builder.Build(token));
-                failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
-                FormatProbeCrash.AssertUnchanged(root, before);
-                continue;
-            }
             await using var application = builder.Build(token);
             var declared = application.Context.GetEngine("creation-build").ShouldBeOfType<SqlDatabaseEngine>();
             declared.TryGetDatabase(testDatabase, out SqlDatabase? built).ShouldBeTrue();
@@ -422,7 +409,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         refusal.ShouldBeOfType<SqlDataStorageFormatException>();
         refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06001");
         refusal.Message.ShouldStartWith(
-            $"Database '{testDatabase}' cannot be opened: its data file was refused. {StorageFormatException.ErrorCode}: ",
+            $"Database '{testDatabase}' cannot be opened: its files were refused. {StorageFormatException.ErrorCode}: ",
             Case.Sensitive);
         refusal.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
         refusal.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);

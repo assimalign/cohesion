@@ -114,6 +114,7 @@ public sealed class CrashSimulationStream : IFileSystemFileHandle
         {
             _durable = _live.ToArray();
         }
+        _crashPoint?.Flushed?.Invoke(_name, durable);
     }
 
     /// <inheritdoc />

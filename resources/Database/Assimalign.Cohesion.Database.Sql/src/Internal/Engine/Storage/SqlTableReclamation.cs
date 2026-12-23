@@ -15,6 +15,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed class SqlTableReclamation
 {
     internal const int BatchSize = 32;
+    private const int bracketsPerPass = 64;
     private readonly SqlDatabase _database;
     private readonly object _readersLock = new();
     private readonly object _runLock = new();
@@ -23,6 +24,7 @@ internal sealed class SqlTableReclamation
     private readonly Dictionary<ulong, Pending> _pending = new();
     private readonly CancellationTokenSource _stop = new();
     private long _epoch;
+    private long _lastBracketEpoch = -1;
     private long _reclaimedPages;
     private int _discover = 1;
     private int _pendingCount;
@@ -121,9 +123,17 @@ internal sealed class SqlTableReclamation
                     catch { Volatile.Write(ref _discover, 1); throw; }
                 }
 
-                foreach (var pending in _pending.Values.ToArray())
+                // Dictionary slots are reused as owners finish. Resume in discovery
+                // order so newly discovered owners cannot jump ahead of waiting ones.
+                var owners = _pending.Values.ToArray();
+                Array.Sort(owners, static (left, right) => left.Epoch.CompareTo(right.Epoch));
+                int start = 0;
+                while (start < owners.Length && owners[start].Epoch <= _lastBracketEpoch) { ++start; }
+                int brackets = 0;
+                for (int i = 0; i < owners.Length && brackets < bracketsPerPass; ++i)
                 {
                     token.ThrowIfCancellationRequested();
+                    var pending = owners[(start + i) % owners.Length];
                     // A prepared TRUNCATE owner can become live atomically with removal of
                     // its intent, then later retire with a NEW intent for that same identity.
                     // Recheck the incarnation after the pins clear, before touching pages;
@@ -171,6 +181,9 @@ internal sealed class SqlTableReclamation
                             return;
                         }
                         using var bracket = _database.DataStorage.BeginTransaction("SqlTableReclamation", unchecked((long)pending.ObjectId));
+                        // Even a batch that rolls back gives the next owner its turn.
+                        _lastBracketEpoch = pending.Epoch;
+                        ++brackets;
                         reclaimed = _database.DataStorage.FreeOwnerPages(bracket, pending.ObjectId, BatchSize);
                         BeforeBatchCommit?.Invoke(pending.ObjectId, token);
                         token.ThrowIfCancellationRequested();
@@ -181,8 +194,8 @@ internal sealed class SqlTableReclamation
                             Interlocked.Add(ref _reclaimedPages, reclaimed);
                         }
                     }
-                    // Statements can join the durability group after gate release. Only
-                    // intent removal requires the reclaimed pages to be durable.
+                    // Wait for this batch's durability after releasing the gate so
+                    // other statements can join the same flush.
                     _database.DataStorage.EnsureCommitDurable(commitLsn);
                     // The crossing append can wake a checkpoint while this bracket is
                     // still active. Retry after it closes. Due persists until checkpoint,
@@ -198,8 +211,8 @@ internal sealed class SqlTableReclamation
                     if (reclaimed < BatchSize && !_database.DataStorage.HasOwnerPages(pending.ObjectId) &&
                         _database.DataStorage.GetOwnerIndexPageCount(pending.ObjectId) == 0)
                     {
-                        // Data durability precedes intent removal. A crash in between just
-                        // visits the remaining owner directory again; freed pages have no owner.
+                        // The journal orders intent removal after the last batch. A crash
+                        // between them leaves an empty owner directory to visit again.
                         token.ThrowIfCancellationRequested();
                         _database.Catalog.CompleteTableReclamationAsync(pending.ObjectId, pending.Intent, token).GetAwaiter().GetResult();
                         _pending.Remove(pending.ObjectId);

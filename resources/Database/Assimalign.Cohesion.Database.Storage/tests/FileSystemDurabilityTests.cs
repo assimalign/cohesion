@@ -83,7 +83,9 @@ public sealed class FileSystemDurabilityTests
     public void ComposedNonDurableStorage_CommitFailsWithoutAcknowledgingDurability(StorageCommitDurability durability)
     {
         using var fileSystem = CreateInMemoryFileSystem();
-        var storage = HarnessStorage.Create(fileSystem);
+        // Give creation a sync-capable data file. The journal remains on the
+        // non-durable provider whose commit refusal this test exercises.
+        var storage = HarnessStorage.Create(fileSystem, new StorageStream(new SimulatedDurableFileHandle()));
         try
         {
             storage.CommitDurability = durability;
@@ -209,17 +211,17 @@ public sealed class FileSystemDurabilityTests
 
     private sealed class HarnessStorage : Storage
     {
-        private HarnessStorage(IFileSystem fileSystem)
-            : base(StorageModel.Custom, StorageStream.FromFile("database.dat", fileSystem),
+        private HarnessStorage(IFileSystem fileSystem, StorageStream? data)
+            : base(StorageModel.Custom, data ?? StorageStream.FromFile("database.dat", fileSystem),
                    StorageStream.FromFile("database.log", fileSystem),
                    StorageStream.FromFile("database.bak", fileSystem)) { }
 
         public long JournalDurableLsn => WriteAheadLog.DurableLsn;
         public long JournalLastLsn => WriteAheadLog.LastLsn;
 
-        public static HarnessStorage Create(IFileSystem fileSystem)
+        public static HarnessStorage Create(IFileSystem fileSystem, StorageStream? data = null)
         {
-            var storage = new HarnessStorage(fileSystem);
+            var storage = new HarnessStorage(fileSystem, data);
             storage.InitializeNew((Name)"durability-regression");
             return storage;
         }

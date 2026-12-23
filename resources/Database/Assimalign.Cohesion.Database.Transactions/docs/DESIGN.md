@@ -1682,6 +1682,8 @@ The recovery sequence preserves the journal until all its consumers finish.
    storage bracket.
 5. `CompleteRecovery` checkpoints after both purges, before sessions can begin.
    Earlier truncation would erase the lifecycle records needed to classify index entries.
+   SQL skips `CompleteRecovery` on a clean open because the checkpoint already
+   describes an idle database.
    SQL and KeyValuePair keep checkpoint requests from interrupting recovery. A
    declared create resuming bootstrap defers the checkpoint until its final catalog
    commit, then forces a coordinated checkpoint to record completion.

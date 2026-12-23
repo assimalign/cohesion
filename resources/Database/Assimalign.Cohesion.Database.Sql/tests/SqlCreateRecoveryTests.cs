@@ -117,6 +117,80 @@ public sealed partial class SqlCreateRecoveryTests : IDisposable
         database!.Catalog.Tables.ShouldHaveSingleItem().Name.ShouldBe("orders");
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Verify: an unfinished creation names working remedies and changes no files")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task BuildAsync_VerifyUnfinishedCreation_ShouldGiveWorkingRemediesAsync(bool verifiedHeader, bool apply)
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        var image = await CaptureCreationAsync("empty", Collation.Binary, StorageCommitDurability.Synchronous, token);
+        if (!verifiedHeader) { image.Data.AsSpan(0, Page.Size).Clear(); }
+        WriteImage(image);
+        var before = FormatProbeCrash.Snapshot(_root);
+        var builder = SqlDatabaseEngine.CreateBuilder("verify");
+        builder.Options.RootPath = _root;
+        builder.AddDatabase("sales", database => database.Provisioning = SqlProvisioningMode.Verify);
+
+        // Act
+        var refusal = await Should.ThrowAsync<DatabaseException>(async () =>
+        {
+            await using var unexpected = await builder.BuildAsync(token);
+        });
+
+        // Assert
+        refusal.Message.ShouldBe("CS03103: SQL engine 'verify', database 'sales': creation did not finish. Verify mode cannot finish it. " +
+            "Declare the database in Apply mode, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.");
+        refusal.InnerException.ShouldBeOfType<DatabaseNotFoundException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
+        FormatProbeCrash.AssertUnchanged(_root, before);
+        if (apply)
+        {
+            await using var engine = await Declare(Collation.Binary).BuildAsync(token);
+            await AssertUsableAfterRestartAsync(engine, await engine.OpenDatabaseAsync("sales", token), Collation.Binary, token);
+        }
+        else
+        {
+            await using var engine = SqlDatabaseEngine.Create("replace", new() { RootPath = _root });
+            await engine.DropDatabaseAsync("sales", token);
+            await AssertUsableAfterRestartAsync(engine, await engine.CreateDatabaseAsync("sales", token), Collation.Binary, token);
+        }
+    }
+
+    /// <summary>
+    /// Verify preserves the interrupted-drop remedy and the underlying diagnostic.
+    /// </summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Verify: an interrupted drop retains its remedy and journal")]
+    public async Task BuildAsync_VerifyInterruptedDrop_ShouldReportTheStorageRefusalAsync()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        var image = await CaptureCreationAsync("checkpoint", Collation.Binary, StorageCommitDurability.Synchronous, token);
+        image.Journal.ShouldNotBeEmpty();
+        WriteImage(image);
+        File.Delete(Path.Combine(_root, "sales", "sql.dat"));
+        var before = FormatProbeCrash.Snapshot(_root);
+        var builder = SqlDatabaseEngine.CreateBuilder("verify");
+        builder.Options.RootPath = _root;
+        builder.AddDatabase("sales", database => database.Provisioning = SqlProvisioningMode.Verify);
+
+        // Act
+        var refusal = await Should.ThrowAsync<DatabaseException>(async () =>
+        {
+            await using var unexpected = await builder.BuildAsync(token);
+        });
+
+        // Assert
+        var missing = refusal.InnerException.ShouldBeOfType<DatabaseNotFoundException>();
+        missing.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06004");
+        missing.Message.ShouldBe("Database 'sales' has files without a data file. If the database was being dropped, " +
+            "finish with DropDatabaseAsync, or otherwise preserve the files and restore the complete set from backup.");
+        refusal.Message.ShouldBe($"CS03103: SQL engine 'verify', database 'sales': {missing.Message}");
+        FormatProbeCrash.AssertUnchanged(_root, before);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - A declared resume installs its collation before the first text index")]
     [InlineData(false, "dbo")]
     [InlineData(true, "dbo")]

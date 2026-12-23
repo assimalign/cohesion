@@ -495,20 +495,33 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   - **The reported name.** `GetOpenedName` returns the spelling the data set's storage header
     kept from the create, whatever spelling opened the database, so the name a database reports
     never depends on its caller. The header holds 128 bytes of name, which every valid name fits.
-  - **An interrupted create.** A declared build can start over in a directory containing
-    any subset of its own files. The primary must be absent or at most one page and
-    the journal and backup absent or empty. Links, subdirectories and other entries
-    prevent automatic removal.
-    Every removal leaves another subset that the next build can retry. Open signals
-    absence to the builder and create checks the whole directory again. An explicit open
-    or create gives the model's coded instruction to call `DropDatabaseAsync` then
-    `CreateDatabaseAsync`. With surviving journal or backup bytes and no data file,
-    finish a known drop with `DropDatabaseAsync`, otherwise preserve everything and
-    restore the complete set from backup.
-    For SQL and KeyValuePair, `DatabaseCreation` also checks the verified header slots
-    and counts creation commits. Only a declared create can resume a valid prefix
-    in place. The model checks its own records. A header generation above one proves
-    that the creation checkpoint finished and rules out resumption.
+  - <a id="interrupted-create"></a>**An interrupted create.** A declared build can
+    start over only when the directory contains nothing except a subset of the
+    database's three regular files. The journal and backup must be empty or absent.
+    The primary must be absent or at most two pages long, with every existing byte
+    after the header of page 1 zero. A verified slot in a shortened file rules out
+    restart. With both pages present, the highest generation a restart allows
+    depends on the model.
+
+    - Blob, Documents and Graph allow no verified slot (generation limit 0).
+      Generation 1 completes creation and open checkpoints before a session can commit.
+    - SQL and KeyValuePair allow generation 1. The header can verify even if the
+      second creation sync failed. Starting over writes both pages under a new
+      storage id before the model commits anything.
+
+    An ordinary open or create names both remedies, declaration and explicit
+    `DropDatabaseAsync` followed by `CreateDatabaseAsync`. For a declaration, open
+    signals absence to the builder and create rechecks the directory. A restart
+    removes the sidecars first and the primary last. Every subset it leaves after
+    an interruption still meets the rule. With surviving journal or backup bytes
+    and no data file, finish a known drop with `DropDatabaseAsync`, otherwise
+    preserve everything and restore the complete set from backup.
+
+    SQL and KeyValuePair resume a valid creation prefix in place only on a
+    declaration. Journal bytes or a third page establish that both creation
+    syncs succeeded under durable policies. `DatabaseCreation` checks both slots
+    and counts creation commits. The model checks its own records. A generation
+    above one proves that the creation checkpoint finished and rules out resumption.
     The [file ownership rules](#file-ownership-during-creation-and-drop) govern
     whether a restart may remove files.
 
@@ -560,8 +573,14 @@ automatic restart and explicit drop. A conflict reports `CK06008`, names the
 database and asks the caller to close the other engine or process and retry.
 A complete database can coexist with unrelated files, subdirectories and file
 links. Its busy check covers only this model's files.
-An ordinary open of a complete database keeps the
-engine's normal `FileShare.Read` sharing.
+An ordinary open keeps the engine's normal `FileShare.Read` sharing. The first
+look runs only for a regular primary of at most two pages when both sidecars
+are absent or empty. It reads page 0 and, if needed, the body of page 1 using
+a read-only handle that shares reading, writing and deletion. Its brief shared
+lock on Unix can conflict with an exclusive restart or drop lease, which gives
+`CK06008`. Any other read error gives no evidence for restart. An ordinary
+refusal for an established database missing a sidecar uses the directory
+listing without taking a lease.
 
 A symbolic link or junction has both the `ReparsePoint` attribute and a
 non-null `LinkTarget`. Other reparse points behave as ordinary files or
@@ -575,13 +594,17 @@ any link inside it with `CK06004` before removing anything.
 On Windows the lease requests read access with `FileShare.Read | FileShare.Delete`.
 A reader sharing all access can coexist. Denying write sharing conflicts with
 existing writers and excludes new ones while allowing deletion by path. On Unix
-the lease requests read/write access and `FileShare.None`. A second exclusive
-open must conflict on each file. The decision is local to that directory and call.
+the lease requests read/write access and `FileShare.None`. A second open with
+the engine's `FileAccess.ReadWrite` and `FileShare.Read` must conflict on each
+file. On NFS, SMB and CIFS .NET takes no lock for that engine handle even when
+the exclusive handle locks. The decision is local to that directory and call.
 If any probe cannot establish exclusion, the engine releases the handles and
 classifies a fresh listing without a busy check. A complete database can open.
 
 Only automatic removal requires verified exclusion. The engine rechecks the
-whole directory and uses the locked lengths before deleting any file. Without
+whole directory, lengths and [restart conditions](#interrupted-create) through
+the held files before deleting anything. A creator that finished in the meantime
+leaves a complete database to open. Without
 proof, a declared restart refuses with `CK06004`
 and keeps every file. The message explains the missing locks and directs
 the caller who has ruled out other users to call `DropDatabaseAsync`, then
@@ -1718,8 +1741,9 @@ failure's diagnostics and retains the failure as the cause. Shared Engine extens
 internal to each model assembly.
 
 All models attach CK03001 to duplicate logical database/storage creation and CK03002 to ordinary
-logical absence. SQL and KeyValuePair attach CK06004 to orphan-directory creation refusal and
-CK06005 to absent physical storage. Interrupted-creation paths in
+logical absence. Without a data file, SQL and KeyValuePair report CS03401 and CV06106
+respectively for an empty directory or only empty sidecars, CK06004 for sidecar
+bytes or foreign entries and CK06005 for a direct open of absent physical storage. Interrupted-creation paths in
 Documents, Graph and Blob remain model-specific. See [file ownership](#file-ownership-during-creation-and-drop)
 for CK06008 and the cleanup uses of CK06004. Code identities belong to the carrier, never a second message prefix. Protocol
 message kinds and layouts, SQLSTATEs, public interface count and on-disk formats do not change.

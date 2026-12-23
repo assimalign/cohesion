@@ -89,6 +89,92 @@ public sealed partial class SqlTableReclamationTests
         }
     }
 
+    /// <summary>
+    /// A pass bounds the work of one database and resumes in discovery order even after rollback.
+    /// </summary>
+    /// <param name="failFirst">Whether every bracket of the first discovered owner fails.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - RunBatch: Should give each retired owner a turn within the 64 bracket limit")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunBatch_HundredRetiredTables_ShouldBoundEachPassAndResumeInOrderAsync(bool failFirst)
+    {
+        // Arrange: hold the worker outside reclamation so only the explicit passes run.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var release = new ManualResetEventSlim();
+        await using var engine = SqlDatabaseEngine.Create("bounded-reclamation", new()
+        {
+            CheckpointJournalSize = 0,
+            CheckpointInterval = TimeSpan.FromHours(1),
+            MaintenanceInterval = TimeSpan.FromHours(1)
+        });
+        var worker = engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
+        worker.BeforeDatabase = _ => release.Wait(timeout.Token);
+        try
+        {
+            var database = await engine.CreateDatabaseAsync("db", timeout.Token);
+            await using var session = await database.CreateSessionAsync(timeout.Token);
+            async Task<ulong> RetireAsync()
+            {
+                await session.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: timeout.Token);
+                await session.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: timeout.Token);
+                ulong id = TableId(database, "t");
+                await session.ExecuteAsync("DROP TABLE t", cancellationToken: timeout.Token);
+                return id;
+            }
+            for (int i = 0; i < 100; ++i) { await RetireAsync(); }
+            var owners = database.Catalog.CaptureTableReclamations().Select(item => item.ObjectId).ToArray();
+            owners.Length.ShouldBe(100);
+            var reclamation = database.TableReclamation;
+            var completed = new List<ulong>();
+            reclamation.AfterBatch = (owner, _) => completed.Add(owner);
+            var failure = new IOException("Injected failure before reclamation commit.");
+            reclamation.BeforeBatchCommit = (owner, _) =>
+            {
+                if (failFirst && owner == owners[0]) { throw failure; }
+            };
+
+            // Act
+            if (failFirst)
+            {
+                Should.Throw<IOException>(() => reclamation.RunBatch(timeout.Token)).ShouldBeSameAs(failure);
+                reclamation.ReclaimedPages.ShouldBe(0L);
+            }
+            reclamation.RunBatch(timeout.Token);
+
+            // Assert
+            var expected = owners.Skip(failFirst ? 1 : 0).ToList();
+            completed.ShouldBe(expected.Take(64));
+            reclamation.ReclaimedPages.ShouldBe(64L);
+            database.Catalog.CaptureTableReclamations().Length.ShouldBe(36);
+            reclamation.HasWork.ShouldBeTrue();
+            if (failFirst)
+            {
+                // Reuse a freed dictionary slot. The new owner follows all 35
+                // waiting owners before the pass wraps to the failing owner.
+                expected.Add(await RetireAsync());
+                Should.Throw<IOException>(() => reclamation.RunBatch(timeout.Token)).ShouldBeSameAs(failure);
+                database.Catalog.CaptureTableReclamations().ShouldHaveSingleItem().ObjectId.ShouldBe(owners[0]);
+                database.DataStorage.GetOwnerPages(owners[0]).ShouldHaveSingleItem();
+            }
+            else
+            {
+                reclamation.RunBatch(timeout.Token);
+                database.Catalog.CaptureTableReclamations().ShouldBeEmpty();
+                reclamation.HasWork.ShouldBeFalse();
+            }
+            completed.ShouldBe(expected);
+            reclamation.ReclaimedPages.ShouldBe(100L);
+            foreach (ulong owner in expected) { database.DataStorage.GetOwnerPages(owner).ShouldBeEmpty(); }
+            reclamation.BeforeBatchCommit = null;
+        }
+        finally
+        {
+            worker.BeforeDatabase = null;
+            release.Set();
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - RunBatch: Should complete a checkpoint deferred after admission before reclaiming the owner")]
     public async Task RunBatch_CheckpointDueAfterAdmission_ShouldCheckpointBeforeReclaimingOwner()
     {

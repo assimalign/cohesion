@@ -1023,9 +1023,6 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 AnchorChainPageCount: 0),
             _identity,
             ReadOnlySpan<long>.Empty);
-        Data.WritePage((PageId)0L, headerPage);
-        _headerSlot = 0;
-        _headerGeneration = 1;
 
         // Allocate first data page (page 1) — the shared (owner-zero) space's
         // initial write page.
@@ -1036,7 +1033,26 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         RegisterOwnerPage(0, dataHandle.Id, empty: true);
         dataHandle.Dispose();
 
-        _pageManager.FlushAll();
+        // Allocation extended the file to both pages. A verified header must prove that
+        // page 1 reached the medium first, even when the first commit precedes any checkpoint.
+        try
+        {
+            if (_bufferPool.FlushSome(Data, 1) != 1) { throw new StorageIOException(ErrorMessages.PinnedDirtyPages); }
+            FlushData();
+            Data.WritePage((PageId)0L, headerPage);
+            FlushData();
+        }
+        catch
+        {
+            // No storage was returned to the caller. Release its handles without a
+            // shutdown checkpoint that could publish a partially initialized file.
+            _pageManager = null;
+            Dispose();
+            throw;
+        }
+
+        _headerSlot = 0;
+        _headerGeneration = 1;
         _consistency?.AllWrittenBack();
         MarkCheckpointed();
 
@@ -1175,6 +1191,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             if (_recoveredView is null) { StorageEventSource.Log.HeaderReadFallback(this, _headerSlot, header.Generation, header.LsnFloor, headerReadFailure); }
         }
         bool journalHadRecords = _journal!.LastLsn > 0;
+        long checkpointLsn;
 
         // LSNs resume above both the journal's last record and the floor the newest header
         // generation persisted: a checkpoint truncates the journal before it appends its
@@ -1205,7 +1222,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             // floor a lost checkpoint record would leave the redo point at zero, no page would be
             // imaged again, and the next delta of a page would have no image to chain onto. The page
             // scan below can raise it further.
-            long redoLsn = Math.Max(header.LsnFloor, recovery.CheckpointLsn);
+            checkpointLsn = recovery.CheckpointLsn;
+            long redoLsn = Math.Max(header.LsnFloor, checkpointLsn);
 
             // Rebuild the free-space map and the per-owner page directory in one pass
             // over the on-disk page headers. The stream length is the source of truth
@@ -1339,7 +1357,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         // A deferred open-time checkpoint is the owner's to take (an engine's CompleteRecovery);
         // the time backstop counts from the open either way.
         Volatile.Write(ref _lastCheckpointTimestamp, System.Diagnostics.Stopwatch.GetTimestamp());
-        if (!journalHadRecords || checkpointOnOpen)
+        if (!journalHadRecords || checkpointOnOpen || checkpointLsn == _journal.LastLsn)
         {
             Volatile.Write(ref _lastCheckpointLsn, _journal.LastLsn);
         }
@@ -3770,13 +3788,16 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             // write-backs the operating system dropped and truncate the journal that holds them.
             FlushWriteAhead(writeAheadLsn);
             _pageManager.FlushAll();
+            // A refused allocation can leave a free id beyond EOF. Count only whole
+            // physical pages covered by the flush that precedes this slot.
+            long totalPageCount = Data.Length / Page.Size;
             FlushData();
 
             var state = new StorageHeaderSlot(
                 Generation: generation,
                 LsnFloor: lsnFloor,
                 SequenceFloor: sequenceFloor,
-                TotalPageCount: _pageManager.PageCount,
+                TotalPageCount: totalPageCount,
                 FreePageCount: _pageManager.FreePageCount,
                 ModifiedAtUtcTicks: DateTime.UtcNow.Ticks,
                 AnchorCount: anchor.Length,

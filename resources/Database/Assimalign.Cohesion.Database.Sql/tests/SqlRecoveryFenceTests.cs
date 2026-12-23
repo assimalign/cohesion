@@ -79,6 +79,146 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         await AssertRecoveredAsync(reopened, writer, leaf, records, token);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Recovery: two failed fences leave the journal and handles intact")]
+    public async Task OpenDatabaseAsync_BothRecoveryFencesFail_ShouldLeaveStorageOpenForSafeCleanupAsync()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        var (writer, _, leaf, records) = await CaptureCrashAsync(token);
+        string journal = Path.Combine(_root, "sales", "sql.log");
+        byte[] evidence = File.ReadAllBytes(journal);
+        evidence.ShouldNotBeEmpty();
+        var lastFault = new InvalidOperationException();
+        var injected = new UnreadablePurgeException(new UnreadablePurgeException(lastFault));
+        SqlDatabase? attempted = null;
+        await using var engine = SqlDatabaseEngine.Create("recover", new() { RootPath = _root });
+        engine.BeforeProvisioning = database =>
+        {
+            attempted = database;
+            PagePinnedForWrite(database.DataStorage) = page =>
+            {
+                if ((long)page == leaf) { throw injected; }
+            };
+        };
+
+        try
+        {
+            // Act
+            var failure = await Should.ThrowAsync<InvalidOperationException>(async () => await engine.OpenDatabaseAsync("sales", token));
+
+            // Assert
+            failure.ShouldBeSameAs(lastFault);
+            engine.TryGetDatabase("sales", out _).ShouldBeFalse();
+            engine.GetInstanceSnapshot().ShouldBeEmpty();
+            engine.GetStorageSnapshot().ShouldBeEmpty();
+            var storage = attempted.ShouldNotBeNull().DataStorage;
+            storage.IsOffline.ShouldBeFalse();
+            storage.OfflineError.ShouldBeNull();
+            storage.Data.CanRead.ShouldBeTrue();
+            storage.Journal.CanRead.ShouldBeTrue();
+            storage.Backup.CanRead.ShouldBeTrue();
+            using var input = File.Open(journal, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var retained = new byte[checked((int)input.Length)];
+            await input.ReadExactlyAsync(retained, token);
+            retained.AsSpan().StartsWith(evidence).ShouldBeTrue();
+            JournalFrames.Carries(retained.AsSpan(evidence.Length), JournalRecordType.CommitTransaction).ShouldBeTrue();
+            JournalFrames.Carries(retained.AsSpan(evidence.Length), JournalRecordType.Checkpoint).ShouldBeFalse();
+        }
+        finally
+        {
+            engine.BeforeProvisioning = null;
+            if (attempted is not null)
+            {
+                attempted.DataStorage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, "Index recovery failed.", lastFault);
+                await attempted.DisposeAsync();
+            }
+        }
+
+        await AssertRecoveredAsync(await engine.OpenDatabaseAsync("sales", token), writer, leaf, records, token);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Coordinator setup failure releases the binding and fences only a create")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublishDatabase_FailedCoordinatorSetup_ShouldReleaseBindingBeforeRecoveryAsync(bool openExisting)
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        var files = new FaultInjectingJournalSqlStorageStrategy();
+        await using var engine = SqlDatabaseEngine.Create("setup", new() { StorageStrategy = files });
+        if (openExisting) { await (await engine.CreateDatabaseAsync("sales", token)).DisposeAsync(); }
+        var before = openExisting ? files.Capture("sales") : default;
+        var previous = files.LastStorage;
+        engine.EngineOptions.DeferredUndoRetryDelay = TimeSpan.Zero;
+
+        // Act
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            if (openExisting) { await engine.OpenDatabaseAsync("sales", token); }
+            else { await engine.CreateDatabaseAsync("sales", token); }
+        });
+
+        // Assert
+        var storage = files.LastStorage.ShouldNotBeNull();
+        storage.ShouldNotBeSameAs(previous);
+        engine.TryGetDatabase("sales", out _).ShouldBeFalse();
+        engine.GetInstanceSnapshot().ShouldBeEmpty();
+        engine.GetStorageSnapshot().ShouldBeEmpty();
+        storage.Data.CanRead.ShouldBeFalse();
+        storage.Journal.CanRead.ShouldBeFalse();
+        storage.Backup.CanRead.ShouldBeFalse();
+        // A live coordinator prevents a second binding even after the files close.
+        await using var binding = new TransactionCoordinator(storage, storage.WriteAheadJournal, new SqlTransactionRecordSpace(storage));
+        if (openExisting)
+        {
+            storage.OfflineError.ShouldBeNull();
+            var after = files.Capture("sales");
+            after.Data.ShouldBe(before.Data);
+            after.Journal.ShouldBe(before.Journal);
+            after.Backup.ShouldBe(before.Backup);
+        }
+        else
+        {
+            var offline = storage.OfflineError.ShouldNotBeNull();
+            offline.Cause.ShouldBe(StorageOfflineCause.RecoveryInterrupted);
+            offline.Message.ShouldContain("Creation of database 'sales' did not finish.", Case.Sensitive);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Wiring failure closes a completed database without taking it offline")]
+    public async Task PublishDatabase_FailedCheckpointWiring_ShouldReleaseCompletedDatabaseAsync()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using var engine = SqlDatabaseEngine.Create("wiring", new() { RootPath = _root });
+        var active = await engine.CreateDatabaseAsync("active", token);
+        SqlDatabase? constructed = null;
+        engine.BeforeProvisioning = database => constructed = database;
+        long threshold = engine.EngineOptions.CheckpointJournalSize;
+        engine.EngineOptions.CheckpointJournalSize = -1;
+
+        // Act
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(async () => await engine.CreateDatabaseAsync("sales", token));
+
+        // Assert
+        var failed = constructed.ShouldNotBeNull();
+        failed.IsClosed.ShouldBeTrue();
+        var storage = failed.DataStorage;
+        storage.OfflineError.ShouldBeNull();
+        storage.Data.CanRead.ShouldBeFalse();
+        storage.Journal.CanRead.ShouldBeFalse();
+        storage.Backup.CanRead.ShouldBeFalse();
+        engine.TryGetDatabase("sales", out _).ShouldBeFalse();
+        engine.GetStorageSnapshot().ShouldHaveSingleItem().ShouldBeSameAs(active.DataStorage);
+        engine.GetInstanceSnapshot().ShouldHaveSingleItem().ShouldBeSameAs(active);
+        await using (var binding = new TransactionCoordinator(storage, storage.WriteAheadJournal, new SqlTransactionRecordSpace(storage))) { }
+        engine.BeforeProvisioning = null;
+        engine.EngineOptions.CheckpointJournalSize = threshold;
+        var reopened = await engine.OpenDatabaseAsync("sales", token);
+        reopened.Catalog.Namespaces.ShouldHaveSingleItem().Name.ShouldBe("dbo");
+        reopened.Catalog.RecordSpaceFormatVersion.ShouldBe(SqlRowCodec.RecordSpaceFormatVersion);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - Recovery: a forced size request cannot checkpoint a database during scrub or purge")]
     [InlineData("scrub")]
     [InlineData("purge")]

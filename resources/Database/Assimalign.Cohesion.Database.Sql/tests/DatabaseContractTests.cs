@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
+
+using Shouldly;
 
 using Assimalign.Cohesion.Connections.InMemory;
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 using Assimalign.Cohesion.Database.Sql.Storage;
@@ -15,16 +19,34 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
+    private const string offlineCode = "CS04004";
     private static string DataSet => "sql";
+    private static long UnfinishedGeneration => 1;
     private static int PagesAtFirstCommit => 2;
     private static string CreationRefusalCode(bool absent, bool restartable)
-        => absent ? "CK06004" : "CS03401";
+        => absent && !restartable ? "CK06004" : "CS03401";
 
     private static ProtocolMessageFamily Family => SqlProtocol.Family;
     private static SqlDatabaseEngineBuilder CreateBuilder() => SqlDatabaseEngine.CreateBuilder("contracts");
 
     private static DatabaseServer CreateServer(SqlDatabaseEngine engine, InMemoryConnectionListener listener)
         => SqlDatabaseServer.Create(engine, new() { Listener = listener });
+
+    private static async Task WriteDataAsync(SqlDatabase database)
+    {
+        await using var session = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE items (id INT PRIMARY KEY)");
+        await session.ExecuteAsync("INSERT INTO items VALUES (7)");
+    }
+
+    private static async Task<int> ReadDataAsync(SqlDatabase database)
+    {
+        await using var session = await database.CreateSessionAsync();
+        await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT id FROM items");
+        var values = new List<int>();
+        await foreach (var row in result.GetRowsAsync()) { values.Add(Convert.ToInt32(row.GetValue(0))); }
+        return values.ShouldHaveSingleItem();
+    }
 
     private sealed class PausedStrategy : SqlStorageStrategy
     {
@@ -38,7 +60,7 @@ public sealed partial class DatabaseContractTests
         public override SqlStorage CreateStorage(string databaseName)
         {
             var files = _pause.OpenFiles();
-            return SqlStorage.Create(files.Data, files.Journal, files.Backup, databaseName, StorageCommitDurability.None);
+            return SqlStorage.Create(files.Data, files.Journal, files.Backup, databaseName, _pause.Durability);
         }
 
         public override SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)

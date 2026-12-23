@@ -27,6 +27,11 @@ public sealed class CrashPoint
     public Func<string, string, long, int, bool>? CrashWhen { get; set; }
 
     /// <summary>
+    /// Observes successful flushes without counting them as scheduled writes.
+    /// </summary>
+    internal Action<string, bool>? Flushed { get; init; }
+
+    /// <summary>
     /// Gets or sets how many whole 512-byte sectors of the scheduled write reach the media
     /// first, on a write-through stream.
     /// </summary>

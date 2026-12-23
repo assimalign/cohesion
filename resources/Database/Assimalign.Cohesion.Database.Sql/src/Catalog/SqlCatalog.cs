@@ -260,26 +260,23 @@ public sealed partial class SqlCatalog
     /// Gets the persisted default string collation, or Binary when none was configured.
     /// </summary>
     /// <remarks>
-    /// Read-only by design. The default is established when the catalog is opened
-    /// (<see cref="Open(SqlStorage, Collation)"/>) and never changes afterwards,
-    /// because every index key on a column that inherited it is encoded through its
-    /// byte transform.
+    /// Creation, including a resumed creation, sets the default before the engine
+    /// publishes the database. Later opens read it unchanged because index keys
+    /// on columns that inherit it use its byte transform.
     /// </remarks>
     /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public Collation DefaultCollation
     {
         get
         {
-            // Established before Open publishes the catalog and immutable thereafter.
             ThrowIfOffline();
             return _defaultCollation;
         }
     }
 
     /// <summary>
-    /// Establishes the database default collation at open time. Only a catalog with no
-    /// tables can adopt a different default: an existing table's index keys are encoded
-    /// through the collation it inherited, so changing it would invalidate them.
+    /// Sets the default collation during creation. Only a catalog without tables can
+    /// adopt a different default when creation resumes.
     /// </summary>
     /// <param name="collation">The database default collation.</param>
     /// <exception cref="SqlCatalogException">The catalog contains tables and the default would change.</exception>

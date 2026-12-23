@@ -256,7 +256,8 @@ public sealed class GraphDatabaseNameTests : IDisposable
         listed.ShouldBeEmpty();
         create.ShouldNotBeOfType<DatabaseNotFoundException>();
         create.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06018");
-        create.Message.ShouldContain("without a database in it", Case.Sensitive);
+        create.Message.ShouldBe("Creation of database 'sales' did not finish. Declare it on the engine builder with AddDatabase " +
+            "so the engine finishes creation at startup, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.");
         afterDrop.ShouldBeEmpty();
         created.Name.ToString().ShouldBe("Sales");
         AssertDirectories(onDisk: true, "sales");
@@ -523,15 +524,18 @@ public sealed class GraphDatabaseNameTests : IDisposable
         (await ReadAsync(reopened, identity)).ShouldBe("acknowledged");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Graph] - One-page file: a checkpoint changes the remedy and explicit drop permits recreation")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CreateDatabaseAsync_OnePageFile_ShouldRespectCheckpoint(bool checkpoint)
+    [Theory(DisplayName = "Cohesion Test [Database.Graph] - One-page file: a verified header or checkpoint requires preservation and explicit drop permits recreation")]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task CreateDatabaseAsync_OnePageFile_ShouldRespectCheckpoint(bool checkpoint, bool verified)
     {
         // Arrange
         await using (var first = CreateEngine(onDisk: true)) { await first.CreateDatabaseAsync("sales", CancellationToken.None); }
         string path = Path.Combine(_rootPath, "sales", "graph.dat");
         using (var data = new FileStream(path, FileMode.Open, FileAccess.Write)) { data.SetLength(Page.Size); }
+        if (!verified) { File.WriteAllBytes(path, new byte[Page.Size]); }
         if (!checkpoint) { File.WriteAllBytes(Path.ChangeExtension(path, ".log"), []); }
         (new FileInfo(Path.ChangeExtension(path, ".log")).Length > 0).ShouldBe(checkpoint);
         string directory = Path.GetDirectoryName(path)!;
@@ -546,9 +550,10 @@ public sealed class GraphDatabaseNameTests : IDisposable
         CheckDiagnostic(refusal, "CG06018");
         CheckDiagnostic(createRefusal, "CG06018");
         refusal.Message.ShouldBe(createRefusal.Message);
-        refusal.Message.ShouldContain(checkpoint ? "Preserve all files and restore the complete file set from backup"
-            : "DropDatabaseAsync, then call CreateDatabaseAsync again", Case.Sensitive);
-        refusal.Message.ShouldNotContain(checkpoint ? "DropDatabaseAsync" : "restore", Case.Sensitive);
+        bool preserve = verified || checkpoint;
+        refusal.Message.ShouldContain(preserve ? "Preserve all files and restore the complete file set from backup"
+            : "DropDatabaseAsync and then CreateDatabaseAsync to start again", Case.Sensitive);
+        refusal.Message.ShouldNotContain(preserve ? "DropDatabaseAsync" : "restore", Case.Sensitive);
         Directory.GetFiles(directory).ShouldBe(before.Keys, ignoreOrder: true);
         foreach (var (file, bytes) in before) { File.ReadAllBytes(file).ShouldBe(bytes); }
         await engine.DropDatabaseAsync("sales", CancellationToken.None);

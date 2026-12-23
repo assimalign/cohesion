@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
+
+using Shouldly;
 
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.KeyValuePair;
@@ -15,16 +18,31 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
+    private const string offlineCode = "CV06102";
     private static string DataSet => "keyvalue";
+    private static long UnfinishedGeneration => 1;
     private static int PagesAtFirstCommit => 3;
     private static string CreationRefusalCode(bool absent, bool restartable)
-        => absent ? "CK06004" : restartable ? "CV06106" : "CV06104";
+        => absent && !restartable ? "CK06004" : restartable ? "CV06106" : "CV06104";
 
     private static ProtocolMessageFamily Family => KeyValueProtocol.Family;
     private static KeyValueDatabaseEngineBuilder CreateBuilder() => KeyValueDatabaseEngine.CreateBuilder("contracts");
 
     private static DatabaseServer CreateServer(KeyValueDatabaseEngine engine, InMemoryConnectionListener listener)
         => KeyValueDatabaseServer.Create(engine, new() { Listener = listener });
+
+    private static async Task WriteDataAsync(KeyValueDatabase database)
+    {
+        await using var session = await database.CreateSessionAsync();
+        await database.PutAsync(session, new byte[] { 1 }, new byte[] { 7 });
+    }
+
+    private static async Task<int> ReadDataAsync(KeyValueDatabase database)
+    {
+        await using var session = await database.CreateSessionAsync();
+        var entry = await database.GetAsync(session, new byte[] { 1 });
+        return entry.ShouldNotBeNull().Value.ToArray().ShouldHaveSingleItem();
+    }
 
     private sealed class PausedStrategy : KeyValueStorageStrategy
     {
@@ -38,7 +56,7 @@ public sealed partial class DatabaseContractTests
         public override KeyValueStorage CreateStorage(string databaseName)
         {
             var files = _pause.OpenFiles();
-            return KeyValueStorage.Create(files.Data, files.Journal, files.Backup, databaseName, StorageCommitDurability.None);
+            return KeyValueStorage.Create(files.Data, files.Journal, files.Backup, databaseName, _pause.Durability);
         }
 
         public override KeyValueStorage OpenStorage(string databaseName, bool resume = false) => throw new NotSupportedException();

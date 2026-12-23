@@ -164,21 +164,40 @@ public sealed class SqlTimeoutRegressionTests
         CancellationToken statementToken = default;
         session.StatementTimerArmed = token => statementToken = token;
         session.StatementTimeout = TimeSpan.FromMinutes(1);
-        int flushes = 0;
-        FaultInjectingJournalSqlStorageStrategy.BeforeCommitFlush = () =>
+        void Expire()
         {
-            if (++flushes != (deferred ? 2 : 1)) { return; }
             session.ExpireStatementTimerForTest();
             statementToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+        }
+        int flushes = 0;
+        int committedRows = 0;
+        FaultInjectingJournalSqlStorageStrategy.BeforeCommitFlush = () =>
+        {
+            if (++flushes == 1 && !deferred) { Expire(); }
         };
+        if (deferred)
+        {
+            // The publication flush covers the build. Expire after the copy bracket, before publication.
+            SqlPlanExecutor.IndexBuildBoundary = (stage, rows, _) =>
+            {
+                if (stage != "chunk-committed") { return; }
+                committedRows += rows;
+                Expire();
+            };
+        }
 
         // Act
         SqlTimeoutException failure;
         try { failure = await Should.ThrowAsync<SqlTimeoutException>(async () => await session.ExecuteAsync(sql, cancellationToken: ceiling.Token)); }
-        finally { FaultInjectingJournalSqlStorageStrategy.BeforeCommitFlush = null; }
+        finally
+        {
+            FaultInjectingJournalSqlStorageStrategy.BeforeCommitFlush = null;
+            SqlPlanExecutor.IndexBuildBoundary = null;
+        }
 
         // Assert
         flushes.ShouldBeGreaterThan(0);
+        if (deferred) { committedRows.ShouldBe(2); }
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05043");
         database.IndexManager.ExportRegistrations().ShouldBeEmpty();
         session.StatementTimeout = TimeSpan.Zero;

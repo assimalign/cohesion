@@ -42,7 +42,18 @@ internal sealed class InMemorySqlStorageStrategy : SqlStorageStrategy
             throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageStrategyCreateStorageDatabase2, databaseName));
         }
 
-        return SqlStorage.Create(data, journal, backup, databaseName, _durability);
+        try
+        {
+            return SqlStorage.Create(data, journal, backup, databaseName, _durability);
+        }
+        catch
+        {
+            _files.Drop(databaseName);
+            backup.Dispose();
+            journal.Dispose();
+            data.Dispose();
+            throw;
+        }
     }
 
     /// <inheritdoc />

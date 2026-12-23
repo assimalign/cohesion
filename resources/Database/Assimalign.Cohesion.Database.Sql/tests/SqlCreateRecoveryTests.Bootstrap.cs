@@ -104,7 +104,7 @@ public sealed partial class SqlCreateRecoveryTests
         await using (var ordinary = SqlDatabaseEngine.Create("ordinary", new() { RootPath = _root, Durability = durability }))
         {
             var refused = await Should.ThrowAsync<DatabaseException>(async () => await ordinary.CreateDatabaseAsync("SALES", token));
-            refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK03001");
+            refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(cut == "empty" ? "CS03401" : "CK03001");
             FormatProbeCrash.AssertUnchanged(_root, before);
             if (complete)
             {

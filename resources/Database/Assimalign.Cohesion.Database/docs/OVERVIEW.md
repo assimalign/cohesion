@@ -183,7 +183,9 @@ Root session/transaction state refusals carry the shared CK04004–CK04007 and C
 conditions described in DESIGN. Messages, exception types, original causes and state behavior
 remain unchanged. DatabaseNotFoundException adds a diagnostics-bearing constructor whose third
 inner-exception argument is required; existing constructors and null-inner calls retain their
-contracts. Physical SQL/KeyValuePair refusals use CK06004/CK06005. No disk or wire version changes.
+contracts. Without a data file, SQL and KeyValuePair report CS03401 and CV06106
+respectively for an empty directory or only empty sidecars, CK06004 for sidecar
+bytes or foreign entries and CK06005 for a direct open of absent physical storage. No disk or wire version changes.
 
 
 ## Debugger inspection (#1470)

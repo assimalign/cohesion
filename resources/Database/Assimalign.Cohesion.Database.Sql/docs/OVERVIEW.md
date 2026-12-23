@@ -573,10 +573,10 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-An orphan directory without its data file refuses creation with CK06004 and the unchanged remedy.
+Without a data file, an explicit create reports CS03401 for an empty directory or
+only empty sidecars and CK06004 for journal or backup bytes or foreign entries.
 Opening a missing physical file set directly carries CK06005. In-memory and file-backed
-strategies share the same condition identities. The orphan-directory format text is resourced
-through this assembly's existing Engine binding; no new public helper or reference is required.
+strategies share the same condition identities.
 
 Identical SQL error text shares one canonical resource entry; internal accessor aliases are deduplicated without changing the text or culture.
 

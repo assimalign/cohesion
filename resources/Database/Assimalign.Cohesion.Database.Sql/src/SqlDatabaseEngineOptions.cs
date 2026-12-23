@@ -96,9 +96,9 @@ public sealed class SqlDatabaseEngineOptions
     /// Unix directories are created 0700, files 0600; group/other-writable directories are refused.
     /// On Windows an explicit directory keeps its inherited ACL. Data is unencrypted. Unix runs survive a kill until the next sweep; Windows
     /// deletes runs on process exit. Power loss can leave runs on every OS. OS backups of RootPath can capture live temp files.
-    /// File engines reserve 2.54 GiB per open database at defaults. For N = max(1, open databases),
-    /// C = 1 MiB + N * (BufferPoolCapacity + 128 * 8192 + 2 * (JournalSizeLimit +
-    /// reclamation bracket bytes for 32 rows)), the floor is C + max(1 MiB, ceil(C / 4)).
+    /// File engines reserve about 1.29 GiB per open database at defaults. For N = max(1, open databases),
+    /// C = 1 MiB + N * (BufferPoolCapacity + resolved JournalSizeLimit +
+    /// reclamation bracket bytes for 32 pages), the floor is C + max(1 MiB, ceil(C / 4)).
     /// An in-memory engine reserves only 1 MiB on this volume.</remarks>
     public FileSystemPath? TempDirectory { get; set; }
 

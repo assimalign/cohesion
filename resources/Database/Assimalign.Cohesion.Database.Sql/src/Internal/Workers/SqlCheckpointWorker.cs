@@ -19,7 +19,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// and a failed checkpoint is that database's failure (#1268). The transaction coordinator
 /// records all in-flight writers before the journal is truncated. If a statement or catalog
 /// writer holds the gate, it takes over the checkpoint on release. Checkpointing requires
-/// no catalog lock because the primary registration already names its fixed root (#1159).
+/// no catalog lock because index registrations commit with their DDL and name root
+/// pages that never move.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlCheckpointWorker {Name,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlCheckpointWorker.DebugView))]

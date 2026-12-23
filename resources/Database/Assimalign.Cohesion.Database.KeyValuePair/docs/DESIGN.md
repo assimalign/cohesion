@@ -83,8 +83,8 @@ intact and skips the write.
 
 ## Refused opens preserve every file (#1744)
 
-The engine returns a cached online instance without touching its files. On an ordinary
-cold open the strategy opens the three streams once. A declaration also performs the
+The engine returns a cached online instance without touching its files. After the
+creation check the strategy opens the three storage streams once. A declaration also performs the
 [busy check](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
 before opening storage. When replay may change pages, a header may describe
 a creation in progress, or a declaration requests completion, the strategy first borrows the
@@ -1070,7 +1070,8 @@ writes without promising survival of a power loss.
 
 ```mermaid
 flowchart TD
-    Start["Initial header and empty page 1"] --> Tree["Statistics and primary tree in one durable apply"]
+    Start["Empty page 1"] --> Header["Generation 1 header"]
+    Header --> Tree["Statistics and primary tree in one durable apply"]
     Tree --> End["Logical commit"]
     End --> Marker["Entry-space marker commit"]
     Marker --> Registration["Primary registration commit"]
@@ -1078,8 +1079,8 @@ flowchart TD
     Checkpoint --> Ready["Publish the database"]
 ```
 
-Storage initializes generation 1 and an empty owner-zero page. The engine makes the
-storage visible to the group flusher before the first durable apply. A statement
+Storage writes the empty page of owner 0 before the generation 1 header. The engine
+makes the storage visible to the group flusher before the first durable apply. A statement
 initializes statistics and creates the unique primary tree. Its durable apply and
 logical commit precede two self-committing catalog writes, first the format marker
 and then the registration. The coordinator checkpoints only after the tree, marker,
@@ -1089,8 +1090,11 @@ between that header and the checkpoint frame leaves a completed database. After 
 checkpoint, the engine arms the size triggers and makes the database visible to
 sessions and maintenance workers.
 
-Until a later header verifies, an ordinary open refuses the unfinished database. The create
-path of a declaration revalidates the recovered generation-one image before continuing.
+Until the first record reaches the journal, the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create)
+applies: an ordinary open or an undeclared create reports `CV06106`, and a declaration
+starts over with a new storage id. Once the journal has bytes or the data file a third
+page, an ordinary open still refuses, and a declaration revalidates the recovered
+generation-one image before continuing.
 Resuming, like opening, relies on the file system enforcing file locks even where the
 engine cannot prove they work, and only automatic deletion requires proof of exclusive access.
 The first slot must still describe the initial two pages with zero sequence and LSN
@@ -1102,8 +1106,8 @@ other allocated pages allowed are index pages with a valid tree owner and catalo
 pages. Entry pages rule out resumption.
 
 Recovery frees unregistered trees before building a missing primary. It reuses a valid
-registration, so retry cannot create a second live tree. A completed header with a
-missing registration or a page count beyond the recovered file is unsafe to resume.
+registration, so retry cannot create a second live tree. For a completed header,
+open refuses a missing registration or a page count beyond the physical data file with `CV06104`.
 
 ## Error model
 
@@ -1558,18 +1562,12 @@ available on every connection.
 
 ## Interrupted drop and missing sidecars (#1158)
 
-Only a declared create can restart from an absent or at-most-one-page primary. That
-includes a torn or all-zero first page. The journal and backup must each be absent
-or empty, the directory must contain no foreign entries, and the engine must prove it
-holds every existing file exclusively before removing anything. It removes the data
-file last so that another interruption leaves a restartable subset.
-
-An ordinary open never restarts or finishes creation. An unfinished primary reports
-`CV06106`. A directory with no primary reports `CK06004`. Missing sidecars beside
-potentially durable data, unexpected records in a bootstrap image or a short primary
-with nonempty sidecars require preservation (`CV06104`). Restore a complete backup
-when data may be lost. For a known interrupted drop, finish dropping the undeclared
-database before creating it again.
+An ordinary open never restarts or finishes creation. An unfinished creation
+reports `CV06106`. Other leftovers without a primary report `CK06004`. Missing
+sidecars beside potentially durable data, unexpected records in a bootstrap image
+or a verified header in a file cut short require preservation (`CV06104`).
+Restore a complete backup when data may be lost. For a known interrupted drop,
+finish dropping the undeclared database before creating it again.
 
 See [file ownership during creation and drop](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
 for busy checks, unrelated entries and the behavior when exclusive locks are unavailable.
@@ -1886,10 +1884,10 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-An explicit create in a directory without its data file reports CK06004.
+Without a data file, an explicit create reports CV06106 for an empty directory or
+only empty sidecars and CK06004 for journal or backup bytes or foreign entries.
 A direct storage open reports CK06005 if the data file is absent. In-memory and file-backed
-strategies share the same condition identities. The orphan-directory format text is resourced
-through this assembly's existing Engine binding; no new public helper or reference is required.
+strategies share the same condition identities.
 
 ## Engine failure diagnostics
 

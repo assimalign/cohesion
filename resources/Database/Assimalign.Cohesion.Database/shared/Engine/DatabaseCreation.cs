@@ -15,7 +15,7 @@ internal static class DatabaseCreation
     // An ordinary open of a complete database keeps the model's existing sharing policy.
     // Provisioning a declaration also checks for a live creator before opening the files.
     internal static void CheckFiles(string name, string directory, string set, bool create, bool declared,
-        Func<string, bool, DatabaseException> refuse, bool reportMissingPrimary = false)
+        long unfinishedGeneration, Func<string, bool, DatabaseException> refuse, bool reportMissingPrimary = false)
     {
         try
         {
@@ -29,66 +29,27 @@ internal static class DatabaseCreation
                 throw DatabaseFileLease.UnsafeDirectory(name);
             }
 
-            var primary = DatabaseFileNames.GetFiles(string.Empty, set);
-            if (Complete(directory, set))
+            var paths = DatabaseFileNames.GetFiles(directory, set);
+            var data = new FileInfo(paths.Data);
+            var journal = new FileInfo(paths.Journal);
+            var backup = new FileInfo(paths.Backup);
+            bool regular = data.Exists && !DatabaseFileLease.IsLink(data);
+            bool mayRestart = regular && data.Length <= 2L * Page.Size &&
+                (!journal.Exists || journal.Length == 0) && (!backup.Exists || backup.Length == 0) &&
+                LooksEmpty(name, data.FullName, unfinishedGeneration);
+            bool established = regular && data.Length >= 2L * Page.Size && !mayRestart;
+            if (established && journal.Exists && backup.Exists)
             {
-                if (declared) { DatabaseFileLease.CheckBusy(name, directory, key => BelongsTo(key, primary)); }
+                if (declared)
+                {
+                    var primary = DatabaseFileNames.GetFiles(string.Empty, set);
+                    DatabaseFileLease.CheckBusy(name, directory, key => BelongsTo(key, primary));
+                }
                 return;
             }
 
-            bool removed = false;
-            Action<DatabaseFileLease> inspect = lease =>
-            {
-                long? dataLength = lease.Length(primary.Data);
-                bool hasData = dataLength.HasValue;
-                if (dataLength > Page.Size)
-                {
-                    if (lease.Length(primary.Journal) is null || lease.Length(primary.Backup) is null)
-                    {
-                        throw refuse(name, true);
-                    }
-                    return;
-                }
-
-                bool safe = CanRestart(lease, primary);
-                if (safe && declared && create)
-                {
-                    // Every subset still meets the same test after a crash. Retain the primary
-                    // name until the end to keep competing creators from claiming it mid-cleanup.
-                    var files = lease.RequireExclusive();
-                    foreach (var (key, file) in files)
-                    {
-                        if (key != primary.Data) { File.Delete(file.Name); }
-                    }
-                    if (files.TryGetValue(primary.Data, out var data)) { File.Delete(data.Name); }
-                    removed = true;
-                    return;
-                }
-
-                var failure = refuse(name, !safe);
-                if (!hasData && reportMissingPrimary)
-                {
-                    failure = DatabaseException.CreateEngineFailure("CK06004", DatabaseFileNames.GetLeftoverRefusal(name, directory));
-                }
-                if (!hasData && !safe)
-                {
-                    string message = string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseFilesWithoutData, name);
-                    failure = DatabaseException.CreateEngineFailure(failure.Diagnostics[0].Code!, message);
-                }
-                if (!create && (!hasData || safe && declared))
-                {
-                    // The builder retries absence through create, which takes fresh locks and rechecks.
-                    throw new DatabaseNotFoundException(failure.Message, failure.Diagnostics, failure);
-                }
-                throw failure;
-            };
-
-            // A refused open of a database whose data is past its first page opens none of
-            // its files: it classifies the same listing without a handle (#1238).
-            var data = new FileInfo(Path.Combine(directory, primary.Data));
-            if (!declared && data.Exists && data.Length > Page.Size) { DatabaseFileLease.WithListing(name, directory, inspect); }
-            else { DatabaseFileLease.WithFiles(name, directory, inspect); }
-            if (removed) { DatabaseFileLease.RemoveDirectory(name, directory); }
+            InspectFiles(name, directory, set, create, declared, unfinishedGeneration, refuse, reportMissingPrimary,
+                mayRestart, listingOnly: !declared && established);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -96,32 +57,117 @@ internal static class DatabaseCreation
         }
     }
 
-    private static bool Complete(string directory, string set)
+    internal static void InspectFiles(string name, string directory, string set, bool create, bool declared,
+        long unfinishedGeneration, Func<string, bool, DatabaseException> refuse, bool reportMissingPrimary,
+        bool mayRestart, bool listingOnly = false)
     {
-        var paths = DatabaseFileNames.GetFiles(directory, set);
-        var data = new FileInfo(paths.Data);
-        return data.Exists && !DatabaseFileLease.IsLink(data) && data.Length > Page.Size
-            && File.Exists(paths.Journal) && File.Exists(paths.Backup);
+        var primary = DatabaseFileNames.GetFiles(string.Empty, set);
+        bool removed = false;
+        Action<DatabaseFileLease> inspect = lease =>
+        {
+            long? dataLength = lease.Length(primary.Data);
+            bool hasData = dataLength.HasValue;
+            long? journal = lease.Length(primary.Journal);
+            long? backup = lease.Length(primary.Backup);
+            bool empty = !hasData || dataLength <= 2L * Page.Size && journal is null or 0 && backup is null or 0 &&
+                (lease.HeldFile(primary.Data) is { } held ? EmptyPrimary(held, unfinishedGeneration) : mayRestart);
+
+            // A creator may have finished since the first look. An occupied set
+            // with every file present belongs to the normal storage open.
+            if (dataLength >= 2L * Page.Size && journal.HasValue && backup.HasValue && !empty)
+            {
+                return;
+            }
+
+            bool safe = empty && CanRestart(lease, primary);
+            if (safe && declared && create)
+            {
+                // Every subset still meets the same test after a crash. Retain the primary
+                // name until the end to keep competing creators from claiming it mid-cleanup.
+                var files = lease.RequireExclusive();
+                foreach (var (key, file) in files)
+                {
+                    if (key != primary.Data) { File.Delete(file.Name); }
+                }
+                if (files.TryGetValue(primary.Data, out var fileToDelete)) { File.Delete(fileToDelete.Name); }
+                removed = true;
+                return;
+            }
+
+            var failure = refuse(name, !safe);
+            if (!hasData && !safe)
+            {
+                string message = string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseFilesWithoutData, name);
+                failure = DatabaseException.CreateEngineFailure(reportMissingPrimary ? "CK06004" : failure.Diagnostics[0].Code!, message);
+            }
+            if (!create && (!hasData || safe && declared))
+            {
+                // The builder retries absence through create, which takes fresh locks and rechecks.
+                throw new DatabaseNotFoundException(failure.Message, failure.Diagnostics, failure);
+            }
+            throw failure;
+        };
+
+        // An ordinary refusal for a missing sidecar on an established
+        // database needs just the listing, without an exclusive lease (#1238).
+        if (listingOnly)
+        {
+            DatabaseFileLease.WithListing(name, directory, inspect);
+        }
+        else { DatabaseFileLease.WithFiles(name, directory, inspect); }
+        if (removed) { DatabaseFileLease.RemoveDirectory(name, directory); }
+    }
+
+    // The first look cannot authorize deletion. A sharing conflict identifies
+    // another owner. Other read failures leave the decision to the storage open.
+    private static bool LooksEmpty(string name, string path, long unfinishedGeneration)
+    {
+        try
+        {
+            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var file = new FileStream(handle, FileAccess.Read, bufferSize: 1);
+            return EmptyPrimary(file, unfinishedGeneration);
+        }
+        catch (IOException error) when (DatabaseFileLease.IsSharingConflict(error))
+        {
+            throw DatabaseFileLease.Busy(name, error);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static bool EmptyPrimary(FileStream data, long unfinishedGeneration)
+    {
+        long length = data.Length;
+        if (length > 2L * Page.Size) { return false; }
+        Span<byte> page = stackalloc byte[Page.Size];
+        var header = page[..(int)Math.Min(length, Page.Size)];
+        data.ReadExactly(header);
+        // A verified slot in a shortened file is evidence of truncation. Creation
+        // always extends to two pages before issuing the first header.
+        if (HasVerifiedSlot(header, length == 2L * Page.Size ? unfinishedGeneration : 0)) { return false; }
+
+        // Creation can write page one's header, but only a record can use its body.
+        const int start = Page.Size + Page.HeaderSize;
+        if (length <= start) { return true; }
+        var body = page[..((int)length - start)];
+        data.Position = start;
+        data.ReadExactly(body);
+        return !body.ContainsAnyExcept((byte)0);
     }
 
     private static bool BelongsTo(string key, DatabaseFileNames.FileSetPaths set)
         => key == set.Data || key == set.Journal || key == set.Backup;
 
-    // A first create flushes two pages before use. A nonempty log or backup can contain
-    // the only surviving commit, even when its own data file has disappeared.
+    // With the primary checked, require an otherwise empty directory.
+    // A sidecar may contain the only surviving copy of a commit.
     private static bool CanRestart(DatabaseFileLease lease, DatabaseFileNames.FileSetPaths primary)
     {
         foreach (string key in lease.Names)
         {
-            if (key == primary.Data)
-            {
-                if (lease.Length(key) > Page.Size) { return false; }
-            }
-            else if (key == primary.Journal || key == primary.Backup)
-            {
-                if (lease.Length(key) != 0) { return false; }
-            }
-            else { return false; }
+            if (!BelongsTo(key, primary) || key != primary.Data && lease.Length(key) != 0) { return false; }
         }
         return true;
     }
@@ -131,12 +177,17 @@ internal static class DatabaseCreation
     internal static bool NeedsValidation(StorageStream data)
     {
         Span<byte> page0 = stackalloc byte[Page.Size];
+        return !HasVerifiedSlot(page0, after: 1, data);
+    }
+
+    private static bool HasVerifiedSlot(Span<byte> page0, long after, StorageStream? source = null)
+    {
         for (int index = 0; index < 2; ++index)
         {
-            ReadSlot(data, index, page0);
-            if (SlotFormat.TryReadSlot(page0, index, out var slot) && slot.Generation > 1) { return false; }
+            if (source is not null) { ReadSlot(source, index, page0); }
+            if (SlotFormat.TryReadSlot(page0, index, out var slot) && slot.Generation > after) { return true; }
         }
-        return true;
+        return false;
     }
 
     // The model supplies its last creation record and validates its own prefix.

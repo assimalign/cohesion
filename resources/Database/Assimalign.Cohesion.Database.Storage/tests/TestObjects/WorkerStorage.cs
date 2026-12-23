@@ -10,8 +10,8 @@ namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 /// </summary>
 internal sealed class WorkerStorage : Storage
 {
-    private WorkerStorage(StorageStream data, StorageStream journal)
-        : base(StorageModel.Sql, data, journal, new StorageStream(new MemoryStream())) { }
+    private WorkerStorage(StorageStream data, StorageStream journal, StorageStream backup)
+        : base(StorageModel.Sql, data, journal, backup) { }
 
     public StorageJournal Wal => WriteAheadLog;
 
@@ -19,8 +19,14 @@ internal sealed class WorkerStorage : Storage
         => Create(data, new SimulatedDurableFileHandle(journal));
 
     public static WorkerStorage Create(Stream data, IFileSystemFileHandle journal)
+        => Create(new StorageStream(new SimulatedDurableFileHandle(data)), new StorageStream(journal), StorageStream.FromInMemory());
+
+    /// <summary>
+    /// Initializes a storage over three handles whose ownership passes to the storage.
+    /// </summary>
+    internal static WorkerStorage Create(StorageStream data, StorageStream journal, StorageStream backup)
     {
-        var storage = new WorkerStorage(new StorageStream(new SimulatedDurableFileHandle(data)), new StorageStream(journal));
+        var storage = new WorkerStorage(data, journal, backup);
         storage.InitializeNew((Name)"worker-support");
         return storage;
     }

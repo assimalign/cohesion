@@ -433,6 +433,20 @@ Cohesion throws immediately rather than deferring the cursor's out-of-bounds fla
 
 ### Page 0: the identity block and two alternating header slots
 
+`InitializeNew` reserves page 0 and extends the data file to two pages. It writes
+the empty owner-zero data page at page 1, flushes, writes the identity and
+generation-one slot at page 0, then flushes again. The journal receives no
+record until both flushes succeed. Synchronous and grouped durability sync each
+flush. With `None` the writes are drained without a durability guarantee. Under
+durable policies a verified header proves that the first data page reached the
+medium before the header. The [restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create)
+uses that evidence even when the file has been cut short.
+
+Each checkpoint counts complete pages from the file length just before the
+data flush that precedes its slot. A page id returned to the free-space map
+after a refused allocation may lie beyond the end of the file. Counting it would
+make an intact file appear short. Open reconstructs the map from the actual file.
+
 `StorageHeaderSlotFormat` in the shared `JournalFormat` module lets Storage and model
 creation checks verify a slot from page-zero bytes. Both require the slot magic, a valid
 CRC-32C, a positive generation, non-negative floors and a consistent anchor description.
@@ -2630,7 +2644,9 @@ PostgreSQL uses:
   `RequestCheckpoint(CHECKPOINT_CAUSE_XLOG)`, `src/backend/access/transam/xlog.c:2358-2367`,
   `2579-2584`).
 - **Time, as a backstop.** `Storage.IsCheckpointDue(interval)` is also true once `interval` has
-  passed since the last checkpoint (or the open) *and* the journal received a record since then.
+  passed since the last checkpoint (or the open) *and* the journal has work
+  beyond that checkpoint. Even when the engine defers checkpointing on open,
+  a journal ending at its recovered checkpoint sets the idle baseline.
   An idle storage is not checkpointed by time, as PostgreSQL skips a checkpoint when no important
   WAL was written since the last one (`CreateCheckPoint`,
   `src/backend/access/transam/xlog.c:7759-7775`); its timer is `checkpoint_timeout`

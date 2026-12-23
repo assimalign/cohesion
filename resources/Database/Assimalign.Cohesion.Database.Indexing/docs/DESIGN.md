@@ -1829,7 +1829,7 @@ upgrades are #1152). How each model surfaces the refusal:
 
 | Model | Where its open checks | Error |
 |---|---|---|
-| SQL | The kind-8 SQL catalog marker requires the current format 51 before the data file set opens. Attachment checks tree roots before recovery. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
+| SQL | SQL checks the kind-8 marker for the current format 51 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
 | Key-value | The entry-space marker requires version 5. Attachment checks the primary tree before recovery. | `DatabaseException` reports CV06107 for a version mismatch and CK06101 for an incompatible tree. |
 | Document | `DocumentCatalog.EnsureIndexFormat`, before the recovery scrub; the attach check again in the catalog's open | "Database 'x' cannot be opened. CK06101: …" |
 | Graph | `GraphStore.EnsureIndexFormat`, before the recovery scrub; the attach check again in the store's open | the same |
@@ -1844,8 +1844,8 @@ each model repeats the open and compares every file byte (#1809, #1644).
 When replay can change pages, engines use Storage's recovered read-only view for format
 checks (#1744). It applies the same commit selection, page-image decoder and LSN-chain checks
 as physical recovery. Metadata, registrations and roots pass before replay writes anything.
-KeyValuePair borrows its three streams for the probe. Refusal preserves every file, including
-a dirty journal. Acceptance discards the probe and runs normal recovery. Torn pages are
+SQL and KeyValuePair each borrow their three streams for the probe. Refusal preserves
+every file, including a dirty journal. Acceptance discards the probe and runs normal recovery. Torn pages are
 reconstructed before checking the tree format. Each engine has process-exit refusal and
 current-format recovery tests.
 

@@ -327,7 +327,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03090 | A virtual generated column uses a user-defined function, conversion or type, appears in an index key, predicate, INCLUDE, primary key, UNIQUE or foreign key, or is the target of DROP EXPRESSION. |
 | CS03101 | Typed schema validation or declared database configuration failed |
 | CS03102 | The stored and declared default collations differ |
-| CS03103 | Verification found a missing database or the add-on found a missing or different recorded schema. |
+| CS03103 | Verification found a missing database, an unfinished creation or other files preventing open, or the add-on found a missing or different recorded schema. |
 | CS03105 | Destructive change without opt-in or an unsupported schema operation, including a return to an earlier declaration under the same policy. |
 | CS03106 | A migration plan has a mismatched source hash or an invalid operation payload |
 | CS03406 | SET CONSTRAINTS DEFERRED names a nondeferrable constraint (42809) |
@@ -741,7 +741,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04012 | Savepoint control requires an explicit transaction with an owned kernel binding (#1726) | — |
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
 | CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL metadata lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
-| CK06004 | Interrupted creation/drop left an orphan directory | — |
+| CK06004 | Unsafe directory or unproven exclusion for automatic restart, or sidecar bytes or foreign entries without a data file in SQL or KeyValuePair (an empty directory or only empty sidecars gives CS03401 or CV06106 respectively) | — |
 | CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
 | CK07003 | Session operations overlap | — |

@@ -200,8 +200,8 @@ public sealed class SqlEngineWorkerTests : IDisposable
             }
         }
 
-        // Act / Assert: within a bounded wait the checkpointer truncates both
-        // journals (each fattened by full-page-image commits).
+        // Act / Assert: within a bounded wait the checkpointer truncates the
+        // journal containing the commits' full-page images.
         await WaitForCheckpointTruncationAsync("wal");
 
         // And the data survives disposal + a fresh engine over the same files.

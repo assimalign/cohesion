@@ -158,17 +158,22 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
     }
 
     /// <summary>
-    /// Gets the bytes a file set's data and journal streams hold right now.
+    /// Gets the bytes of the data, journal and backup streams.
     /// </summary>
     /// <param name="databaseName">The database name.</param>
-    internal (byte[] Data, byte[] Journal) Capture(string databaseName)
+    internal (byte[] Data, byte[] Journal, byte[] Backup) Capture(string databaseName)
     {
         lock (_sync)
         {
             var files = _storages[DatabaseFileNames.GetStorageName(databaseName)];
-            return (files.Data.ToArray(), files.Journal.ToArray());
+            return (files.Data.ToArray(), files.Journal.ToArray(), files.Backup.ToArray());
         }
     }
+
+    /// <summary>
+    /// Gets the storage handed to the engine, including one whose publication failed.
+    /// </summary>
+    internal SqlStorage? LastStorage { get; private set; }
 
     internal Exception? CreateFailure { get; set; }
 
@@ -185,7 +190,7 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
             }
         }
 
-        return SqlStorage.Create(DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), databaseName);
+        return LastStorage = SqlStorage.Create(DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), databaseName);
     }
 
     internal Exception? OpenFailure { get; set; }
@@ -218,7 +223,7 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
             _storages[key] = files;
         }
 
-        return OpenExisting(databaseName, DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), durability: null, resume, cancellationToken);
+        return LastStorage = OpenExisting(databaseName, DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), durability: null, resume, cancellationToken);
     }
 
     /// <inheritdoc />

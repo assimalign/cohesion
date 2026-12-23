@@ -2897,8 +2897,9 @@ external defaults until explicitly removed. No cross-assembly visibility or publ
 was added; language AST leaves remain sealed and concrete-first.
 
 Sequence grants (each captured set ordered by object id) precede table and row grants.
-The data apply gate can enclose short reads under `_sync`. Allocation uses the
-[catalog publication order](#catalog-publication) outside the data gate.
+The apply gate can enclose short reads under `_sync`. A reservation follows the
+[catalog publication order](#catalog-publication). Its short bracket takes the
+gate and releases it before waiting for durability.
 DML captures identity/default sequences before taking
 table grants, including referential action targets. ALTER identity and owned-object removal
 use X grants; allocation uses S grants. After table grants, DDL verifies the owned sequence
@@ -2991,10 +2992,11 @@ SqlCatalogSnapshot now captures immutable internal sequence descriptions for inf
 empty directories reuse the empty list. Cached bound nextval adds 24 managed bytes for its
 BIGINT result box, while the shared allocator adds none. Relation lookups use `_sync` and
 can proceed during reservation confirmation. Scalar planning uses lock-free generation reads.
-RETURNING lists containing sequence calls evaluate after preparation and before the global
-apply gate, so durable reservation
-and setval commits never occupy that gate. Deterministic held-reservation probes record writer
-gate waits dropping from one to zero for INSERT, upsert, UPDATE, DELETE and their joined paths.
+RETURNING lists containing sequence calls evaluate after preparation and before the
+statement enters the apply gate. Reservations and setval take the gate for their own
+[catalog brackets](#catalog-publication). The held-reservation probes check that other
+writers can enter the gate during confirmation for INSERT, upsert, UPDATE, DELETE
+and their joined paths.
 Independent ordered sequence outputs project after Sort and before Limit, including alias/ordinal
 ordering and grouped/correlated paths; these independent outputs beyond OFFSET + LIMIT remain
 unevaluated. Every path projects qualifying OFFSET rows in their own row scopes and consumes
@@ -5796,9 +5798,12 @@ schema assembly.
 ### Deferred table reclamation (decision 77)
 
 `SqlVersionPurgeWorker` owns cleanup because it already manages unreachable storage and retries
-maintenance failures. It runs one batch of at most 32 data/index pages per pending table per pass,
-after deferred undo, and wakes on a drop, database open, or at most 25 ms while pending. The
-engine waits for the build to finish before it starts reclamation. An older snapshot held by
+maintenance failures. After deferred undo, a pass opens at most 64 reclamation brackets,
+each for a different owner and at most 32 data or index pages. Skipped owners cost no
+bracket. The next pass starts after the last owner that opened a bracket, even if it
+rolled back, and wraps in discovery order. The worker wakes on a drop, database open,
+or at most 25 ms while pending. The engine waits for the build to finish before it starts
+reclamation. An older snapshot held by
 a physical rewrite can postpone reclamation. Each bounded batch takes the data apply gate,
 releases it and then awaits commit durability. A size-due release can still run a sharp
 checkpoint under the gate. Ordinary ownership and dependency checks apply to DROP.
@@ -6825,8 +6830,8 @@ project reference or InternalsVisibleTo change is required.
 - **Format rule.** A single kind-8 record stores the database's format version.
   Tables use physical column layouts in extension 10 and stamped rows in per-object
   page chains. Index registrations use kind 3 and B-tree pages use format 3.
-- <a id="sql-creation"></a>**SQL creation.** Page 0 starts at header generation 1.
-  Page 1 is the initial Data page of owner 0. Creation commits the optional
+- <a id="sql-creation"></a>**SQL creation.** Storage writes the empty Data page
+  of owner 0 (page 1) before the generation 1 header (page 0). Creation commits the optional
   collation, the `dbo` namespace and the format marker in order. The coordinated
   checkpoint writes generation 2 before engine registration. Either verified
   slot above generation 1 proves completion. The marker must then be present
@@ -6847,25 +6852,23 @@ project reference or InternalsVisibleTo change is required.
   its declaration's collation. Changing it updates or inserts the fixed-size
   collation record, so a repeated attempt may leave extra commits.
 
-  An ordinary open refuses this unfinished state with `CS03401` without writing.
-  An undeclared create returns `CK03001`. Either declare the database with
+  An ordinary open refuses a resumable prefix with `CS03401` without writing.
+  An undeclared create of that occupied set returns `CK03001`. Either declare the database with
   `AddDatabase` or call `DropDatabaseAsync` followed by `CreateDatabaseAsync`.
   For a declaration the open signals absence and the builder's create verifies
   the prefix again before resuming. Resumption relies on file locks for exclusion,
   as opening does. A contradiction returns `CS03401` with instructions to
   preserve the files and restore from backup.
 
-  A declared create may restart a directory with a missing primary or one at
-  most a page long, empty or absent sidecars and no unrelated entries. Deletion
-  requires proof of exclusive file holds. With a longer primary either missing
-  sidecar causes refusal before writable open. See
-  [file ownership during creation and drop](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop).
+  Until the first record reaches the journal, the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create)
+  applies: an ordinary open or an undeclared create reports `CS03401`, and a declaration
+  starts over with a new storage id.
 
-  **Open order.** A cached open touches no file. A cold open acquires the three
-  handles once. A resume, an initial header or a journal needing replay requires
+  **Open order.** A cached open touches no file. After the creation check, a cold
+  open acquires the three storage handles once. A resume, an initial header or a journal needing replay requires
   a read-only recovered view borrowed from those handles. The strategy validates
-  that view before opening for writes. A clean established database needs no
-  probe. The writable open defers checkpointing. On both paths SQL loads the
+  that view before opening for writes. A clean established database skips the
+  recovered view. The writable open defers checkpointing. On both paths SQL loads the
   catalog, checks the format, verifies creation state and validates the index
   roots. Storage checks its own format before reading the journal (`CK06001`).
   SQL refuses an unsupported marker with `CS06041` or an unsupported tree
@@ -6896,8 +6899,9 @@ project reference or InternalsVisibleTo change is required.
   nonfinite floats. Validation scans are O(table) and leave stored rows intact.
   A crash before catalog publication leaves the old definition; after publication
   the same persisted default resolves old rows on reopen. Constrained additions
-  still build enforcing indexes durably before publication; a crash can leave
-  unpublished index pages, never a partly backfilled table.
+  build enforcing indexes before publication. The publication commit makes the
+  indexes durable. A crash can leave unpublished index pages but cannot expose
+  a partly backfilled table.
   Bound plans retain their immutable definition; later statements bind the full
   new definition even with an older row snapshot. NOT NULL without a default
   fails if any current row exists; historical deleted versions can still read
@@ -6917,9 +6921,9 @@ project reference or InternalsVisibleTo change is required.
   and adds its physical ordinal to the dropped list, in one self-committed
   catalog record (`SqlCatalog.DropColumnAsync`). The executor takes the
   table's Exclusive lock, runs the constraint checks and calls the catalog
-  (`SqlPlanExecutor.ExecuteDropColumnAsync`): no scan, no apply-gate hold and no
-  data write, so the statement is O(1) in the table's size and no writer of any
-  table waits on it. This is PostgreSQL's dropped-attribute design:
+  (`SqlPlanExecutor.ExecuteDropColumnAsync`). The statement takes the gate only
+  for the catalog bracket and scans no rows, so its work is O(1) in the table's
+  size. This is PostgreSQL's dropped-attribute design:
   `pg_attribute.attisdropped` (`src/include/catalog/pg_attribute.h:139-140`) is
   set by `RemoveAttributeById`, "the guts of ALTER TABLE DROP COLUMN", which
   rewrites no tuple (`src/backend/catalog/heap.c:1692-1732`, reached from
@@ -8109,7 +8113,8 @@ writes the operating system already dropped. The engine stops the database, not 
 `SqlStorageOperationsTests` fails the commit's journal fsync through a fault-injecting storage
 strategy whose handles support durable flushes, runs every worker's pass with a checkpoint due
 before any session operation, checks every refusal in process and over the wire, closes the
-sessions, checks that the three files are byte-identical and reopens twice. The commit
+sessions, checks that the data file and journal are byte-identical to their
+captured images and reopens twice. The commit
 survives when the journal contains its record and is absent with only the bytes a
 durable flush confirmed. A theory
 fails each fsync of `CREATE TABLE`, `CREATE INDEX`, `DROP TABLE` and `ALTER TABLE ADD COLUMN` in
@@ -8782,10 +8787,10 @@ target, delete action and canonical check expression text are persisted in the
 versioned table codec and recovered with the rest of the catalog (see
 [Persisted definitions](#persisted-definitions-canonical-text-parsed-once)).
 
-Table creation reserves an unpublished object identity, durably builds its
-unique and primary-key backing trees, then publishes the table, constraints,
-index metadata and registrations in one catalog commit. A crash before publish
-leaves any surviving pages covered by their abandonment intents.
+Table creation reserves an unpublished object identity and builds its unique
+and primary-key backing trees. One catalog commit makes the trees durable and
+publishes the table, constraints, index metadata and registrations. A crash
+before publication leaves any surviving pages covered by their abandonment intents.
 Adding column constraints or table constraints uses the same atomic publication
 path after validating existing rows. Primary-key backing indexes carry an
 explicit catalog marker, `IsPrimaryKey`. A separately declared unique index on the same
@@ -11210,7 +11215,7 @@ Refills follow [catalog publication](#catalog-publication). Cached allocation ne
 `_writer`. The allocator never takes a model grant. Callers can cancel before storage
 admission. Test hooks observe allocator entry and reservation commits for deterministic
 faults and contention tests.
-Synchronous and asynchronous disposal close allocation under `_writer` before either
+Synchronous and asynchronous disposal close allocation under `_writer` before the
 storage closes, so cached identity and sequence values cannot escape after disposal. Truncated
 kind-9 and kind-4 decoding failures retain CS06061 before the located corruption wrapper.
 Every collision involving an existing sequence, and every sequence creation collision, uses
@@ -11796,7 +11801,8 @@ SQL owns metadata admission, ordered object locks and ownership checks; bare cat
 operations continue to accept namespace strings without requiring a namespace record.
 
 - **One owner for metadata.** The catalog, rows and trees share the database's
-  journal, buffer pool, checkpoint interlock and transaction coordinator.
+  journal, buffer pool and checkpoint interlock. The catalog opens its own
+  storage brackets independently of the transaction coordinator.
   [Catalog publication](#catalog-publication) controls admission, transaction lifetime
   and confirmation. `SqlCatalog` holds its `SqlStorage` directly and uses the
   record operations described in [Record admission](#catalog-record-admission).
@@ -11999,7 +12005,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 B-tree index extension 4 carries `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, distinguishing it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. The marker gates SQL format 51 before opening the data files.
+names. SQL checks the format 51 marker before the first write.
 
 #### Catalog: Persisted SQL expressions are canonical text
 
@@ -13280,10 +13286,10 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-An orphan directory without its data file refuses creation with CK06004 and the unchanged remedy.
+Without a data file, an explicit create reports CS03401 for an empty directory or
+only empty sidecars and CK06004 for journal or backup bytes or foreign entries.
 Opening a missing physical file set directly carries CK06005. In-memory and file-backed
-strategies share the same condition identities. The orphan-directory format text is resourced
-through this assembly's existing Engine binding; no new public helper or reference is required.
+strategies share the same condition identities.
 
 Identical SQL error text shares one canonical resource entry; internal accessor aliases are deduplicated without changing the text or culture.
 

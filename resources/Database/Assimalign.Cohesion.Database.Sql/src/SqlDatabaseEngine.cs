@@ -585,14 +585,13 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was opened.</exception>
-    /// <exception cref="DatabaseNotFoundException">The database does not exist, or a pre-header creation must be retried through <c>CreateDatabaseAsync</c>.</exception>
-    /// <exception cref="SqlDataStorageFormatException">A file set of the database, or its data-storage format, was refused.</exception>
+    /// <exception cref="DatabaseNotFoundException">The database does not exist, or it is declared and its creation did not finish.</exception>
+    /// <exception cref="SqlDataStorageFormatException">The database's files or format were refused, or its creation did not finish and it is undeclared.</exception>
     /// <remarks>
     /// A database a holder closed is forgotten once its close ends (owner decision 33, #1289), and
     /// this opens it again, with recovery over its files, in memory as on disk. An open that finds
     /// the close still running waits for it to end first.
-    /// An unfinished creation is refused. The builder can complete a declared
-    /// database through the create path.
+    /// The builder can complete a declared database through the create path.
     /// </remarks>
     public new async ValueTask<SqlDatabase> OpenDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (SqlDatabase)await base.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
@@ -1089,7 +1088,8 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
             }
             catch (DatabaseNotFoundException)
             {
-                // The name may have been dropped or its creation may never have finished.
+                // Skip a dropped name or an unfinished declared database.
+                // An undeclared unfinished database ends enumeration with the model's refusal.
                 continue;
             }
 

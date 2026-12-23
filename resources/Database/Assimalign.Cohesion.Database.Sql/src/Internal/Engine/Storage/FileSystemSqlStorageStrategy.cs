@@ -126,12 +126,12 @@ internal sealed class FileSystemSqlStorageStrategy : SqlStorageStrategy
     {
         string directory = DatabaseFileNames.GetDirectory(_rootPath, name);
         DatabaseCreation.CheckFiles(name, directory, DataFileSet, create,
-            declared, RefuseInterruptedCreation, reportMissingPrimary: true);
+            declared, unfinishedGeneration: 1, RefuseInterruptedCreation, reportMissingPrimary: true);
     }
 
     private static DatabaseException RefuseInterruptedCreation(string name, bool preserve)
         => new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-            preserve ? ErrorMessages.CreationSidecarMissing : ErrorMessages.DatabaseCreationIncomplete, name), "CS03401");
+            preserve ? ErrorMessages.CreationSidecarMissing : ErrorMessages.DatabaseBootstrapIncomplete, name), "CS03401");
 
     private sealed class DebugView
     {

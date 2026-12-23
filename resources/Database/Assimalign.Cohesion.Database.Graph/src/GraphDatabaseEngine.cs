@@ -605,7 +605,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
             if (_options.StorageStrategy is null && directory is not null)
             {
                 DatabaseCreation.CheckFiles(name, directory, DataFileSet, create,
-                    DatabaseDeclarations.TryFind(DeclaredDatabases, name, out _), RefuseInterruptedCreation);
+                    DatabaseDeclarations.TryFind(DeclaredDatabases, name, out _), unfinishedGeneration: 0, RefuseInterruptedCreation);
             }
             if (create && StorageExists(name, directory))
             {
@@ -656,6 +656,10 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
                 ConfigureJournalAdmission(database, JournalSizeLimit, storage);
                 _databases.Add(name, database);
                 return new ValueTask<DatabaseInstance>(database);
+            }
+            catch (StorageOfflineException failure) when (create && storage is null)
+            {
+                throw DatabaseOfflineException.Create(GraphDatabase.OfflineCode, name, failure);
             }
             catch (Exception exception) when (StorageCorruptionException.Find(exception) is { } corruption)
             {
@@ -736,7 +740,15 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
 
             return create ? GraphStorage.Create(data!, journal!, backup!, name, durability) : GraphStorage.Open(data!, journal!, backup!, checkpointOnOpen: false, readOnly ? null : durability);
         }
-        catch { data?.Dispose(); journal?.Dispose(); backup?.Dispose(); throw; }
+        catch
+        {
+            // Only a successful TryCreate owns the memory files it can discard.
+            if (create && directory is null && data is not null) { memory!.Drop(name); }
+            data?.Dispose();
+            journal?.Dispose();
+            backup?.Dispose();
+            throw;
+        }
     }
 
     private static DatabaseException RefuseInterruptedCreation(string name, bool preserve = false)

@@ -69,6 +69,62 @@ public sealed class SqlCatalogOwnerTests
     }
 
     /// <summary>
+    /// Changes only the registered tree owner. The root still belongs to the real tree.
+    /// </summary>
+    /// <param name="checkpoint">Checks a clean open or one that needs journal replay.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Open: a mismatched index owner identifies the root without writing")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenDatabaseAsync_MismatchedRegistration_ShouldRefuseWithoutChangingFilesAsync(bool checkpoint)
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        var strategy = new CrashCaptureSqlStorageStrategy();
+        await using var engine = SqlDatabaseEngine.Create("seed", new() { StorageStrategy = strategy });
+        var database = await engine.CreateDatabaseAsync("db", token);
+        await using var session = await database.CreateSessionAsync(token);
+        (await session.ExecuteAsync("CREATE TABLE items(id INT PRIMARY KEY)", cancellationToken: token)).Diagnostics.ShouldBeEmpty();
+        var tree = database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
+        var root = (PageId)tree.RootPageId;
+        var owner = database.Catalog.PhysicalIndexOwner(tree);
+        using (var page = database.DataStorage.PageManager.GetPage(root)) { page.Page.OwnerId.ShouldBe(owner); }
+        (PageId PageId, int SlotIndex) location;
+        byte[] payload;
+        using (var records = SqlTestCatalog.Scan(database))
+        {
+            do { records.MoveNext().ShouldBeTrue(); } while (records.Current.Kind != 3);
+            location = (records.Current.PageId, records.Current.SlotIndex);
+            payload = records.Current.Data.ToArray();
+        }
+        byte[] expected = new DatabaseKeyWriter().AppendInt64((long)owner).ToArray();
+        payload.AsSpan().EndsWith(expected).ShouldBeTrue();
+        byte[] replacement = new DatabaseKeyWriter().AppendInt64((long)owner + 1000).ToArray();
+        replacement.CopyTo(payload, payload.Length - expected.Length);
+        SqlTestCatalog.Update(database.DataStorage, location.PageId, location.SlotIndex, payload);
+        if (checkpoint) { database.Coordinator.Checkpoint(token); }
+        var image = strategy.CaptureDurableImages();
+        var before = image.GetDurableImage("db");
+        int writes = 0;
+        image.WriteStarting = () => ++writes;
+        await using var reader = SqlDatabaseEngine.Create("reader", new() { StorageStrategy = image });
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseCorruptionException>(async () => await reader.OpenDatabaseAsync("db", token));
+
+        // Assert
+        var damage = StorageCorruptionException.Find(failure).ShouldNotBeNull();
+        damage.PageId.ShouldBe(root);
+        damage.Message.ShouldBe(ErrorMessages.IndexShapeInvalid);
+        reader.TryGetDatabase("db", out _).ShouldBeFalse();
+        writes.ShouldBe(0);
+        var after = image.GetDurableImage("db");
+        after.Data.ShouldBe(before.Data);
+        after.Journal.ShouldBe(before.Journal);
+        after.Backup.ShouldBe(before.Backup);
+    }
+
+    /// <summary>
     /// Checks both reserved values at each persisted owner field, including the allocator.
     /// </summary>
     /// <param name="kind">The record to damage.</param>
