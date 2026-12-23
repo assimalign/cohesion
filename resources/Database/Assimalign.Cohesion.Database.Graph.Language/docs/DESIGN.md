@@ -69,8 +69,8 @@ Planning snapshots and normalizes the supplied map, rejects duplicate normalized
 CG01014 even if unused, and validates every referenced value before reading data or taking
 the writer lock. Missing bindings use CG05001, including under EXPLAIN and in skipped Boolean
 branches or empty matches. Supplied null is bound; unused entries need no value conversion.
-Values retain their CLR runtime scalar type and use `GraphDatabase.TypeOf` promotion for
-schema matching, as the typed API does: Int32 remains Int32 on read-back. Decimal is supported
+Parameters retain their CLR scalar type. Store assignment converts numbers when a graph
+type or a named constraint declares a different numeric type. Decimal is supported
 through parameters and compares numerically with integers. Only null, Boolean, string, integral,
 Decimal and finite floating values are supported. List and map parameters are admitted in value positions by #1146 below. Unsupported or
 non-finite leaf values use CG03003. Pattern property maps remain scalar-only. No reflection or
@@ -146,7 +146,7 @@ shared with vector indexes. Nullable coordinate pairs `CartesianMin` and
 `CartesianMax` retain explicit options. Canonical text uses invariant round-trip
 numbers, minimum first, an undirected edge and a parenthesized property.
 The engine supplies defaults, hashes the effective coordinates, validates
-programmatic trees and owns catalog format 9. The [point dialect](DIALECT.md#point-indexes)
+programmatic trees and owns catalog format 10. The [point dialect](DIALECT.md#point-indexes)
 lists refusals and access paths. No reserved word or SEARCH variant is added.
 
 ## Text index grammar (#1644)
@@ -158,7 +158,7 @@ node-only, single-property grammar, name and conditional rules. Unsupported comp
 relationship forms keep CK00001. CreateTextIndex is advertised beside CreateIndex and has
 parser, profile execution, Unicode differential and InMemory/TCP conformance cases. No
 ordinary query-expression layout, lexer keyword or wire encoding changes. Graph DESIGN owns
-posting maintenance, runtime parameter selection and the v9 catalog fence. Text access preserves
+posting maintenance, runtime parameter selection and the format 10 catalog check. Text access preserves
 the anchor node and label selected without text indexes, substituting only an eligible
 label scan after exact and relationship candidates compete. DIALECT records the tie rule.
 
@@ -187,7 +187,7 @@ the typed model contract, deliberately broader than Neo4j's nonempty-node semant
 GraphTypeDdlTests, GqlGraphTypeParserTests and the InMemory/TCP GraphTypeWireTests pin execution,
 canonical reparse, refusal and availability. SHOW renders the complete SET definition with a
 CLOSED suffix for a closed type. DIALECT defines the three SHOW columns, write rules and defaults.
-Catalog format 9 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
+Catalog format 10 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
 with CG06019 before writing. Graph entities use format 6 and SHOW uses existing wire row framing.
 
 Reference grammar: local Neo4j Cypher25Parser.g4:1280-1410 under
@@ -1949,7 +1949,7 @@ tests Boolean/NULL, always returning Boolean, inverted by NOT. Comparisons with 
 UNKNOWN. Incomparable non-null types are unequal (= false, <> true); their ordering is
 UNKNOWN, so NOT does not turn such an ordering into a match.
 
-Arithmetic promotion is a Cohesion extension for the typed API's stored CLR types.
+Arithmetic promotion is a Cohesion extension for stored CLR types.
 It does not apply to comparisons or IN, which use exact fractions shared with DISTINCT.
 The first applicable row selects arithmetic conversions and the result type:
 

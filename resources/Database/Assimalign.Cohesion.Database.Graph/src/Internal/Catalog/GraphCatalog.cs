@@ -54,7 +54,7 @@ internal sealed partial class GraphCatalog
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(coordinator);
         var catalog = new GraphCatalog(storage, coordinator);
-        List<GraphPropertyKeyMetadata>? properties = null;
+        List<GraphConstraintMetadata>? properties = null;
         using var iterator = storage.GetUnitIterator(0);
         while (iterator.MoveNext())
         {
@@ -66,11 +66,11 @@ internal sealed partial class GraphCatalog
                 if (record.GraphType?.IsClosed == true) { catalog._closedEndpoints = new(); }
                 if (record.NodeType is { } node) { catalog._numbers = catalog._numbers.Change(false, record.Name, node.Properties, true); }
                 if (record.EdgeType is { } edge) { catalog._numbers = catalog._numbers.Change(true, record.Name, edge.Properties, true); }
-                if (record.PropertyRule is { } key && GraphNumberRules.Numeric(key.Type)) { (properties ??= []).Add(key); }
+                if (record.Constraint is { } key && GraphNumberRules.Numeric(key.Type)) { (properties ??= []).Add(key); }
             }
             catalog.Add(record, new Reference(unit.PageId, unit.SlotIndex, writer, record.Id));
         }
-        // A property can precede its owner's record in page order.
+        // A constraint can precede its owner's record in page order.
         if (properties is not null)
         {
             foreach (var key in properties) { catalog._numbers = catalog.ChangePropertyRule(catalog._numbers, key, true); }
@@ -155,34 +155,11 @@ internal sealed partial class GraphCatalog
     public ValueTask DeleteRelationshipTypeAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default)
         => DeleteDefinitionAsync(2, id, context, cancellationToken);
 
-    /// <summary>
-    /// Lists a definition's property keys and effective named/unnamed constraints in ordinal name order.
-    /// </summary>
-    public IReadOnlyList<GraphPropertyKeyMetadata> GetPropertyKeys(Guid definitionId, TransactionSnapshot snapshot)
-    {
-        var declared = GetDeclaredPropertyKeys(definitionId, snapshot);
-        lock (_sync)
-        {
-            if (!_children.ContainsKey((5, definitionId))) { return declared; }
-        }
-        var constraints = GetConstraints(definitionId, snapshot);
-        if (constraints.Count == 0) { return declared; }
-        var properties = declared.ToDictionary(item => item.Name, StringComparer.Ordinal);
-        foreach (var constraint in constraints)
-        {
-            var property = properties.GetValueOrDefault(constraint.PropertyKey,
-                new GraphPropertyKeyMetadata(definitionId, constraint.PropertyKey));
-            properties[constraint.PropertyKey] = property with
-            {
-                Type = constraint.Type ?? property.Type,
-                Required = property.Required || constraint.Type is null,
-            };
-        }
-        return properties.Values.OrderBy(item => item.Name, StringComparer.Ordinal).ToArray();
-    }
-
-    internal IReadOnlyList<GraphPropertyKeyMetadata> GetDeclaredPropertyKeys(Guid definitionId, TransactionSnapshot snapshot)
+    internal IReadOnlyList<GraphPropertyKeyMetadata> GetPropertyKeys(Guid definitionId, TransactionSnapshot snapshot)
         => List(3, definitionId, snapshot).Select(item => item.Record.Property!.Value).ToArray();
+
+    internal bool HasPropertyKey(Guid definitionId, string name, TransactionSnapshot snapshot)
+        => Find(3, definitionId, name, snapshot) is not null;
 
     // Tokens describe names a definition has had, independently of a particular entity's
     // current values. Consult the writer stamps already loaded by Add, without decoding
@@ -214,45 +191,14 @@ internal sealed partial class GraphCatalog
             null, context, token);
     }
 
-    internal void EnsurePropertyKeyCompatible(GraphPropertyKeyMetadata property, TransactionSnapshot snapshot,
-        Action? consume = null, Action<long>? reserve = null)
-    {
-        if (property.Type is { } scalar) { EnsureGraphPropertyCompatible(property.DefinitionId, property.Name, scalar, snapshot, consume, reserve); }
-        if (property.Type is { } type && GetConstraints(property.DefinitionId, snapshot)
-            .Any(item => item.PropertyKey == property.Name && item.Type is { } expected && expected != type))
-        {
-            throw ConstraintConflict(property.Name);
-        }
-    }
-
-    /// <summary>
-    /// A competing named type rule or graph type declaration blocks the property change (CG03009).
-    /// </summary>
     public ValueTask SavePropertyKeyAsync(GraphPropertyKeyMetadata property, TransactionContext context, CancellationToken cancellationToken = default)
-        => SavePropertyKeyAsync(property, context, cancellationToken, null, null);
-
-    internal ValueTask SavePropertyKeyAsync(GraphPropertyKeyMetadata property, TransactionContext context, CancellationToken cancellationToken,
-        Action? consume, Action<long>? reserve)
     {
         EnsureActive(context);
-        if (property.Type is Types.DatabaseType.Geography or Types.DatabaseType.Array) { throw new GraphCatalogException("CG03003", ErrorMessages.PropertyKindUnsupported) { IsCallerError = true }; }
         var record = new CatalogRecord(property: property);
         GraphCatalogCodec.Validate(record);
         RequireMutableDefinition(property.DefinitionId, context.Snapshot, "ALTER");
         EnsureParentUnchanged(property.DefinitionId, context);
-        EnsurePropertyKeyCompatible(property, Latest(context), consume, reserve);
         return SaveAsync(record, EnsureUnchanged(3, property.DefinitionId, property.Name, context), context, cancellationToken);
-    }
-
-    /// <summary>
-    /// A stale property or parent must fail the drop before a tombstone is written.
-    /// </summary>
-    public ValueTask DeletePropertyKeyAsync(Guid definitionId, string name, TransactionContext context, CancellationToken cancellationToken = default)
-    {
-        EnsureActive(context);
-        RequireMutableDefinition(definitionId, context.Snapshot, "ALTER");
-        EnsureParentUnchanged(definitionId, context);
-        return DeleteAsync([EnsureUnchanged(3, definitionId, name, context)], context, cancellationToken);
     }
 
     /// <summary>
@@ -304,28 +250,22 @@ internal sealed partial class GraphCatalog
         => FindSchemaRule(name, snapshot)?.Record.Index;
 
     /// <summary>
-    /// Lists all database indexes in ordinal name order.
-    /// </summary>
-    public IReadOnlyList<GraphIndexMetadata> GetIndexes(TransactionSnapshot snapshot)
-        => List(4, null, snapshot).Select(item => item.Record.Index!.Value).ToArray();
-
-    /// <summary>
     /// An index sharing the requested name yields no constraint.
     /// </summary>
     public GraphConstraintMetadata? FindConstraint(string name, TransactionSnapshot snapshot)
         => FindSchemaRule(name, snapshot)?.Record.Constraint;
 
     /// <summary>
-    /// Lists all database constraints in ordinal name order.
-    /// </summary>
-    public IReadOnlyList<GraphConstraintMetadata> GetConstraints(TransactionSnapshot snapshot)
-        => List(5, null, snapshot).Select(item => item.Record.Constraint!.Value).ToArray();
-
-    /// <summary>
     /// Lists constraints belonging to one definition in ordinal name order.
     /// </summary>
     public IReadOnlyList<GraphConstraintMetadata> GetConstraints(Guid definitionId, TransactionSnapshot snapshot)
-        => List(5, definitionId, snapshot).Select(item => item.Record.Constraint!.Value).ToArray();
+    {
+        lock (_sync)
+        {
+            if (!_children.ContainsKey((5, definitionId))) { return []; }
+        }
+        return List(5, definitionId, snapshot).Select(item => item.Record.Constraint!.Value).ToArray();
+    }
 
     /// <summary>
     /// A named type or existence constraint shares its namespace with indexes.
@@ -343,9 +283,7 @@ internal sealed partial class GraphCatalog
         EnsureSchemaNameAvailable(record, context, allowExisting: false);
         var latest = Latest(context);
         if (GetConstraints(constraint.DefinitionId, latest).Any(item => item.PropertyKey == constraint.PropertyKey &&
-            (item.Type is null) == (constraint.Type is null)) ||
-            constraint.Type is { } type && GetPropertyKeys(constraint.DefinitionId, latest)
-                .Any(item => item.Name == constraint.PropertyKey && item.Type is { } expected && expected != type))
+            (item.Type is null) == (constraint.Type is null)))
         {
             throw ConstraintConflict(constraint.PropertyKey);
         }
@@ -353,7 +291,6 @@ internal sealed partial class GraphCatalog
         { EnsureGraphPropertyCompatible(constraint.DefinitionId, constraint.PropertyKey, scalar, latest, consume, reserve); }
         EnsureUnchanged(5, constraint.DefinitionId, constraint.Name, context);
         // A constraint introduces a known property key, independently of the rule's lifetime.
-        // Keep unnamed rules untouched, and roll back new key discovery with a failed creation.
         if (Find(3, constraint.DefinitionId, constraint.PropertyKey, context.Snapshot) is null)
         {
             await SavePropertyKeyAsync(new GraphPropertyKeyMetadata(constraint.DefinitionId, constraint.PropertyKey),
@@ -384,12 +321,6 @@ internal sealed partial class GraphCatalog
     /// Publishes named index metadata alongside the physical graph-store index.
     /// </summary>
     public ValueTask SaveIndexAsync(GraphIndexMetadata index, TransactionContext context, CancellationToken cancellationToken = default)
-    {
-        if (index.Kind is GraphIndexKind.FullText or GraphIndexKind.Vector or GraphIndexKind.Point) { throw new ArgumentException(ErrorMessages.TextIndexKindInvalid, nameof(index)); }
-        return SaveIndexCoreAsync(index, context, cancellationToken);
-    }
-
-    internal ValueTask SaveIndexCoreAsync(GraphIndexMetadata index, TransactionContext context, CancellationToken cancellationToken)
     {
         EnsureActive(context);
         ArgumentException.ThrowIfNullOrWhiteSpace(index.Name);
@@ -496,7 +427,7 @@ internal sealed partial class GraphCatalog
         => new(context.Sequence, TransactionSequence.None, new TransactionSequence(ulong.MaxValue),
             _coordinator.GetOpenContexts().Where(item => item.State == TransactionState.Active).Select(item => item.Sequence));
 
-    private Found? FindSchemaRule(string name, TransactionSnapshot snapshot)
+    internal Found? FindSchemaRule(string name, TransactionSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(snapshot);

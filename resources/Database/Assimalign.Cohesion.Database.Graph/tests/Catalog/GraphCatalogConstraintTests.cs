@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Graph.Catalog.Tests;
 
 public sealed class GraphCatalogConstraintTests
 {
-    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Codec: v9 is symmetric for all record kinds and refuses earlier catalogs")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Codec: v10 is symmetric for all record kinds and refuses earlier catalogs")]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
@@ -31,7 +31,7 @@ public sealed class GraphCatalogConstraintTests
         {
             0 => new(label: new(id, "N")),
             1 => new(relationshipType: new(id, "T", DatabaseObjectOwner.Schema, "schema")),
-            2 => new(property: new(id, "p", DatabaseType.Int64, true)),
+            2 => new(property: new(id, "p")),
             3 => new(index: new(id, "index", "p")),
             4 => new(constraint: new(id, "typed", "p", DatabaseType.Int64)),
             5 => new(constraint: new(id, "exists", "p")),
@@ -40,9 +40,9 @@ public sealed class GraphCatalogConstraintTests
 
         // Act / Assert
         byte[] bytes = GraphCatalogCodec.Encode(record, new TransactionSequence(7));
-        bytes[17].ShouldBe((byte)9);
+        bytes[17].ShouldBe((byte)10);
         GraphCatalogCodec.Decode(bytes).ShouldBe(record);
-        foreach (byte version in new byte[] { 2, 3, 4, 5, 6, 7, 8 })
+        foreach (byte version in new byte[] { 2, 3, 4, 5, 6, 7, 8, 9 })
         {
             bytes[17] = version;
             var failure = Should.Throw<GraphCatalogException>(() => GraphCatalogCodec.Decode(bytes));
@@ -124,7 +124,8 @@ public sealed class GraphCatalogConstraintTests
             recoveredCatalog.FindConstraint("exists", reader.Snapshot).ShouldNotBeNull();
             (recoveredCatalog.FindIndex("index", reader.Snapshot) is not null).ShouldBe(present);
             recoveredStore.HasIndex("N", "p", reader.Snapshot).ShouldBe(present);
-            recoveredCatalog.GetPropertyKeys(id, reader.Snapshot).ShouldHaveSingleItem().Required.ShouldBeTrue();
+            recoveredCatalog.GetPropertyKeys(id, reader.Snapshot).ShouldHaveSingleItem().Name.ShouldBe("p");
+            recoveredCatalog.FindConstraint("exists", reader.Snapshot)!.Value.Type.ShouldBeNull();
             await recovered.RollbackAsync(reader);
             recoveredStorage.FlushPendingCommits();
             recoveredStorage.WriteBackDirtyPages(int.MaxValue);
@@ -160,11 +161,11 @@ public sealed class GraphCatalogConstraintTests
 
         // Act / Assert
         await catalog.DeleteLabelAsync(id, writer);
-        catalog.GetConstraints(writer.Snapshot).ShouldBeEmpty();
+        catalog.GetConstraints(id, writer.Snapshot).ShouldBeEmpty();
         catalog.FindConstraint("exists", reader.Snapshot).ShouldNotBeNull();
         await coordinator.RollbackAsync(writer);
         var retry = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        catalog.GetConstraints(retry.Snapshot).ShouldHaveSingleItem().Name.ShouldBe("exists");
+        catalog.GetConstraints(id, retry.Snapshot).ShouldHaveSingleItem().Name.ShouldBe("exists");
         await catalog.DeleteConstraintAsync("exists", retry);
         await coordinator.CommitAsync(retry);
         catalog.FindConstraint("exists", reader.Snapshot).ShouldNotBeNull();
@@ -174,7 +175,7 @@ public sealed class GraphCatalogConstraintTests
         await coordinator.CommitAsync(fresh);
         var reopened = GraphCatalog.Open(storage, coordinator);
         var verify = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        reopened.GetConstraints(verify.Snapshot).ShouldHaveSingleItem().PropertyKey.ShouldBe("q");
+        reopened.GetConstraints(id, verify.Snapshot).ShouldHaveSingleItem().PropertyKey.ShouldBe("q");
         await coordinator.RollbackAsync(verify);
     }
 

@@ -82,9 +82,8 @@ public sealed class SavepointAdapterTests
         var database = await engine.CreateDatabaseAsync("source");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("INSERT (:Item {value: 0})");
-        var schema = GraphSchema.Open(database, session);
-        await schema.CreateIndexAsync("Item", "by_value", "value");
-        var label = (await schema.GetLabelsAsync()).Single(item => item.Name == "Item");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_value FOR (n:Item) ON (n.value)");
+        var label = (await GraphStatements.RowsAsync(session, "SHOW LABELS")).Single(item => Equals(item[2], "Item"));
         await using var observer = await database.CreateSessionAsync();
         await using var observation = await observer.BeginTransactionAsync();
         await using var committedObserver = await database.CreateSessionAsync();
@@ -93,7 +92,8 @@ public sealed class SavepointAdapterTests
         (await session.ExecuteAsync("SAVEPOINT marker")).Status.ShouldBe(DatabaseResultStatus.Success);
         await session.ExecuteAsync("MATCH (n:Item) SET n.value = 2");
         await session.ExecuteAsync("INSERT (:Transient {value: 9})");
-        await database.Catalog.CreateConstraintAsync(new GraphConstraintMetadata(label.Id, "marker_rule", "value", DatabaseType.Int64), transaction.Context);
+        await database.Catalog.CreateConstraintAsync(new GraphConstraintMetadata((Guid)label[1]!, "marker_rule", "value", DatabaseType.Int64), transaction.Context);
+
         // Act
         await UndoReaderProbe.RunAsync(async () =>
         {

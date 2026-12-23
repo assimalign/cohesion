@@ -46,15 +46,14 @@ public sealed class GraphTextIndexAdmissionIntegrationTests
         {
             await WaitForAdmissionAsync(recorder, guard.Token);
             // Act: metadata and store directory readers need the monitors DDL must release.
-            var schema = GraphSchema.Open(database, reader);
-            (await schema.GetLabelsAsync(guard.Token)).ShouldHaveSingleItem();
-            (await schema.GetIndexesAsync(guard.Token)).Count.ShouldBe(drop ? 1 : 0);
+            (await GraphStatements.RowsAsync(reader, "SHOW LABELS", guard.Token)).ShouldHaveSingleItem();
+            (await GraphStatements.RowsAsync(reader, "SHOW INDEXES", guard.Token)).Count.ShouldBe(drop ? 1 : 0);
             (await GraphTextIndexTests.RowsAsync(reader, "MATCH (n:N) RETURN n.k")).ShouldHaveSingleItem()[0].ShouldBe(1L);
             writing.IsCompleted.ShouldBeFalse();
             gate.JournalSizeLimit = 0; holder.Rollback(); database.Coordinator.Checkpoint(guard.Token);
             await writing.WaitAsync(guard.Token);
             // Assert
-            (await schema.GetIndexesAsync(guard.Token)).Count.ShouldBe(drop ? 0 : 1);
+            (await GraphStatements.RowsAsync(reader, "SHOW INDEXES", guard.Token)).Count.ShouldBe(drop ? 0 : 1);
             if (!drop)
             {
                 var context = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot, guard.Token);
@@ -166,7 +165,7 @@ public sealed class GraphTextIndexAdmissionIntegrationTests
             gate.JournalSizeLimit = 0; holder.Rollback(); database.Coordinator.Checkpoint(guard.Token);
             await building.WaitAsync(guard.Token);
             inserted.ShouldBe(8 * 1022);
-            (await GraphSchema.Open(database, session).GetIndexesAsync(guard.Token)).ShouldHaveSingleItem().Kind.ShouldBe(GraphIndexKind.Text);
+            (await GraphStatements.RowsAsync(session, "SHOW INDEXES", guard.Token)).ShouldHaveSingleItem()[6].ShouldBe("TEXT");
         }
         finally { database.Store.AfterTextIndexMutation = null; gate.JournalSizeLimit = 0; holder.Dispose(); await building.WaitAsync(guard.Token); }
     }

@@ -27,16 +27,15 @@ public sealed class GraphVectorTests
         await using var engine = GraphDatabaseEngine.Create("schema", GraphTextIndexTests.Quiet());
         var db = await engine.CreateDatabaseAsync("graph");
         await using var session = await db.CreateSessionAsync();
-        var schema = GraphSchema.Open(db, session);
         await session.ExecuteAsync("CREATE FULLTEXT INDEX ft FOR (n:N) ON EACH [n.v]");
         await session.ExecuteAsync(ddl);
         await session.ExecuteAsync("CREATE VECTOR INDEX other FOR (n:N) ON n.v OPTIONS {dimension:3,similarity:'EUCLIDEAN'}");
         await session.ExecuteAsync("CREATE VECTOR INDEX edge FOR ()-[r:R]-() ON r.v OPTIONS {dimension:2}");
         await session.ExecuteAsync("CREATE VECTOR INDEX FOR (n:N) ON n.v OPTIONS {dimension:2}");
-        var generated = (await schema.GetIndexesAsync()).Single(i => i.Name.StartsWith("index_", StringComparison.Ordinal));
-        generated.Dimension.ShouldBe(2);
-        generated.Similarity.ShouldBe(GraphVectorSimilarity.Cosine);
-        generated.Kind.ShouldBe(GraphIndexKind.Vector);
+        var generated = (await RowsAsync(session, "SHOW INDEXES")).Single(i => ((string)i[3]!).StartsWith("index_", StringComparison.Ordinal));
+        generated[9].ShouldBe(2);
+        generated[10].ShouldBe("cosine");
+        generated[6].ShouldBe("VECTOR");
         (await session.ExecuteAsync("CREATE VECTOR INDEX IF NOT EXISTS FOR (a:N) ON a.v OPTIONS {similarity:'COSINE',dimension:2}")).AffectedCount.ShouldBe(0);
         var rows = await RowsAsync(session, "SHOW INDEXES");
         rows.Count.ShouldBe(5);
@@ -51,7 +50,7 @@ public sealed class GraphVectorTests
         await Refuse(session, "EXPLAIN " + search, "CG01026");
         await session.ExecuteAsync("DROP LABEL N");
         await session.ExecuteAsync("DROP RELATIONSHIP TYPE R");
-        (await schema.GetIndexesAsync()).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Vector index names ignore property parentheses and direction")]
@@ -65,14 +64,13 @@ public sealed class GraphVectorTests
         await using var engine = GraphDatabaseEngine.Create("names", GraphTextIndexTests.Quiet());
         var db = await engine.CreateDatabaseAsync("graph");
         await using var session = await db.CreateSessionAsync();
-        var schema = GraphSchema.Open(db, session);
 
         await session.ExecuteAsync($"CREATE VECTOR INDEX FOR {canonical} ON (n.v) OPTIONS {{dimension:2}}");
-        string name = (await schema.GetIndexesAsync()).Single().Name;
+        string name = (string)(await RowsAsync(session, "SHOW INDEXES")).Single()[3]!;
         await session.ExecuteAsync("DROP INDEX " + name);
         await session.ExecuteAsync($"CREATE VECTOR INDEX FOR {alternate} ON n.v OPTIONS {{dimension:2}}");
 
-        (await schema.GetIndexesAsync()).Single().Name.ShouldBe(name);
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).Single()[3].ShouldBe(name);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Vector search validates literals and parameters and matches exact functions")]

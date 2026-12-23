@@ -2,32 +2,39 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Execution;
+
 namespace Assimalign.Cohesion.Database.Graph.RecoveryFixture;
 
 internal static class GraphWriteAllocations
 {
     internal static long[] Measure(int injectedKind, int injectedBytes = 1024, bool typed = false, bool indexed = false, bool textIndexed = false, bool removeLabels = false, bool closed = false)
     {
-        var engine = GraphDatabaseEngine.Create("allocation", new()
+        GraphDatabaseEngine engine;
+        GraphDatabase database;
+        GraphDatabaseSession session;
+        while (true)
         {
-            CheckpointInterval = TimeSpan.FromHours(1), CheckpointJournalSize = 0,
-            PageWriteBackInterval = TimeSpan.FromHours(1), MaintenanceInterval = TimeSpan.FromHours(1),
-        });
-        var database = engine.CreateDatabaseAsync("graph", CancellationToken.None).GetAwaiter().GetResult();
-        var session = database.CreateSessionAsync(CancellationToken.None).GetAwaiter().GetResult();
+            engine = GraphDatabaseEngine.Create("allocation", new()
+            {
+                CheckpointInterval = TimeSpan.FromHours(1), CheckpointJournalSize = 0,
+                PageWriteBackInterval = TimeSpan.FromHours(1), MaintenanceInterval = TimeSpan.FromHours(1),
+            });
+            database = engine.CreateDatabaseAsync("graph", CancellationToken.None).GetAwaiter().GetResult();
+            session = database.CreateSessionAsync(CancellationToken.None).GetAwaiter().GetResult();
+            // The label index sorts by identity, so the order decides where an entry goes.
+            if (PrepareLabelsAsync(session, removeLabels).GetAwaiter().GetResult()) { break; }
+            session.DisposeAsync().GetAwaiter().GetResult();
+            engine.DisposeAsync().GetAwaiter().GetResult();
+        }
         var probe = Environment.GetEnvironmentVariable("T3_ALLOCATION_PROBE") == "1" ? new GraphAllocationProbe(database, textIndexed) : null;
         try
         {
-            var schema = GraphSchema.Open(database, session);
-            schema.SaveLabelAsync(new(new Guid("00000000-0000-0000-0000-000000000001"), "Counter"), CancellationToken.None).GetAwaiter().GetResult();
-            schema.SaveLabelAsync(new(new Guid("00000000-0000-0000-0000-000000000002"), "Temporary"), CancellationToken.None).GetAwaiter().GetResult();
             if (typed || closed)
             {
-                schema.SetGraphTypeAsync(GraphType.Create([
-                    GraphNodeType.Create("Counter", properties: [GraphPropertyType.Create("c", Types.DatabaseType.Int64, true)]),
-                    GraphNodeType.Create("Temporary", properties: [GraphPropertyType.Create("id", Types.DatabaseType.Int64, true)])]), CancellationToken.None).GetAwaiter().GetResult();
+                session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(:Counter => {c :: INT64 NOT NULL}), (:Temporary => {id :: INT64 NOT NULL})}", cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
             }
-            if (closed) { schema.CloseGraphTypeAsync(CancellationToken.None).GetAwaiter().GetResult(); }
+            if (closed) { session.ExecuteAsync("ALTER CURRENT GRAPH TYPE CLOSED", cancellationToken: CancellationToken.None).GetAwaiter().GetResult(); }
             if (indexed)
             {
                 session.ExecuteAsync("CREATE INDEX counter_c FOR (n:Counter) ON (n.c)", cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
@@ -38,8 +45,6 @@ internal static class GraphWriteAllocations
             string[] queries = removeLabels ? ["MATCH (a:U) REMOVE a:Extra"] : ["INSERT (:Temporary {id:1})", "MATCH (n:Counter) SET n.c=n.c+1", "MATCH (n:Temporary) DELETE n"];
             if (removeLabels)
             {
-                schema.SaveLabelAsync(new(new Guid("00000000-0000-0000-0000-000000000003"), "U"), CancellationToken.None).GetAwaiter().GetResult();
-                schema.SaveLabelAsync(new(new Guid("00000000-0000-0000-0000-000000000004"), "Extra"), CancellationToken.None).GetAwaiter().GetResult();
                 session.ExecuteAsync("INSERT (:U:Extra)", cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
             }
             var minima = removeLabels ? new[] { long.MaxValue } : new[] { long.MaxValue, long.MaxValue, long.MaxValue };
@@ -95,6 +100,32 @@ internal static class GraphWriteAllocations
             session.DisposeAsync().GetAwaiter().GetResult();
             engine.DisposeAsync().GetAwaiter().GetResult();
         }
+    }
+
+    private static async Task<bool> PrepareLabelsAsync(GraphDatabaseSession session, bool removeLabels)
+    {
+        await session.ExecuteAsync("CREATE LABEL Counter", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("CREATE LABEL Temporary", cancellationToken: CancellationToken.None);
+        if (removeLabels)
+        {
+            await session.ExecuteAsync("CREATE LABEL U", cancellationToken: CancellationToken.None);
+            await session.ExecuteAsync("CREATE LABEL Extra", cancellationToken: CancellationToken.None);
+        }
+
+        Guid counter = default, temporary = default, u = default, extra = default;
+        await using var labels = (DatabaseResultSet)await session.ExecuteAsync("SHOW LABELS", cancellationToken: CancellationToken.None);
+        await foreach (var row in labels.GetRowsAsync(CancellationToken.None))
+        {
+            var id = (Guid)row.GetValue(1)!;
+            switch (row.GetString(2))
+            {
+                case "Counter": counter = id; break;
+                case "Temporary": temporary = id; break;
+                case "U": u = id; break;
+                case "Extra": extra = id; break;
+            }
+        }
+        return counter.CompareTo(temporary) < 0 && (!removeLabels || (counter.CompareTo(u) < 0 && u.CompareTo(extra) < 0));
     }
 
     private static async Task<long> MeasureSuspendedInsertsAsync(GraphDatabase database, GraphDatabaseSession session,

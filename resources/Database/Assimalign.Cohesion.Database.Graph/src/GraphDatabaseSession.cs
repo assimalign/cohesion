@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Graph;
 
 /// <summary>
 /// A graph session: runs GQL statements, the database's typed node and relationship operations
-/// and <see cref="GraphSchema"/> operations one at a time, in autocommit or in its explicit
+/// and schema statements one at a time, in autocommit or in its explicit
 /// transaction.
 /// </summary>
 /// <remarks>
@@ -356,7 +356,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
             await AbortTransactionAsync(error).ConfigureAwait(false);
             throw error;
         }
-        return await GraphSchema.Open(_database, this).ExecuteDdlAsync(command, request.Parameters,
+        return await new GraphSchemaExecutor(this).ExecuteAsync(command, request.Parameters,
             request.Limits, request.Statement.GqlExpression.Location, token).ConfigureAwait(false);
     }
 

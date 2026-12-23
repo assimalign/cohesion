@@ -19,27 +19,18 @@ internal sealed class GraphNodeTypeDeclaration
     /// </summary>
     public IReadOnlyList<GraphPropertyTypeDeclaration> Properties { get; }
 
-    /// <summary>Creates a node type with copied, ordinally ordered declarations.</summary>
-    /// <param name="identifyingLabel">The label selecting members.</param>
-    /// <param name="impliedLabels">Required additional labels, or null for none.</param>
-    /// <param name="properties">Property declarations, or null for none.</param>
-    /// <returns>The immutable node type.</returns>
-    /// <exception cref="ArgumentException">A name is blank, a label is repeated or identifies this type, or a property is null or repeated.</exception>
+    /// <summary>
+    /// Copy and sort the labels and properties in ordinal order for catalog encoding.
+    /// </summary>
     public static GraphNodeTypeDeclaration Create(string identifyingLabel, IEnumerable<string>? impliedLabels = null,
         IEnumerable<GraphPropertyTypeDeclaration>? properties = null)
-        => FromValidatedLabels(identifyingLabel, CopyLabels(identifyingLabel, impliedLabels), properties);
-
-    internal static IReadOnlyList<string> CopyLabels(string identifyingLabel, IEnumerable<string>? impliedLabels)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identifyingLabel);
         string[] labels = (impliedLabels ?? []).ToArray();
         foreach (string label in labels) { ArgumentException.ThrowIfNullOrWhiteSpace(label, nameof(impliedLabels)); }
         if (labels.Contains(identifyingLabel, StringComparer.Ordinal) || labels.Distinct(StringComparer.Ordinal).Count() != labels.Length)
         { throw new ArgumentException(ErrorMessages.GraphTypeDuplicate, nameof(impliedLabels)); }
-        return Array.AsReadOnly(labels.Order(StringComparer.Ordinal).ToArray());
+        return new(identifyingLabel, Array.AsReadOnly(labels.Order(StringComparer.Ordinal).ToArray()),
+            GraphTypeDeclaration.CopyProperties(properties));
     }
-
-    internal static GraphNodeTypeDeclaration FromValidatedLabels(string identifyingLabel, IReadOnlyList<string> impliedLabels,
-        IEnumerable<GraphPropertyTypeDeclaration>? properties)
-        => new(identifyingLabel, impliedLabels, GraphTypeDeclaration.CopyProperties(properties));
 }

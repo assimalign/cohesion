@@ -58,12 +58,10 @@ and uncommitted rows are absent. Faulted partial undo uses existing Ready E and 
 
 ## Named schema constraints (#1738, GQ-D1)
 
-Typed schema changes are visible through the existing SHOW exchanges on InMemory and TCP.
-SHOW PROPERTY KEYS returns effective named/unnamed rules; SHOW OBJECT OWNERSHIP includes
-CONSTRAINT names with inherited parent authority. Column shapes stay fixed. Wire regressions
-create type/existence rules locally, verify metadata, exercise rejected INSERT writes,
-drop independent rules and indexes, and retain one authenticated session. Enforcement failures
-carry structured CG03003. No client production source, capability or wire version changes.
+SHOW exposes schema definitions over InMemory and TCP. SHOW PROPERTY KEYS reports
+the type and required state from named constraints. SHOW OBJECT OWNERSHIP includes
+constraint names with inherited parent authority. A rejected INSERT carries CG03003
+in its diagnostics and leaves the session usable.
 
 ## Inline CALL subqueries (#1807, GQ-N1 and GQ-N2)
 
@@ -103,8 +101,7 @@ No client API, message, capability or protocol version changes.
 Read-only unknown entity properties (#1249, GQ-D3) arrive as CG01023 Warning entries in the
 Diagnostics channel before scalar/path completion. InMemory and TCP tests
 pin names, spans, statement-wide de-duplication, normal NULL/empty results, known-anywhere and
-map/write exclusions, and authenticated-session reuse. No production client or protocol change
-is required; the typed API already preserves the structured carrier established in GQ-D2.
+map/write exclusions, and authenticated-session reuse.
 
 CREATE/DROP indexes, constraints and definitions execute over existing InMemory/TCP exchanges.
 Wire tests pin token discovery, conditional no-ops, generated names, SHOW CONSTRAINTS, enforcement,

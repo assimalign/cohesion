@@ -30,7 +30,7 @@ internal sealed class GraphPropertyTypeDeclaration
         return new(name, type, required);
     }
 
-    internal static bool Supports(DatabaseType type) => type is DatabaseType.Boolean or DatabaseType.Int8 or
+    private static bool Supports(DatabaseType type) => type is DatabaseType.Boolean or DatabaseType.Int8 or
         DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64 or DatabaseType.Float32 or
         DatabaseType.Float64 or DatabaseType.Decimal or DatabaseType.String or DatabaseType.Vector or DatabaseType.Geometry;
 }

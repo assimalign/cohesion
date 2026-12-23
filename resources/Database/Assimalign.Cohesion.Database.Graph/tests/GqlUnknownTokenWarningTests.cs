@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -251,39 +252,32 @@ public sealed class GqlUnknownTokenWarningTests
         state.ShouldBe(TransactionState.Active);
     }
 
-    /// <summary>
-    /// A schema read of an unknown label is empty with the same warning and keeps the transaction;
-    /// schema writes refuse explicit transactions (CG04025) and, like any failed statement,
-    /// abort the transaction.
-    /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Graph] - Unknown tokens: a schema read of an unknown label is empty and warns")]
-    public async Task GetIndexesAsync_UnknownLabel_ShouldReturnEmptyWithWarningAsync()
+    [Fact(DisplayName = "Cohesion Test [Graph] - Unknown tokens: a read of an unknown label is empty and warns")]
+    public async Task ExecuteAsync_UnknownLabel_ShouldReturnEmptyWithWarningAsync()
     {
         // Arrange
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         await using var session = await SeedAsync(engine);
         var database = session.Database;
-        var schema = GraphSchema.Open(database, session);
-        await schema.CreateIndexAsync("Keep", "by_name", "name", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Keep) ON (n.name)", CancellationToken.None);
         var transaction = await session.BeginTransactionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Pending)", cancellationToken: CancellationToken.None);
 
         // Act
-        var unknown = await schema.GetIndexesAsync("Missing", CancellationToken.None);
-        var known = await schema.GetIndexesAsync("Keep", CancellationToken.None);
-        await Should.ThrowAsync<ArgumentNullException>(async () => await schema.GetIndexesAsync(null!, CancellationToken.None));
+        var unknown = await ReadAsync(session, "MATCH (n:Missing) RETURN n");
+        var known = await ReadAsync(session, "SHOW INDEXES");
         var activeAfterReads = transaction.State;
-        var drop = await Should.ThrowAsync<DatabaseException>(async () => await schema.DropLabelAsync("Missing", CancellationToken.None));
+        var drop = await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, "DROP LABEL Missing", CancellationToken.None));
         var afterWrite = transaction.State;
         await transaction.RollbackAsync(CancellationToken.None);
 
         // Assert
-        unknown.ShouldBeEmpty();
+        unknown.Rows.ShouldBeEmpty();
         var warning = unknown.Diagnostics.ShouldHaveSingleItem();
         warning.Code.ShouldBe(GraphTokenResolver.UnknownLabelCode);
         warning.Severity.ShouldBe(DiagnosticSeverity.Warning);
         warning.Message.ShouldNotBeNull().ShouldContain("'Missing'", Case.Sensitive);
-        known.Select(index => index.Name).ShouldBe(["by_name"]);
+        known.Rows.Select(index => index[3]).ShouldBe(["by_name"]);
         known.Diagnostics.ShouldBeEmpty();
         activeAfterReads.ShouldBe(TransactionState.Active);
         drop.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04025");

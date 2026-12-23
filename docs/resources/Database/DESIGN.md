@@ -228,8 +228,7 @@ model's record layout on the shared kernel. Both use the model namespace plus
 KeyValuePair keeps index registrations and its entry-space
 format marker in the catalog. SQL and KeyValuePair expose `SqlCatalogException` and
 `KeyValueCatalogException` in their model namespaces. Documents exposes
-`DocumentConstraintViolationException`. The public Graph definition types belong to
-`GraphSchema` and live in `src/ValueObjects/`.
+`DocumentConstraintViolationException`. Graph sessions use GQL statements to declare and inspect the schema.
 
 The dependency direction is engine → Catalog → Storage → shared kernel. Storage
 must use no catalog or engine types, and the catalog must use no engine types.

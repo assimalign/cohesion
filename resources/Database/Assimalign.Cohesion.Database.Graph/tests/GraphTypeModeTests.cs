@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -7,6 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -33,19 +35,18 @@ public sealed class GraphTypeModeTests
         await using var engine = GraphDatabaseEngine.Create("close", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
         await session.ExecuteAsync(prefix + definition, cancellationToken: token);
         await session.ExecuteAsync(write, cancellationToken: token);
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () => await schema.CloseGraphTypeAsync(token));
+        var error = await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE CLOSED", token));
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
         error.Message.ShouldContain(element, Case.Sensitive);
         error.Message.ShouldContain(rule, Case.Sensitive);
         session.LastStatementMetrics!.Memory.ActiveLeases.ShouldBe(0);
-        (await schema.GetGraphTypeModeAsync(token)).ShouldBe(GraphTypeMode.Open);
+        ((await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).SingleOrDefault()?[1]).ShouldBe("OPEN");
         await session.ExecuteAsync(write, cancellationToken: token);
     }
 
@@ -74,7 +75,7 @@ public sealed class GraphTypeModeTests
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
         error.Message.ShouldContain(element, Case.Sensitive);
         error.Message.ShouldContain(rule, Case.Sensitive);
-        var row = (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
+        var row = (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
         row[1].ShouldBe("OPEN");
         row[2].ShouldBe(prefix + "SET {}");
         await session.ExecuteAsync(write, cancellationToken: token);
@@ -88,148 +89,96 @@ public sealed class GraphTypeModeTests
         await using var engine = GraphDatabaseEngine.Create("mode", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
 
         // Act / Assert
-        await schema.OpenGraphTypeAsync(token);
-        (await schema.GetGraphTypeModeAsync(token)).ShouldBeNull();
-        (await Should.ThrowAsync<DatabaseException>(async () => await schema.CloseGraphTypeAsync(token)))
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE OPEN", token);
+        ((await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).SingleOrDefault()?[1]).ShouldBeNull();
+        (await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE CLOSED", token)))
             .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03011");
-        await schema.SetGraphTypeAsync(GraphType.Create(), token);
-        (await schema.GetGraphTypeModeAsync(token)).ShouldBe(GraphTypeMode.Open);
-        await schema.CloseGraphTypeAsync(token);
-        await schema.CloseGraphTypeAsync(token);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {}", token);
+        ((await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).SingleOrDefault()?[1]).ShouldBe("OPEN");
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE CLOSED", token);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE CLOSED", token);
         (await Should.ThrowAsync<DatabaseException>(async () =>
             await database.CreateNodeAsync(session, [], cancellationToken: token))).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03014");
-        await schema.DropGraphTypeAsync([], [], token);
-        (await schema.GetGraphTypeModeAsync(token)).ShouldBe(GraphTypeMode.Closed);
-        await schema.DropGraphTypeAsync(token);
-        (await schema.GetGraphTypeModeAsync(token)).ShouldBeNull();
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE DROP {}", token);
+        ((await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).SingleOrDefault()?[1]).ShouldBe("CLOSED");
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE OPEN", token);
+        (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).ShouldHaveSingleItem()[1].ShouldBe("OPEN");
         await database.CreateNodeAsync(session, [], cancellationToken: token);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - Mode: typed and text changes use schema autocommit")]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public async Task ChangeGraphTypeModeAsync_ExplicitTransaction_ShouldRefuseAsync(bool typed, bool close)
+    [Theory(DisplayName = "Cohesion Test [Graph] - Mode: GQL changes use schema autocommit")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangeGraphTypeModeAsync_ExplicitTransaction_ShouldRefuseAsync(bool close)
     {
         // Arrange
         var token = CancellationToken.None;
         await using var engine = GraphDatabaseEngine.Create("mode-ddl", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
         await session.ExecuteAsync(prefix + definition + (close ? "" : " CLOSED"), cancellationToken: token);
         await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, token);
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
         {
-            if (!typed) { await session.ExecuteAsync(prefix + (close ? "CLOSED" : "OPEN"), cancellationToken: token); }
-            else if (close) { await schema.CloseGraphTypeAsync(token); }
-            else { await schema.OpenGraphTypeAsync(token); }
+            await session.ExecuteAsync(prefix + (close ? "CLOSED" : "OPEN"), cancellationToken: token);
         });
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04025");
         await transaction.RollbackAsync(token);
-        (await schema.GetGraphTypeModeAsync(token)).ShouldBe(close ? GraphTypeMode.Open : GraphTypeMode.Closed);
-    }
-
-    public static TheoryData<bool, string> Tightenings
-    {
-        get
-        {
-            var cases = new TheoryData<bool, string>();
-            foreach (bool typed in new[] { false, true })
-            {
-                foreach (string change in new[] { "node", "edge", "nodeProperty", "edgeProperty", "implied", "setEmpty" })
-                { cases.Add(typed, change); }
-            }
-            return cases;
-        }
+        ((await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).SingleOrDefault()?[1]).ShouldBe(close ? "OPEN" : "CLOSED");
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Closed type: removing a rule used by data preserves the complete previous type")]
-    [MemberData(nameof(Tightenings))]
-    public async Task ChangeGraphTypeAsync_ClosedTightening_ShouldCheckStoredMembersAsync(bool typed, string change)
+    [InlineData("DROP {(:Spare =>)}")]
+    [InlineData("DROP {()-[:R =>]->()}")]
+    [InlineData("ALTER {(:A => :I)}")]
+    [InlineData("ALTER {(:A)-[:R =>]->(:B)}")]
+    [InlineData("ALTER {(:A => {p :: INT64})}")]
+    [InlineData("SET {}")]
+    public async Task ChangeGraphTypeAsync_ClosedTightening_ShouldCheckStoredMembersAsync(string change)
     {
         // Arrange
         var token = CancellationToken.None;
         await using var engine = GraphDatabaseEngine.Create("closed-change", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
         await session.ExecuteAsync(prefix + definition + " CLOSED", cancellationToken: token);
         await session.ExecuteAsync(conforming, cancellationToken: token);
-        var before = (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
+        var before = (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () =>
-        {
-            if (!typed)
-            {
-                string command = change switch
-                {
-                    "node" => "DROP {(:Spare =>)}", "edge" => "DROP {()-[:R =>]->()}",
-                    "nodeProperty" => "ALTER {(:A => :I)}", "edgeProperty" => "ALTER {(:A)-[:R =>]->(:B)}",
-                    "implied" => "ALTER {(:A => {p :: INT64})}", _ => "SET {}",
-                };
-                await session.ExecuteAsync(prefix + command, cancellationToken: token);
-            }
-            else
-            {
-                switch (change)
-                {
-                    case "node": await schema.DropGraphTypeAsync(["Spare"], [], token); break;
-                    case "edge": await schema.DropGraphTypeAsync([], ["R"], token); break;
-                    case "nodeProperty": await schema.AlterGraphTypeAsync(GraphType.Create([GraphNodeType.Create("A", ["I"])]), token); break;
-                    case "edgeProperty": await schema.AlterGraphTypeAsync(GraphType.Create(edgeTypes: [GraphEdgeType.Create("R", "A", "B")]), token); break;
-                    case "implied": await schema.AlterGraphTypeAsync(GraphType.Create([GraphNodeType.Create("A", properties: [GraphPropertyType.Create("p", DatabaseType.Int64)])]), token); break;
-                    default: await schema.SetGraphTypeAsync(GraphType.Create(), token); break;
-                }
-            }
-        });
+        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(prefix + change, cancellationToken: token));
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
         session.LastStatementMetrics!.Memory.RetainedBytes.ShouldBe(0);
-        (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem().ShouldBe(before);
+        (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem().ShouldBe(before);
         await session.ExecuteAsync(conforming, cancellationToken: token);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - Closed type: widening and unused removals publish while preserving mode")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ChangeGraphTypeAsync_ConformingChanges_ShouldPreserveClosedModeAsync(bool typed)
+    [Fact(DisplayName = "Cohesion Test [Graph] - Closed type: widening and unused removals publish while preserving mode")]
+    public async Task ChangeGraphTypeAsync_ConformingChanges_ShouldPreserveClosedModeAsync()
     {
         // Arrange
         var token = CancellationToken.None;
         await using var engine = GraphDatabaseEngine.Create("closed-widen", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
         await session.ExecuteAsync(prefix + "SET {(:A => :I {p :: INT64}),(:B => :I {p :: INT64})} CLOSED", cancellationToken: token);
         await session.ExecuteAsync("INSERT (:A:B:I {p:4})", cancellationToken: token);
 
         // Act
-        if (typed)
-        {
-            await schema.AddGraphTypeAsync(GraphType.Create([GraphNodeType.Create("Unused")]), token);
-            await schema.AlterGraphTypeAsync(GraphType.Create([GraphNodeType.Create("A", properties: [GraphPropertyType.Create("added", DatabaseType.String)])]), token);
-            await schema.DropGraphTypeAsync(["Unused"], [], token);
-        }
-        else
-        {
-            await session.ExecuteAsync(prefix + "ADD {(:Unused =>)}", cancellationToken: token);
-            await session.ExecuteAsync(prefix + "ALTER {(:A => {added :: STRING})}", cancellationToken: token);
-            await session.ExecuteAsync(prefix + "DROP {(:Unused =>)}", cancellationToken: token);
-        }
+        await session.ExecuteAsync(prefix + "ADD {(:Unused =>)}", cancellationToken: token);
+        await session.ExecuteAsync(prefix + "ALTER {(:A => {added :: STRING})}", cancellationToken: token);
+        await session.ExecuteAsync(prefix + "DROP {(:Unused =>)}", cancellationToken: token);
 
         // Assert
-        (await schema.GetGraphTypeModeAsync(token)).ShouldBe(GraphTypeMode.Closed);
+        ((await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).SingleOrDefault()?[1]).ShouldBe("CLOSED");
         await session.ExecuteAsync("INSERT (:A:B:I {p:4,added:'yes'})", cancellationToken: token);
         await session.ExecuteAsync(prefix + "SET {} OPEN", cancellationToken: token);
         await session.ExecuteAsync("INSERT (:Widened)", cancellationToken: token);
@@ -248,7 +197,6 @@ public sealed class GraphTypeModeTests
         {
             var database = await engine.CreateDatabaseAsync("graph" + pass, token);
             await using var session = await database.CreateSessionAsync(token);
-            var schema = GraphSchema.Open(database, session);
             await session.ExecuteAsync(prefix + "SET {(:N => {p :: STRING})}", cancellationToken: token);
             var properties = new Dictionary<string, object?> { ["p"] = new string('x', 3000) };
             for (int i = 0; i < 32; i++) { await database.CreateNodeAsync(session, ["N"], properties, token); }
@@ -270,13 +218,13 @@ public sealed class GraphTypeModeTests
             if (pass == 1)
             {
                 RequireBudgetRefusal(failure);
-                (await schema.GetGraphTypeModeAsync(token)).ShouldBe(GraphTypeMode.Open);
+                ((await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).SingleOrDefault()?[1]).ShouldBe("OPEN");
                 await database.CreateNodeAsync(session, ["New"], cancellationToken: token);
             }
             else
             {
                 failure.ShouldBeNull();
-                (await schema.GetGraphTypeModeAsync(token)).ShouldBe(GraphTypeMode.Closed);
+                ((await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).SingleOrDefault()?[1]).ShouldBe("CLOSED");
                 if (pass == 0) { limit = work ? metrics.Consumed : metrics.Memory.PeakRetainedBytes; }
                 else { Should.Throw<ShouldAssertException>(() => RequireBudgetRefusal(failure)); }
             }

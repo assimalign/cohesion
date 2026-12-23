@@ -2,14 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-using Assimalign.Cohesion.Database.Graph.Internal;
-
-namespace Assimalign.Cohesion.Database.Graph;
+namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 /// <summary>
 /// Identifies the access method of a named Graph index.
 /// </summary>
-public enum GraphIndexKind : byte
+internal enum GraphIndexKind : byte
 {
     /// <summary>
     /// An exact scalar index.
@@ -36,7 +34,7 @@ public enum GraphIndexKind : byte
 /// <summary>
 /// Identifies the similarity used to rank vector index results.
 /// </summary>
-public enum GraphVectorSimilarity : byte
+internal enum GraphVectorSimilarity : byte
 {
     /// <summary>
     /// Cosine similarity rescaled to the unit interval.
@@ -51,7 +49,7 @@ public enum GraphVectorSimilarity : byte
 /// <summary>
 /// Identifies the elements an index covers.
 /// </summary>
-public enum GraphIndexElementKind : byte
+internal enum GraphIndexElementKind : byte
 {
     /// <summary>
     /// Nodes selected by label.
@@ -66,20 +64,15 @@ public enum GraphIndexElementKind : byte
 /// <summary>
 /// A named, nonunique index with stable catalog identities in declaration order.
 /// </summary>
-public readonly record struct GraphIndexMetadata
+internal readonly record struct GraphIndexMetadata
 {
     /// <summary>
     /// Describes an exact or trigram index over one node property.
     /// </summary>
-    /// <param name="labelId">The label identity.</param>
-    /// <param name="name">The database-wide rule name.</param>
-    /// <param name="propertyKey">The indexed key.</param>
-    /// <param name="kind">The scalar or trigram access method.</param>
-    /// <exception cref="ArgumentOutOfRangeException">The kind is neither Exact nor Text.</exception>
-    public GraphIndexMetadata(Guid labelId, string name, string propertyKey, GraphIndexKind kind = GraphIndexKind.Exact)
+    internal GraphIndexMetadata(Guid labelId, string name, string propertyKey, GraphIndexKind kind = GraphIndexKind.Exact)
         : this(name, kind, GraphIndexElementKind.Node, [labelId], [propertyKey], null)
     {
-        if (kind is not (GraphIndexKind.Exact or GraphIndexKind.Text)) { throw new ArgumentOutOfRangeException(nameof(kind)); }
+        System.Diagnostics.Debug.Assert(kind is GraphIndexKind.Exact or GraphIndexKind.Text);
     }
 
     internal GraphIndexMetadata(string name, GraphIndexKind kind, GraphIndexElementKind elementKind,
@@ -97,46 +90,21 @@ public readonly record struct GraphIndexMetadata
         Similarity = similarity;
     }
 
-    /// <summary>
-    /// Gets the ordinal schema-rule name.
-    /// </summary>
-    public string Name { get; }
-    /// <summary>
-    /// Gets the access method.
-    /// </summary>
-    public GraphIndexKind Kind { get; }
-    /// <summary>
-    /// Gets the indexed element kind.
-    /// </summary>
-    public GraphIndexElementKind ElementKind { get; }
-    /// <summary>
-    /// Gets the stable label or relationship type identities, any of which qualifies an element.
-    /// </summary>
-    public IReadOnlyList<Guid> DefinitionIds { get; }
-    /// <summary>
-    /// Gets the indexed keys in field order.
-    /// </summary>
-    public IReadOnlyList<string> Properties { get; }
-    /// <summary>
-    /// Gets the full-text analyzer name, or null for other kinds.
-    /// </summary>
-    public string? Analyzer { get; }
+    internal string Name { get; }
+    internal GraphIndexKind Kind { get; }
+    internal GraphIndexElementKind ElementKind { get; }
+    // A match on any of the owners qualifies. Property order determines the field numbers.
+    internal IReadOnlyList<Guid> DefinitionIds { get; }
+    internal IReadOnlyList<string> Properties { get; }
+    internal string? Analyzer { get; }
     internal GraphPointExtent? Extent { get; }
 
-    /// <summary>
-    /// Gets the vector dimension, or null for other kinds.
-    /// </summary>
-    public int? Dimension { get; }
-    /// <summary>
-    /// Gets the vector similarity, or null for other kinds.
-    /// </summary>
-    public GraphVectorSimilarity? Similarity { get; }
+    internal int? Dimension { get; }
+    internal GraphVectorSimilarity? Similarity { get; }
 
     /// <summary>
     /// Compares the complete ordered definitions.
     /// </summary>
-    /// <param name="other">The definition to compare.</param>
-    /// <returns>Whether all fields and members agree.</returns>
     public bool Equals(GraphIndexMetadata other)
         => Name == other.Name && Kind == other.Kind && ElementKind == other.ElementKind && Analyzer == other.Analyzer &&
             Dimension == other.Dimension && Similarity == other.Similarity && Extent == other.Extent &&

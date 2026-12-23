@@ -37,7 +37,7 @@ internal sealed class GraphNumberRules
         return result;
     }
 
-    // A constraint and a property key can impose the same rule. Removing one
+    // A constraint and a graph type can impose the same rule. Removing one
     // occurrence must leave the other in force.
     internal GraphNumberRules Change(bool edge, string owner, string property, DatabaseType type, bool add)
     {

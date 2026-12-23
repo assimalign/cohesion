@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -27,30 +29,32 @@ public sealed class GraphTypeSecondReviewTests
         await using var engine = GraphDatabaseEngine.Create("types", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
-        await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("N", properties:
-            [GraphPropertyType.Create("p", DatabaseType.Int64)])]), CancellationToken.None);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:N => {p :: INT64})}", CancellationToken.None);
         var values = new Dictionary<string, object?>();
         if (change != "required") { values["p"] = 1L; }
         if (change == "property") { values["q"] = "x"; }
         await database.CreateNodeAsync(session, ["N"], values, CancellationToken.None);
-        var proposed = GraphNodeType.Create("N", change == "implied" ? ["I"] : [],
-            change == "property" ? [GraphPropertyType.Create("p", DatabaseType.Int64), GraphPropertyType.Create("q", DatabaseType.Int64)] :
-            [GraphPropertyType.Create("p", change == "type" ? DatabaseType.String : DatabaseType.Int64, change == "required")]);
+        string proposed = change switch
+        {
+            "implied" => "(:N => :I {p :: INT64})",
+            "property" => "(:N => {p :: INT64, q :: INT64})",
+            "type" => "(:N => {p :: STRING})",
+            _ => "(:N => {p :: INT64 NOT NULL})",
+        };
         long decoded = database.Store.NodeRecordsDecoded;
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
-            await schema.AlterGraphTypeAsync(GraphType.Create([proposed]), CancellationToken.None));
+            await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE ALTER {" + proposed + "}"));
 
         // Assert: the scan ran and a failed publication retained the complete old rule.
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
         database.Store.NodeRecordsDecoded.ShouldBeGreaterThan(decoded);
-        var previous = (await schema.GetGraphTypeAsync(CancellationToken.None))!.NodeTypes.ShouldHaveSingleItem();
-        previous.IdentifyingLabel.ShouldBe("N");
+        var previous = (await GraphStatements.CurrentAsync(session, CancellationToken.None))!.Nodes.ShouldHaveSingleItem();
+        previous.Label.ShouldBe("N");
         previous.ImpliedLabels.ShouldBeEmpty();
         var property = previous.Properties.ShouldHaveSingleItem();
-        (property.Name, property.Type, property.Required).ShouldBe(("p", DatabaseType.Int64, false));
+        (property.Name, property.Type, property.Required).ShouldBe(("p", GqlSchemaPropertyType.Int64, false));
         await database.CreateNodeAsync(session, ["N"], cancellationToken: CancellationToken.None);
     }
 
@@ -67,42 +71,42 @@ public sealed class GraphTypeSecondReviewTests
         await using var engine = GraphDatabaseEngine.Create("types", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
-        await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("Customer", change == "implied" ? ["Owned"] : [],
-            [GraphPropertyType.Create("email", DatabaseType.String, true)])],
-            change == "edge" ? [GraphEdgeType.Create("R", "Customer", "Customer")] : []), CancellationToken.None);
+        string implied = change == "implied" ? " :Owned" : "";
+        string edge = change == "edge" ? ", (:Customer)-[:R =>]->(:Customer)" : "";
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:Customer =>" + implied +
+            " {email :: STRING NOT NULL})" + edge + "}");
         string owned = change == "implied" ? "Owned" : "Customer";
         if (change == "edge")
         {
-            var relationship = (await schema.GetRelationshipTypesAsync(CancellationToken.None)).ShouldHaveSingleItem();
-            await schema.SaveRelationshipTypeAsync(new(relationship.Id, "R", DatabaseObjectOwner.Schema, "Application"), CancellationToken.None);
+            var relationship = (await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES", CancellationToken.None)).ShouldHaveSingleItem();
+            await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveRelationshipTypeAsync(new((Guid)relationship[1]!, "R", DatabaseObjectOwner.Schema, "Application"), context, CancellationToken.None), CancellationToken.None);
             owned = "R";
         }
         else
         {
-            var label = (await schema.GetLabelsAsync(CancellationToken.None)).Single(item => item.Name == owned);
-            await schema.SaveLabelAsync(new(label.Id, owned, DatabaseObjectOwner.Schema, "Application"), CancellationToken.None);
+            var label = (await GraphStatements.RowsAsync(session, "SHOW LABELS", CancellationToken.None)).Single(item => Equals(item[2], owned));
+            await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new((Guid)label[1]!, owned, DatabaseObjectOwner.Schema, "Application"), context, CancellationToken.None), CancellationToken.None);
         }
 
         // Act: an unrelated change proceeds despite the adopted definition.
-        await schema.AddGraphTypeAsync(GraphType.Create([GraphNodeType.Create("Invoice")]), CancellationToken.None);
-        var previous = (await schema.GetGraphTypeAsync(CancellationToken.None))!;
-        previous.NodeTypes.Select(item => item.IdentifyingLabel).ShouldBe(["Customer", "Invoice"]);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE ADD {(:Invoice =>)}", CancellationToken.None);
+        var previous = (await GraphStatements.CurrentAsync(session, CancellationToken.None))!;
+        previous.Nodes.Select(item => item.Label).ShouldBe(["Customer", "Invoice"]);
         var error = await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
         {
             switch (change)
             {
-                case "drop": await schema.DropGraphTypeAsync(["Customer"], [], CancellationToken.None); break;
-                case "dropAll": await schema.DropGraphTypeAsync(CancellationToken.None); break;
-                case "set": await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("Invoice")]), CancellationToken.None); break;
-                case "edge": await schema.DropGraphTypeAsync([], ["R"], CancellationToken.None); break;
-                default: await schema.AlterGraphTypeAsync(GraphType.Create([GraphNodeType.Create("Customer")]), CancellationToken.None); break;
+                case "drop": await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE DROP {(:Customer =>)}", CancellationToken.None); break;
+                case "dropAll": await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {}"); break;
+                case "set": await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:Invoice =>)}", CancellationToken.None); break;
+                case "edge": await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE DROP {()-[:R =>]->()}", CancellationToken.None); break;
+                default: await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE ALTER {(:Customer =>)}", CancellationToken.None); break;
             }
         });
 
         // Assert: removals, including a removed implied label, cannot bypass schema ownership.
         error.ObjectName.ShouldBe(owned);
-        AssertDeclarations((await schema.GetGraphTypeAsync(CancellationToken.None))!, previous);
+        (await GraphStatements.CurrentAsync(session, CancellationToken.None))!.ToString().ShouldBe(previous.ToString());
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - unrelated ADD decodes no keys or constraints of 500 retained node types (#1806)")]
@@ -121,30 +125,26 @@ public sealed class GraphTypeSecondReviewTests
             await using var engine = GraphDatabaseEngine.Create("types", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
             var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
-            var schema = GraphSchema.Open(database, session);
-            var nodes = Enumerable.Range(0, 500).Select(i => GraphNodeType.Create("N" + i, properties:
-                [GraphPropertyType.Create("p", DatabaseType.Int64)])).ToArray();
-            await schema.SetGraphTypeAsync(GraphType.Create(nodes), CancellationToken.None);
+            var nodes = Enumerable.Range(0, 500).Select(i => $"(:N{i} => {{p :: INT64}})");
+            await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {" + string.Join(", ", nodes) + "}");
             if (annotate)
             {
-                foreach (var label in await schema.GetLabelsAsync(CancellationToken.None))
+                foreach (var label in await GraphStatements.RowsAsync(session, "SHOW LABELS", CancellationToken.None))
                 {
-                    await schema.SavePropertyKeyAsync(new(label.Id, "p", DatabaseType.Int64), CancellationToken.None);
-                    await schema.CreateConstraintAsync(new(label.Id, "c_" + label.Name, "p", DatabaseType.Int64), CancellationToken.None);
+                    await GraphStatements.RunAsync(session, $"CREATE CONSTRAINT c_{label[2]} FOR (n:{label[2]}) REQUIRE n.p IS :: INT64");
                 }
             }
             long reads = 0;
             database.Catalog.BeforeRecordRead = () => reads++;
-            try { await schema.AddGraphTypeAsync(GraphType.Create([GraphNodeType.Create("Extra")]), CancellationToken.None); }
+            try { await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE ADD {(:Extra =>)}", CancellationToken.None); }
             finally { database.Catalog.BeforeRecordRead = null; }
-            (await schema.GetGraphTypeAsync(CancellationToken.None))!.NodeTypes.Count.ShouldBe(501);
+            (await GraphStatements.CurrentAsync(session, CancellationToken.None))!.Nodes.Count.ShouldBe(501);
             return reads;
         }
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - compatibility comparisons consume statement work in both publication orders (#1806)")]
     [InlineData("type")]
-    [InlineData("key")]
     [InlineData("constraint")]
     public async Task ChangeGraphTypeAsync_CompatibilityKeys_ShouldChargeWorkAsync(string change)
     {
@@ -152,52 +152,44 @@ public sealed class GraphTypeSecondReviewTests
         await using var engine = GraphDatabaseEngine.Create("types", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
-        var id = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(id, "N"), CancellationToken.None);
-        var properties = Enumerable.Range(0, 30).Select(i => GraphPropertyType.Create("p" + i, DatabaseType.Int64)).ToArray();
+        await GraphStatements.RunAsync(session, "CREATE LABEL N", CancellationToken.None);
+        var properties = Enumerable.Range(0, 30).Select(i => "p" + i).ToArray();
         if (change == "type")
         {
-            foreach (var property in properties) { await schema.SavePropertyKeyAsync(new(id, property.Name, property.Type), CancellationToken.None); }
+            foreach (var key in properties) { await GraphStatements.RunAsync(session, $"CREATE CONSTRAINT c_{key} FOR (n:N) REQUIRE n.{key} IS :: INT64"); }
         }
-        else { await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("N", properties: properties)]), CancellationToken.None); }
+        else { await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:N => {" + string.Join(", ", properties.Select(key => key + " :: INT64")) + "})}"); }
         engine.EngineOptions.QueryWorkBudget = 20;
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
         {
-            if (change == "type") { await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("N", properties: [GraphPropertyType.Create("z", DatabaseType.Int64)])]), CancellationToken.None); }
-            else if (change == "key") { await schema.SavePropertyKeyAsync(new(id, "z", DatabaseType.Int64), CancellationToken.None); }
-            else { await schema.CreateConstraintAsync(new(id, "c", "z", DatabaseType.Int64), CancellationToken.None); }
+            if (change == "type") { await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:N => {z :: INT64})}", CancellationToken.None); }
+            else { await GraphStatements.RunAsync(session, "CREATE CONSTRAINT c FOR (n:N) REQUIRE n.z IS :: INT64", CancellationToken.None); }
         });
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05004");
         session.LastStatementMetrics!.Memory.ActiveLeases.ShouldBe(0);
-        (await schema.GetPropertyKeysAsync(id, CancellationToken.None)).ShouldNotContain(item => item.Name == "z");
+        (await GraphStatements.RowsAsync(session, "SHOW PROPERTY KEYS", CancellationToken.None)).ShouldNotContain(item => Equals(item[4], "z"));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - reverse compatibility admits the kind-7 decode grant before decoding (#1806)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SavePropertyKeyAsync_GraphTypeDecode_ShouldChargeMemoryAsync(bool constraint)
+    [Fact(DisplayName = "Cohesion Test [Graph] - reverse compatibility admits the kind-7 decode grant before decoding (#1806)")]
+    public async Task CreateConstraintAsync_GraphTypeDecode_ShouldChargeMemoryAsync()
     {
         // Arrange
         await using var engine = GraphDatabaseEngine.Create("types", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
-        var id = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(id, "N"), CancellationToken.None);
-        await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("N", properties:
-            Enumerable.Range(0, 30).Select(i => GraphPropertyType.Create("property_" + i, DatabaseType.Int64)))]), CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE LABEL N", CancellationToken.None);
+        var properties = Enumerable.Range(0, 30).Select(i => $"property_{i} :: INT64");
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:N => {" + string.Join(", ", properties) + "})}");
         engine.EngineOptions.QueryMemoryBudget = 1024;
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
         {
-            if (constraint) { await schema.CreateConstraintAsync(new(id, "c", "property_0", DatabaseType.Int64), CancellationToken.None); }
-            else { await schema.SavePropertyKeyAsync(new(id, "property_0", DatabaseType.Int64), CancellationToken.None); }
+            await GraphStatements.RunAsync(session, "CREATE CONSTRAINT c FOR (n:N) REQUIRE n.property_0 IS :: INT64");
         });
 
         // Assert
@@ -215,10 +207,10 @@ public sealed class GraphTypeSecondReviewTests
         await using var engine = GraphDatabaseEngine.Create("types", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
-        await schema.SaveRelationshipTypeAsync(new(Guid.NewGuid(), "Loose"), CancellationToken.None);
-        await schema.SetGraphTypeAsync(GraphType.Create(Enumerable.Range(0, 100).Select(i => GraphNodeType.Create("N" + i)),
-            Enumerable.Range(0, 100).Select(i => GraphEdgeType.Create("R" + i, "N0", "N0"))), CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE RELATIONSHIP TYPE Loose", CancellationToken.None);
+        var elements = Enumerable.Range(0, 100).Select(i => $"(:N{i} =>)")
+            .Concat(Enumerable.Range(0, 100).Select(i => $"(:N0)-[:R{i} =>]->(:N0)"));
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {" + string.Join(", ", elements) + "}");
         engine.EngineOptions.QueryWorkBudget = 20;
 
         engine.EngineOptions.QueryMemoryBudget = 8192;
@@ -226,52 +218,13 @@ public sealed class GraphTypeSecondReviewTests
         // Act / Assert
         if (relationship)
         {
-            await schema.DropRelationshipTypeAsync("Loose", CancellationToken.None);
-            (await schema.GetRelationshipTypesAsync(CancellationToken.None)).ShouldNotContain(item => item.Name == "Loose");
+            await GraphStatements.RunAsync(session, "DROP RELATIONSHIP TYPE Loose", CancellationToken.None);
+            (await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES", CancellationToken.None)).ShouldNotContain(item => Equals(item[2], "Loose"));
         }
         else
         {
-            var error = await Should.ThrowAsync<DatabaseException>(async () => await schema.DropLabelAsync("N0", CancellationToken.None));
+            var error = await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, "DROP LABEL N0", CancellationToken.None));
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-        }
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Graph] - element factories validate names before copying properties (#1806)")]
-    [InlineData("identifyingLabel")]
-    [InlineData("impliedLabels")]
-    [InlineData("relationshipType")]
-    [InlineData("sourceNodeType")]
-    [InlineData("targetNodeType")]
-    public void Create_InvalidNameAndProperty_ShouldReportNameFirst(string parameter)
-    {
-        // Arrange / Act
-        var error = Should.Throw<ArgumentException>(() =>
-        {
-            if (parameter == "identifyingLabel") { GraphNodeType.Create(" ", properties: [null!]); }
-            else if (parameter == "impliedLabels") { GraphNodeType.Create("N", [" "], [null!]); }
-            else { GraphEdgeType.Create(parameter == "relationshipType" ? " " : "R", parameter == "sourceNodeType" ? " " : "N",
-                parameter == "targetNodeType" ? " " : "N", [null!]); }
-        });
-
-        // Assert
-        error.ParamName.ShouldBe(parameter);
-    }
-
-    internal static void AssertDeclarations(GraphType actual, GraphType expected)
-    {
-        actual.NodeTypes.Select(item => item.IdentifyingLabel).ShouldBe(expected.NodeTypes.Select(item => item.IdentifyingLabel));
-        foreach (var node in expected.NodeTypes)
-        {
-            var found = actual.NodeTypes.Single(item => item.IdentifyingLabel == node.IdentifyingLabel);
-            found.ImpliedLabels.ShouldBe(node.ImpliedLabels);
-            found.Properties.Select(item => (item.Name, item.Type, item.Required)).ShouldBe(node.Properties.Select(item => (item.Name, item.Type, item.Required)));
-        }
-        actual.EdgeTypes.Select(item => (item.RelationshipType, item.SourceNodeType, item.TargetNodeType))
-            .ShouldBe(expected.EdgeTypes.Select(item => (item.RelationshipType, item.SourceNodeType, item.TargetNodeType)));
-        foreach (var edge in expected.EdgeTypes)
-        {
-            actual.EdgeTypes.Single(item => item.RelationshipType == edge.RelationshipType).Properties.Select(item => (item.Name, item.Type, item.Required))
-                .ShouldBe(edge.Properties.Select(item => (item.Name, item.Type, item.Required)));
         }
     }
 }

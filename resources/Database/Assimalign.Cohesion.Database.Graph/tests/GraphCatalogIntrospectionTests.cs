@@ -4,7 +4,9 @@ using System.Linq;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 using Shouldly;
@@ -20,14 +22,15 @@ public sealed class GraphCatalogIntrospectionTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("catalog");
         await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
-        Guid label = Guid.NewGuid();
-        Guid type = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(label, "Person"));
-        await schema.SaveRelationshipTypeAsync(new(type, "Person"));
-        await schema.SavePropertyKeyAsync(new(label, "name", DatabaseType.String, true));
-        await schema.SavePropertyKeyAsync(new(type, "since"));
-        await schema.CreateIndexAsync("Person", "by_name", "name");
+        await session.ExecuteAsync("CREATE LABEL Person");
+        await session.ExecuteAsync("CREATE RELATIONSHIP TYPE Person");
+        Guid label = (Guid)(await Rows(session, "SHOW LABELS")).Single()[1]!;
+        Guid type = (Guid)(await Rows(session, "SHOW RELATIONSHIP TYPES")).Single()[1]!;
+        await session.ExecuteAsync("CREATE CONSTRAINT property_type FOR (n:Person) REQUIRE n.name IS :: STRING");
+        await session.ExecuteAsync("CREATE CONSTRAINT property_required FOR (n:Person) REQUIRE n.name IS NOT NULL");
+        await session.ExecuteAsync("CREATE CONSTRAINT since_rule FOR ()-[r:Person]-() REQUIRE r.since IS NOT NULL");
+        await session.ExecuteAsync("DROP CONSTRAINT since_rule");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)");
 
         var labels = await Rows(session, "show labels;");
         labels.Single().ShouldBe(new object?[] { "catalog", label, "Person" });
@@ -53,31 +56,31 @@ public sealed class GraphCatalogIntrospectionTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("ownership");
         await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
-        Guid managed = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(managed, "Managed"));
-        await schema.SavePropertyKeyAsync(new(managed, "name", DatabaseType.String));
-        await schema.CreateIndexAsync("Managed", "by_name", "name");
-        await schema.SaveLabelAsync(new(managed, "Managed", DatabaseObjectOwner.Schema, "Application"));
-        await schema.SaveRelationshipTypeAsync(new(Guid.NewGuid(), "MANAGED_TYPE", DatabaseObjectOwner.Schema, "Application"));
-        await schema.SaveLabelAsync(new(Guid.NewGuid(), "Adhoc"));
+        await session.ExecuteAsync("CREATE LABEL Managed");
+        Guid managed = (Guid)(await Rows(session, "SHOW LABELS")).Single()[1]!;
+        await GraphStatements.RunAsync(session, "CREATE CONSTRAINT check_name FOR (n:Managed) REQUIRE n.name IS :: STRING");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Managed) ON (n.name)");
+        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new(managed, "Managed", DatabaseObjectOwner.Schema, "Application"), context));
+        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveRelationshipTypeAsync(new(Guid.NewGuid(), "MANAGED_TYPE", DatabaseObjectOwner.Schema, "Application"), context));
+        await GraphStatements.RunAsync(session, "CREATE LABEL Adhoc");
 
         var rows = await Rows(session, "SHOW OBJECT OWNERSHIP");
-        rows.Count.ShouldBe(5);
+        rows.Count.ShouldBe(6);
         var adhoc = rows.Single(row => Equals(row[5], "Adhoc"));
         adhoc[6].ShouldBe("Adhoc");
         adhoc[7].ShouldBeNull();
         await using var ownership = (DatabaseResultSet)await session.ExecuteAsync("SHOW OBJECT OWNERSHIP");
         ownership.Columns[7].IsNullable.ShouldBeTrue();
         var managedRows = rows.Where(row => Equals(row[3], "Managed")).ToArray();
-        managedRows.Select(row => row[4]).ShouldBe(["LABEL", "PROPERTY KEY", "INDEX"]);
+        managedRows.Select(row => row[4]).ShouldBe(["LABEL", "PROPERTY KEY", "CONSTRAINT", "INDEX"]);
         foreach (var row in rows.Where(row => !ReferenceEquals(row, adhoc)))
         {
             row[6].ShouldBe("Schema");
             row[7].ShouldBe("Application");
         }
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await schema.DropLabelAsync("Managed"));
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await schema.SavePropertyKeyAsync(new(managed, "other")));
+        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await GraphStatements.RunAsync(session, "DROP LABEL Managed"));
+        await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
+            await session.ExecuteAsync("CREATE CONSTRAINT another FOR (n:Managed) REQUIRE n.other IS NOT NULL"));
     }
 
     [Theory]
@@ -89,19 +92,17 @@ public sealed class GraphCatalogIntrospectionTests
         var database = await engine.CreateDatabaseAsync("visibility");
         await using var reader = await database.CreateSessionAsync();
         await using var writer = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, writer);
         await using var transaction = await reader.BeginTransactionAsync(isolation);
         (await Rows(reader, "SHOW LABELS")).ShouldBeEmpty();
-        Guid label = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(label, "Fresh"));
-        await schema.SavePropertyKeyAsync(new(label, "value", DatabaseType.Int64));
-        await schema.CreateIndexAsync("Fresh", "by_value", "value");
+        await GraphStatements.RunAsync(writer, "CREATE LABEL Fresh");
+        await GraphStatements.RunAsync(writer, "CREATE CONSTRAINT check_value FOR (n:Fresh) REQUIRE n.value IS :: INT64");
+        await GraphStatements.RunAsync(writer, "CREATE INDEX by_value FOR (n:Fresh) ON (n.value)");
         (await Rows(reader, "SHOW LABELS")).Count.ShouldBe(isolation == IsolationLevel.Snapshot ? 0 : 1);
         (await Rows(reader, "SHOW PROPERTY KEYS")).Count.ShouldBe(isolation == IsolationLevel.Snapshot ? 0 : 1);
         (await Rows(reader, "SHOW INDEXES")).Count.ShouldBe(isolation == IsolationLevel.Snapshot ? 0 : 1);
         await transaction.CommitAsync();
         (await Rows(reader, "SHOW LABELS")).Count.ShouldBe(1);
-        await schema.DropLabelAsync("Fresh");
+        await GraphStatements.RunAsync(writer, "DROP LABEL Fresh");
         foreach (string subject in Subjects)
         {
             (await Rows(reader, "SHOW " + subject)).ShouldBeEmpty();
@@ -167,14 +168,6 @@ public sealed class GraphCatalogIntrospectionTests
 
     internal static readonly string[] Subjects = ["LABELS", "RELATIONSHIP TYPES", "PROPERTY KEYS", "INDEXES", "OBJECT OWNERSHIP"];
 
-    internal static async Task<List<object?[]>> Rows(GraphDatabaseSession session, string command)
-    {
-        await using var result = (DatabaseResultSet)await session.ExecuteAsync(command);
-        var rows = new List<object?[]>();
-        await foreach (var row in result.GetRowsAsync())
-        {
-            rows.Add(Enumerable.Range(0, row.FieldCount).Select(row.GetValue).ToArray());
-        }
-        return rows;
-    }
+    internal static Task<List<object?[]>> Rows(GraphDatabaseSession session, string command)
+        => GraphStatements.RowsAsync(session, command);
 }

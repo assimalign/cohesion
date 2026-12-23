@@ -45,10 +45,10 @@ internal sealed partial class GraphCatalog
         Volatile.Write(ref _modeWriter, null);
     }
 
-    internal void TrackGraphTypeMode(TransactionContext context, GraphTypeDeclaration? type, Action? consume = null, Action<long>? reserve = null)
+    internal void TrackGraphTypeMode(TransactionContext context, GraphTypeDeclaration type, Action? consume = null, Action<long>? reserve = null)
     {
         GraphClosedEndpoints? proposed = null;
-        if (type?.IsClosed == true)
+        if (type.IsClosed)
         {
             proposed = new();
             foreach (var edge in type.EdgeTypes)
@@ -153,15 +153,13 @@ internal sealed partial class GraphCatalog
     private void EnsureElementTypeCompatible(Guid definition, IReadOnlyList<GraphPropertyTypeDeclaration> properties,
         TransactionSnapshot snapshot, Action consume, Action<long> reserve)
     {
-        var keys = List(3, definition, snapshot, reserve).Select(item => item.Record.Property!.Value)
-            .Select(item => (item.Name, item.Type))
-            .Concat(List(5, definition, snapshot, reserve).Select(item => (item.Record.Constraint!.Value.PropertyKey, item.Record.Constraint.Value.Type))).ToArray();
+        var constraints = List(5, definition, snapshot, reserve);
         foreach (var property in properties)
         {
-            foreach (var key in keys)
+            foreach (var constraint in constraints)
             {
                 consume();
-                if (key.Item1 == property.Name && key.Type is { } type && type != property.Type)
+                if (constraint.Record.Constraint is { Type: { } type } rule && rule.PropertyKey == property.Name && type != property.Type)
                 { throw ConstraintConflict(property.Name); }
             }
         }
@@ -193,10 +191,10 @@ internal sealed partial class GraphCatalog
             consume();
             if (node.Record.NodeType!.ImpliedLabels.Contains(name, StringComparer.Ordinal)) { throw InUse(); }
         }
-        GraphCatalogException InUse() => new("CG03003", relationship ? ErrorMessages.DropRelationshipTypeAsyncDatabase : ErrorMessages.GraphSchemaDropLabelAsyncDatabase) { IsCallerError = true };
+        GraphCatalogException InUse() => new("CG03003", relationship ? ErrorMessages.RelationshipTypeInUse : ErrorMessages.LabelInUse) { IsCallerError = true };
     }
 
-    internal async ValueTask SetGraphTypeAsync(GraphTypeDeclaration? type, IReadOnlyList<Found> previous,
+    internal async ValueTask SetGraphTypeAsync(GraphTypeDeclaration type, IReadOnlyList<Found> previous,
         TransactionContext context, CancellationToken token, Action? consume = null, Action<long>? reserve = null)
     {
         System.Diagnostics.Debug.Assert(context.IsolationLevel == IsolationLevel.ReadCommitted);
@@ -204,16 +202,16 @@ internal sealed partial class GraphCatalog
         // The sole caller asserts autocommit and writer-lock ownership, and refreshed its ReadCommitted
         // snapshot before loading these records. Reuse that load and its decode grants.
         bool wasClosed = previous.Count != 0 && previous[0].Record.GraphType!.IsClosed;
-        bool closed = type?.IsClosed == true;
-        bool needsMarker = type is not null && (previous.Count == 0 || wasClosed != closed);
-        var nodes = type?.NodeTypes.ToDictionary(item => item.IdentifyingLabel, StringComparer.Ordinal) ?? [];
-        var edges = type?.EdgeTypes.ToDictionary(item => item.RelationshipType, StringComparer.Ordinal) ?? [];
+        bool closed = type.IsClosed;
+        bool needsMarker = previous.Count == 0 || wasClosed != closed;
+        var nodes = type.NodeTypes.ToDictionary(item => item.IdentifyingLabel, StringComparer.Ordinal);
+        var edges = type.EdgeTypes.ToDictionary(item => item.RelationshipType, StringComparer.Ordinal);
         var removed = new List<Found?>();
         foreach (var old in previous)
         {
             bool unchanged = old.Record.Kind switch
             {
-                6 => type is not null && !needsMarker,
+                6 => !needsMarker,
                 7 => nodes.TryGetValue(old.Record.Name, out var node) && GraphTypeChanges.Same(old.Record.NodeType!, node),
                 8 => edges.TryGetValue(old.Record.Name, out var edge) && GraphTypeChanges.Same(old.Record.EdgeType!, edge),
                 _ => false,
@@ -232,14 +230,13 @@ internal sealed partial class GraphCatalog
             needsMarker = true;
             removed.Add(previous[0]);
         }
-        if (wasClosed && type is null || needsMarker && (wasClosed || closed))
+        if (needsMarker && (wasClosed || closed))
         { TrackGraphTypeMode(context, type, consume, reserve); }
         if (removed.Count != 0)
         {
             await DeleteAsync(removed, context, token).ConfigureAwait(false);
             AfterGraphTypeMutation?.Invoke("tombstones");
         }
-        if (type is null) { return; }
         if (needsMarker) { await SaveGraphTypeMarkerAsync(closed, context, token).ConfigureAwait(false); }
         foreach (var node in nodes.Values)
         {

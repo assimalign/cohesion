@@ -9,6 +9,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -91,11 +92,11 @@ public sealed class GraphNumericComparisonTests
             for (int indexed = 0; indexed < 2; indexed++)
             {
                 if (indexed == 1)
-                { await GraphSchema.Open(database, session).CreateIndexAsync("Value", "by_value", "v", CancellationToken.None); }
+                { await GraphStatements.RunAsync(session, "CREATE INDEX by_value FOR (n:Value) ON (n.v)", CancellationToken.None); }
                 (await CountAsync("MATCH (n:Value) WHERE n.v = $a RETURN DISTINCT n.v", parameters)).ShouldBe(left is null ? 0 : 1);
             }
             await session.ExecuteAsync("MATCH (n:Value) DELETE n", cancellationToken: CancellationToken.None);
-            await GraphSchema.Open(database, session).DropLabelAsync("Value", CancellationToken.None);
+            await GraphStatements.RunAsync(session, "DROP LABEL Value", CancellationToken.None);
         }
 
         async Task<int> CountAsync(string source, IReadOnlyDictionary<string, object?> parameters)

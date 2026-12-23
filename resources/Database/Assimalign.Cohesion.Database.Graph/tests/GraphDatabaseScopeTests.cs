@@ -35,7 +35,6 @@ public sealed class GraphDatabaseScopeTests
         await Should.ThrowAsync<DatabaseException>(async () => await other.DeleteRelationshipAsync(session, edge.Id));
         var wrongSession = await Should.ThrowAsync<DatabaseException>(async () => { await foreach (var node in other.TraverseAsync(session, new(a.Id))) { } });
         wrongSession.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG07005");
-        Should.Throw<DatabaseException>(() => GraphSchema.Open(other, session));
         (await other.GetNodeAsync(otherSession, a.Id)).ShouldNotBeNull();
         engine.TryGetDatabase("other", out _).ShouldBeTrue();
         engine.TryGetDatabase("injected", out _).ShouldBeFalse();
@@ -44,10 +43,7 @@ public sealed class GraphDatabaseScopeTests
     }
 
     /// <summary>
-    /// The typed operations and <see cref="GraphSchema.Open"/> take the typed session and database
-    /// (concrete-types plan, phase 4): a null one is an argument error, where the interface-typed
-    /// members reported it as a session of another database (<c>CG07005</c>), and a session of
-    /// another database is still <c>CG07005</c>.
+    /// Typed operations reject a missing session and identify a foreign session with CG07005.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Scope: a null session or database is an argument error, another database's session is CG07005")]
     public async Task CreateNodeAsync_NullOrForeignSession_ShouldRefuseByArgumentOrCode()
@@ -61,17 +57,11 @@ public sealed class GraphDatabaseScopeTests
         // Act
         var nullSession = await Should.ThrowAsync<ArgumentNullException>(async () => await own.CreateNodeAsync(null!, ["Person"]));
         var nullRead = await Should.ThrowAsync<ArgumentNullException>(async () => await own.GetNodeAsync(null!, new GraphNodeId(1)));
-        var nullSchemaSession = Should.Throw<ArgumentNullException>(() => GraphSchema.Open(own, null!));
-        var nullSchemaDatabase = Should.Throw<ArgumentNullException>(() => GraphSchema.Open(null!, foreign));
         var foreignSession = await Should.ThrowAsync<DatabaseException>(async () => await own.CreateNodeAsync(foreign, ["Person"]));
-        var foreignSchema = Should.Throw<DatabaseException>(() => GraphSchema.Open(own, foreign));
 
         // Assert
         nullSession.ParamName.ShouldBe("session");
         nullRead.ParamName.ShouldBe("session");
-        nullSchemaSession.ParamName.ShouldBe("session");
-        nullSchemaDatabase.ParamName.ShouldBe("database");
         foreignSession.Message.ShouldStartWith("CG07005", Case.Sensitive);
-        foreignSchema.Message.ShouldStartWith("CG07005", Case.Sensitive);
     }
 }

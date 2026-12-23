@@ -11,6 +11,7 @@ using Xunit.Abstractions;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -111,7 +112,7 @@ public sealed partial class GraphRelationshipTypeAnchorTests
         {
             await seed.ExecuteAsync("FOR k IN [" + string.Join(',', Enumerable.Range(0, 600)) + "] INSERT (:Common {shared:1})", cancellationToken: CancellationToken.None);
             await seed.ExecuteAsync("INSERT (:Common {shared:1})-[:Keep {w:1}]->()", cancellationToken: CancellationToken.None);
-            await GraphSchema.Open(db, seed).CreateIndexAsync("Common", "by_shared", "shared", CancellationToken.None);
+            await GraphStatements.RunAsync(seed, "CREATE INDEX by_shared FOR (n:Common) ON (n.shared)", CancellationToken.None);
         }
         await db.DisposeAsync();
 
@@ -141,7 +142,7 @@ public sealed partial class GraphRelationshipTypeAnchorTests
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("FOR k IN [0,1,2,3,4,5,6,7,8,9] INSERT (:Common {k:k})-[:Wide]->(:End)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Common {k:20})-[:Rare]->(:End:Unique)", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(db, session).CreateIndexAsync("Common", "by_k", "k", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_k FOR (n:Common) ON (n.k)", CancellationToken.None);
 
         // Act / Assert
         var type = await AnchorAsync(session, "MATCH (a:Common {k:0})-[:Rare]->(b) RETURN a.k");

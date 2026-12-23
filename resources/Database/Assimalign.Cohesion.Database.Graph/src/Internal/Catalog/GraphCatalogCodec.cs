@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static class GraphCatalogCodec
 {
-    internal const byte FormatVersion = 9;
+    internal const byte FormatVersion = 10;
     internal const int MaxFullTextProperties = 127;
 
     private static readonly UTF8Encoding _utf8 = new(false, true);
@@ -33,11 +33,6 @@ internal static class GraphCatalogCodec
         {
             binary.Write((byte)record.Owner);
             WriteString(binary, record.OwningSchema);
-        }
-        else if (record.Property is { } property)
-        {
-            binary.Write(property.Type is { } type ? (byte)type : byte.MaxValue);
-            binary.Write(property.Required ? (byte)1 : (byte)0);
         }
         else if (record.Index is { } index)
         {
@@ -146,14 +141,7 @@ internal static class GraphCatalogCodec
             }
             else if (kind == 3)
             {
-                byte type = reader.ReadByte();
-                byte required = reader.ReadByte();
-                if (required > 1)
-                {
-                    throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecDecodeGraphCatalog3);
-                }
-                result = new CatalogRecord(property: new GraphPropertyKeyMetadata(id, name,
-                    type == byte.MaxValue ? null : (DatabaseType)type, required == 1));
+                result = new CatalogRecord(property: new GraphPropertyKeyMetadata(id, name));
             }
             else if (kind == 4)
             {
@@ -267,13 +255,9 @@ internal static class GraphCatalogCodec
         {
             throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument2);
         }
-        if (record.Property?.Type == DatabaseType.Array || record.Constraint?.Type == DatabaseType.Array)
+        if (record.Constraint?.Type == DatabaseType.Array)
         {
             throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecValidateArgument3);
-        }
-        if (record.Property?.Type is { } type && (byte)type > (byte)DatabaseType.JsonBinary && type is not (DatabaseType.Vector or DatabaseType.Geometry))
-        {
-            throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument3);
         }
         if (record.Index is { } index)
         {
@@ -326,7 +310,7 @@ internal static class GraphCatalogCodec
     {
         long size = 34L + StringSize(record.Name);
         if (record.Kind <= 2) { return size + 1 + StringSize(record.OwningSchema); }
-        if (record.Property is not null) { return size + 2; }
+        if (record.Property is not null) { return size; }
         if (record.Index is { } index)
         {
             size += StringSize(index.Properties[0]) + 1;

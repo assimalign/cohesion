@@ -650,7 +650,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG06012 | Storage/durability — storage went offline during open or while the database was in use |
 | CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
 | CG06018 | Storage/durability |
-| CG06019 | Format — the graph catalog record version differs from 9. Recreate the database. The engine has no legacy reader |
+| CG06019 | Format — the graph catalog record version differs from 10. Recreate the database. |
 | CG07005 | Protocol or transport error including malformed typed values and invalid result headers |
 | CG08021 | Configuration |
 | CG09019 | Lifecycle |

@@ -32,7 +32,7 @@
   <data name="ClosedPropertyToken" xml:space="preserve"><value>A closed graph type forbids discovery of property key token '{0}'.</value></data>
   <data name="GraphEdgeEndpointViolation" xml:space="preserve"><value>Edge type '{0}' requires source node type '{1}' and target node type '{2}'.</value></data>
   <data name="TextIndexKindInvalid" xml:space="preserve"><value>Invalid graph index kind.</value></data>
-  <data name="CatalogFormatUnsupported" xml:space="preserve"><value>This engine supports only format 9 of the Graph catalog. Found format {0}. Recreate the database.</value></data>
+  <data name="CatalogFormatUnsupported" xml:space="preserve"><value>This engine supports only format 10 of the Graph catalog. Found format {0}. Recreate the database.</value></data>
   <data name="CatalogIndexPropertyMismatch" xml:space="preserve"><value>Index '{0}' already identifies property '{1}' with a fixed index kind.</value></data>
   <data name="CatalogIdentityMismatch" xml:space="preserve"><value>Definition '{0}' already has a different identity.</value></data>
   <data name="CatalogIdentityReused" xml:space="preserve"><value>A definition identity cannot be reused or renamed. After a drop, wait for version purge before reusing the identity.</value></data>
@@ -84,7 +84,6 @@
   <data name="PathProjectionRequired" xml:space="preserve"><value>Path execution requires a read-only MATCH with exactly one path or bound entity projection.</value></data>
   <data name="OptionalPathProjection" xml:space="preserve"><value>Path execution cannot project a variable bound only by OPTIONAL MATCH.</value></data>
   <data name="MatchClausePathsRequired" xml:space="preserve"><value>A matching clause requires a non-null, non-empty path list.</value></data>
-  <data name="MatchLimitExceeded" xml:space="preserve"><value>The query exceeded 100000 path matches.</value></data>
   <data name="InsertEndpointInvalid" xml:space="preserve"><value>An inserted endpoint must be a non-null node compatible with its existing binding.</value></data>
   <data name="UnionOperandMalformed" xml:space="preserve"><value>A composite operand must be a complete read-only query returning columns.</value></data>
   <data name="CompositeMixedUnion" xml:space="preserve"><value>A composite query cannot mix UNION and UNION ALL, including inside groups.</value></data>
@@ -233,10 +232,9 @@
   <data name="SessionExecuteCoreAsyncGraphPlanning" xml:space="preserve"><value>EXPLAIN returns rows and cannot run on ExecutePaths.</value></data>
   <data name="SessionDisposeAsyncCoreDatabase" xml:space="preserve"><value>The graph session closed while the operation was running.</value></data>
   <data name="GraphQueryRequestFromGqlDatabaseParse" xml:space="preserve"><value>GQL parse error {0}: {1}</value></data>
-  <data name="SchemaSavePropertyKeyAsyncDatabase" xml:space="preserve"><value>Property type '{0}' is not supported by graph storage.</value></data>
-  <data name="GraphSchemaDropLabelAsyncDatabase" xml:space="preserve"><value>The label is in use.</value></data>
-  <data name="DropRelationshipTypeAsyncDatabase" xml:space="preserve"><value>The relationship type is in use.</value></data>
-  <data name="GraphSchemaLabelDatabase" xml:space="preserve"><value>Unknown label '{0}'.</value></data>
+  <data name="LabelInUse" xml:space="preserve"><value>The label is in use.</value></data>
+  <data name="RelationshipTypeInUse" xml:space="preserve"><value>The relationship type is in use.</value></data>
+  <data name="LabelUnknown" xml:space="preserve"><value>Unknown label '{0}'.</value></data>
   <data name="GraphCatalogConflictGraphCatalog" xml:space="preserve"><value>Graph catalog write conflict: the definition changed after the transaction snapshot.</value></data>
   <data name="GraphCatalogEnsureActiveFailure" xml:space="preserve"><value>Catalog mutations require an active transaction.</value></data>
   <data name="IntrospectionExecuteGraphPlanning" xml:space="preserve"><value>Graph catalog introspection is read-only.</value></data>
@@ -259,9 +257,7 @@
   <data name="GraphStoreDropIndexAsyncFailure2" xml:space="preserve"><value>Graph write conflict: the index changed after the transaction snapshot.</value></data>
   <data name="GraphStoreResolveIndexFailure" xml:space="preserve"><value>Missing graph B+Tree registration '{0}'.</value></data>
   <data name="StoreResolveStatementBracketFailure" xml:space="preserve"><value>Graph index mutation requires a shared statement bracket.</value></data>
-  <data name="GraphCatalogCodecDecodeGraphCatalog" xml:space="preserve"><value>Unsupported graph catalog format version {0}.</value></data>
   <data name="GraphCatalogCodecDecodeGraphCatalog2" xml:space="preserve"><value>A catalog name cannot be null.</value></data>
-  <data name="GraphCatalogCodecDecodeGraphCatalog3" xml:space="preserve"><value>Invalid required-property marker.</value></data>
   <data name="GraphCatalogCodecDecodeGraphCatalog4" xml:space="preserve"><value>An index property cannot be null.</value></data>
   <data name="GraphCatalogCodecDecodeGraphCatalog5" xml:space="preserve"><value>Unexpected graph metadata record kind {0}.</value></data>
   <data name="GraphCatalogCodecDecodeGraphCatalog6" xml:space="preserve"><value>Trailing graph catalog metadata.</value></data>

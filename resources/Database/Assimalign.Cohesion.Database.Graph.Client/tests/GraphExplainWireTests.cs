@@ -18,7 +18,7 @@ public sealed class GraphExplainWireTests
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var session = await harness.Database.CreateSessionAsync(harness.Token);
         await session.ExecuteAsync("INSERT (:Person {name:'Ada'})", cancellationToken: harness.Token);
-        await GraphSchema.Open(harness.Database, session).CreateIndexAsync("Person", "by_name", "name", harness.Token);
+        await session.ExecuteAsync("CREATE INDEX by_name FOR (n:Person) ON (n.name)", cancellationToken: harness.Token);
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         foreach (string source in new[] { "EXPLAIN MATCH (a:Person {name:'Ada'}) RETURN a", "EXPLAIN MATCH (a:Person) RETURN a" })
         {

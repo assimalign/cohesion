@@ -233,7 +233,7 @@ public sealed class GqlCallDeletedEntityTests
             {
                 await session.ExecuteAsync(seed, cancellationToken: token);
                 await session.ExecuteAsync("MATCH (a:V {k:0}),(b:V {k:1}) INSERT (a)-[:Seed]->(b)", cancellationToken: token);
-                await GraphSchema.Open(session.Database, session).CreateIndexAsync("V", "by_key", "k", token);
+                await GraphStatements.RunAsync(session, "CREATE INDEX by_key FOR (n:V) ON (n.k)", token);
             }
             int repeat = random.Next(3);
             int[] inputs = [repeat, (repeat + 1) % 3, repeat, random.Next(3), repeat];

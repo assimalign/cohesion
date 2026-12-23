@@ -50,8 +50,8 @@ public sealed class GqlWritingCallLifetimeTests
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
         await session.ExecuteAsync("INSERT (:P {k:0,v:0})-[:R {v:0}]->(:P {k:3,v:0}), (:Doomed {k:1})-[:R {v:1}]->(:Keep)", cancellationToken: token);
-        await GraphSchema.Open(database, session).CreateIndexAsync("P", "by_key", "k", token);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Doomed", "by_deleted_key", "k", token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_key FOR (n:P) ON (n.k)", token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_deleted_key FOR (n:Doomed) ON (n.k)", token);
         string[] before = await GraphCallOracle.CaptureAsync(database, session, token);
         await using var transaction = explicitTransaction ? await session.BeginTransactionAsync(token) : null;
         if (transaction is not null) { await session.ExecuteAsync("INSERT (:Earlier)", cancellationToken: token); }
@@ -100,7 +100,7 @@ public sealed class GqlWritingCallLifetimeTests
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
         await session.ExecuteAsync("INSERT (:P {k:0,v:0})", cancellationToken: token);
-        await GraphSchema.Open(database, session).CreateIndexAsync("P", "by_key_copy", "v", token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_key_copy FOR (n:P) ON (n.v)", token);
         var before = await GraphCallOracle.CaptureAsync(database, session, token);
         await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, token);
         // P has one committed label posting. The second visit in invocation two is the
@@ -203,7 +203,7 @@ public sealed class GqlWritingCallLifetimeTests
         await using var second = await database.CreateSessionAsync(token);
         // Establish the index and the token before either writer pins its snapshot.
         await first.ExecuteAsync("INSERT (:P {k:0})", cancellationToken: token);
-        await GraphSchema.Open(database, first).CreateIndexAsync("P", "by_key", "k", token);
+        await GraphStatements.RunAsync(first, "CREATE INDEX by_key FOR (n:P) ON (n.k)", token);
         await using var winner = await first.BeginTransactionAsync(isolation, token);
         await using var loser = await second.BeginTransactionAsync(isolation, token);
         var write = await first.ExecuteAsync("CALL () { MERGE (:P {k:2}) }", cancellationToken: token);

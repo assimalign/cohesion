@@ -8,6 +8,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Transactions;
@@ -96,7 +97,7 @@ public sealed class GraphEngineFailureWireTests
         await client.ExpectAsync(ProtocolMessageType.Pong);
         await client.SendAsync(GraphProtocolMessageType.Execute, GraphProtocolExecuteMessage.Create("INSERT (:After)").Encode());
         await client.ExpectAsync((ProtocolMessageType)GraphProtocolMessageType.ResultComplete);
-        (await GraphSchema.Open(database, session).GetLabelsAsync(timeout.Token)).Select(item => item.Name).ShouldBe(["After", "Seed"]);
+        (await GraphStatements.RowsAsync(session, "SHOW LABELS", timeout.Token)).Select(item => (string)item[2]!).ShouldBe(["After", "Seed"]);
         harness.Server.Sessions.ShouldHaveSingleItem();
     }
 
