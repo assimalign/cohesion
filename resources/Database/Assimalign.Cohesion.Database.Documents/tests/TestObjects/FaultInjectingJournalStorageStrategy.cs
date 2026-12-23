@@ -147,7 +147,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : DocumentStorageStra
             var files = _databases[source];
             _databases[target] = new Files(
                 Copy(files.Data, new MemoryStream()),
-                Copy(files.Journal, new FaultInjectingStream()),
+                Copy(files.Journal, new FaultInjectingStream { ConfirmedLength = files.Journal.ConfirmedLength }),
                 Copy(files.Backup, new MemoryStream()));
         }
     }

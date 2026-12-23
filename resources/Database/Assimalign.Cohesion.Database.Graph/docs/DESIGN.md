@@ -341,12 +341,13 @@ writers queue, refresh their writer view when admitted and maintain the new inde
 Readers can still run. A fresh physical owner identifies a generation independently
 of its name. The build stages length markers in reference order and encoded postings
 in term and reference order. A private PostingIndexManager creates a root under a
-negative kind-5 registration. Each advance of PostingIndex.BulkBuild takes checkpoint
+negative kind-5 registration in one durable bracket. Each advance of PostingIndex.BulkBuild takes checkpoint
 admission and processes at most 64 input records per storage transaction. The writer
 keeps the reservation while admission waits between transactions.
 
 Publication flips the registration root positive and inserts the kind-3 physical
-definition in one durable bracket. Revision 2 identifies a posting index, the label
+definition in one durable bracket. Its commit confirms the preceding build records,
+including the final dictionary installation. Revision 2 identifies a posting index, the label
 slot holds its catalog name and the key is empty. The creator stamp of the definition
 and catalog controls first use. A root alone cannot make an index searchable.
 At open Graph checks the entity, registration, B-tree and posting formats and then
@@ -555,7 +556,7 @@ added. Existing CG02009, CG05004, CG05020, CG06006 and CG06019 keep their condit
 
 Direct GraphStore builds retain caller-owned accounting and impose no fixed work or memory cap. Session builds use their configured work and retained-memory grants; refusal precedes root allocation.
 
-Exact and text builds use IndexBuildLoop's 64-entry durable chunks. Session builds retain
+Exact and trigram text builds use IndexBuildLoop's 64-entry durable chunks. Session builds retain
 their existing work and memory preflight. The writer reservation and logical creator span the root bracket,
 chunks and single final definition publication. A root/registration survives an abandoned
 build as an orphan; the existing receipt worker retires it below the safe horizon. Durable

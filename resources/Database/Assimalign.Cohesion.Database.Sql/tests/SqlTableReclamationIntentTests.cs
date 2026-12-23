@@ -65,12 +65,13 @@ public sealed class SqlTableReclamationIntentTests
                 }
                 AssertPending(database, owner);
 
-                // AfterBatch follows the durability wait and precedes the intent deletion.
+                // Persist the final free before the worker can delete the intent.
                 database.TableReclamation.AfterBatch = (retiring, freed) =>
                 {
                     if (retiring == owner && freed > 0 && !database.DataStorage.HasOwnerPages(owner) &&
                         database.DataStorage.GetOwnerIndexPageCount(owner) == 0)
                     {
+                        database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
                         cut.TrySetResult(storage.CaptureDurableImages());
                     }
                 };
@@ -100,6 +101,7 @@ public sealed class SqlTableReclamationIntentTests
             await ReclamationWait.DrainReclamationAsync(recovered, token);
             await ReclamationWait.WaitDoneAsync(recovered, [owner], token);
             recovered.TableReclamation.ReclaimedPages.ShouldBe(0L);
+            recovered.DataStorage.EnsureCommitDurable(recovered.DataStorage.WriteAheadJournal.LastLsn);
             completed = interrupted.CaptureDurableImages();
         }
 

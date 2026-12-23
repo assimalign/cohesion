@@ -40,8 +40,7 @@ internal sealed class DeferredCostCheckpointRecorder : EventListener
                 // adding a production hook or changing when a checkpoint is requested.
                 string stack = Environment.StackTrace;
                 string trigger = stack.Contains("RunDeferred", StringComparison.Ordinal) ? "gate-release" :
-                    stack.Contains("SqlCheckpointWorker.Checkpoint", StringComparison.Ordinal) ? "worker" :
-                    stack.Contains("CheckpointReplacementCopyAsync", StringComparison.Ordinal) ? "forced-copy" : "explicit";
+                    stack.Contains("SqlCheckpointWorker.Checkpoint", StringComparison.Ordinal) ? "worker" : "explicit";
                 _starts[name] = (_storage.PageWrites("typed"), trigger, _phase(), (long)entry.Payload[2]!);
             }
             else if (_starts.Remove(name, out var start))

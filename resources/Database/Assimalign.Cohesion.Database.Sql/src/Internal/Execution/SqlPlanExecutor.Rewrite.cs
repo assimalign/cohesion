@@ -116,7 +116,9 @@ internal sealed partial class SqlPlanExecutor
                         created.Add(index);
                     }
                     return true;
-                }, durable: true, cancellationToken).ConfigureAwait(false);
+                }, durable: false, cancellationToken).ConfigureAwait(false);
+                _storage.ConfirmPendingCommits();
+                if (copyRows) { RewriteStage?.Invoke("RootsCommitted", 0); }
             }
             if (copyRows)
             {
@@ -212,6 +214,8 @@ internal sealed partial class SqlPlanExecutor
         // Table X has waited for all writers and their undo. Older snapshots use the old
         // owner, so only currently live versions need copying; preserve their committed
         // writer stamps. A prepared owner's intent remains durable until publication.
+        // Publication confirms the roots and copied rows together. Between
+        // brackets we limit the work left for that wait outside the apply gate.
         // The scan retains one source-page pin across chunks, with no page latch.
         // Target writes use a different owner; decoded-row retention is bounded to 64.
         using var scan = ScanVersions(previous, cancellationToken, statement.Metrics)
@@ -241,10 +245,8 @@ internal sealed partial class SqlPlanExecutor
                 memory.Retain(converted[i]);
                 foreach (var index in indexes) { MatchesIndex(replacement, index.Metadata, converted[i], cancellationToken: cancellationToken); }
             }
-            long journalStart = 0;
             await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
-                journalStart = _storage.JournalLength - 38; // Include this bracket's already appended Begin frame.
                 for (int i = 0; i < batch.Count; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -267,8 +269,8 @@ internal sealed partial class SqlPlanExecutor
                     finally { memory.Release(recordBytes); }
                 }
                 return true;
-            }, durable: true, cancellationToken).ConfigureAwait(false);
-            await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
+            }, durable: false, cancellationToken).ConfigureAwait(false);
+            _storage.ConfirmPendingCommits();
             ForgetIndexRows(converted);
             processed += batch.Count;
             statement.ProvisioningProgress?.Invoke(processed, null);
@@ -287,36 +289,5 @@ internal sealed partial class SqlPlanExecutor
             await ValidateBuiltUniqueIndexAsync(replacement, index.Index, statement, cancellationToken, index.Metadata.Predicate is null ? null : index.Ordinals, index.Metadata.Predicate is not null).ConfigureAwait(false);
         }
         statement.ProvisioningProgress?.Invoke(processed, processed);
-    }
-
-    private async Task CheckpointReplacementCopyAsync(SqlStatementContext statement, long journalStart, CancellationToken token)
-    {
-        if (!statement.CheckpointCopy) { return; }
-        long length = _storage.JournalLength;
-        long added = statement.AddCopyJournalBytes(length - journalStart);
-        RewriteStage?.Invoke("CopyCommitted", length);
-        if (added < statement.CopyCheckpointBytes) { return; }
-        if (length < statement.CopyCheckpointBytes)
-        {
-            // Only truncation can put the journal below our accumulated deltas.
-            // Re-base on the whole remaining journal, including other writers.
-            statement.SetCopyJournalBytes(length);
-            RewriteStage?.Invoke("CopyCheckpointObserved", length);
-            return;
-        }
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            try { statement.Coordinator.Checkpoint(token); break; }
-            catch (StorageTransactionException busy) when (busy.Code != StorageTransactionErrorCode.ForeignStorage)
-            {
-                // Reclamation waits at the apply gate. Only ungated brackets (open-time
-                // scrubs, dispose-time adoption or raw tests) can refuse this checkpoint.
-                RewriteStage?.Invoke("CheckpointBusy", length);
-                await Task.Delay(1, token).ConfigureAwait(false);
-            }
-        }
-        statement.ResetCopyJournalBytes();
-        RewriteStage?.Invoke("CopyCheckpointed", length);
     }
 }

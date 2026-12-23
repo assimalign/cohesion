@@ -9,7 +9,9 @@ using Assimalign.Cohesion.Database.Sql.Storage;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>Retires unreachable owner chains in durable, bounded storage brackets.</summary>
+/// <summary>
+/// Retires unreachable owner chains in bounded storage brackets.
+/// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlTableReclamation")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlTableReclamation.DebugView))]
 internal sealed class SqlTableReclamation
@@ -194,9 +196,11 @@ internal sealed class SqlTableReclamation
                             Interlocked.Add(ref _reclaimedPages, reclaimed);
                         }
                     }
-                    // Wait for this batch's durability after releasing the gate so
-                    // other statements can join the same flush.
-                    _database.DataStorage.EnsureCommitDurable(commitLsn);
+                    // Pace large owners outside the gate so successive batches
+                    // leave other writers a turn. Short batches only keep the limit on
+                    // unsynced journal bytes. Journal order protects the frees.
+                    if (reclaimed == BatchSize) { _database.DataStorage.EnsureCommitDurable(commitLsn); }
+                    else { _database.DataStorage.ConfirmPendingCommits(); }
                     // The crossing append can wake a checkpoint while this bracket is
                     // still active. Retry after it closes. Due persists until checkpoint,
                     // so the next bracket check yields: exactly one retry wake per cycle.

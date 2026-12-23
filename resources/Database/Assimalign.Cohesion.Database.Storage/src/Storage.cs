@@ -889,6 +889,46 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
+    /// Confirms the journal through its last record when at least <paramref name="byteLimit"/>
+    /// bytes have accumulated since the last durable flush.
+    /// </summary>
+    /// <param name="byteLimit">The positive number of pending journal bytes that triggers a wait.</param>
+    /// <remarks>
+    /// An operation that commits many brackets without waiting calls this between brackets.
+    /// Checking after each bracket leaves a later commit at most the limit plus one bracket
+    /// to sync from that work. The check includes all writers on this storage. The operation
+    /// still needs a waiting commit before it publishes its changes.
+    /// <para>
+    /// Reads <see cref="CommitDurability"/> once. Below the limit or under
+    /// <see cref="StorageCommitDurability.None"/> the call returns without waiting or draining.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="byteLimit"/> is zero or negative.</exception>
+    /// <exception cref="InvalidOperationException">The storage has no journal.</exception>
+    /// <exception cref="StorageOfflineException">
+    /// Confirmation failed. The storage is offline and <see cref="StorageOfflineException.CommitRecordWritten"/>
+    /// is set because the commit records are already in the journal.
+    /// </exception>
+    public void ConfirmPendingCommits(long byteLimit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(byteLimit);
+        var durability = CommitDurability;
+        if (durability == StorageCommitDurability.None) { return; }
+        var journal = WriteAheadLog;
+        if (journal.PendingBytes < byteLimit) { return; }
+        long target = journal.LastLsn;
+        try
+        {
+            if (journal.DurableLsn < target) { AwaitCommitDurable(target, durability); }
+        }
+        catch (Exception failure)
+        {
+            // A failed group notification also leaves the appended commits unconfirmed.
+            throw StorageOfflineException.CommitUnconfirmed(FenceCommitFailure(failure));
+        }
+    }
+
+    /// <summary>
     /// Applies one durability setting, read once by the caller, to an appended commit record.
     /// </summary>
     /// <param name="lsn">The appended commit record's log sequence number.</param>
@@ -2737,10 +2777,13 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         }
     }
 
+    private StorageOfflineException FenceCommitFailure(Exception failure)
+        => OfflineError ?? GoOffline(StorageOfflineException.Create(StorageOfflineCause.JournalFlush,
+            ErrorMessages.CommitConfirmation, failure));
+
     private StorageOfflineException UnconfirmedCommit(StorageTransaction transaction, Exception failure)
     {
-        var offline = OfflineError ?? GoOffline(StorageOfflineException.Create(StorageOfflineCause.JournalFlush,
-            ErrorMessages.CommitConfirmation, failure));
+        var offline = FenceCommitFailure(failure);
         lock (_transactionLock)
         {
             // A failed free may have retired the writer without ending the bracket.

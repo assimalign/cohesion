@@ -65,10 +65,17 @@ public sealed partial class SqlCatalog
         WaitForAdmissionAsync(cancellationToken, bracketClass: null).AsTask().GetAwaiter().GetResult();
     }
 
+    private enum Confirmation
+    {
+        Wait,
+        PendingReservation,
+        BackgroundReclamation
+    }
+
     // The caller holds _writer. Stage physical changes under admission and keep
     // the image readable through gate release, any checkpoint and confirmation.
     private void Write(long owner, CancellationToken cancellationToken, Func<StorageTransaction, Action> stage,
-        bool awaitDurability = true, SqlCatalogTable[]? keepVersions = null)
+        Confirmation confirmation = Confirmation.Wait, SqlCatalogTable[]? keepVersions = null)
     {
         bool appended = false;
         SqlCatalogTable[]? added = null;
@@ -84,7 +91,7 @@ public sealed partial class SqlCatalog
                 if (keepVersions is not null) { added = PrepareKeptReadVersions(keepVersions); }
                 // Commit(false) alone permits a volatile journal. Check support
                 // before appending a record that needs durable confirmation.
-                if (awaitDurability)
+                if (confirmation != Confirmation.PendingReservation)
                 {
                     var policy = _storage.CommitDurability;
                     if (policy != StorageCommitDurability.None && !_storage.Journal.SupportsDurableFlush)
@@ -98,7 +105,7 @@ public sealed partial class SqlCatalog
                 lsn = _storage.WriteAheadJournal.LastLsn;
                 written = transaction;
             }
-            if (awaitDurability) { written.ConfirmCommit(); }
+            if (confirmation == Confirmation.Wait) { written.ConfirmCommit(); }
             lock (_sync)
             {
                 try
@@ -107,7 +114,11 @@ public sealed partial class SqlCatalog
                     publish();
                 }
                 catch (Exception failure) { throw FenceCommitted(failure); }
-                _pendingReservationLsn = awaitDurability ? 0 : lsn;
+                // A background removal neither creates nor confirms a reservation.
+                if (confirmation != Confirmation.BackgroundReclamation)
+                {
+                    _pendingReservationLsn = confirmation == Confirmation.Wait ? 0 : lsn;
+                }
             }
         }
         catch (StorageOfflineException offline) when (offline.CommitRecordWritten) { throw; }

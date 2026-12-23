@@ -238,6 +238,14 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
         /// <inheritdoc />
         public void Dispose() => _owner.StopRecording(this);
 
+        /// <summary>
+        /// Retains the current crash image even when the stage did no file I/O.
+        /// </summary>
+        internal void Capture()
+        {
+            lock (_owner._sync) { Add(_owner.CaptureImagesLocked()); }
+        }
+
         internal void Add(Dictionary<string, (byte[] Data, byte[] Journal, byte[] Backup)> point) => _points.Add(point);
     }
 

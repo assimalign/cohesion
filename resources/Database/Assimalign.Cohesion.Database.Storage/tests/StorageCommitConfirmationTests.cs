@@ -21,6 +21,144 @@ namespace Assimalign.Cohesion.Database.Storage.Tests;
 public sealed class StorageCommitConfirmationTests
 {
     /// <summary>
+    /// A waiting commit establishes the prefix. Two deferred brackets must count together,
+    /// including the frames that have left the append buffer without a durable flush.
+    /// </summary>
+    /// <param name="mode">The policy for the confirmation.</param>
+    [Theory(DisplayName = "Cohesion Test [Storage] - ConfirmPendingCommits waits once at the exact journal byte limit")]
+    [InlineData(StorageCommitDurability.Synchronous)]
+    [InlineData(StorageCommitDurability.Grouped)]
+    public void ConfirmPendingCommits_ExactLimit_ShouldConfirmThroughLastRecordOnce(StorageCommitDurability mode)
+    {
+        // Arrange
+        using var storage = TornStorage.Create(journalWriteThrough: false, journalDurableFlushesOnly: true, durability: mode);
+        storage.GroupCommitWindow = TimeSpan.Zero;
+        storage.Insert("confirmed");
+        var journal = storage.Log;
+        long prefix = journal.Length;
+        long durable = journal.DurableLsn;
+        using (var first = storage.BeginTransaction())
+        {
+            storage.Insert(first, "first");
+            first.Commit(awaitDurability: false);
+        }
+        journal.Flush(forceDurable: false);
+        using (var second = storage.BeginTransaction())
+        {
+            storage.Insert(second, "second");
+            second.Commit(awaitDurability: false);
+        }
+        long last = journal.LastLsn;
+        long limit = journal.Length - prefix;
+        int flushes = storage.JournalFaults.Flushes;
+        int groups = 0;
+        storage.OnCommitPending = () =>
+        {
+            if (storage.FlushPendingCommits()) { groups++; }
+        };
+
+        // Act
+        storage.ConfirmPendingCommits(limit + 1);
+        storage.JournalFaults.Flushes.ShouldBe(flushes);
+        journal.DurableLsn.ShouldBe(durable);
+        journal.PendingBytes.ShouldBe(limit);
+        groups.ShouldBe(0);
+        storage.ConfirmPendingCommits(limit);
+        journal.DurableLsn.ShouldBe(last);
+        storage.ConfirmPendingCommits(1);
+
+        // Assert
+        journal.LastLsn.ShouldBe(last);
+        journal.PendingBytes.ShouldBe(0);
+        storage.JournalFaults.Flushes.ShouldBe(flushes + 1);
+        storage.CaptureDurable().Journal.LongLength.ShouldBe(journal.Length);
+        groups.ShouldBe(mode == StorageCommitDurability.Grouped ? 1 : 0);
+    }
+
+    /// <summary>
+    /// A non-durable storage leaves even a full budget in the append buffer.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Storage] - ConfirmPendingCommits under None skips both the drain and the sync")]
+    public void ConfirmPendingCommits_NonDurable_ShouldLeaveJournalBuffered()
+    {
+        // Arrange
+        using var storage = TornStorage.Create(durability: StorageCommitDurability.None);
+        using var transaction = storage.BeginTransaction();
+        transaction.Commit(awaitDurability: false);
+        var journal = storage.Log;
+        int flushes = storage.JournalFaults.Flushes;
+        long written = journal.WrittenLsn;
+        written.ShouldBeLessThan(journal.LastLsn);
+
+        // Act
+        storage.ConfirmPendingCommits(1);
+
+        // Assert
+        journal.WrittenLsn.ShouldBe(written);
+        journal.PendingBytes.ShouldBe(journal.Length);
+        storage.JournalFaults.Flushes.ShouldBe(flushes);
+    }
+
+    /// <summary>
+    /// Invalid limits are rejected before any pending commit can reach the medium.
+    /// </summary>
+    /// <param name="limit">A nonpositive byte limit.</param>
+    [Theory(DisplayName = "Cohesion Test [Storage] - ConfirmPendingCommits rejects nonpositive limits")]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public void ConfirmPendingCommits_NonpositiveLimit_ShouldRefuseWithoutFlushing(long limit)
+    {
+        // Arrange
+        using var storage = TornStorage.Create();
+        using var transaction = storage.BeginTransaction();
+        transaction.Commit(awaitDurability: false);
+        int flushes = storage.JournalFaults.Flushes;
+
+        // Act
+        var error = Should.Throw<ArgumentOutOfRangeException>(() => storage.ConfirmPendingCommits(limit));
+
+        // Assert
+        error.ParamName.ShouldBe("byteLimit");
+        storage.JournalFaults.Flushes.ShouldBe(flushes);
+        storage.IsOffline.ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// The caller sees the unconfirmed outcome. Other callers see the latched offline refusal.
+    /// </summary>
+    /// <param name="mode">The policy for the failed confirmation.</param>
+    /// <param name="notification">Fail the group notification before the journal can flush.</param>
+    [Theory(DisplayName = "Cohesion Test [Storage] - ConfirmPendingCommits fences an unconfirmed journal prefix on failure")]
+    [InlineData(StorageCommitDurability.Synchronous, false)]
+    [InlineData(StorageCommitDurability.Grouped, false)]
+    [InlineData(StorageCommitDurability.Grouped, true)]
+    public void ConfirmPendingCommits_WaitFails_ShouldFenceAndReportUnconfirmed(StorageCommitDurability mode, bool notification)
+    {
+        // Arrange
+        using var storage = TornStorage.Create(durability: mode);
+        storage.GroupCommitWindow = TimeSpan.Zero;
+        using var transaction = storage.BeginTransaction();
+        storage.Insert(transaction, "pending");
+        transaction.Commit(awaitDurability: false);
+        long pending = storage.Log.Length;
+        var fault = new IOException();
+        if (notification) { storage.OnCommitPending = () => throw fault; }
+        else { storage.JournalFaults.NextDurableFlushFailure = fault; }
+
+        // Act
+        var failure = Should.Throw<StorageOfflineException>(() => storage.ConfirmPendingCommits(pending));
+
+        // Assert
+        storage.IsOffline.ShouldBeTrue();
+        storage.OfflineError.ShouldNotBeNull().CommitRecordWritten.ShouldBeFalse();
+        failure.CommitRecordWritten.ShouldBeTrue();
+        failure.InnerException.ShouldBeSameAs(fault);
+        storage.Log.PendingBytes.ShouldBe(pending);
+        storage.Log.DurableLsn.ShouldBeLessThan(transaction.CommitRecordLsn);
+        storage.JournalFaults.FailedFlushes.ShouldBe(notification ? 0 : 1);
+    }
+
+    /// <summary>
     /// A notification from the append itself or a failure while ending the bracket
     /// must leave the committed image for recovery.
     /// </summary>

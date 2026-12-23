@@ -251,7 +251,7 @@ public sealed partial class SqlCatalog
                         RemoveOrderedTruncation(objectId);
                     }
                 };
-            });
+            }, intent is null ? Confirmation.Wait : Confirmation.BackgroundReclamation);
             return default;
         }
     }
@@ -599,7 +599,7 @@ public sealed partial class SqlCatalog
             Write(unchecked((long)slot.Table.ObjectId), cancellationToken, transaction =>
             {
                 // The intent and unpublication share this commit. The worker retires
-                // the record only after the data-file frees are durable.
+                // the record in journal order after the last free.
                 var reclamationLocation = _storage.WriteCatalogRecord(transaction, null,
                     SqlReclamationRecord.Encode(slot.Table.ObjectId, slot.Table.Schema, slot.Table.Name));
                 var publishRegistrations = StageRegistrations(transaction, droppedIndexes, [], 1);
@@ -2358,7 +2358,7 @@ public sealed partial class SqlCatalog
                         _preparedTruncateOwners.Add(table.ObjectId);
                     }
                 };
-            }, awaitDurability);
+            }, awaitDurability ? Confirmation.Wait : Confirmation.PendingReservation);
             return table;
         }
     }

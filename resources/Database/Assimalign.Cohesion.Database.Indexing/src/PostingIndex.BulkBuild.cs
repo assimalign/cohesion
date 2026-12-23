@@ -13,6 +13,7 @@ namespace Assimalign.Cohesion.Database.Indexing;
 public sealed partial class PostingIndex
 {
     internal const int BulkFillPercent = 90;
+    private const int confirmationBytes = 16 * 1024 * 1024;
 
     // Only a freshly created handle can start a build. Attach opens a catalog registration.
     private bool _bulkBuildAvailable;
@@ -36,8 +37,13 @@ public sealed partial class PostingIndex
     /// then reserves the handle.
     /// Until then, both input streams and the index are untouched, and the handle remains available
     /// for another build.
-    /// The caller must first durably reserve the owner with its abandonment intent, commit index creation, and
-    /// retain exclusive DDL ownership throughout enumeration. If enumeration stops early, is cancelled or
+    /// The caller must reserve the owner with its abandonment intent before any build page can
+    /// become durable, commit index creation, and retain exclusive DDL ownership throughout enumeration.
+    /// A yielded batch and the final installation are committed but can still be awaiting durability.
+    /// After each bracket, the build waits if at least 16 MiB of the storage's journal
+    /// still needs a durable flush, including records appended before the build began.
+    /// The caller must make a waiting commit on this storage to cover the remaining records before
+    /// making the index visible. If enumeration stops early, is cancelled or
     /// fails, dispose the enumerator and retain the abandonment intent so retirement reclaims the owner's
     /// staged pages and roots. Publish the catalog registration and clear the intent only after successful exhaustion.
     /// </remarks>
@@ -45,17 +51,25 @@ public sealed partial class PostingIndex
     /// <exception cref="ArgumentOutOfRangeException">The snapshot has no writer.</exception>
     /// <exception cref="IndexException">A reference, length, key, payload or input order is invalid (CK06108),
     /// or the index is populated, reattached or already used for a bulk build (CK06109).</exception>
+    /// <exception cref="StorageOfflineException">The storage is offline or a journal confirmation failed.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public IEnumerable<int> BulkBuild(TransactionSnapshot snapshot,
         IEnumerable<(ulong EntryReference, int DocumentLength)> documents,
         IEnumerable<(IndexKey Term, ulong EntryReference, ReadOnlyMemory<byte> Payload)> postings,
         CancellationToken cancellationToken = default)
+        => BulkBuild(snapshot, documents, postings, confirmationBytes, cancellationToken);
+
+    // The crash tests exercise the same confirmation path at a smaller byte limit.
+    internal IEnumerable<int> BulkBuild(TransactionSnapshot snapshot,
+        IEnumerable<(ulong EntryReference, int DocumentLength)> documents,
+        IEnumerable<(IndexKey Term, ulong EntryReference, ReadOnlyMemory<byte> Payload)> postings,
+        int byteLimit, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(documents);
         ArgumentNullException.ThrowIfNull(postings);
         ArgumentOutOfRangeException.ThrowIfZero(snapshot.Owner.Value);
-        return BuildBatches(snapshot.Owner.Value, ReadBulkInput(documents, postings, cancellationToken), cancellationToken);
+        return BuildBatches(snapshot.Owner.Value, ReadBulkInput(documents, postings, cancellationToken), byteLimit, cancellationToken);
     }
 
     private static IEnumerable<BulkEntry> ReadBulkInput(IEnumerable<(ulong EntryReference, int DocumentLength)> documents,
@@ -88,7 +102,7 @@ public sealed partial class PostingIndex
         }
     }
 
-    private IEnumerable<int> BuildBatches(ulong writer, IEnumerable<BulkEntry> source, CancellationToken token)
+    private IEnumerable<int> BuildBatches(ulong writer, IEnumerable<BulkEntry> source, int byteLimit, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         Latch.EnterWrite();
@@ -155,25 +169,29 @@ public sealed partial class PostingIndex
                     }
                 }
                 finally { Latch.ExitWrite(); }
-                bracket.Commit();
+                bracket.Commit(awaitDurability: false);
             }
+            Storage.ConfirmPendingCommits(byteLimit);
             yield return batch.Length;
             token.ThrowIfCancellationRequested();
         }
 
-        using var final = Storage.BeginTransaction();
-        Latch.EnterWrite();
-        try
+        using (var final = Storage.BeginTransaction())
         {
-            token.ThrowIfCancellationRequested();
-            ClaimMetadata(final);
-            RequireEmptyDictionary();
-            FinishTerm(final);
-            dictionary.Finish(final, _dictionary.RootPageId);
-            AdjustCounters(final, documents, totalLength);
+            Latch.EnterWrite();
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                ClaimMetadata(final);
+                RequireEmptyDictionary();
+                FinishTerm(final);
+                dictionary.Finish(final, _dictionary.RootPageId);
+                AdjustCounters(final, documents, totalLength);
+            }
+            finally { Latch.ExitWrite(); }
+            final.Commit(awaitDurability: false);
         }
-        finally { Latch.ExitWrite(); }
-        final.Commit();
+        Storage.ConfirmPendingCommits(byteLimit);
     }
 
     private void RequireEmptyDictionary()

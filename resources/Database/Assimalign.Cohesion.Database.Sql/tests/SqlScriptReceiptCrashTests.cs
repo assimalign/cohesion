@@ -59,6 +59,7 @@ public sealed class SqlScriptReceiptCrashTests
             string cut = await InspectAsync(recording.Open(point), firstId, token);
             witnesses.Add(cut);
             var image = recording.Open(point);
+            bool abandoned = cut is "reserved" or "builder committed";
             ulong generation = 0;
             for (int pass = 0; pass < 2; ++pass)
             {
@@ -72,6 +73,14 @@ public sealed class SqlScriptReceiptCrashTests
                 else
                 {
                     database.Catalog.DdlGeneration.ShouldBe(generation, cut);
+                    if (abandoned)
+                    {
+                        // The crash can lose the worker's unconfirmed removal. Only the
+                        // original reservation can need another reclamation pass.
+                        var pending = database.Catalog.GetPendingTableReclamations();
+                        if (pending.Count != 0) { pending.ShouldHaveSingleItem().ShouldBe(firstId); }
+                        await ReclamationWait.WaitDoneAsync(database, [firstId], token);
+                    }
                 }
                 database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
                 var receipt = database.Catalog.Scripts.ShouldHaveSingleItem();
@@ -80,6 +89,14 @@ public sealed class SqlScriptReceiptCrashTests
                     .ShouldBe((receipt.Name, receipt.ContentHash, 2), cut);
                 (await ValuesAsync(database, token)).ShouldBe(new List<long> { 1, 2 }, cut);
                 if (pass == 0) { image = image.CaptureDurableImages(); }
+            }
+            if (abandoned)
+            {
+                // Inspect the clean close before a worker can remove anything.
+                using var clean = SqlTestCatalog.OpenStorage(image.CaptureDurableImages(), "db");
+                var catalog = SqlTestCatalog.Open(clean);
+                catalog.GetPendingTableReclamations().ShouldBeEmpty();
+                catalog.DdlGeneration.ShouldBe(generation, cut);
             }
         }
         witnesses.ShouldBe(new[] { "unstarted", "checksum", "reserved", "builder committed",

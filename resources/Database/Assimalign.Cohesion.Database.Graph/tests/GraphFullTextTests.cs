@@ -314,7 +314,7 @@ public sealed class GraphFullTextTests
         finally { await db.Coordinator.RollbackAsync(pin); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - Publication waits for durable chunks and includes a queued writer")]
+    [Theory(DisplayName = "Cohesion Test [Graph] - Publication follows the last build chunk and includes a queued writer")]
     [InlineData(false)] [InlineData(true)]
     public async Task Execute_ConcurrentBuild_ShouldIncludeQueuedWriter(bool edge)
     {

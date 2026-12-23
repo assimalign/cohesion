@@ -34,6 +34,7 @@ public sealed class JournalConcurrencyTests
         var medium = new CrashSimulationStream(original);
         var faults = new DeviceFaults();
         using var reopened = StorageJournal.Create(faults.WrapJournal(medium));
+        reopened.PendingBytes.ShouldBe(StorageJournal.RecoveryFrameOverhead);
         long first = reopened.AppendCommit(2);
         Stall(faults, write);
         Task force = DedicatedTestTask.Run(() => reopened.EnsureDurable(first));
@@ -71,6 +72,7 @@ public sealed class JournalConcurrencyTests
         var medium = new CrashSimulationStream { DurableFlushesOnly = true };
         using var journal = StorageJournal.Create(faults.WrapJournal(medium));
         long first = journal.AppendCommit(1);
+        long prefix = journal.Length;
         Stall(faults, write);
         Task force = DedicatedTestTask.Run(() => { if (flush) { journal.Flush(true); } else { journal.EnsureDurable(first); } });
         Task[] waiters = [];
@@ -86,16 +88,19 @@ public sealed class JournalConcurrencyTests
             // Assert: neither the in-flight prefix nor the later commit was acknowledged yet.
             second.ShouldBe(first + 1);
             journal.DurableLsn.ShouldBe(0);
+            journal.PendingBytes.ShouldBe(journal.Length);
             faults.Clear();
             await Task.WhenAll(waiters.Append(force)).WaitAsync(TimeSpan.FromSeconds(10));
             medium.FlushCount.ShouldBe(1);
             journal.DurableLsn.ShouldBe(first);
+            journal.PendingBytes.ShouldBe(journal.Length - prefix);
             using (var crash = StorageJournal.Create(new MemoryStream(medium.CaptureDurable())))
             {
                 crash.ReadAll().Select(record => record.Lsn).ShouldBe([first]);
             }
 
             journal.EnsureDurable(second);
+            journal.PendingBytes.ShouldBe(0);
             using var reopened = StorageJournal.Create(new MemoryStream(medium.CaptureDurable()));
             reopened.ReadAll().Select(record => record.Lsn).ShouldBe([first, second]);
         }

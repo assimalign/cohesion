@@ -476,7 +476,17 @@ public sealed partial class SqlTableReclamationTests
             oldPages.ShouldBeGreaterThan(SqlTableReclamation.BatchSize);
             pages = database.DataStorage.PageManager.PageCount;
             database.TableReclamation.BeforeBatch = (owner, token) =>
-            { Volatile.Write(ref executingOwner, owner); entered.Set(); release.Wait(token); };
+            {
+                // Persist the preceding owner's removal before attributing any further
+                // writes to this one. The last removal is covered after the pass.
+                if (Volatile.Read(ref executingOwner) != 0)
+                {
+                    database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
+                }
+                Volatile.Write(ref executingOwner, owner);
+                entered.Set();
+                release.Wait(token);
+            };
             if (wire) { await ExecuteWireAsync(engine, "DROP TABLE t", timeout.Token); }
             else { await session.ExecuteAsync("DROP TABLE t", cancellationToken: timeout.Token); }
             entered.Wait(timeout.Token);
@@ -507,6 +517,8 @@ public sealed partial class SqlTableReclamationTests
                     {
                         database.DataStorage.GetOwnerPages(oldId).ShouldBeEmpty();
                         SqlTestCatalog.IntentCount(database, oldId).ShouldBe(1);
+                        // Give the recorder the prefix with the last free but still the intent.
+                        database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
                         finalPoint = recorder.Count - 1;
                         Interlocked.Increment(ref finalBatches);
                     }
@@ -515,7 +527,7 @@ public sealed partial class SqlTableReclamationTests
                 {
                     if (Volatile.Read(ref finalBatches) > 0 && Volatile.Read(ref executingOwner) == oldId)
                     {
-                        // These callbacks run inside retirement I/O, before its Commit returns.
+                        // Record the durable changes through the removal's journal flush.
                         retirementPoints.Add(recorder.Count - 1);
                     }
                 };
@@ -528,6 +540,7 @@ public sealed partial class SqlTableReclamationTests
                 };
                 release.Set();
                 await ReclamationWait.WaitDoneAsync(database, retiredOwners, timeout.Token);
+                database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
                 strategy.DurableChanged = null;
                 strategy.WriteStarting = null;
             }
