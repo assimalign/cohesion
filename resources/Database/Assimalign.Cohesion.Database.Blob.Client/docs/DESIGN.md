@@ -327,8 +327,7 @@ The connection's private exchanges are leaves of the shared bases: the materiali
 `BlobExchange<TResult>` of `DatabaseProtocolExchange<TResult>`, and the download's
 `BlobDownloadExchange` of `DatabaseStreamingExchange`. `BlobExchange` never calls
 `MarkResponseComplete`, so every failed Blob exchange still discards its connection: a transfer
-can leave unread frames even when its error code is `ExecutionFailure`. Studio's Blob workspace
-was retyped to the sealed types.
+can leave unread frames even when its error code is `ExecutionFailure`.
 
 ## Duplex transport composition
 

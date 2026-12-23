@@ -4827,8 +4827,8 @@ Unicode scalar semantics, temporal normalization and the recorded PG deviations.
 ## Functions (E2)
 
 Applications can package a set of registrations in a C# extension on
-`SqlDatabaseEngineBuilder`, as Studio does for its scalar and aggregate. The application
-compiles these registrations into its executable, including under NativeAOT.
+`SqlDatabaseEngineBuilder`. The application compiles these registrations into its
+executable, including under NativeAOT.
 
 The engine's scalar and aggregate functions form one public family. An
 application's function and `UPPER` are registered, resolved, called and coded the same
@@ -13259,7 +13259,7 @@ a type whose base supplies both debugger attributes inherits that view.
 Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
 or materialize lazy results. The additions are debugger metadata and nested helper types; existing
 instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK and Studio source are outside this rule's scope.
+not change. SDK source is outside this rule's scope.
 
 The function argument view snapshots only Count; the function context view snapshots only
 TransactionTimestamp. Neither view retains a ref struct, span, context, or cancellation token.

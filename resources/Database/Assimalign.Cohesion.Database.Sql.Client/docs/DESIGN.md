@@ -687,8 +687,8 @@ The package exposes the following concrete types.
 - **Typed surface.** `ConnectAsync` returns the sealed `SqlConnection`, which wraps the core's
   sealed `DatabaseConnection`; nothing casts. `Settings` reads the core's settings.
 - **What changed for a caller.** `ISqlClient` and `ISqlConnection` become `SqlClient` and
-  `SqlConnection` (phase 5 retyped the former `Sdk.ApplicationModel` `EnabledWeb` fixture and
-  Studio's SQL workspace), and an observer overrides `protected` hooks instead of implementing public ones.
+  `SqlConnection` (phase 5 retyped the former `Sdk.ApplicationModel` `EnabledWeb` fixture),
+  and an observer overrides `protected` hooks instead of implementing public ones.
   An observer cannot forward to another observer instance: outside this assembly the hooks are
   protected (CS1540), so an application that needs several sinks fans out inside one subclass
   (owner decision 38, 2026-10-07).
@@ -857,7 +857,7 @@ a type whose base supplies both debugger attributes inherits that view.
 Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
 or materialize lazy results. The additions are debugger metadata and nested helper types; existing
 instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK and Studio source are outside this rule's scope.
+not change. SDK source is outside this rule's scope.
 
 Connection inspection reads its existing database name without checking connection health,
 taking the shared exchange lock, dialing, or returning a lease. Result views read already

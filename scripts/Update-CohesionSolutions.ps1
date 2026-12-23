@@ -5,7 +5,7 @@
 .DESCRIPTION
     Preserves existing solution folders and file items, removes missing entries, adds projects
     beneath each solution, and includes their transitive project references. Package-only SDK
-    consumers, template content, build output, and the unshipped Database Studio are excluded.
+    consumers, template content, and build output are excluded.
     References are read from XML; MSBuild expressions are not evaluated.
 .PARAMETER SolutionPath
     Solutions to update, relative to RepositoryRoot or absolute. Defaults to every repository solution.
@@ -30,8 +30,8 @@ function Get-SolutionInput {
     param([string] $Directory)
     foreach ($entry in Get-ChildItem -LiteralPath $Directory) {
         if ($entry.PSIsContainer) {
-            if ($entry.Name -in @('bin', 'obj', '_out', 'node_modules', 'SdkSmoke', 'content',
-                    'Assimalign.Cohesion.Database.Studio') -or $entry.Name.StartsWith('.') -or
+            if ($entry.Name -in @('bin', 'obj', '_out', 'node_modules', 'SdkSmoke', 'content') -or
+                $entry.Name.StartsWith('.') -or
                 ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
             Get-SolutionInput -Directory $entry.FullName
         }

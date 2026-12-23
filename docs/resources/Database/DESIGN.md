@@ -57,7 +57,7 @@ changes accompany the move.
 COHDBCLIENT001 rejects model and shared engine dependencies from every shipped Database client,
 first by evaluated project references (including build-order-only references), then by actual
 resolved assembly identity. Only repository-relative tests/examples/samples/fixtures path segments
-exempt harnesses. Embedded and Studio intentionally compose engines and lie outside the rule's
+exempt harnesses. Embedded intentionally composes engines and lies outside the rule's
 client-name scope. The client-only sample checks the reference closure before trim/AOT publishing.
 
 **Owner:** Chase Crawford · **Scope:** everything under `resources/Database/`, plus the `Assimalign.Cohesion.Sdk.Database` build tooling under `sdks/` and the `App.Database` framework family.
@@ -401,11 +401,6 @@ Factories can resolve `DatabaseApplicationContext` from the provider. Applicatio
 start in registration order, followed by the optional health listener, the optional reopen
 service and the servers. Stop reverses that order. The provider owns factory products and
 callers own registered instances.
-
-Studio consumes the five model builders through typed engine fields and uses model-specific
-session accessors (owner decision D11, 2026-10-16). Its SQL builder registers application
-functions through the same catalog the SQL engine uses. This is the standalone composition
-path exercised by P7 (decision 72, 2026-10-09).
 
 Provisioning belongs to the model (owner decisions 49 to 58 of 2026-10-09).
 `sql.AddDatabase(name, database => ...)` declares a

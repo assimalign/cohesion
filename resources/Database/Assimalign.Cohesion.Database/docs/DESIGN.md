@@ -465,7 +465,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     the close in flight, and the engines' drop and offline reopen call `Dispose` under the leaf's
     lock, so every await from a leaf's `DisposeAsyncCore` down to the storage streams uses
     `ConfigureAwait(false)` (`Storage.DisposeAsync` and `StorageStream.DisposeAsync` included).
-    One continuation posted to a UI context (Studio is MAUI) would deadlock a drop made on that
+    One continuation posted to a desktop program's UI context would deadlock a drop made on that
     thread while a holder's close runs.
   - **A stalled close stalls the engine's registry.** A drop and an offline reopen wait for a
     holder's close while holding the leaf's lock, as the drop's own close always did. A close that

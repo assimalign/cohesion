@@ -1830,7 +1830,7 @@ a type whose base supplies both debugger attributes inherits that view.
 Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
 or materialize lazy results. The additions are debugger metadata and nested helper types; existing
 instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK and Studio source are outside this rule's scope.
+not change. SDK source is outside this rule's scope.
 
 The concrete SqlQueryExpression base supplies the inherited view for its derived query
 expressions. The view shows only CommandType. Text and Location are non-virtual getters

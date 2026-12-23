@@ -3207,8 +3207,8 @@ JsonElement values. Whole-document results retain JSON values in `DocumentResult
 A lone SELECT * and Put/Get retain exact stored bytes; constructed and other projected values may change whitespace and escape spelling.
 The [client design](../../Assimalign.Cohesion.Database.Documents.Client/docs/DESIGN.md) shows the
 full exchange diagram, API ownership, pool evidence and telemetry. Real server/client tests run
-all advertised clauses and commands on both InMemory and TCP; the NativeAOT consumer and Studio
-smoke independently exercise the transport surface.
+all advertised clauses and commands on both InMemory and TCP; the NativeAOT consumer
+independently exercises the transport surface.
 
 
 ## Phase 29: deferred hosting composition
@@ -3315,7 +3315,7 @@ The engine, database, session and transaction are sealed leaves of the root base
   transaction, so a caller that awaited it before ending the transaction waited until its token
   was canceled. Decision 32 removed them: the session is the one entry point, a collection handle
   is always bound to the session that produced it, and the self-wait, its caveat and its test are
-  gone. Studio already used the session's operations.
+  gone.
 - **Typed surface without casts.** The engine re-exposes `CreateDatabaseAsync`,
   `OpenDatabaseAsync` and `GetDatabasesAsync` typed (`DocumentDatabase`) with `new` members over
   the base's public members; a database re-exposes its `Engine` and `CreateSessionAsync`

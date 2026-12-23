@@ -14,7 +14,7 @@ uses that same snapshot for startup.
 COHDBCLIENT001 checks every project whose project name or evaluated AssemblyName is the shared
 Database.Client or matches Database.*.Client, case-insensitively with exact suffix boundaries.
 Only complete tests/examples/samples/fixtures segments below CohesionRepositoryDirectory exempt
-harnesses; checkout ancestors and exemption properties do not. Embedded and Studio are outside scope.
+harnesses; checkout ancestors and exemption properties do not. Embedded is outside scope.
 
 Before ResolveAssemblyReferences and CoreCompile the guard rejects all evaluated engine
 ProjectReference items, including name-only/private, transitive and ReferenceOutputAssembly=false

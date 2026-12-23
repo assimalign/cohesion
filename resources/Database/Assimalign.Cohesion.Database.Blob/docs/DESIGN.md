@@ -1395,7 +1395,7 @@ The engine, database, session and transaction are sealed leaves of the root base
   records a checkpoint failure for a database whose page writes fail, closes it with a rolled-back
   transaction's undo deferred behind a bracket that holds every page, and asserts that the
   checkpointer's failure ends and the engine runs again (without the skip it stayed `Faulted` for
-  the test's 30 seconds). The wire server and Studio run the session's operations.
+  the test's 30 seconds). The wire server runs the session's operations.
 - **Typed surface without casts.** The engine re-exposes `CreateDatabaseAsync`,
   `OpenDatabaseAsync` and `GetDatabasesAsync` typed (`BlobDatabase`) with `new` members over the
   base's public members; a database re-exposes its `Engine` and `CreateSessionAsync`
