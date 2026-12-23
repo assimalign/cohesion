@@ -184,6 +184,11 @@ public class PhysicalFileSystem : IFileSystem
 
             info.Open(FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None).Dispose();
         }
+        catch (UnauthorizedAccessException exception) when (Directory.Exists(info?.FullName))
+        {
+            // Windows denies access when a directory has the name. Linux and macOS report that it exists.
+            FileSystemException.ThrowPathAlreadyExist(path, exception);
+        }
         catch (UnauthorizedAccessException exception)
         {
             FileSystemException.ThrowAccessDenied(path, exception);

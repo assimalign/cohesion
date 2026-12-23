@@ -134,7 +134,9 @@ directory-scoped usage can compute it through enumeration.
 and creates the file in one exclusive step. A separate existence check
 leaves time for another caller to create and write the file before an
 overwriting open truncates it. With `CreateNew`, an existing file or
-directory causes `Conflict` and stays intact.
+directory causes `Conflict` and stays intact. Windows denies access to a
+directory with that name in place of reporting it, so `CreateFile` looks for
+one after such a failure.
 
 ## Auto-parent creation
 

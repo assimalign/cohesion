@@ -41,6 +41,7 @@ matching `FileSystemErrorCode`:
 | `FileNotFoundException` | `NotFound` |
 | `DirectoryNotFoundException` | `NotFound` |
 | `IOException` with `HResult` `0x80070050` (Windows `ERROR_FILE_EXISTS`), in `CreateFile` also `17` (`EEXIST` on Linux and macOS) | `Conflict` |
+| `UnauthorizedAccessException` in `CreateFile` when a directory has the name (Windows) | `Conflict` |
 | A path that resolves outside the root (raised before any `System.IO` call) | `PathOutsideRoot` |
 
 ## Root containment
