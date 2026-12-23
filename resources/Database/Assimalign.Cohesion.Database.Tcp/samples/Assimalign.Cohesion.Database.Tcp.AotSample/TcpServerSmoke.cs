@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+
 using Assimalign.Cohesion.Connections;
+using Assimalign.Cohesion.Connections.Security;
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql;
@@ -18,6 +22,7 @@ using Assimalign.Cohesion.Database.Blob;
 using Assimalign.Cohesion.Database.Blob.Protocol;
 using Assimalign.Cohesion.Database.KeyValuePair;
 using Assimalign.Cohesion.Database.KeyValuePair.Protocol;
+
 namespace Assimalign.Cohesion.Database.Tcp.AotSample;
 
 // Linked into the integration tests; no test framework dependency or test-project reference.
@@ -26,13 +31,15 @@ internal static class TcpServerSmoke
     internal static readonly string[] Models = ["SQL", "Graph", "Documents", "Blob", "KeyValuePair"];
     internal static readonly string[] Endpoints = ["sql", "graph", "documents", "blob", "kv"];
 
-    internal static (DatabaseEngine Engine, IDuplexConnectionListener? Listener) Create(int model, Uri endpoint, bool configureListener = true)
+    internal static (DatabaseEngine Engine, IDuplexConnectionListener? Listener) Create(
+        int model, Uri endpoint, bool configureListener = true, TlsServerOptions? tlsOptions = null, int? maxSessions = null)
     {
         IDuplexConnectionListener? listener = null;
         void Configure<TOptions>(TOptions options) where TOptions : DatabaseServerOptions
         {
             if (!configureListener) { return; }
-            TOptions concrete = options.Listen(endpoint);
+            if (maxSessions is int limit) { options.MaxSessions = limit; }
+            TOptions concrete = tlsOptions is null ? options.Listen(endpoint) : options.Listen(endpoint, tlsOptions);
             if (!ReferenceEquals(concrete, options)) { throw new InvalidOperationException("Listen changed the options instance."); }
             listener = concrete.Listener ?? throw new InvalidOperationException("The server builder did not configure its listener.");
         }
@@ -49,13 +56,8 @@ internal static class TcpServerSmoke
     }
 
     internal static async Task<(IPEndPoint Endpoint, ProtocolMessageType[] Responses)> RunAsync(int model, CancellationToken token,
-        bool withPlatformAssignment = false)
+        bool withPlatformAssignment = false, X509Certificate2? certificate = null)
     {
-        // Keep the selected positive endpoint reserved throughout engine/database setup. Resource
-        // endpoint URIs require a positive port; release only immediately before the listener bind.
-        using var reservation = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        reservation.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        int port = ((IPEndPoint)reservation.LocalEndPoint!).Port;
         // Keep the assigned port occupied so an implicit bind would fail.
         using var other = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         other.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -68,21 +70,54 @@ internal static class TcpServerSmoke
             [AppEnvironment.Variables.Endpoint(Endpoints[model], "PORT")] = assignedPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
             [AppEnvironment.Variables.Endpoint(Endpoints[model], "SCHEME")] = "cohesion-db",
         }, token)) : null;
-        var (engine, listener) = Create(model, new Uri($"cohesion-db://127.0.0.1:{port}"));
+        TlsServerOptions? tls = certificate is null ? null : new() { AuthenticationOptions = { ServerCertificate = certificate } };
+        var (engine, endpoint) = await StartAsync(model, token, tls);
         await using var owned = engine;
-        await engine.CreateDatabaseAsync("app", token);
-        var server = engine.Servers.Single();
-        reservation.Dispose();
-        await server.StartAsync(token);
-        var endpoint = (IPEndPoint)listener!.EndPoint;
-        await using var transport = await new TcpConnectionFactory().ConnectAsync(endpoint, token);
+        IDuplexConnectionFactory factory = new TcpConnectionFactory();
+        if (certificate is not null)
+        {
+            factory = factory.UseTls(TcpTestCertificate.ClientOptions(certificate));
+        }
+
+        await using var transport = await factory.ConnectAsync(endpoint, token);
+        return (endpoint, await PingAsync(model, transport.AsStream(), token));
+    }
+
+    internal static async Task<(DatabaseEngine Engine, IPEndPoint Endpoint)> StartAsync(
+        int model, CancellationToken token, TlsServerOptions? tlsOptions, int? maxSessions = null)
+    {
+        // Keep the selected positive endpoint reserved throughout engine/database setup. Resource
+        // endpoint URIs require a positive port; release only immediately before the listener bind.
+        using var reservation = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        reservation.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        int port = ((IPEndPoint)reservation.LocalEndPoint!).Port;
+        var (engine, listener) = Create(model, new Uri($"cohesion-db://127.0.0.1:{port}"),
+            tlsOptions: tlsOptions, maxSessions: maxSessions);
+        try
+        {
+            await engine.CreateDatabaseAsync("app", token);
+            var server = engine.Servers.Single();
+            reservation.Dispose();
+            await server.StartAsync(token);
+            return (engine, (IPEndPoint)listener!.EndPoint);
+        }
+        catch
+        {
+            await engine.DisposeAsync();
+            throw;
+        }
+    }
+
+    internal static async Task<ProtocolMessageType[]> PingAsync(
+        int model, Stream stream, CancellationToken token, bool terminate = true)
+    {
         var family = model switch
         {
             0 => SqlProtocol.Family, 1 => GraphProtocol.Family, 2 => DocumentProtocol.Family,
             3 => BlobProtocol.Family, 4 => KeyValueProtocol.Family,
             _ => throw new ArgumentOutOfRangeException(nameof(model)),
         };
-        await using var channel = new ProtocolChannel(transport.AsStream(), family, leaveOpen: true);
+        await using var channel = new ProtocolChannel(stream, family, leaveOpen: true);
         await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "app", "tcp-smoke").Encode());
         var authenticate = await Read();
         await Send(ProtocolMessageType.AuthenticateResponse, []);
@@ -90,8 +125,8 @@ internal static class TcpServerSmoke
         channel.SetAgreement(ProtocolReadyMessage.Decode(ready.Payload.Span));
         await Send(ProtocolMessageType.Ping, []);
         var pong = await Read();
-        await Send(ProtocolMessageType.Terminate, []);
-        return (endpoint, [authenticate.Type, ready.Type, pong.Type]);
+        if (terminate) { await Send(ProtocolMessageType.Terminate, []); }
+        return [authenticate.Type, ready.Type, pong.Type];
 
         async ValueTask Send(ProtocolMessageType type, byte[] payload)
         {

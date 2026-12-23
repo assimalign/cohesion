@@ -222,7 +222,7 @@ bounds the peer-close wait; an unread pooled notice does not consume the whole o
 Both timer options are positive, finite and within the runtime timer range. Hard abort or expiry aborts blocked transport I/O, which teardown joins before
 releasing its registrations and connection. Soft stop allows the shutdown notice to drain.
 Over-capacity rejections use the same close sequence and remain tracked until disposal ends.
-This is a server-side rule over the existing Connections contract, independent of #1086.
+This is a server-side rule over the existing Connections contract.
 
 Conformance includes the real client opening an absent database over TcpConnectionFactory and
 TcpConnectionListener: at least 200 consecutive DatabaseNotFound errors for each of SQL, Graph,

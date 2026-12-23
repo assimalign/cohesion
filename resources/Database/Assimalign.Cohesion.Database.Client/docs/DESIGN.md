@@ -377,7 +377,9 @@ clients derive from the exchange bases using their model's exact family.
 No reflection, code generation, driver discovery, model parser, or model result
 policy is required. The streaming path adds no dependencies or shipped-library
 `InternalsVisibleTo` grants and remains compatible with `net11.0` and NativeAOT.
-TLS remains a connection-factory concern.
+TLS belongs to the connection factory. For a server configured with
+`server.Listen(endpoint, tlsOptions)`, use `new TcpConnectionFactory().UseTls(clientOptions)`
+and set `clientOptions.AuthenticationOptions.TargetHost` to the server certificate's name.
 
 
 ## Concrete types (concrete-types plan, phase 5, #1261)

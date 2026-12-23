@@ -9,8 +9,13 @@
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.Blob" />
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.KeyValuePair" />
     <CohesionProjectReference Include="Assimalign.Cohesion.Connections.Tcp" />
+    <CohesionProjectReference Include="Assimalign.Cohesion.Connections.Security" />
   </ItemGroup>
-  <ItemGroup><Compile Include="../samples/Assimalign.Cohesion.Database.Tcp.AotSample/TcpServerSmoke.cs" Link="TestObjects/TcpServerSmoke.cs" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../samples/Assimalign.Cohesion.Database.Tcp.AotSample/TcpServerSmoke.cs" Link="TestObjects/TcpServerSmoke.cs" />
+    <Compile Include="../samples/Assimalign.Cohesion.Database.Tcp.AotSample/TcpTestCertificate.cs" Link="TestObjects/TcpTestCertificate.cs" />
+    <Compile Include="$(CohesionRepositoryDirectory)build\TestSupport\EventSourceRecorder.cs" Link="Shared\EventSourceRecorder.cs" />
+  </ItemGroup>
   <ItemGroup>
     <CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
     <CohesionPackageReference Include="xunit" />

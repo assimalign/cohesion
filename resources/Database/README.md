@@ -3,8 +3,8 @@
 Five independent Cohesion database engines — **SQL**, **Documents**, **Graph**, **Blob**, and **KeyValuePair** — share one durable OLTP kernel (storage, write-ahead logging, transactions, indexing). A hosted database is an ordinary customer-owned `Sdk.Database` executable whose `Program.cs` composes its engines, code-first schema, servers, and provisioning. See the [area design](../../docs/resources/Database/DESIGN.md) for the architecture, requirements, and decision log.
 
 A model server requires a configured listener. For TCP, configure it with Database.Tcp's
-`Listen(Uri)`. Without an authenticator, TCP servers accept every caller on loopback
-only. Set `server.Authenticator` for any other address, including wildcards, or
+`Listen(endpoint)` or [`Listen(endpoint, tlsOptions)`](Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md#listen-over-tls).
+Without an authenticator, both listeners accept every caller on loopback only. Set `server.Authenticator` for any other address, including wildcards, or
 `Build()` fails with [CK07103](Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel).
 
 Enable HTTP health with `builder.AddHealthEndpoint(uri)`.
@@ -175,7 +175,7 @@ architecture test is deferred until implementation.
 | SQL | `Assimalign.Cohesion.Database.Sql` | Ships the SQL engine, declared scripts and recovery, the model's wire-protocol server (`SqlDatabaseServer`), its model builder verbs and a reference to Sql.Protocol for the protocol family; declared dialect in `Sql.Language`; includes its Catalog and Storage components |
 | SQL client | `Assimalign.Cohesion.Database.Sql.Client` | SQL commands, typed result sets and affected counts |
 | SQL language | `Assimalign.Cohesion.Database.Sql.Language` | [Declared SQL dialect](Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md), parser, AST and diagnostics |
-| TCP composition | `Assimalign.Cohesion.Database.Tcp` | Generic `Listen(Uri)` for all five model options; references Database and Connections.Tcp while engines stay transport-independent |
+| TCP composition | `Assimalign.Cohesion.Database.Tcp` | Plain TCP and TLS listeners for all five engines through Connections.Tcp and Connections.Security |
 | SQL schema | `Assimalign.Cohesion.Database.Sql.Schema` | Thin SQL schema declarations, compiled relational object shapes, canonical serialization, validation, and migration planning; shared by the migrations add-on and SDK Tasks, with direct references only to the area root, `Database.Sql.Language` (parsing stored DEFAULT text) and `Database.Types` |
 | SQL schema migrations | `Assimalign.Cohesion.Database.Sql.Schema.Migrations` | [Builder extensions](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md) that apply compiled schemas through SQL scripts and record each applied document |
 | Documents | `Assimalign.Cohesion.Database.Documents` | Session-bound JSON document engine, OQL query/index-DDL planning and execution, collection ownership, transactional index management and a database-bound wire server; includes its Catalog and Storage components |

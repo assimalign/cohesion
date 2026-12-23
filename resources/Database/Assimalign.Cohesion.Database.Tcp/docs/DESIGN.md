@@ -2,67 +2,69 @@
 
 ## Listener composition
 
-Configure TCP listeners with `Listen(Uri)`. Database.Tcp owns URI and address validation.
-The five-model handshake and Ping checks exercise explicit listeners with and without a
-platform assignment in the environment. Hosted startup rolls back a successful bind if a
-second listener tries to use the same address.
+Both `Listen(Uri)` and `Listen(Uri, TlsServerOptions)` resolve the same TCP endpoint and
+return the concrete server options instance. `DatabaseTcpEndpoint` uses `Uri.IdnHost`.
+It maps `localhost` to IPv4 loopback and wildcards to the corresponding any address.
+It accepts IPv4 and IPv6 literals and refuses DNS names with `CK07101`. PostgreSQL resolves
+names at this point (`pg_getaddrinfo_all` in `pqcomm.c`). Cohesion deliberately does not.
+The URI must be absolute, with a host, an explicit positive port and no user information,
+query or fragment.
+For an OS-assigned port, supply a listener configured with port zero directly.
+
+The TLS overload wraps the TCP listener with `UseTls` before assigning `Listener`.
+A failed configuration leaves the previous listener in place. The connection library owns
+certificate selection, client certificate validation and handshake limits. Accepting its
+`TlsServerOptions` directly keeps those policies in one place. The database layer neither
+selects an ALPN protocol nor edits the options. Without a certificate source the listener
+could bind but every handshake would fail. `Listen` therefore refuses the configuration
+with `CK07104` unless `AuthenticationOptions` supplies `ServerCertificate`,
+`ServerCertificateContext` or `ServerCertificateSelectionCallback`.
+
+`HandshakeTimeout` and `MaxConcurrentHandshakes` bound TLS negotiation. The server counts a
+connection towards `MaxSessions` and starts `AuthenticationTimeout` only after the handshake.
+A failed handshake closes only its own connection and creates no session. The
+`Assimalign.Cohesion.Connections` event source reports it as `UpgradeFailed`.
+The listener exposes its IP endpoint through the TLS layer, so non-loopback addresses still
+require an explicit database authenticator. The authenticator receives no client certificate.
+A TLS connection closes both directions together: completing its output also ends its input.
+When a read returns end of input between frames, the session reports `PeerClosed`. If TCP
+closure cancels that read first, it reports `TransportFailed`. Neither outcome is a
+session fault.
+
+The server owns the listener through shutdown. Hosted startup rolls back a successful bind
+if a second listener tries to use the same address.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 
 The five sealed model server-options types derive from root DatabaseServerOptions. The base owns
 Listener, Authenticator, MaxSessions, AuthenticationTimeout, IdleTimeout and ShutdownDrainTimeout.
-Defaults stay 100 sessions, ten seconds for authentication, thirty minutes idle and thirty seconds
-for shutdown. TerminalDrainLinger remains on the model leaves, default two seconds. Each model
-still snapshots every value before validation and owns the transferred listener through stop.
-No public Database interface is added; the count remains five.
+Defaults are 100 sessions, ten seconds for authentication, thirty minutes idle and thirty
+seconds for shutdown. Each model sets `TerminalDrainLinger` to two seconds by default.
+Server creation takes a snapshot and validates the settings before binding.
 
-Database.Tcp replaces Database.Sql.Tcp. Its root-namespace extension
-Listen<TOptions>(this TOptions options, Uri endpoint) where TOptions : DatabaseServerOptions
-returns that same concrete options instance. AddServer(configure) and AddServer(factory) retain
-their existing ownership rules. Engines still reference generic Connections, never the TCP
-integration. App.Database publicly carries Database.Tcp; Connections.Tcp stays runtime-private.
-Consumer source migrates its package reference and imports Assimalign.Cohesion.Database.
-
-Binding preserves the previous SQL helper: Uri.IdnHost, literal IPv4/IPv6, localhost -> IPv4
-loopback, wildcard -> Any; DNS names are refused synchronously with CK07101. Endpoint URIs
-must be absolute, have a host and explicit positive port, and have no user information, query or
-fragment. Port zero remains invalid for a resolved endpoint URI; transport-level ephemeral binds
-remain available through the generic listener option. The old Sql.Tcp design's port-zero claim
-was inconsistent with Uri.ThrowIfNotEndpoint and is not carried forward.
-
-Missing Listener, invalid MaxSessions and invalid timers report model, engine and the exact
-option as ParamName, with kernel resx codes CK08001, CK08002 and CK08003. Existing timer
-policies are retained: Documents permits zero authentication/idle values; Blob requires positive
-values; both accept InfiniteTimeSpan. SQL/Graph/KeyValue retain their existing authentication/
-idle policy. All models require positive finite shutdown/linger values no greater than
-4,294,967,294 milliseconds. Configuration ArgumentExceptions have no SQLSTATE. No wire,
-protocol, storage format, event or counter changes.
-
-The TCP address setup was compared with PostgreSQL src/backend/libpq/pqcomm.c:442-470
-(AI_PASSIVE and pg_getaddrinfo_all) in the local clone. Cohesion deliberately keeps its existing
-literal-only bind policy instead of copying hostname resolution. No reference-engine code is copied.
-
-Listener extension containers are partial and compiler/AOT defaults are inherited from the shared build. The generic Listen signature, returned concrete option type, URI checks and listener lifecycle are unchanged.
-
+Missing listeners, invalid session limits and invalid timers identify the model, engine
+and option with `CK08001`, `CK08002` and `CK08003` respectively. Documents accepts zero
+authentication and idle timeouts. Blob requires positive values. Both accept
+`InfiniteTimeSpan`. Shutdown and linger limits must be positive and finite, at most
+4,294,967,294 milliseconds. Configuration errors have no SQLSTATE.
 
 ## Framework membership validation
 
-The framework-closure guard reads the Runtime producer's public, runtime-private and analyzer item groups as one logical membership list. Splitting public and private items into separate unconditioned groups follows the repository's one-item-kind-per-group rule; it does not change which assemblies ship or become compiler references. The loader retains document order and validates supported kinds, unconditional membership, nonempty unique identities and the public umbrella first. Existing project/package closure and transitive visibility checks still run across every area.
+`App.Database` exposes `Database.Tcp` and `Connections.Security` in its reference pack so
+an SDK application can call both overloads and construct `TlsServerOptions`. The runtime
+pack supplies `Connections.Tcp` privately. The listener API uses no driver-specific types.
+The engines depend only on the generic connection contracts.
 
-The guard accepts existing single-group area lists without rewriting other areas. New multi-group lists must keep each group homogeneous. Malformed-list and visibility fixtures plus omission, duplicate and private-edge mutants protect this aggregation from hiding missing or exposed implementation dependencies.
-
+The framework check reads public, private and analyzer groups in declaration order.
+Each group contains one kind of item. The check enforces an unconditional, unique list
+with the public umbrella first, dependency closure and visibility of public dependencies.
 
 ## Delivery and acceptance (#1391)
 
-The standalone release package, Database CI matrix and repository solutions use Database.Tcp;
-the deleted Database.Sql.Tcp is no longer a delivery entry. SDK smoke watches this package. The
-Linux NativeAOT job publishes and runs the five-model guard and requires its completed handshake/
-Ping result without compiler or trimming warnings. Database.Testing also builds an SDK-only
-consumer against installed framework packs: KeyValuePair, Graph and Blob compose Listen(Uri),
-authenticate and answer Ping. Its evaluated compiler references include Database.Tcp and exclude
-Connections.Tcp, while the latter remains present in the runtime closure. No SQL grammar, wire
-message, storage format, public API or error-code change is needed for this delivery completion.
-
+The Linux NativeAOT sample checks the database handshake and Ping on all five models over
+plain TCP and TLS. It also checks explicit listeners with platform endpoint assignments.
+The SDK fixture checks compiler inputs and exercises plain TCP on KeyValuePair, Graph and
+Blob and TLS on Documents.
 
 ## Native function dispatch canary
 
