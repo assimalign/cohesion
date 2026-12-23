@@ -71,6 +71,163 @@ public sealed partial class DatabaseContractTests
         finally { Directory.Delete(parent, recursive: true); }
     }
 
+    /// <summary>
+    /// A loop at the database's own name prevents inspection even when the engine has it open.
+    /// </summary>
+    /// <param name="operation">The operation attempted while the database link loops.</param>
+    /// <returns>The asynchronous test.</returns>
+    [LinkTheory(DisplayName = "Cohesion Test [Database] - A looping database directory refuses inspection and preserves the target")]
+    [InlineData("open")]
+    [InlineData("create")]
+    [InlineData("drop-closed")]
+    [InlineData("drop-open")]
+    [InlineData("list")]
+    public async Task DatabaseFiles_LoopingDatabaseDirectory_ShouldPreserveTheTarget(string operation)
+    {
+        // Arrange
+        string parent = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string root = Path.Combine(parent, "root");
+            var seed = CreateBuilder();
+            seed.Options.RootPath = root;
+            await using (var engine = await seed.BuildAsync(CancellationToken.None))
+            {
+                await WriteDataAsync(await engine.CreateDatabaseAsync("Sales", CancellationToken.None));
+            }
+
+            string directory = Path.Combine(root, "sales");
+            string target = Path.Combine(parent, "target");
+            MoveToTarget(directory, "directory", target);
+            var builder = CreateBuilder();
+            builder.Options.RootPath = root;
+            await using (var engine = await builder.BuildAsync(CancellationToken.None))
+            {
+                if (operation == "drop-open") { await engine.OpenDatabaseAsync("sales", CancellationToken.None); }
+                var before = Snapshot(target);
+                Directory.Delete(directory);
+                Directory.CreateSymbolicLink(directory, directory);
+                try
+                {
+                    // Act
+                    var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+                    {
+                        switch (operation)
+                        {
+                            case "open": await engine.OpenDatabaseAsync("sales", CancellationToken.None); break;
+                            case "create": await engine.CreateDatabaseAsync("sales", CancellationToken.None); break;
+                            case "drop-closed" or "drop-open": await engine.DropDatabaseAsync("sales", CancellationToken.None); break;
+                            case "list":
+                            {
+                                await using var databases = engine.GetDatabasesAsync(CancellationToken.None).GetAsyncEnumerator();
+                                await databases.MoveNextAsync();
+                                break;
+                            }
+                        }
+                    });
+
+                    // Assert
+                    AssertInspectionRefused(failure);
+                    if (operation == "drop-open")
+                    {
+                        // Closing can checkpoint the database before the drop inspects the link.
+                        engine.TryGetDatabase("sales", out _).ShouldBeFalse();
+                        Directory.GetFiles(target).ShouldBe(before.Keys, ignoreOrder: true);
+                    }
+                    else { AssertSnapshot(target, before); }
+                }
+                finally
+                {
+                    if (System.OperatingSystem.IsWindows()) { Directory.Delete(directory); }
+                    else { File.Delete(directory); }
+                    Directory.CreateSymbolicLink(directory, target);
+                }
+            }
+
+            var retry = CreateBuilder();
+            retry.Options.RootPath = root;
+            await using var reopened = await retry.BuildAsync(CancellationToken.None);
+            (await ReadDataAsync(await reopened.OpenDatabaseAsync("sales", CancellationToken.None))).ShouldBe(7);
+        }
+        finally { Directory.Delete(parent, recursive: true); }
+    }
+
+    /// <summary>
+    /// A file occupying a database name is protected from drop and has no database to list.
+    /// </summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database] - Drop preserves an ordinary file and listing skips entries without a data file")]
+    public async Task DropDatabaseAsync_OrdinaryFile_ShouldRefuseAndSkipOnListing()
+    {
+        // Arrange
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var builder = CreateBuilder();
+            builder.Options.RootPath = root;
+            await using var engine = await builder.BuildAsync(CancellationToken.None);
+            string file = Path.Combine(root, "sales");
+            File.WriteAllText(file, "preserve");
+            Directory.CreateDirectory(Path.Combine(root, "empty"));
+
+            // Act
+            var failure = await Should.ThrowAsync<DatabaseException>(() => engine.DropDatabaseAsync("sales", CancellationToken.None).AsTask());
+
+            // Assert
+            AssertInspectionRefused(failure);
+            await AssertOnlyOtherDatabaseListedAsync(engine);
+            File.ReadAllText(file).ShouldBe("preserve");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    /// <summary>
+    /// A link without a database directory is protected from drop and has no data file to list.
+    /// </summary>
+    /// <param name="missing">Use an absent directory target or an ordinary file target.</param>
+    /// <returns>The asynchronous test.</returns>
+    [LinkTheory(DisplayName = "Cohesion Test [Database] - Listing skips a dangling database link and a link to a file")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetDatabasesAsync_LinkWithoutDatabaseDirectory_ShouldSkipTheEntry(bool missing)
+    {
+        // Arrange
+        string parent = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string root = Path.Combine(parent, "root");
+            var builder = CreateBuilder();
+            builder.Options.RootPath = root;
+            await using var engine = await builder.BuildAsync(CancellationToken.None);
+            string link = Path.Combine(root, "sales");
+            string target = Path.Combine(parent, "target");
+            if (!missing) { File.WriteAllText(target, "preserve"); }
+            var entry = missing ? Directory.CreateSymbolicLink(link, target) : File.CreateSymbolicLink(link, target);
+
+            // Act
+            var failure = await Should.ThrowAsync<DatabaseException>(() => engine.DropDatabaseAsync("sales", CancellationToken.None).AsTask());
+
+            // Assert
+            AssertInspectionRefused(failure);
+            await AssertOnlyOtherDatabaseListedAsync(engine);
+            entry.Refresh();
+            entry.LinkTarget.ShouldBe(target);
+            if (!missing) { File.ReadAllText(target).ShouldBe("preserve"); }
+        }
+        finally { Directory.Delete(parent, recursive: true); }
+    }
+
+    private static async Task AssertOnlyOtherDatabaseListedAsync(DatabaseEngine engine)
+    {
+        // A closed database must be discovered on disk to appear in the listing.
+        var other = await engine.CreateDatabaseAsync("Other", CancellationToken.None);
+        await other.DisposeAsync();
+        await using var databases = engine.GetDatabasesAsync(CancellationToken.None).GetAsyncEnumerator();
+        (await databases.MoveNextAsync()).ShouldBeTrue();
+        databases.Current.Name.ToString().ShouldBe("Other");
+        (await databases.MoveNextAsync()).ShouldBeFalse();
+    }
+
     public static IEnumerable<object[]> CompleteLinks()
     {
         foreach (bool declared in new[] { false, true })

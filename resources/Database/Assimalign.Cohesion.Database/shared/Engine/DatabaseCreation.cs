@@ -20,11 +20,7 @@ internal static class DatabaseCreation
     {
         try
         {
-            if (DatabaseFileLease.Lookup(name, directory) is not { } attributes) { return; }
-            if ((attributes & FileAttributes.Directory) == 0)
-            {
-                throw DatabaseFileLease.UnsafeDirectory(name);
-            }
+            if (!DatabaseFileLease.DirectoryExists(name, directory)) { return; }
 
             var paths = DatabaseFileNames.GetFiles(directory, set);
             var data = new FileInfo(paths.Data);

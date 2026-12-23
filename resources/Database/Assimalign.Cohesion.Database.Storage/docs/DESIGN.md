@@ -527,9 +527,9 @@ Page 0 (8 KiB)
   open takes the identity from the newest valid slot, and the next write to slot 0 rewrites
   page 0's whole leading 4 KiB block (page header, identity block, slot 0) in one write. The
   repair waits for a slot-0 write because writing the identity block beside a slot-1 write
-  would put the newest slot, slot 0, at risk of the very loss the copy guards against. A
-  page 0 with neither a verified identity block nor a valid slot is refused: as not a
-  storage file when its magic is wrong, as corruption otherwise.
+  would put the newest slot, slot 0, at risk of the very loss the copy guards against. If
+  both halves were read and neither the identity block nor a slot verifies, open rejects
+  the file as unrecognized when its magic is wrong and reports corruption otherwise.
 - **Page 0 never enters the buffer pool**, and its page-level checksum is zero ("never
   stamped"): a slot write changes only the slot, so a page checksum would be stale after
   every header write. The identity block and the slots carry their own checksums instead.
@@ -649,7 +649,10 @@ throughput and verified engine reads.
 
 Storage file opening accepts an `IFileSystem`; omitting it selects the physical
 file system. Data, backup, and journal files are opened with `OpenHandle`, which
-returns the explicit `IFileSystemFileHandle` contract. The buffer pool and recovery
+returns the explicit `IFileSystemFileHandle` contract. To report a failure to create
+or open a file as I/O, `StorageFileSystem.OpenHandle` wraps a `FileSystemException`
+in an `IOException` with the same message and the original exception as its cause,
+and lets other exceptions pass through. The buffer pool and recovery
 pass page offsets to its positional reads and writes through `StorageStream`.
 Their I/O does not depend on a shared stream cursor; the pool's existing locking,
 page layout, and write-ahead ordering remain unchanged.

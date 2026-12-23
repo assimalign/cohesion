@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Assimalign.Cohesion.Database;
 
@@ -112,16 +113,7 @@ internal sealed class FileSystemSqlStorageStrategy : SqlStorageStrategy
         => DatabaseFileLease.FileExists(databaseName, DatabaseFileNames.GetFiles(DatabaseFileNames.GetDirectory(_rootPath, databaseName), DataFileSet).Data);
 
     internal override IEnumerable<DatabaseName> GetDatabaseNames()
-    {
-        foreach (string directory in Directory.EnumerateDirectories(_rootPath))
-        {
-            string name = Path.GetFileName(directory);
-            if (DatabaseFileNames.IsStorageName(name) && DatabaseFileLease.FileExists(name, DatabaseFileNames.GetFiles(directory, DataFileSet).Data))
-            {
-                yield return name;
-            }
-        }
-    }
+        => DatabaseFileLease.FindDatabases(_rootPath, DataFileSet).Select(name => (DatabaseName)name);
 
     internal void CheckCreation(string name, bool create, bool declared)
     {

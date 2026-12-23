@@ -33,14 +33,12 @@ internal sealed class DatabaseFileLease
         => _held ?? throw DatabaseException.CreateEngineFailure("CK06004",
             string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseFilesNoExclusiveLocks, _name));
 
-    // A missing entry has no attributes. A failed lookup gives no evidence of absence,
-    // whether the path names a database directory, its primary or a sidecar.
-    internal static FileAttributes? Lookup(string name, string path)
+    private static FileAttributes? Lookup(string name, string path)
     {
-        try
+        try { return File.GetAttributes(path); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
-            var attributes = new FileInfo(path).Attributes;
-            return attributes == (FileAttributes)(-1) ? null : attributes;
+            return null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -52,7 +50,30 @@ internal sealed class DatabaseFileLease
         => Lookup(name, path) is { } attributes && (attributes & FileAttributes.Directory) == 0;
 
     internal static bool DirectoryExists(string name, string path)
-        => Lookup(name, path) is { } attributes && (attributes & FileAttributes.Directory) != 0;
+    {
+        if (Lookup(name, path) is not { } attributes) { return false; }
+        // On Unix a failed lookup of a link's target can return the link's own
+        // attributes without an error. A non-directory cannot prove absence.
+        if ((attributes & FileAttributes.Directory) == 0) { throw UnsafeDirectory(name); }
+        return true;
+    }
+
+    // A storage name follows the name rule and is lower case, so listing skips
+    // case variants made outside the engine (#1392).
+    // Enumerating only directories can silently omit a link whose target lookup
+    // failed. Looking up the primary below each storage name distinguishes that
+    // failure from an entry with no data file.
+    internal static IEnumerable<string> FindDatabases(string rootPath, string set)
+    {
+        foreach (string entry in Directory.EnumerateFileSystemEntries(rootPath))
+        {
+            string name = Path.GetFileName(entry);
+            if (DatabaseFileNames.IsStorageName(name) && FileExists(name, DatabaseFileNames.GetFiles(entry, set).Data))
+            {
+                yield return name;
+            }
+        }
+    }
 
     // Only a busy check can ignore unrelated entries. Cleanup always inspects the entire directory.
     internal static void CheckBusy(string name, string directory, Func<string, bool> belongsToDatabase)

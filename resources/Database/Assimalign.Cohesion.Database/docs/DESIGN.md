@@ -596,9 +596,15 @@ automatic restart and explicit drop. A conflict reports `CK06008`, names the
 database and asks the caller to close the other engine or process and retry.
 A complete database can coexist with unrelated files, subdirectories and file
 links. Its busy check covers only this model's files.
-A lookup distinguishes a missing entry from a file or directory of the wrong kind.
-If a database path cannot be inspected, create, open, listing and drop report
-`CK06004` and leave the files in place for a retry.
+
+Only `FileNotFoundException` and `DirectoryNotFoundException` mean an entry is absent.
+Create, open and drop report `CK06004` for a failed lookup, a non-directory at
+the database path or a link whose target cannot be inspected. Listing looks for
+the model's data file under each valid storage name. It skips entries without
+one, including ordinary files, links to files and dangling links, and reports
+`CK06004` if the lookup fails. All four operations leave the files in place for
+a retry on inspection failure. Drop closes an open database before inspecting
+its files, so a refused drop leaves the database closed.
 
 An ordinary open keeps the engine's normal `FileShare.Read` sharing. The first
 look runs only for a regular primary of at most two pages when both sidecars

@@ -87,6 +87,12 @@ internal static class DatabaseFailure
             var existing = error is AggregateException aggregate
                 ? aggregate.Flatten().InnerExceptions.OfType<DatabaseException>().SelectMany(failure => failure.Diagnostics)
                 : (error as DatabaseException)?.Diagnostics ?? [];
+            if (catalogCode is not null && error is not DatabaseException && Find<TCatalog>(error) is not null
+                && !existing.Any(item => item.Code == catalogCode))
+            {
+                existing = existing.Append(new Diagnostic
+                { Code = catalogCode, Message = error.Message, Severity = DiagnosticSeverity.Error });
+            }
             return new DatabaseException(error.Message,
                 [.. advice, .. existing.Where(item => item.Code != advice[0].Code)], error);
         }

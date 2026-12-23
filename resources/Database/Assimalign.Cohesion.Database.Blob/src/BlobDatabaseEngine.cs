@@ -780,7 +780,9 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
         lock (_sync)
         {
             ThrowIfDisposed();
-            names = _databases.Keys.Concat(_options.StorageStrategy is { } strategy ? strategy.GetDatabaseNames().Select(name => name.ToString()) : _rootPath is null ? _memory?.Names ?? [] : FindStoredNames(_rootPath))
+            var stored = _options.StorageStrategy is { } strategy ? strategy.GetDatabaseNames().Select(name => name.ToString())
+                : _rootPath is null ? _memory?.Names ?? [] : DatabaseFileLease.FindDatabases(_rootPath, DataFileSet);
+            names = _databases.Keys.Concat(stored)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         }
         foreach (string name in names)
@@ -799,13 +801,6 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
             yield return database;
         }
     }
-
-    // The storage names of the databases under the root: each directory a database's name maps to
-    // (lower case, following the name rule) that holds a data file. Listing skips any other
-    // directory, a case-variant one made outside the engine included (#1392).
-    private static IEnumerable<string> FindStoredNames(string rootPath) => Directory.EnumerateDirectories(rootPath)
-        .Select(path => Path.GetFileName(path))
-        .Where(name => DatabaseFileNames.IsStorageName(name) && HasDataFile(name, Path.Combine(rootPath, name)));
 
     // A database's directory under the root, named for the lower case of its name, whatever
     // spelling the caller used (#1392); null for an engine whose databases are not in a directory.
