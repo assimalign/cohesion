@@ -46,6 +46,17 @@ public sealed partial class DatabaseContractTests
         return stream.ReadByte();
     }
 
+    private sealed partial class HeaderReadStrategy : BlobStorageStrategy
+    {
+        public override BlobStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
+            => throw new NotSupportedException();
+        public override BlobStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
+            => OpenFiles(readOnly, (data, journal, backup) => BlobStorage.Open(data, journal, backup, checkpointOnOpen: false, durability));
+        public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
+        public override bool StorageExists(DatabaseName databaseName) => true;
+        public override IEnumerable<DatabaseName> GetDatabaseNames() => ["Sales"];
+    }
+
     private sealed partial class FailingStrategy : BlobStorageStrategy
     {
         public override BlobStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)

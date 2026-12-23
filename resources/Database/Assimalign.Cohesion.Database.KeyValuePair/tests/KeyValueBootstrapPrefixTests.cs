@@ -29,6 +29,53 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
     }
 
     /// <summary>
+    /// Only a verified completion slot lets the creation check disregard a read failure.
+    /// </summary>
+    /// <param name="drains">Capture the marker, registration or checkpoint drain.</param>
+    /// <param name="block">The half of page zero that cannot be read.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Creation: a failed read requires independent proof of completion")]
+    [InlineData(3, 0)]
+    [InlineData(3, 1)]
+    [InlineData(4, 0)]
+    [InlineData(4, 1)]
+    [InlineData(5, 0)]
+    [InlineData(5, 1)]
+    public async Task CheckState_UnreadableSlot_ShouldRequireProofFromOtherSlotAsync(int drains, int block)
+    {
+        // Arrange
+        var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
+        await using var engine = KeyValueDatabaseEngine.Create("bootstrap", new() { StorageStrategy = strategy });
+        int count = 0;
+        strategy.JournalWritten = () =>
+        {
+            if (++count == drains) { strategy.CopyDatabase("source", "cut"); }
+        };
+        try { await engine.CreateDatabaseAsync("source", TestTimeout.Token()); }
+        finally { strategy.JournalWritten = null; }
+        var image = strategy.Capture("cut");
+        using var view = OpenImage(image);
+        var catalog = KeyValueCatalog.Open(view);
+        var faults = new DeviceFaults { UnreadableHeaderBlock = block };
+        using var primary = new StorageStream(faults.WrapData(new StorageStream(new MemoryStream(image.Data, writable: false))));
+
+        // Act / Assert. A declaration can resume after registration. Only the
+        // checkpoint puts generation 2 in slot one.
+        void Check() => KeyValueCreation.CheckState("source", view, primary, catalog, resume: drains == 4);
+        if (drains == 5 && block == 0)
+        {
+            DatabaseCreation.IsComplete(primary).ShouldBeTrue();
+            Check();
+        }
+        else
+        {
+            Should.Throw<IOException>(() => DatabaseCreation.IsComplete(primary));
+            Should.Throw<IOException>(Check);
+        }
+        faults.HeaderReadFailures.ShouldBe(2);
+    }
+
+    /// <summary>
     /// Replays a cut taken during create and verifies primary ownership across a first write and restart.
     /// </summary>
     /// <param name="cut">The last step whose bytes survive the crash.</param>
@@ -137,7 +184,7 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
         bool published = cut is "header" or "checkpoint";
         using (var data = new StorageStream(new MemoryStream(image.Data, writable: false)))
         {
-            DatabaseCreation.NeedsValidation(data).ShouldBe(!published);
+            DatabaseCreation.IsComplete(data).ShouldBe(published);
         }
         string folder = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
         File.WriteAllBytes(Path.Combine(folder, "keyvalue.dat"), image.Data);
@@ -256,7 +303,7 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
         var interrupted = strategy.Capture("resume");
         interrupted.Journal.ShouldBe(registrationJournal.ShouldNotBeNull());
         using var view = OpenImage(interrupted);
-        DatabaseCreation.NeedsValidation(view.Data).ShouldBeTrue();
+        DatabaseCreation.IsComplete(view.Data).ShouldBeFalse();
         var registration = KeyValueCatalog.Open(view).GetIndexRegistrations().ShouldHaveSingleItem();
         registration.ObjectId.ShouldBeGreaterThan(unregistered);
         view.GetIndexOwners(0).ShouldHaveSingleItem().OwnerId.ShouldBe(registration.ObjectId);

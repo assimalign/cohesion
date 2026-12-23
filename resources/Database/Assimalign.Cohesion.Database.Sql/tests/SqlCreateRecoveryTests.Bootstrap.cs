@@ -22,6 +22,43 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 public sealed partial class SqlCreateRecoveryTests
 {
     /// <summary>
+    /// Only a verified completion slot lets the creation check disregard a read failure.
+    /// </summary>
+    /// <param name="cut">The last durable step of creation.</param>
+    /// <param name="block">The half of page zero that cannot be read.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Creation: a failed read requires independent proof of completion")]
+    [InlineData("dbo", 0)]
+    [InlineData("dbo", 1)]
+    [InlineData("marker", 0)]
+    [InlineData("marker", 1)]
+    [InlineData("checkpoint", 0)]
+    [InlineData("checkpoint", 1)]
+    public async Task Load_UnreadableSlot_ShouldRequireProofFromOtherSlotAsync(string cut, int block)
+    {
+        // Arrange
+        var image = await CaptureCreationAsync(cut, Collation.Binary, StorageCommitDurability.Synchronous, TestTimeout.Token());
+        using var view = OpenImage(image);
+        var faults = new DeviceFaults { UnreadableHeaderBlock = block };
+        using var primary = new StorageStream(faults.WrapData(new StorageStream(new MemoryStream(image.Data, writable: false))));
+
+        // Act / Assert. A declaration can resume after the marker commit. Only
+        // the checkpoint puts generation 2 in slot one.
+        SqlCatalog Load() => SqlCreation.Load("sales", view, primary, resume: cut == "marker");
+        if (cut == "checkpoint" && block == 0)
+        {
+            DatabaseCreation.IsComplete(primary).ShouldBeTrue();
+            Load().RecordSpaceFormatVersion.ShouldBe(SqlRowCodec.RecordSpaceFormatVersion);
+        }
+        else
+        {
+            Should.Throw<IOException>(() => DatabaseCreation.IsComplete(primary));
+            Should.Throw<IOException>(() => Load());
+        }
+        faults.HeaderReadFailures.ShouldBe(2);
+    }
+
+    /// <summary>
     /// Verifies each durable creation boundary through real files under the requested policy.
     /// </summary>
     /// <param name="cut">The last step preserved by the crash.</param>

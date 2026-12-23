@@ -29,7 +29,7 @@ internal static class SqlCreation
             {
                 SqlDatabase.ThrowIfFormatIsNotCurrent(name, version);
             }
-            if (DatabaseCreation.NeedsValidation(primary)) { throw Invalid(name); }
+            if (!DatabaseCreation.IsComplete(primary)) { throw Invalid(name); }
             throw;
         }
 

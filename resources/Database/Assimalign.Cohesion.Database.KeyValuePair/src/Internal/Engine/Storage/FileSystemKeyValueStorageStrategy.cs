@@ -35,9 +35,9 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
     {
         var directory = DatabaseFileNames.GetDirectory(_rootPath, databaseName);
 
-        if (Directory.Exists(directory))
+        if (DatabaseFileLease.DirectoryExists(databaseName, directory))
         {
-            bool exists = File.Exists(DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
+            bool exists = DatabaseFileLease.FileExists(databaseName, DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
             string message = exists
                 ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FileStorageAlreadyExists, databaseName)
                 : DatabaseFileNames.GetLeftoverRefusal(databaseName, directory);
@@ -72,12 +72,13 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
     {
         var files = DatabaseFileNames.GetFiles(DatabaseFileNames.GetDirectory(_rootPath, databaseName), DataFileSet);
 
-        if (!File.Exists(files.Data))
+        if (!DatabaseFileLease.FileExists(databaseName, files.Data))
         {
             throw DatabaseException.CreateEngineFailure("CK06005", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageStrategyOpenStorageDatabase, databaseName));
         }
 
-        if (!File.Exists(files.Journal) || !File.Exists(files.Backup))
+        if (!DatabaseFileLease.FileExists(databaseName, files.Journal) ||
+            !DatabaseFileLease.FileExists(databaseName, files.Backup))
         {
             throw RefuseInterruptedCreation(databaseName, preserve: true);
         }
@@ -109,14 +110,14 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
 
     /// <inheritdoc />
     public override bool StorageExists(string databaseName)
-        => File.Exists(DatabaseFileNames.GetFiles(DatabaseFileNames.GetDirectory(_rootPath, databaseName), DataFileSet).Data);
+        => DatabaseFileLease.FileExists(databaseName, DatabaseFileNames.GetFiles(DatabaseFileNames.GetDirectory(_rootPath, databaseName), DataFileSet).Data);
 
     internal override IEnumerable<DatabaseName> GetDatabaseNames()
     {
         foreach (string directory in Directory.EnumerateDirectories(_rootPath))
         {
             string name = Path.GetFileName(directory);
-            if (DatabaseFileNames.IsStorageName(name) && File.Exists(DatabaseFileNames.GetFiles(directory, DataFileSet).Data))
+            if (DatabaseFileNames.IsStorageName(name) && DatabaseFileLease.FileExists(name, DatabaseFileNames.GetFiles(directory, DataFileSet).Data))
             {
                 yield return name;
             }

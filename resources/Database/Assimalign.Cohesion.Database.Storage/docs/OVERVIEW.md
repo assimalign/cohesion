@@ -63,8 +63,8 @@ representation — model-specific layouts live in the Storage components of each
 - **File header** — page 0: an identity block written at creation and two alternating,
   separately checksummed header slots (LSN and sequence floors, checkpoint anchor, and a
   copy of the identity block), so a torn header write cannot make a file set unopenable.
-  A half-page read error permits fallback only with verified journal coverage and emits a
-  Warning; an unreadable half plus a damaged surviving slot is page-0 corruption (`CK06003`).
+  After a half-page read error, open uses the other slot and warns only if it verifies
+  and the journal covers it. Otherwise open rethrows the read failure.
   Page 0 is never a data page: the page manager refuses to pin or free it. Storage format 5;
   any other format is refused with `StorageFormatException` (`CK06001`), with no upgrade
   path (#1152).

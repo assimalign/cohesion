@@ -596,6 +596,10 @@ automatic restart and explicit drop. A conflict reports `CK06008`, names the
 database and asks the caller to close the other engine or process and retry.
 A complete database can coexist with unrelated files, subdirectories and file
 links. Its busy check covers only this model's files.
+A lookup distinguishes a missing entry from a file or directory of the wrong kind.
+If a database path cannot be inspected, create, open, listing and drop report
+`CK06004` and leave the files in place for a retry.
+
 An ordinary open keeps the engine's normal `FileShare.Read` sharing. The first
 look runs only for a regular primary of at most two pages when both sidecars
 are absent or empty. It reads page 0 and, if needed, the body of page 1 using

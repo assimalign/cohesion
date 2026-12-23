@@ -744,16 +744,17 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
     // and key-value strategies do.
     private bool StorageExists(string name, string? directory)
         => _options.StorageStrategy?.StorageExists(name)
-            ?? (directory is not null ? Directory.Exists(directory) : _memory?.Exists(name, DataFileSet) ?? false);
+            ?? (directory is not null ? DatabaseFileLease.DirectoryExists(name, directory) : _memory?.Exists(name, DataFileSet) ?? false);
 
     // Whether a database is there to open: as StorageExists, except that its directory must hold
     // the data file, the test listing applies, so an open of a directory an interrupted create or
     // drop left is not found instead of failing on the missing file.
     private bool HasDatabase(string name, string? directory)
-        => _options.StorageStrategy is null && directory is not null ? HasDataFile(directory) : StorageExists(name, directory);
+        => _options.StorageStrategy is null && directory is not null ? HasDataFile(name, directory) : StorageExists(name, directory);
 
     // Whether a database's directory holds its data file.
-    private static bool HasDataFile(string directory) => File.Exists(DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
+    private static bool HasDataFile(string name, string directory)
+        => DatabaseFileLease.FileExists(name, DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
 
     // The databases as one typed sequence, which GetDatabasesAsync hands out without a per-item
     // cast: the sequence is covariant, so it is the base's sequence too. Each name found in
@@ -790,7 +791,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
     // directory, a case-variant one made outside the engine included (#1392).
     private static IEnumerable<string> FindStoredNames(string rootPath) => Directory.EnumerateDirectories(rootPath)
         .Select(path => Path.GetFileName(path))
-        .Where(name => DatabaseFileNames.IsStorageName(name) && HasDataFile(Path.Combine(rootPath, name)));
+        .Where(name => DatabaseFileNames.IsStorageName(name) && HasDataFile(name, Path.Combine(rootPath, name)));
 
     // A database's directory under the root, named for the lower case of its name, whatever
     // spelling the caller used (#1392); null for an engine whose databases are not in a directory.

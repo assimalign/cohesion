@@ -1096,7 +1096,8 @@ initializes statistics and creates the unique primary tree. Its durable apply an
 logical commit precede two self-committing catalog writes, first the format marker
 and then the registration. The coordinator checkpoints only after the tree, marker,
 registration and statistics are present. A valid later header generation proves
-completion. Storage flushes the pages and header before truncating the journal. A stop
+completion. If one slot read fails, the failure reaches the caller unless the other
+slot proves completion. Storage flushes the pages and header before truncating the journal. A stop
 between that header and the checkpoint frame leaves a completed database. After the
 checkpoint, the engine arms the size triggers and makes the database visible to
 sessions and maintenance workers.

@@ -54,38 +54,48 @@ public sealed class StorageHeaderReadTests
         StorageHeaderPage.VerifyIdentity(StorageHeaderPage.IdentityBlock(opened.CaptureDurable().Data)).ShouldBeTrue();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Storage] - Header read: an unreadable half and checksum-damaged other slot is coded page-0 corruption")]
-    [InlineData(0, false)]
-    [InlineData(1, false)]
-    [InlineData(0, true)]
-    [InlineData(1, true)]
-    public void Open_UnreadableHalfAndNoValidSlot_ShouldThrowCorruptionWithoutWriting(int block, bool incompleteRead)
+    [Theory(DisplayName = "Cohesion Test [Storage] - Header read: an unreadable half retains the read failure when the other slot is damaged or empty")]
+    [InlineData(0, false, false)]
+    [InlineData(1, false, false)]
+    [InlineData(0, true, false)]
+    [InlineData(1, true, false)]
+    [InlineData(0, false, true)]
+    [InlineData(0, true, true)]
+    public void Open_UnreadableHalfAndNoValidSlot_ShouldPreserveIoWithoutWriting(int block, bool incompleteRead, bool firstGenerationOnly)
     {
         // Arrange
         var source = TornStorage.Create();
-        source.FlushHeader();
+        if (!firstGenerationOnly) { source.FlushHeader(); }
         var images = source.CaptureDurable();
         source.Dispose();
-        images.Data[StorageHeaderPage.SlotOffset(1 - block)] ^= 0x5A;
+        if (!firstGenerationOnly) { images.Data[StorageHeaderPage.SlotOffset(1 - block)] ^= 0x5A; }
+        StorageHeaderPage.TryReadSlot(images.Data, block, out var intact).ShouldBeTrue();
+        StorageHeaderPage.TryReadSlot(images.Data, 1 - block, out _).ShouldBeFalse();
+        if (firstGenerationOnly)
+        {
+            intact!.Generation.ShouldBe(1L);
+            images.Data.AsSpan(StorageHeaderPage.Slot1Offset, StorageHeaderPage.SlotSize).ContainsAnyExcept((byte)0).ShouldBeFalse();
+        }
         using var data = new CrashSimulationStream(images.Data, writeThrough: true);
         using var journal = new CrashSimulationStream(images.Journal, writeThrough: true);
         var faults = new DeviceFaults { UnreadableHeaderBlock = block, HeaderReadReturnsZero = incompleteRead };
 
         // Act
-        var error = Should.Throw<StorageCorruptionException>(() =>
+        var error = Record.Exception(() =>
         {
             using var opened = TornStorage.Open(data, journal, faults: faults);
         });
 
         // Assert
-        error.PageId.ShouldBe((PageId)0L);
-        error.Code.ShouldBe("CK06003");
-        if (incompleteRead) { error.InnerException.ShouldBeOfType<StorageIOException>(); }
-        else { error.InnerException.ShouldBeOfType<IOException>(); }
-        StorageCorruptionException.Find(new AggregateException(error)).ShouldBeSameAs(error);
+        if (incompleteRead) { error.ShouldBeOfType<StorageIOException>(); }
+        else { error.ShouldBeOfType<IOException>().Message.ShouldBe("Injected header block read failure."); }
+        StorageCorruptionException.Find(new AggregateException(error!)).ShouldBeNull();
         faults.HeaderReadFailures.ShouldBe(1);
         data.CaptureLive().ShouldBe(images.Data);
         journal.CaptureLive().ShouldBe(images.Journal);
+        using var retry = TornStorage.Open(images);
+        retry.HeaderState.Slot.ShouldBe(block);
+        retry.HeaderState.Generation.ShouldBe(intact!.Generation);
     }
 
     [Theory(DisplayName = "Cohesion Test [Storage] - Header read: an unreadable newest generation after journal truncation refuses to roll back")]

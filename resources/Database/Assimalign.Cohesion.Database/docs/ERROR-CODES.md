@@ -741,7 +741,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04012 | Savepoint control requires an explicit transaction with an owned kernel binding (#1726) | — |
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
 | CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL metadata lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
-| CK06004 | Unsafe directory or unproven exclusion for automatic restart, or sidecar bytes or foreign entries without a data file in SQL or KeyValuePair (an empty directory or only empty sidecars gives CS03401 or CV06106 respectively) | — |
+| CK06004 | Database path lookup failed, directory unsafe, or exclusive access for automatic restart unproven. SQL and KeyValuePair also report this for sidecar bytes or foreign entries without a data file. An empty directory or only empty sidecars gives CS03401 or CV06106 respectively. | — |
 | CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
 | CK07003 | Session operations overlap | — |

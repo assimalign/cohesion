@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Runtime.ExceptionServices;
 
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -19,11 +20,7 @@ internal static class DatabaseCreation
     {
         try
         {
-            // Directory.Exists also returns false for denied access. Treat only a
-            // genuinely missing directory as free to create.
-            FileAttributes attributes;
-            try { attributes = File.GetAttributes(directory); }
-            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return; }
+            if (DatabaseFileLease.Lookup(name, directory) is not { } attributes) { return; }
             if ((attributes & FileAttributes.Directory) == 0)
             {
                 throw DatabaseFileLease.UnsafeDirectory(name);
@@ -172,21 +169,41 @@ internal static class DatabaseCreation
         return true;
     }
 
-    // A verified generation above one proves that the creation checkpoint finished.
-    // The storage open still decides which slot is usable for recovery.
-    internal static bool NeedsValidation(StorageStream data)
-    {
-        Span<byte> page0 = stackalloc byte[Page.Size];
-        return !HasVerifiedSlot(page0, after: 1, data);
-    }
-
-    private static bool HasVerifiedSlot(Span<byte> page0, long after, StorageStream? source = null)
+    private static bool HasVerifiedSlot(ReadOnlySpan<byte> page0, long after)
     {
         for (int index = 0; index < 2; ++index)
         {
-            if (source is not null) { ReadSlot(source, index, page0); }
             if (SlotFormat.TryReadSlot(page0, index, out var slot) && slot.Generation > after) { return true; }
         }
+        return false;
+    }
+
+    // Either slot can prove creation finished. Only Storage decides whether
+    // the journal covers the slot it uses for recovery.
+    internal static bool IsComplete(StorageStream data)
+        => IsComplete(data, stackalloc byte[Page.Size], out _);
+
+    private static bool IsComplete(StorageStream data, Span<byte> page0, out long pageCount)
+    {
+        Exception? failure = null;
+        long generation = 1;
+        pageCount = 0;
+        for (int index = 0; index < 2; ++index)
+        {
+            try { ReadSlot(data, index, page0); }
+            catch (Exception error) when (error is IOException or StorageIOException or UnauthorizedAccessException)
+            {
+                failure ??= error;
+                continue;
+            }
+            if (SlotFormat.TryReadSlot(page0, index, out var slot) && slot.Generation > generation)
+            {
+                generation = slot.Generation;
+                pageCount = slot.TotalPageCount;
+            }
+        }
+        if (generation > 1) { return true; }
+        if (failure is not null) { ExceptionDispatchInfo.Throw(failure); }
         return false;
     }
 
@@ -199,24 +216,19 @@ internal static class DatabaseCreation
         bool resume, string alreadyExists, Func<string, DatabaseException> invalid)
     {
         Span<byte> page0 = stackalloc byte[Page.Size];
-        ReadSlot(primary, 0, page0);
-        ReadSlot(primary, 1, page0);
-        SlotFormat.TryReadSlot(page0, 0, out var first);
-        SlotFormat.TryReadSlot(page0, 1, out var second);
-        var newest = first.Generation >= second.Generation ? first : second;
-        if (newest.Generation > 1)
+        if (IsComplete(primary, page0, out long pageCount))
         {
             if (resume)
             {
                 throw DatabaseException.CreateEngineFailure("CK03001",
                     string.Format(CultureInfo.CurrentCulture, alreadyExists, name));
             }
-            if (newest.TotalPageCount > primary.Length / Page.Size || !published) { throw invalid(name); }
+            if (pageCount > primary.Length / Page.Size || !published) { throw invalid(name); }
             return null;
         }
 
-        if (first.Generation != 1 || first.LsnFloor != 0 || first.SequenceFloor != 0 || first.TotalPageCount != 2 ||
-            primary.Length < 2L * Page.Size)
+        if (!SlotFormat.TryReadSlot(page0, 0, out var first) || first.Generation != 1 ||
+            first.LsnFloor != 0 || first.SequenceFloor != 0 || first.TotalPageCount != 2 || primary.Length < 2L * Page.Size)
         {
             throw invalid(name);
         }
@@ -240,21 +252,13 @@ internal static class DatabaseCreation
     {
         int offset = SlotFormat.SlotOffset(index);
         var slot = page0.Slice(offset, SlotFormat.SlotSize);
-        // Let Storage evaluate journal coverage if one block cannot be read.
-        // An unreadable second slot must never look unwritten.
-        try
+        int total = 0;
+        while (total < slot.Length)
         {
-            int total = 0;
-            while (total < slot.Length)
-            {
-                int read = data.Read(slot[total..], offset + total);
-                if (read == 0) { slot.Fill(byte.MaxValue); return; }
-                total += read;
-            }
-        }
-        catch (Exception error) when (error is IOException or StorageIOException)
-        {
-            slot.Fill(byte.MaxValue);
+            int read = data.Read(slot[total..], offset + total);
+            // A short slot cannot verify or establish that slot one is empty.
+            if (read == 0) { slot.Fill(byte.MaxValue); return; }
+            total += read;
         }
     }
 

@@ -44,7 +44,7 @@ internal abstract class KeyValueStorageStrategy
     internal static KeyValueStorage OpenExisting(string name, StorageStream data, StorageStream journal,
         StorageStream backup, StorageCommitDurability? durability, bool resume)
     {
-        if (resume || DatabaseCreation.NeedsValidation(data) || StorageRecoveryJournal.RequiresRecovery(journal, data.Length))
+        if (resume || !DatabaseCreation.IsComplete(data) || StorageRecoveryJournal.RequiresRecovery(journal, data.Length))
         {
             using var view = KeyValueStorage.Open(DatabaseCreation.Borrow(data), DatabaseCreation.Borrow(journal),
                 DatabaseCreation.Borrow(backup), checkpointOnOpen: false);

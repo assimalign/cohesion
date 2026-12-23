@@ -11,6 +11,66 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
+    /// <summary>
+    /// A loop in the path to an existing database makes inspection fail even for a privileged caller.
+    /// </summary>
+    /// <param name="operation">The operation attempted with an inaccessible database directory.</param>
+    /// <returns>The asynchronous test.</returns>
+    [LinkTheory(DisplayName = "Cohesion Test [Database] - A failed lookup through the root preserves every file and allows retry")]
+    [InlineData("open")]
+    [InlineData("create")]
+    [InlineData("drop")]
+    public async Task DatabaseFiles_LoopingRoot_ShouldRefuseInspection(string operation)
+    {
+        // Arrange
+        string parent = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string root = Path.Combine(parent, "root");
+            string target = Directory.CreateDirectory(Path.Combine(parent, "target")).FullName;
+            Directory.CreateSymbolicLink(root, target);
+            await CreateFilesAsync(root);
+            string directory = Path.Combine(target, "sales");
+            var before = Snapshot(directory);
+            var builder = CreateBuilder();
+            builder.Options.RootPath = root;
+            await using var engine = await builder.BuildAsync(CancellationToken.None);
+            Directory.Delete(root);
+            Directory.CreateSymbolicLink(root, root);
+
+            // Act
+            DatabaseException failure;
+            try
+            {
+                failure = await Should.ThrowAsync<DatabaseException>(async () =>
+                {
+                    switch (operation)
+                    {
+                        case "open": await engine.OpenDatabaseAsync("sales", CancellationToken.None); break;
+                        case "create": await engine.CreateDatabaseAsync("sales", CancellationToken.None); break;
+                        case "drop": await engine.DropDatabaseAsync("sales", CancellationToken.None); break;
+                    }
+                });
+            }
+            finally
+            {
+                // On Unix an unresolvable directory link is still a file-system entry.
+                if (System.OperatingSystem.IsWindows()) { Directory.Delete(root); }
+                else { File.Delete(root); }
+                Directory.CreateSymbolicLink(root, target);
+            }
+
+            // Assert
+            AssertInspectionRefused(failure);
+            AssertSnapshot(directory, before);
+            var database = await engine.OpenDatabaseAsync("sales", CancellationToken.None);
+            database.Name.ToString().ShouldBe("Sales");
+            await engine.DropDatabaseAsync("sales", CancellationToken.None);
+            Directory.GetFileSystemEntries(target).ShouldNotContain(directory);
+        }
+        finally { Directory.Delete(parent, recursive: true); }
+    }
+
     public static IEnumerable<object[]> CompleteLinks()
     {
         foreach (bool declared in new[] { false, true })

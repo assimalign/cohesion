@@ -33,6 +33,27 @@ internal sealed class DatabaseFileLease
         => _held ?? throw DatabaseException.CreateEngineFailure("CK06004",
             string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseFilesNoExclusiveLocks, _name));
 
+    // A missing entry has no attributes. A failed lookup gives no evidence of absence,
+    // whether the path names a database directory, its primary or a sidecar.
+    internal static FileAttributes? Lookup(string name, string path)
+    {
+        try
+        {
+            var attributes = new FileInfo(path).Attributes;
+            return attributes == (FileAttributes)(-1) ? null : attributes;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw UnsafeDirectory(name, error);
+        }
+    }
+
+    internal static bool FileExists(string name, string path)
+        => Lookup(name, path) is { } attributes && (attributes & FileAttributes.Directory) == 0;
+
+    internal static bool DirectoryExists(string name, string path)
+        => Lookup(name, path) is { } attributes && (attributes & FileAttributes.Directory) != 0;
+
     // Only a busy check can ignore unrelated entries. Cleanup always inspects the entire directory.
     internal static void CheckBusy(string name, string directory, Func<string, bool> belongsToDatabase)
         => Inspect(name, directory, belongsToDatabase, static _ => { });
@@ -151,7 +172,7 @@ internal sealed class DatabaseFileLease
 
     internal static void Drop(string name, string directory, string set)
     {
-        if (!Directory.Exists(directory)) { return; }
+        if (!DirectoryExists(name, directory)) { return; }
         WithFiles(name, directory, lease =>
         {
             // Remove identity before any sidecars so a partial drop cannot reopen.

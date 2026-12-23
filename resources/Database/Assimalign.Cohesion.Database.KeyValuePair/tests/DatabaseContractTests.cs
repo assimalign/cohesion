@@ -45,6 +45,16 @@ public sealed partial class DatabaseContractTests
         return entry.ShouldNotBeNull().Value.ToArray().ShouldHaveSingleItem();
     }
 
+    private sealed partial class HeaderReadStrategy : KeyValueStorageStrategy
+    {
+        public override KeyValueStorage CreateStorage(string databaseName) => throw new NotSupportedException();
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false)
+            => OpenFiles(false, (data, journal, backup) => OpenExisting(databaseName, data, journal, backup, null, resume));
+        public override void DropStorage(string databaseName) => throw new NotSupportedException();
+        public override bool StorageExists(string databaseName) => true;
+        internal override IEnumerable<DatabaseName> GetDatabaseNames() => ["Sales"];
+    }
+
     private sealed partial class FailingStrategy : KeyValueStorageStrategy
     {
         public override KeyValueStorage CreateStorage(string databaseName) => throw _failure;

@@ -451,19 +451,16 @@ make an intact file appear short. Open reconstructs the map from the actual file
 creation checks verify a slot from page-zero bytes. Both require the slot magic, a valid
 CRC-32C, a positive generation, non-negative floors and a consistent anchor description.
 Storage also checks the identity, reads the referenced anchor chain and checks journal
-coverage after a read failure. SQL and KeyValuePair read the slot ranges individually and treat an
-unreadable slot as unverified. Storage decides which checkpoint is usable before the model
-checks creation state.
+coverage after a read failure. Storage decides which checkpoint is usable. SQL and
+KeyValuePair read the slot ranges individually to check creation and propagate a read
+failure unless the other slot proves that the creation checkpoint finished.
 
 Open reads page 0 in two independent 4 KiB halves (#1270), completing short reads within
 each half. An `IOException` or `StorageIOException` (including a premature zero-byte read)
-invalidates that whole half, including any partially read
-bytes; the other slot can supply the identity and checkpoint state. If no slot verifies,
-the open throws page-0 `StorageCorruptionException` (`CK06003`) when a completely read
-half has a damaged slot, attaching the other half's read error as its inner exception so
-`StorageCorruptionException.Find` and the engine corruption translation recognize it.
-If both halves are unreadable, no checksum damage is established and the original I/O
-failure is preserved. A recovered leading half uses the existing deferred identity
+invalidates that whole half, including any partially read bytes. If no slot verifies,
+open rethrows the first read failure because the unreadable half may hold the only
+valid slot. With both halves readable, two invalid slots in a recognized storage file
+mean page-0 corruption (`CK06003`). A recovered leading half uses deferred identity
 repair on the next slot-0 write. This extends the existing self-contained-header design
 from Voron (`src/Voron/Impl/FileHeaders/HeaderAccessor.cs:71-86`) to a sector read failure.
 
@@ -474,9 +471,8 @@ with the same complete anchor. A newer idle checkpoint with the same floor and a
 too; equal floors mean no journal records were discarded between the two generations, so only
 the newer generation's higher `SequenceFloor` (reservations that stamped nothing) is lost. Checkpoints truncate their entire prefix, so this record must be first. The proof
 runs before recovery writes any pages. An empty/torn prefix, or a newer checkpoint with a different floor or anchor,
-proves nothing; open rethrows the header read error without writing either file. This is an I/O
-refusal when the readable slot verifies, distinct from an unrecoverable page 0 with known
-checksum damage. Every accepted fallback emits Warning `HeaderReadFallback` (18), including
+proves nothing. Open then rethrows the header read error without writing either file.
+Every accepted fallback emits Warning `HeaderReadFallback` (18), including
 consecutive opens; a device degradation must not silently roll back the checkpoint anchor
 or sequence floor. `StorageHeaderReadTests` exercises both slot orders, journal truncation,
 empty journals, both coverage proofs, warning payloads, rows and sequence monotonicity.

@@ -6858,9 +6858,10 @@ project reference or InternalsVisibleTo change is required.
   and the file must cover the newest header's page count.
 
   `DatabaseCreation.CheckState` verifies both slots through `StorageHeaderSlotFormat`.
+  If one slot read fails, the failure reaches the caller unless the other slot proves completion.
   Without proof of completion the first slot must describe two pages, generation 1
   and zero LSN and sequence floors. The second slot must be empty unless the
-  marker is committed. An unreadable slot counts as written. The journal must
+  marker is committed. The journal must
   contain no checkpoint and at least one commit per collation,
   namespace and marker present.
 
