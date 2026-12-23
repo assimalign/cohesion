@@ -18,7 +18,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlLockWaitCollection.Name)]
 public sealed class SqlTableReclamationContextTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - A catalog pause interrupts physical acquisition under the metadata monitor (#1283)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - A catalog pause interrupts physical acquisition and returns an incomplete writer (#1283)")]
     public async Task CreateSchemaAsync_PhysicalWaitBecomesPaused_ShouldReleaseCatalogMonitor()
     {
         // Arrange: record entry into the ordinary physical semaphore wait.
@@ -40,10 +40,13 @@ public sealed class SqlTableReclamationContextTests
             held.Set(); release.Wait(ceiling.Token);
         });
         held.Wait(ceiling.Token);
+        var retrying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var writing = DedicatedTestTask.Run(() =>
         {
             SynchronizationContext.SetSynchronizationContext(new GateWaitSignal(queued));
-            database.Catalog.CreateSchemaAsync(new Catalog.SqlCatalogNamespace("refused"), ceiling.Token).GetAwaiter().GetResult();
+            var pending = database.Catalog.CreateSchemaAsync(new Catalog.SqlCatalogNamespace("waiting"), ceiling.Token);
+            retrying.TrySetResult();
+            pending.AsTask().GetAwaiter().GetResult();
         });
         try
         {
@@ -51,7 +54,9 @@ public sealed class SqlTableReclamationContextTests
             // Act: publishing a pause must interrupt that wait before the holder ends.
             SqlTestCatalog.Storage(database).CheckpointJournalSize = 1; gate.JournalSizeLimit = 2;
             gate.ObserveAdmissionPause().ShouldBeTrue();
-            await Should.ThrowAsync<TransactionAdmissionCanceledException>(() => writing.WaitAsync(ceiling.Token));
+            await retrying.Task.WaitAsync(ceiling.Token);
+            writing.IsCompleted.ShouldBeFalse();
+            database.Catalog.Namespaces.ShouldNotContain(item => item.Name == "waiting");
             // Assert: _sync is available while the original physical holder still runs.
             holder.IsCompleted.ShouldBeFalse();
             await JournalAdmissionPauseTests.ReadRowsAsync(reader, "SELECT * FROM t", 1, ceiling.Token);
@@ -66,8 +71,9 @@ public sealed class SqlTableReclamationContextTests
         {
             gate.JournalSizeLimit = 0; release.Set();
             await holder.WaitAsync(ceiling.Token);
-            try { await writing.WaitAsync(ceiling.Token); } catch (TransactionAdmissionCanceledException) { }
+            await writing.WaitAsync(ceiling.Token);
         }
+        database.Catalog.Namespaces.ShouldContain(item => item.Name == "waiting");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - A data pause interrupts reclamation acquisition under its run lock (#1283)")]

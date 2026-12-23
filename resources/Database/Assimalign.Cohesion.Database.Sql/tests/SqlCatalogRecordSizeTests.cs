@@ -110,7 +110,7 @@ public sealed class SqlCatalogRecordSizeTests
         ulong owner = tableId;
         if (reserveTree)
         {
-            owner = catalog.ReserveIndexTreeOwner(tableId, CancellationToken.None);
+            owner = await catalog.ReserveIndexTreeOwnerAsync(tableId, CancellationToken.None);
             owner.ShouldNotBe(tableId);
         }
         else

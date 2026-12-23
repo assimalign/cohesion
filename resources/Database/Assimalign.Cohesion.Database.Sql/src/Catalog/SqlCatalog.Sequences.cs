@@ -45,10 +45,14 @@ public sealed partial class SqlCatalog
         lock (_sync) { ThrowIfOffline(); return _sequencesById.TryGetValue(objectId, out var sequence) && (sequence.OwnerTableId == 0 || !_pendingReclamations.ContainsKey(sequence.OwnerTableId)) ? sequence : null; }
     }
 
-    internal long AllocateSequence(ulong objectId, CancellationToken cancellationToken = default, bool waitForAdmission = true)
-        => AllocateSequence(objectId, null, cancellationToken, waitForAdmission);
+    internal long AllocateSequence(ulong objectId, CancellationToken cancellationToken = default)
+        => AllocateSequence(objectId, null, cancellationToken);
 
     internal ValueTask<SqlCatalogSequence> CreateSequenceAsync(string schema, string name, SqlSequenceOptions options,
+        CancellationToken cancellationToken = default, ulong ownerTableId = 0, string? ownerColumn = null)
+        => WriteAsync(() => CreateSequenceAttempt(schema, name, options, cancellationToken, ownerTableId, ownerColumn), cancellationToken);
+
+    private SqlCatalogSequence CreateSequenceAttempt(string schema, string name, SqlSequenceOptions options,
         CancellationToken cancellationToken = default, ulong ownerTableId = 0, string? ownerColumn = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
@@ -76,13 +80,17 @@ public sealed partial class SqlCatalog
                     _sequencesById.Add(sequence.ObjectId, sequence);
                 };
             });
-            return ValueTask.FromResult(sequence);
+            return sequence;
         }
     }
 
     // Existence and option validation share the writer monitor. PostgreSQL
     // sequence.c:135-159 skips an occupied relation before init_params runs.
     internal ValueTask<SqlCatalogSequence?> CreateSequenceIfAbsentAsync(string schema, string name,
+        Func<SqlSequenceOptions> options, bool ifNotExists, CancellationToken cancellationToken, Func<(ulong Table, string? Column)>? ownership = null)
+        => WriteAsync<SqlCatalogSequence?>(() => CreateSequenceIfAbsentAttempt(schema, name, options, ifNotExists, cancellationToken, ownership), cancellationToken);
+
+    private SqlCatalogSequence? CreateSequenceIfAbsentAttempt(string schema, string name,
         Func<SqlSequenceOptions> options, bool ifNotExists, CancellationToken cancellationToken, Func<(ulong Table, string? Column)>? ownership = null)
     {
         lock (Writer())
@@ -91,11 +99,11 @@ public sealed partial class SqlCatalog
             cancellationToken.ThrowIfCancellationRequested();
             if (RelationExists(schema, name))
             {
-                if (ifNotExists) { return ValueTask.FromResult<SqlCatalogSequence?>(null); }
+                if (ifNotExists) { return null; }
                 throw RelationNameCollision(schema, name);
             }
             var owner = ownership?.Invoke() ?? default;
-            return ValueTask.FromResult<SqlCatalogSequence?>(CreateSequenceAsync(schema, name, options(), cancellationToken, owner.Table, owner.Column).Result);
+            return CreateSequenceAttempt(schema, name, options(), cancellationToken, owner.Table, owner.Column);
         }
     }
 
@@ -103,6 +111,10 @@ public sealed partial class SqlCatalog
     // replacement retains the last fetched value and discards its unused reservation;
     // explicit restart is transactional and may deliberately reissue old values.
     internal ValueTask<SqlCatalogSequence> AlterSequenceAsync(SqlCatalogSequence expected, SqlSequenceOptions options,
+        long? restart = null, CancellationToken cancellationToken = default, (ulong Table, string? Column)? ownership = null)
+        => WriteAsync(() => AlterSequenceAttempt(expected, options, restart, cancellationToken, ownership), cancellationToken);
+
+    private SqlCatalogSequence AlterSequenceAttempt(SqlCatalogSequence expected, SqlSequenceOptions options,
         long? restart = null, CancellationToken cancellationToken = default, (ulong Table, string? Column)? ownership = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
@@ -142,11 +154,14 @@ public sealed partial class SqlCatalog
                     { Next = RecoverAllocation(reserved, options.Increment, called), Reserved = reserved, IsCalled = called, Location = counterLocation }; }
                 };
             });
-            return ValueTask.FromResult(updated);
+            return updated;
         }
     }
 
     internal ValueTask DropSequenceAsync(SqlCatalogSequence expected, CancellationToken cancellationToken = default)
+        => WriteAsync(() => DropSequenceAttempt(expected, cancellationToken), cancellationToken);
+
+    private void DropSequenceAttempt(SqlCatalogSequence expected, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(expected);
         cancellationToken.ThrowIfCancellationRequested();
@@ -169,17 +184,16 @@ public sealed partial class SqlCatalog
                     _sequenceCounters.Remove(expected.ObjectId);
                 };
             });
-            return default;
         }
     }
 
-    internal long AllocateSequence(SqlCatalogSequence sequence, CancellationToken cancellationToken = default, bool waitForAdmission = true)
+    internal long AllocateSequence(SqlCatalogSequence sequence, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(sequence);
-        return AllocateSequence(sequence.ObjectId, sequence, cancellationToken, waitForAdmission);
+        return AllocateSequence(sequence.ObjectId, sequence, cancellationToken);
     }
 
-    private long AllocateSequence(ulong objectId, SqlCatalogSequence? sequence, CancellationToken cancellationToken, bool waitForAdmission)
+    private long AllocateSequence(ulong objectId, SqlCatalogSequence? sequence, CancellationToken cancellationToken)
     {
         var writer = Writer(allocating: true);
         cancellationToken.ThrowIfCancellationRequested();
@@ -189,21 +203,17 @@ public sealed partial class SqlCatalog
             {
                 lock (writer)
                 {
-                    if (sequence is null) { ThrowIfOffline(); }
-                    if (sequence is null && (!_sequencesById.TryGetValue(objectId, out sequence) ||
-                        sequence.OwnerTableId != 0 && _pendingReclamations.ContainsKey(sequence.OwnerTableId)))
+                    var current = sequence;
+                    if (current is null) { ThrowIfOffline(); }
+                    if (current is null && (!_sequencesById.TryGetValue(objectId, out current) ||
+                        current.OwnerTableId != 0 && _pendingReclamations.ContainsKey(current.OwnerTableId)))
                     { throw new SqlCatalogException("CS04067", ErrorMessages.SequenceChanged); }
-                    return AllocateSequenceCore(sequence, cancellationToken);
+                    return AllocateSequenceCore(current, cancellationToken);
                 }
             }
-            catch (TransactionAdmissionCanceledException) when (waitForAdmission && !cancellationToken.IsCancellationRequested)
+            catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                System.Diagnostics.Debug.Assert(!Monitor.IsEntered(_writer), "Catalog admission waits must leave the writer monitor.");
-                // Reservation state and the incarnation are revalidated under _writer.
-                // Only ordinary sequence/DML evaluation may wait here: DDL and
-                // provisioning retain metadata leases and refuse instead.
-                using var admission = _storage.Interlock
-                    .Enter("SqlCatalog", unchecked((long)objectId), cancellationToken);
+                WaitForAdmission(cancellationToken);
             }
         }
     }
@@ -235,6 +245,9 @@ public sealed partial class SqlCatalog
     }
 
     internal ValueTask DropSequencesAsync(IReadOnlyList<SqlCatalogSequence> sequences, CancellationToken cancellationToken, bool cascade = false)
+        => WriteAsync(() => DropSequencesAttempt(sequences, cancellationToken, cascade), cancellationToken);
+
+    private void DropSequencesAttempt(IReadOnlyList<SqlCatalogSequence> sequences, CancellationToken cancellationToken, bool cascade = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (Writer())
@@ -254,31 +267,41 @@ public sealed partial class SqlCatalog
                     { _sequences.Remove((sequence.Schema, sequence.Name)); _sequencesById.Remove(sequence.ObjectId); _sequenceCounters.Remove(sequence.ObjectId); }
                 };
             });
-            return default;
         }
     }
 
     internal void SetSequence(SqlCatalogSequence sequence, long value, bool isCalled, CancellationToken cancellationToken = default)
     {
-        lock (Writer())
+        while (true)
         {
-            ObjectDisposedException.ThrowIf(_allocationClosed, this);
-            ThrowIfOffline();
-            RequireSequence(sequence);
-            if (value < sequence.Options.Minimum || value > sequence.Options.Maximum)
-            { throw new SqlCatalogException("CS03075", ErrorMessages.SequenceSetvalBounds); }
-            _sequenceCounters.TryGetValue(sequence.ObjectId, out var counter);
-            Write(unchecked((long)sequence.ObjectId), cancellationToken, transaction =>
+            try
             {
-                var location = _storage.Upsert(transaction, metadataOwner, counter?.Location,
-                    EncodeAllocation(sequenceCounterRecordKind, sequence.ObjectId, value, isCalled));
-                ReservationCommitting?.Invoke();
-                return () =>
+                lock (Writer())
                 {
-                    _sequenceCounters[sequence.ObjectId] = new SqlSequenceCounter
-                    { Next = RecoverAllocation(value, sequence.Options.Increment, isCalled), Reserved = value, IsCalled = isCalled, Location = location };
-                };
-            });
+                    ObjectDisposedException.ThrowIf(_allocationClosed, this);
+                    ThrowIfOffline();
+                    RequireSequence(sequence);
+                    if (value < sequence.Options.Minimum || value > sequence.Options.Maximum)
+                    { throw new SqlCatalogException("CS03075", ErrorMessages.SequenceSetvalBounds); }
+                    _sequenceCounters.TryGetValue(sequence.ObjectId, out var counter);
+                    Write(unchecked((long)sequence.ObjectId), cancellationToken, transaction =>
+                    {
+                        var location = _storage.Upsert(transaction, metadataOwner, counter?.Location,
+                            EncodeAllocation(sequenceCounterRecordKind, sequence.ObjectId, value, isCalled));
+                        ReservationCommitting?.Invoke();
+                        return () =>
+                        {
+                            _sequenceCounters[sequence.ObjectId] = new SqlSequenceCounter
+                            { Next = RecoverAllocation(value, sequence.Options.Increment, isCalled), Reserved = value, IsCalled = isCalled, Location = location };
+                        };
+                    });
+                }
+                return;
+            }
+            catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                WaitForAdmission(cancellationToken);
+            }
         }
     }
 

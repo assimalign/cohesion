@@ -251,7 +251,7 @@ public sealed class SqlCatalogSchedulingTests
                 return (() => catalog.DropIndexAsync(tableId, "ix", [], token).AsTask(),
                     () => !catalog.TryGetIndex(tableId, "ix", out _) && catalog.GetIndexRegistrations().Count == 0);
             case "reserve-owner":
-                return (() => Task.FromResult(catalog.ReserveIndexTreeOwner(tableId, token)), () => catalog.IsOwnerPrepared(next));
+                return (() => catalog.ReserveIndexTreeOwnerAsync(tableId, token).AsTask(), () => catalog.IsOwnerPrepared(next));
             case "reserve-table-as":
                 return (() => catalog.ReserveTableAsAsync("dbo", "other", [id], null, null, false, token).AsTask(),
                     () => catalog.IsOwnerPrepared(next));
@@ -260,10 +260,10 @@ public sealed class SqlCatalogSchedulingTests
                 return (() => catalog.PublishTableAsAsync(copy!, false, null, token).AsTask(),
                     () => catalog.TryGetTable("dbo", "other", out _) && !catalog.IsOwnerPrepared(next));
             case "reserve-replacement":
-                return (() => Task.FromResult(catalog.ReserveStorageReplacement([table], null, null, token)),
+                return (() => catalog.ReserveStorageReplacementAsync([table], null, null, token).AsTask(),
                     () => catalog.IsOwnerPrepared(next));
             case "publish-replacement":
-                var replacements = catalog.ReserveStorageReplacement([table], null, null, token);
+                var replacements = await catalog.ReserveStorageReplacementAsync([table], null, null, token);
                 return (() => catalog.PublishStorageReplacementAsync([table], null, replacements, [], [], [], false,
                     new TransactionSequence(1), SqlObjectIdentity.Table("dbo", "t"), null, token).AsTask(),
                     () => catalog.Tables.Single().ObjectId == next && !catalog.IsOwnerPrepared(next));
@@ -409,7 +409,7 @@ public sealed class SqlCatalogSchedulingTests
             else { journal.BeforeWrite = Fail; }
 
             // Act
-            var failure = Should.Throw<StorageOfflineException>(() => catalog.ReserveIndexTreeOwner(42, timeout.Token));
+            var failure = Should.Throw<StorageOfflineException>(() => catalog.ReserveIndexTreeOwnerAsync(42, timeout.Token).GetAwaiter().GetResult());
 
             // Assert
             failure.CommitRecordWritten.ShouldBeTrue();

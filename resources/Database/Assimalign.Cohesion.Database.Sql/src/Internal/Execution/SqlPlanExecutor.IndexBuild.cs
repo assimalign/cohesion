@@ -23,11 +23,9 @@ internal sealed partial class SqlPlanExecutor
     internal static Action<StorageTransaction>? IndexBuildBracketOpened { get; set; }
 
     private async Task BuildIndexAsync(SqlCatalogTable table, IndexDefinition definition,
-        int[] ordinals, SqlStatementContext statement, Action created, CancellationToken cancellationToken, SqlCatalogIndex? metadata = null,
-        bool retryRootAdmission = false)
+        int[] ordinals, SqlStatementContext statement, Action created, CancellationToken cancellationToken, SqlCatalogIndex? metadata = null)
     {
-        ulong eventOwner = await WithCatalogCheckpointAdmissionAsync(
-            () => _catalog.ReserveIndexTreeOwner(table.ObjectId, cancellationToken), statement, cancellationToken).ConfigureAwait(false);
+        ulong eventOwner = await _catalog.ReserveIndexTreeOwnerAsync(table.ObjectId, cancellationToken).ConfigureAwait(false);
         bool registered = false;
         try
         {
@@ -44,7 +42,7 @@ internal sealed partial class SqlPlanExecutor
             // B-tree brackets share a data durability wait before catalog publication.
             bool waitPerBracket = definition.Kind == IndexKind.Posting;
             PostingIndex? posting = null;
-            var index = await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction,
+            var index = await statement.Coordinator.ApplyStatementAsync(statement.Transaction,
                 async bracket =>
                 {
                     IndexBuildBracketOpened?.Invoke(bracket);
@@ -62,8 +60,7 @@ internal sealed partial class SqlPlanExecutor
                     IndexBuildBoundary?.Invoke("root-before-commit", 0, _storage.JournalLength);
                     return createdIndex;
                 },
-                durable: waitPerBracket, cancellationToken, waitForAdmission: false), false, statement, cancellationToken,
-                retryIndexAdmission: retryRootAdmission).ConfigureAwait(false);
+                durable: waitPerBracket, cancellationToken).ConfigureAwait(false);
             IndexBuildBoundary?.Invoke("root-committed", 0, _storage.JournalLength);
             await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
             if (posting is not null)
@@ -80,7 +77,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 var included = metadata?.Predicate is null ? batch : batch.Where(version => MatchesIndex(table, metadata, version.Values, cancellationToken: cancellationToken, record: false)).ToArray();
                 IndexBuildBoundary?.Invoke("chunk-start", batch.Length, _storage.JournalLength);
-                await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
+                await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
                 {
                     IndexBuildBracketOpened?.Invoke(bracket);
                     journalStart = _storage.JournalLength - 38;
@@ -93,8 +90,7 @@ internal sealed partial class SqlPlanExecutor
                     }
                     IndexBuildBoundary?.Invoke("chunk-before-commit", included.Length, _storage.JournalLength);
                     return true;
-                }, durable: waitPerBracket, cancellationToken, waitForAdmission: false), false, statement, cancellationToken,
-                    retryIndexAdmission: true).ConfigureAwait(false);
+                }, durable: waitPerBracket, cancellationToken).ConfigureAwait(false);
                 IndexBuildBoundary?.Invoke("chunk-committed", batch.Length, _storage.JournalLength);
                 await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
                 processed += batch.Length;
@@ -124,7 +120,7 @@ internal sealed partial class SqlPlanExecutor
         finally
         {
             // After registration the caller detaches and abandons on failure.
-            // Before it, even a refused apply leaves a durable intent to reclaim.
+            // Before it, even a canceled apply leaves a durable intent to reclaim.
             if (!registered) { _catalog.AbandonTableAs(eventOwner); }
         }
     }

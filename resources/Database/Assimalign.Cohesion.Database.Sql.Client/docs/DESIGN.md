@@ -864,9 +864,11 @@ taking the shared exchange lock, dialing, or returning a lease. Result views rea
 materialized columns/diagnostics and row counts; row and parameter views do not enumerate values
 or call typed conversions. Client exchange behavior and wire framing remain unchanged.
 
-## Journal admission refusal (#1283)
+## Waiting for a journal checkpoint (#1283)
 
-CK04014 crosses TCP as an execution failure with structured diagnostics. The refused statement
-leaves its explicit transaction active and authenticated session usable; a later table read,
-write and commit succeed after checkpoint admission resumes. SQLSTATE 57014 remains a
-documented mapping, not a new wire field.
+SQL writes wait for a pending journal checkpoint. The server may keep model grants, a
+snapshot pin, the DDL metadata lease and a script's apply lease while it waits. LockTimeout
+applies only to lock waits. If the statement deadline expires during checkpoint admission,
+CK04014 crosses TCP as an execution failure with structured diagnostics. The explicit
+transaction stays active and the authenticated session remains usable. The client can read,
+write and commit after admission resumes. SQLSTATE 57014 is the documented mapping.

@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -14,6 +15,47 @@ public sealed partial class SqlCatalog
         _storage.Interlock.ThrowIfWriteNested();
         if (allocating) { AllocationEntering?.Invoke(); }
         return _writer;
+    }
+
+    // A statement checks before taking its first grant. A retry already reported
+    // the refused admission, so it passes no bracket class to the wait.
+    internal ValueTask WaitForAdmissionAsync(CancellationToken cancellationToken, string? bracketClass = "SqlCatalog")
+        => _storage.Interlock.WaitForAdmissionAsync(bracketClass, cancellationToken: cancellationToken);
+
+    // Only the outer entry retries. Each attempt revalidates under _writer and
+    // reaches at most one physical write. Keep initial argument failures synchronous.
+    private ValueTask<T> WriteAsync<T>(Func<T> attempt, CancellationToken cancellationToken)
+    {
+        try { return new ValueTask<T>(attempt()); }
+        catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return RetryAsync(attempt, cancellationToken);
+        }
+
+        async ValueTask<T> RetryAsync(Func<T> retry, CancellationToken token)
+        {
+            while (true)
+            {
+                System.Diagnostics.Debug.Assert(!Monitor.IsEntered(_writer));
+                await WaitForAdmissionAsync(token, bracketClass: null).ConfigureAwait(false);
+                try { return retry(); }
+                catch (TransactionAdmissionCanceledException) when (!token.IsCancellationRequested) { }
+            }
+        }
+    }
+
+    private ValueTask WriteAsync(Action attempt, CancellationToken cancellationToken)
+    {
+        var pending = WriteAsync(() => { attempt(); return true; }, cancellationToken);
+        return pending.IsCompletedSuccessfully ? default : new ValueTask(pending.AsTask());
+    }
+
+    // Expression evaluation is synchronous. Never hold the writer across a
+    // checkpoint wait, even on a cache miss during sequence or identity refill.
+    private void WaitForAdmission(CancellationToken cancellationToken)
+    {
+        System.Diagnostics.Debug.Assert(!Monitor.IsEntered(_writer));
+        WaitForAdmissionAsync(cancellationToken, bracketClass: null).AsTask().GetAwaiter().GetResult();
     }
 
     // The caller holds _writer. Stage physical changes under admission and keep

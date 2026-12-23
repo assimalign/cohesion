@@ -48,6 +48,13 @@ public sealed partial class SqlCatalog
         string contentHash,
         int statementCount,
         CancellationToken cancellationToken = default)
+        => WriteAsync(() => BeginScriptAttempt(name, contentHash, statementCount, cancellationToken), cancellationToken);
+
+    private SqlCatalogScript BeginScriptAttempt(
+        string name,
+        string contentHash,
+        int statementCount,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (Writer())
@@ -60,7 +67,7 @@ public sealed partial class SqlCatalog
                 {
                     throw new SqlCatalogException("CS03201", ErrorMessages.ScriptIdentityChanged);
                 }
-                return ValueTask.FromResult(existing.Value);
+                return existing.Value;
             }
             Write(0, cancellationToken, transaction =>
             {
@@ -70,7 +77,7 @@ public sealed partial class SqlCatalog
                     _scripts[receipt.Name] = slot;
                 };
             });
-            return ValueTask.FromResult(receipt);
+            return receipt;
         }
     }
 
@@ -86,6 +93,11 @@ public sealed partial class SqlCatalog
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask CompleteScriptStatementAsync(
+        SqlCatalogScriptPublication publication,
+        CancellationToken cancellationToken = default)
+        => WriteAsync(() => CompleteScriptStatementAttempt(publication, cancellationToken), cancellationToken);
+
+    private void CompleteScriptStatementAttempt(
         SqlCatalogScriptPublication publication,
         CancellationToken cancellationToken = default)
     {
@@ -104,7 +116,6 @@ public sealed partial class SqlCatalog
                 };
             });
         }
-        return default;
     }
 
     /// <summary>
@@ -118,6 +129,11 @@ public sealed partial class SqlCatalog
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask SaveScriptStateAsync(
+        SqlCatalogScriptState state,
+        CancellationToken cancellationToken = default)
+        => WriteAsync(() => SaveScriptStateAttempt(state, cancellationToken), cancellationToken);
+
+    private void SaveScriptStateAttempt(
         SqlCatalogScriptState state,
         CancellationToken cancellationToken = default)
     {
@@ -141,7 +157,6 @@ public sealed partial class SqlCatalog
                 };
             });
         }
-        return default;
     }
 
     internal readonly record struct ScriptRecord(byte[] Data, (PageId PageId, int SlotIndex) Location);

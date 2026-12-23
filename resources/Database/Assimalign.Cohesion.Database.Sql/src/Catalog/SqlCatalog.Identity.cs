@@ -53,22 +53,32 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The table is stale, has no identity, or its sequence is exhausted.</exception>
     /// <exception cref="StorageException">The reservation cannot be persisted.</exception>
     /// <exception cref="ObjectDisposedException">Allocation has closed.</exception>
-    /// <exception cref="TransactionAdmissionCanceledException">A checkpoint prevents immediate reservation admission.</exception>
+    /// <exception cref="TransactionAdmissionCanceledException">Cancellation interrupted a wait for a checkpoint before reservation.</exception>
     /// <exception cref="OperationCanceledException">Reservation was canceled.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public long AllocateIdentity(SqlCatalogTable table, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(table);
         cancellationToken.ThrowIfCancellationRequested();
-        lock (Writer(allocating: true))
+        while (true)
         {
-            ObjectDisposedException.ThrowIf(_allocationClosed, this);
-            ThrowIfOffline();
-            if (!_tables.TryGetValue((table.Schema, table.Name), out var current) || !ReferenceEquals(current.Table, table))
-            { throw new SqlCatalogException("CS04064", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IdentityTableChanged, table.Schema, table.Name)); }
-            if (!_identitySequences.TryGetValue(table.ObjectId, out var sequence))
-            { throw new SqlCatalogException("CS01015", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IdentityColumnMissing, table.Schema, table.Name)); }
-            return AllocateSequenceCore(sequence, cancellationToken);
+            try
+            {
+                lock (Writer(allocating: true))
+                {
+                    ObjectDisposedException.ThrowIf(_allocationClosed, this);
+                    ThrowIfOffline();
+                    if (!_tables.TryGetValue((table.Schema, table.Name), out var current) || !ReferenceEquals(current.Table, table))
+                    { throw new SqlCatalogException("CS04064", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IdentityTableChanged, table.Schema, table.Name)); }
+                    if (!_identitySequences.TryGetValue(table.ObjectId, out var sequence))
+                    { throw new SqlCatalogException("CS01015", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IdentityColumnMissing, table.Schema, table.Name)); }
+                    return AllocateSequenceCore(sequence, cancellationToken);
+                }
+            }
+            catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                WaitForAdmission(cancellationToken);
+            }
         }
     }
 
@@ -246,6 +256,10 @@ public sealed partial class SqlCatalog
 
     internal System.Threading.Tasks.ValueTask ChangeIdentityAsync(SqlCatalogTable expected, SqlCatalogTable updated,
         SqlSequenceOptions? options, long? restart, SqlCatalogScriptPublication? publication, System.Threading.CancellationToken cancellationToken)
+        => WriteAsync(() => ChangeIdentityAttempt(expected, updated, options, restart, publication, cancellationToken), cancellationToken);
+
+    private void ChangeIdentityAttempt(SqlCatalogTable expected, SqlCatalogTable updated,
+        SqlSequenceOptions? options, long? restart, SqlCatalogScriptPublication? publication, System.Threading.CancellationToken cancellationToken)
     {
         lock (Writer())
         {
@@ -283,7 +297,6 @@ public sealed partial class SqlCatalog
                     _tables[(updated.Schema, updated.Name)] = new TableSlot(updated, location);
                 };
             });
-            return default;
         }
     }
 

@@ -93,7 +93,9 @@ the source boundary while the existing public construction and execution APIs re
   the 100-second default offline window. Undo and checkpoints drain. Success inside the window
   resumes admission; the offline fence wakes parked writers with its original cause. Reads retain
   ordinary snapshot and locking rules while online; Blob refuses its failing database on the wire.
-  SQL admission deadlines and guarded pause refusals report CK04014.
+  SQL writes wait for the checkpoint and resume at the interrupted bracket. They may hold model
+  grants, a snapshot pin, the DDL metadata lease and a script's apply lease. If the statement
+  deadline expires during this wait, SQL reports CK04014. LockTimeout applies only to lock waits.
 - **Error root** — `DatabaseException` for the contract root and everything built above it;
   `DatabaseNotFoundException` for the exact missing-database outcome of
   `DatabaseEngine.OpenDatabaseAsync`; `DatabaseParseException` for statement text a session's

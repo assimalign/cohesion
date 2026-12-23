@@ -922,8 +922,12 @@ ordinary storage transaction contention is retried as busy.
     (1 GiB at the default trigger, or with the trigger off). Each model attaches every data
     and catalog interlock through ConfigureJournalAdmission after open-time provisioning and before publishing DatabaseInstance.
     IsJournalAdmissionPaused folds pure live-state reads for health. Reaching half the limit
-    requests a checkpoint even with the size trigger off; while it is pending, new physical brackets wait for a successful checkpoint. Undo
-    and nested scopes drain; readers retain ordinary snapshot and locking rules. The root disables
+    requests a checkpoint even with the size trigger off. SQL statements wait for it before
+    starting a write bracket. They may keep model grants, a snapshot pin, the DDL metadata lease
+    and a script's apply lease. They release catalog locks and any publication gate before
+    waiting. Only the statement deadline reports CK04014 for this wait. LockTimeout bounds
+    individual lock waits. Undo and nested scopes drain. Readers retain ordinary snapshot
+    and locking rules. The root disables
     the backstop before server disposal or worker joins, then before individual database cleanup.
     Engine entry points reject new work while model operations and unpublished
     intent discard drain before storage disposal.
