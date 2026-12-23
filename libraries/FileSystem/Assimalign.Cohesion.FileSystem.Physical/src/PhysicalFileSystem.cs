@@ -163,6 +163,9 @@ public class PhysicalFileSystem : IFileSystem
     /// </exception>
     public IFileSystemFile CreateFile(FileSystemPath path)
     {
+        const int windowsFileExists = unchecked((int)0x80070050);
+        const int unixFileExists = 17; // EEXIST on Linux and macOS.
+
         CheckIfReadOnly(nameof(CreateFile));
 
         FileInfo info = default!;
@@ -173,19 +176,13 @@ public class PhysicalFileSystem : IFileSystem
 
             info = new FileInfo(fullPath);
 
-            if (info.Exists)
-            {
-                FileSystemException.ThrowPathAlreadyExist(path);
-            }
-
-            // FileInfo.Create does not auto-create the parent directory chain. Mirror the
-            // behavior of the InMemory provider so callers can create nested paths in one step.
+            // Create missing parents before the exclusive open of the file itself.
             if (info.Directory is { Exists: false } parent)
             {
                 parent.Create();
             }
 
-            info.Create().Dispose();
+            info.Open(FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None).Dispose();
         }
         catch (UnauthorizedAccessException exception)
         {
@@ -199,7 +196,7 @@ public class PhysicalFileSystem : IFileSystem
         {
             FileSystemException.ThrowAccessDenied(path, exception);
         }
-        catch (IOException exception) when (exception.HResult == -2147024816)
+        catch (IOException exception) when (exception.HResult is windowsFileExists or unixFileExists)
         {
             FileSystemException.ThrowPathAlreadyExist(path, exception);
         }

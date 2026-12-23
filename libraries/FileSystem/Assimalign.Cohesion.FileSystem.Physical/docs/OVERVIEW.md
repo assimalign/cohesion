@@ -40,7 +40,7 @@ matching `FileSystemErrorCode`:
 | `PathTooLongException` | `PathTooLong` |
 | `FileNotFoundException` | `NotFound` |
 | `DirectoryNotFoundException` | `NotFound` |
-| `IOException` with conflict HResult | `Conflict` |
+| `IOException` with `HResult` `0x80070050` (Windows `ERROR_FILE_EXISTS`), in `CreateFile` also `17` (`EEXIST` on Linux and macOS) | `Conflict` |
 | A path that resolves outside the root (raised before any `System.IO` call) | `PathOutsideRoot` |
 
 ## Root containment
@@ -54,9 +54,10 @@ followed. Rules and rationale: `docs/DESIGN.md`, "Root containment".
 
 ## Auto-create semantics
 
-`CreateFile("a/b/c/leaf.txt")` auto-creates the intermediate directory
-chain to match the InMemory contract. The bare `FileInfo.Create()` does
-not — the provider explicitly calls `parent.Create()` first.
+`CreateFile("a/b/c/leaf.txt")` calls `parent.Create()` to create any missing
+parent directories. It then calls
+`info.Open(FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)`
+and closes the stream before returning the file.
 
 `CopyFile` and `Move` also auto-create the destination's parent chain
 before delegating to `File.Copy` / `File.Move`.
