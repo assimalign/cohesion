@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+
 using Assimalign.Cohesion.Database;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -44,24 +45,17 @@ internal sealed class FileSystemSqlStorageStrategy : SqlStorageStrategy
         }
 
         Directory.CreateDirectory(directory);
-        var files = DatabaseFileNames.GetFiles(directory, DataFileSet);
-
-        var dataStream = StorageStream.FromFile(files.Data, FileMode.CreateNew, FileShare.Read);
-
-        StorageStream? journalStream = null;
-        StorageStream? backupStream = null;
+        DatabaseFiles.Open(databaseName, directory, DataFileSet, create: true, readOnly: false,
+            out var data, out var journal, out var backup);
         try
         {
-            journalStream = StorageStream.FromFile(files.Journal, FileMode.CreateNew, FileShare.Read);
-            backupStream = StorageStream.FromFile(files.Backup, FileMode.CreateNew, FileShare.Read);
-
-            return SqlStorage.Create(dataStream, journalStream, backupStream, databaseName, _durability);
+            return SqlStorage.Create(data, journal, backup, databaseName, _durability);
         }
         catch
         {
-            backupStream?.Dispose();
-            journalStream?.Dispose();
-            dataStream.Dispose();
+            backup.Dispose();
+            journal.Dispose();
+            data.Dispose();
             throw;
         }
     }
@@ -69,7 +63,8 @@ internal sealed class FileSystemSqlStorageStrategy : SqlStorageStrategy
     /// <inheritdoc />
     public override SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
     {
-        var files = DatabaseFileNames.GetFiles(DatabaseFileNames.GetDirectory(_rootPath, databaseName), DataFileSet);
+        var directory = DatabaseFileNames.GetDirectory(_rootPath, databaseName);
+        var files = DatabaseFileNames.GetFiles(directory, DataFileSet);
 
         if (!DatabaseFileLease.FileExists(databaseName, files.Data))
         {
@@ -81,24 +76,20 @@ internal sealed class FileSystemSqlStorageStrategy : SqlStorageStrategy
         {
             throw RefuseInterruptedCreation(databaseName, preserve: true);
         }
-        var dataStream = StorageStream.FromFile(files.Data, FileMode.Open, FileShare.Read);
 
-        StorageStream? journalStream = null;
-        StorageStream? backupStream = null;
+        DatabaseFiles.Open(databaseName, directory, DataFileSet, create: false, readOnly: false,
+            out var data, out var journal, out var backup);
         try
         {
-            journalStream = StorageStream.FromFile(files.Journal, FileMode.Open, FileShare.Read);
-            backupStream = StorageStream.FromFile(files.Backup, FileMode.Open, FileShare.Read);
-
             // Defer the open-time checkpoint: the engine's transaction coordinator
             // analyzes the recovered journal before checkpoint truncates its records.
-            return OpenExisting(databaseName, dataStream, journalStream, backupStream, _durability, resume, cancellationToken);
+            return OpenExisting(databaseName, data, journal, backup, _durability, resume, cancellationToken);
         }
         catch
         {
-            backupStream?.Dispose();
-            journalStream?.Dispose();
-            dataStream.Dispose();
+            backup.Dispose();
+            journal.Dispose();
+            data.Dispose();
             throw;
         }
     }

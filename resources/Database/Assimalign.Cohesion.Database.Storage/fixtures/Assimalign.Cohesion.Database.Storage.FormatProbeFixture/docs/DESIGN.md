@@ -56,7 +56,7 @@ a domain constraint stops at destination row 65, after the first bounded copy br
 The parent kills the process, then verifies temp sweeping, unpublished-owner reclamation,
 the unchanged source and successful retry. Neither stop introduces durable state (#1789).
 
-The `database-lease-probe` mode exercises the [file ownership rules](../../../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
+The `database-lease-probe` mode exercises the [file ownership rules](../../../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership)
 in a child process with Unix file locking disabled. In all five models, a declared
 restart preserves the files without proof of exclusive ownership. An explicit drop
 still removes them.

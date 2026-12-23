@@ -84,9 +84,8 @@ intact and skips the write.
 ## Refused opens preserve every file (#1744)
 
 The engine returns a cached online instance without touching its files. After the
-creation check the strategy opens the three storage streams once. A declaration also performs the
-[busy check](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
-before opening storage. When replay may change pages, a header may describe
+creation check the strategy [opens the three files](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership) once.
+When replay may change pages, a header may describe
 a creation in progress, or a declaration requests completion, the strategy first borrows the
 streams through read-only wrappers. Storage builds a recovered view on those wrappers.
 `KeyValueCreation.Validate` checks the catalog marker, bootstrap state, statistics, primary
@@ -253,6 +252,9 @@ reports the same storage failure and open raises `DatabaseOfflineException` with
 This holds whether or not a commit record was written.
 
 A coded catalog refusal keeps its diagnostic, including `CV06105` for malformed metadata.
+
+Any failure during recovery takes the storage offline before disposal. This preserves the
+journal for the next open. If the engine cannot take the storage offline, it leaves it open.
 
 ## Wrapped child failures and abort evidence (#1364)
 
@@ -1566,8 +1568,8 @@ or a verified header in a file cut short require preservation (`CV06104`).
 Restore a complete backup when data may be lost. For a known interrupted drop,
 finish dropping the undeclared database before creating it again.
 
-See [file ownership during creation and drop](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
-for busy checks, unrelated entries and the behavior when exclusive locks are unavailable.
+See [file ownership](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership)
+for open conflicts, unrelated entries and the behavior when exclusive locks are unavailable.
 
 
 After startup version negotiation, a disposed engine or engine-wide failure gets

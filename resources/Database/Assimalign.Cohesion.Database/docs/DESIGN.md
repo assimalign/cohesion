@@ -545,7 +545,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     syncs succeeded under durable policies. `DatabaseCreation` checks both slots
     and counts creation commits. The model checks its own records. A generation
     above one proves that the creation checkpoint finished and rules out resumption.
-    The [file ownership rules](#file-ownership-during-creation-and-drop) govern
+    The [file ownership rules](#file-ownership) govern
     whether a restart may remove files.
 
   A case-variant directory made outside the engine (`Sales` for `sales`) is outside the contract:
@@ -588,69 +588,44 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
 
   Each model's PR runs its #1188, #1225 and #1226 suites in process and over the wire.
 
-### File ownership during creation and drop
+### File ownership
 
-`DatabaseFileLease` checks for another owner during declared provisioning,
-classification of an incomplete directory,
-automatic restart and explicit drop. A conflict reports `CK06008`, names the
-database and asks the caller to close the other engine or process and retry.
-A complete database can coexist with unrelated files, subdirectories and file
-links. Its busy check covers only this model's files.
+An engine holds the data file, journal and backup until the database closes or the process exits.
+An open by another engine or process fails immediately with `CK06008`, even during a declared build.
+Two engines can open different databases under one root. An explicit create of a complete database gives `CK03001`.
+Read-only opens for recovery checks can coexist. They exclude writers and writers exclude them.
 
-Only `FileNotFoundException` and `DirectoryNotFoundException` mean an entry is absent.
-On Windows an attribute lookup also throws them for a path behind a link that
-points at itself, so opening the path has to confirm that it is absent.
-Create, open and drop report `CK06004` for a failed lookup, a non-directory at
-the database path or a link whose target cannot be inspected. Listing looks for
-the model's data file under each valid storage name. It skips entries without
-one, including ordinary files, links to files and dangling links, and reports
-`CK06004` if the lookup fails. All four operations leave the files in place for
-a retry on inspection failure. Drop closes an open database before inspecting
-its files, so a refused drop leaves the database closed.
+On Windows the engine uses `FileShare.Read`. Others can read the files if they share write access.
+On Unix the engine requests an exclusive `flock` with `FileShare.None`. A .NET reader of even one file
+counts as a user of the database, including `File.Copy`. The tools `cp` and `tar` take no such lock.
+There is no protection on Unix if the file system lacks `flock` or .NET file locking is disabled.
+A network file server can retain a lost machine's lock until its lease expires.
 
-An ordinary open keeps the engine's normal `FileShare.Read` sharing. The first
-look runs only for a regular primary of at most two pages when both sidecars
-are absent or empty. It reads page 0 and, if needed, the body of page 1 using
-a read-only handle that shares reading, writing and deletion. Its brief shared
-lock on Unix can conflict with an exclusive restart or drop lease, which gives
-`CK06008`. Any other read error gives no evidence for restart. An ordinary
-refusal for an established database missing a sidecar uses the directory
-listing without taking a lease.
+Only `FileNotFoundException` and `DirectoryNotFoundException` indicate absence. On Windows an open must
+confirm a missing path because an attribute lookup can give the same answer behind a looping link.
+Create, open and drop refuse a failed lookup, a non-directory at the database path or an unresolved link
+with `CK06004`. Listing looks for a data file under each valid storage name. It skips entries without one,
+including files, links to files and dangling links. A failed lookup gives `CK06004`. All four operations leave
+the files in place for a retry on inspection failure. Drop closes the database first, so a refusal leaves it closed.
 
-A symbolic link or junction has both the `ReparsePoint` attribute and a
-non-null `LinkTarget`. Other reparse points behave as ordinary files or
-directories. A complete database opens through a linked database directory,
-journal or backup, with or without a declaration. A busy check locks the
-targets through those paths. A linked data file gives
-`CK06004`. Classification of an incomplete directory, automatic restart
-and drop refuse a linked directory or
-any link inside it with `CK06004` before removing anything.
+A complete database can coexist with unrelated entries and open through a linked directory, journal or backup.
+A linked data file gives `CK06004`. A link has both `ReparsePoint` and a non-null `LinkTarget`.
+For a regular primary of at most two pages with empty or absent sidecars, the first look reads page 0 and,
+if needed, the body of page 1. It shares reading, writing and deletion. A conflict gives `CK06008`.
+Other read errors give no grounds for restart. An ordinary open needs only the directory listing to refuse
+an established database with a missing sidecar.
 
-On Windows the lease requests read access with `FileShare.Read | FileShare.Delete`.
-A reader sharing all access can coexist. Denying write sharing conflicts with
-existing writers and excludes new ones while allowing deletion by path. On Unix
-the lease requests read/write access and `FileShare.None`. A second open with
-the engine's `FileAccess.ReadWrite` and `FileShare.Read` must conflict on each
-file. On NFS, SMB and CIFS .NET takes no lock for that engine handle even when
-the exclusive handle locks. The decision is local to that directory and call.
-If any probe cannot establish exclusion, the engine releases the handles and
-classifies a fresh listing without a busy check. A complete database can open.
+Inspection of an incomplete set, restart and drop refuse linked directories, links inside them and non-file entries.
+On Windows the inspection lease reads with `FileShare.Read | FileShare.Delete`. On Unix it takes an exclusive
+lock and tests each file with the engine's own writer access and sharing. If the probe cannot prove exclusion,
+the engine releases the handles and classifies a fresh listing. Only automatic removal requires that proof.
+Without it, restart keeps all files and reports `CK06004`. After ruling out other users, the caller can use
+`DropDatabaseAsync` and then `CreateDatabaseAsync`. Resuming a creation relies on file locks.
 
-Only automatic removal requires verified exclusion. The engine rechecks the
-whole directory, lengths and [restart conditions](#interrupted-create) through
-the held files before deleting anything. A creator that finished in the meantime
-leaves a complete database to open. Without
-proof, a declared restart refuses with `CK06004`
-and keeps every file. The message explains the missing locks and directs
-the caller who has ruled out other users to call `DropDatabaseAsync`, then
-`CreateDatabaseAsync`. Resuming a verified creation prefix relies on file locks, just
-as opening a complete database does.
-
-Explicit drop proceeds even if locking is unavailable. Both drop and restart
-refuse non-file entries before the first delete. Drop removes the
-primary data file and then the remaining
-files. After closing handles, removal of the directory is nonrecursive, so
-a new entry survives. A failure to inspect or clear it safely gives `CK06004`.
+The engine rechecks the directory, lengths and [restart conditions](#interrupted-create) under the lease.
+If another creator finished, the complete database opens. Restart deletes the primary last. Explicit drop
+deletes it first and can proceed without locks. Directory removal is nonrecursive so a new entry survives.
+Failure to inspect or clear the directory safely gives `CK06004`.
 
 ## Why-this-not-that decisions
 
@@ -1769,7 +1744,7 @@ All models attach CK03001 to duplicate logical database/storage creation and CK0
 logical absence. Without a data file, SQL and KeyValuePair report CS03401 and CV06106
 respectively for an empty directory or only empty sidecars, CK06004 for sidecar
 bytes or foreign entries and CK06005 for a direct open of absent physical storage. Interrupted-creation paths in
-Documents, Graph and Blob remain model-specific. See [file ownership](#file-ownership-during-creation-and-drop)
+Documents, Graph and Blob remain model-specific. See [file ownership](#file-ownership)
 for CK06008 and the cleanup uses of CK06004. Code identities belong to the carrier, never a second message prefix. Protocol
 message kinds and layouts, SQLSTATEs, public interface count and on-disk formats do not change.
 Existing statement writers may now deliver these previously missing codes through their existing

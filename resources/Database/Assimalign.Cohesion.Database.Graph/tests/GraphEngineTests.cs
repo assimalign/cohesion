@@ -4,18 +4,20 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+
+using Shouldly;
+using Xunit;
+
 using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
-using Shouldly;
-using Xunit;
-
-using Assimalign.Cohesion.Database.Graph.Protocol;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -219,8 +221,6 @@ public sealed class GraphEngineTests
                     using var pending = storage.BeginTransaction();
                     storage.UpdateEntry(pending, record.PageId, record.SlotIndex, bytes);
                     storage.WriteAheadJournal.Flush();
-                    // Read through FileShare.ReadWrite: this storage still holds every file for writing,
-                    // and Windows refuses File.ReadAllBytes (FileShare.Read) beside an open writer.
                     image = Directory.GetFiles(directory).ToDictionary(path => path, ReadSharedBytes);
                 }
             }
@@ -455,7 +455,7 @@ public sealed class GraphEngineTests
 
     private static byte[] ReadSharedBytes(string path)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var stream = HeldFile.Open(path);
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
         return bytes;

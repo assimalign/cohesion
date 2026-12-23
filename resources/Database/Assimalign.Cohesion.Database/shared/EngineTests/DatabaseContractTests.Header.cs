@@ -103,8 +103,10 @@ public sealed partial class DatabaseContractTests
         internal IOException Failure { get; } = new("Header read failed.");
         internal int FailedReads { get; private set; }
         internal bool Enabled { get; set; } = true;
+        internal Action<Storage.Storage>? OnWritableOpen { get; set; }
 
         private T OpenFiles<T>(bool readOnly, Func<StorageStream, StorageStream, StorageStream, T> open)
+            where T : Storage.Storage
         {
             var access = readOnly ? FileAccess.Read : FileAccess.ReadWrite;
             var data = new StorageStream(new HeaderStream(_path + ".dat", access, this));
@@ -113,7 +115,9 @@ public sealed partial class DatabaseContractTests
             {
                 journal = new StorageStream(new FileStream(_path + ".log", FileMode.Open, access, FileShare.Read));
                 backup = new StorageStream(new FileStream(_path + ".bak", FileMode.Open, access, FileShare.Read));
-                return open(data, journal, backup);
+                var storage = open(data, journal, backup);
+                if (!readOnly) { OnWritableOpen?.Invoke(storage); }
+                return storage;
             }
             catch
             {

@@ -269,9 +269,10 @@ This holds whether or not a commit record was written.
 
 A malformed catalog carries `CD06105`. In particular, both the format check and catalog
 load identify the page and slot of a second registration for the same index owner. An I/O
-failure inside a catalog or index-registration wrapper carries `CD06104`. When construction
-fails, the engine takes any acquired storage offline before disposing it so cleanup cannot
-checkpoint an unfinished creation or partial recovery.
+failure inside a catalog or index-registration wrapper carries `CD06104`.
+Any failure during construction takes the acquired storage offline before disposal.
+This preserves the journal without checkpointing an unfinished creation or partial recovery.
+If taking the storage offline fails, the engine leaves it open.
 
 ## Storage corruption (#1160)
 
@@ -280,7 +281,7 @@ open use Blob's linked test-only `CrashReopen` source (#1713). Only native shari
 (0x80070020/0x80070021, or EWOULDBLOCK/EAGAIN errno 11 on Linux and 35 on macOS), including
 coded storage wrappers, retry. Open success decides readiness;
 25 ms pacing avoids spinning and a 30-second hang guard names the file and last error.
-The engine reports CD06104 immediately for a sharing violation.
+The engine reports `CK06008` immediately for a sharing violation.
 
 The [root corruption rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#storage-corruption-1160)
 preserve the original cause and page context. A reclaimed slot reads as absent.
@@ -2894,8 +2895,8 @@ With surviving sidecar bytes and no data file, finish a known drop or preserve a
 files and restore the complete set from backup. A clean-close journal beside a
 truncated header also requires preservation.
 
-See [file ownership during creation and drop](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
-for busy checks, unrelated entries and the behavior when exclusive locks are unavailable.
+See [file ownership](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership)
+for open conflicts, unrelated entries and the behavior when exclusive locks are unavailable.
 
 A partial final data page proceeds through WAL recovery. Recovery may leave an uncommitted extension torn
 at the tail; storage ignores that tail and overwrites it at the next allocation, preserving all

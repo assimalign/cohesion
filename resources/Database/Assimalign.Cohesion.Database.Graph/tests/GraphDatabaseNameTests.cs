@@ -8,11 +8,11 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Units;
-
-using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Tests;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -562,7 +562,7 @@ public sealed class GraphDatabaseNameTests : IDisposable
 
     private static byte[] ReadFile(string path)
     {
-        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var input = HeldFile.Open(path);
         using var copy = new MemoryStream();
         input.CopyTo(copy);
         return copy.ToArray();

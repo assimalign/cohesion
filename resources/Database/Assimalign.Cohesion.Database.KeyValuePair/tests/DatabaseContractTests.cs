@@ -37,6 +37,11 @@ public sealed partial class DatabaseContractTests
         await database.PutAsync(session, new byte[] { 1 }, new byte[] { 7 });
     }
 
+    private static async Task WriteUnfinishedAsync(KeyValueDatabase database, KeyValueDatabaseSession session, int number)
+    {
+        await database.PutAsync(session, new byte[] { (byte)number }, new byte[] { (byte)number });
+    }
+
     private static async Task<int> ReadDataAsync(KeyValueDatabase database)
     {
         await using var session = await database.CreateSessionAsync();

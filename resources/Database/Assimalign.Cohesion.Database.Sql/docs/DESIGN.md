@@ -3252,6 +3252,9 @@ The operation determines the remedy even when the journal holds a commit record.
 | `CS04004` | Storage went offline during open | `DatabaseOfflineException`. Reopen so recovery can decide which commits survived. |
 | `CS06059` | Malformed catalog metadata, including conflicting table identities | The catalog diagnostic accompanies the refusal. Damage to a physical record also reports `CK06003`. |
 
+Any failure during recovery takes the storage offline before disposal. This preserves the
+journal for the next open. If the engine cannot take the storage offline, it leaves it open.
+
 ## Wrapped child failures and abort evidence (#1364)
 
 Otherwise unclassified `StorageException` subclasses and ordinary I/O, including wrapped

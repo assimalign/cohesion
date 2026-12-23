@@ -39,6 +39,11 @@ public sealed partial class DatabaseContractTests
         await session.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('one', {'score':7})");
     }
 
+    private static async Task WriteUnfinishedAsync(DocumentDatabase database, DocumentDatabaseSession session, int number)
+    {
+        await session.ExecuteAsync($"INSERT INTO items (KEY, VALUE) VALUES ('pending-{number}', {{'score':{number}}})");
+    }
+
     private static async Task<int> ReadDataAsync(DocumentDatabase database)
     {
         await using var session = await database.CreateSessionAsync();

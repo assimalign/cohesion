@@ -15,6 +15,7 @@ using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Units;
+using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -116,7 +117,7 @@ public sealed class SqlRecoveryFenceTests : IDisposable
             storage.Data.CanRead.ShouldBeTrue();
             storage.Journal.CanRead.ShouldBeTrue();
             storage.Backup.CanRead.ShouldBeTrue();
-            using var input = File.Open(journal, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var input = HeldFile.Open(journal);
             var retained = new byte[checked((int)input.Length)];
             await input.ReadExactlyAsync(retained, token);
             retained.AsSpan().StartsWith(evidence).ShouldBeTrue();
@@ -249,7 +250,7 @@ public sealed class SqlRecoveryFenceTests : IDisposable
                     engine.GetInstanceSnapshot().ShouldBeEmpty();
                     engine.CheckpointNeededSignal.Set();
                     worker.RunIteration(token).ShouldBeTrue();
-                    using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var input = HeldFile.Open(path);
                     var retained = new byte[checked((int)input.Length)];
                     input.ReadExactly(retained);
                     retained.AsSpan().StartsWith(evidence).ShouldBeTrue();

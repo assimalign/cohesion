@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Shouldly;
 
 using Assimalign.Cohesion.Database.Blob.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Tests;
 
 namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
@@ -39,10 +40,9 @@ internal static class FormatProbeCrash
         return await output;
     }
 
-    internal static async Task<string> OpenWithHeldDataAsync(string root, string model, bool declared)
+    internal static async Task<string> ProbeOpenAsync(string root, string model, bool declared)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        using var held = File.OpenHandle(Path.Combine(root, "sales", model + ".dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         string output = await RunAsync(timeout.Token, "database-open-probe", root, model, declared ? "declare" : "open");
         return output.Trim();
     }
@@ -126,7 +126,7 @@ internal static class FormatProbeCrash
         foreach (string marker in Directory.GetFiles(root, "*.page", SearchOption.AllDirectories))
         {
             long page = long.Parse(File.ReadAllText(marker), CultureInfo.InvariantCulture);
-            using var data = new FileStream(Path.ChangeExtension(marker, ".dat"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var data = HeldFile.Open(Path.ChangeExtension(marker, ".dat"));
             data.Position = page * Units.Page.Size + 512;
             data.ReadByte().ShouldBe(0x43, marker);
         }

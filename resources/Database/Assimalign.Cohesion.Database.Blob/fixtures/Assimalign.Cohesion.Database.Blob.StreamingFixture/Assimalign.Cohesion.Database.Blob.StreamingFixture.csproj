@@ -8,4 +8,8 @@
   <ItemGroup>
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.Blob" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Only the crash-image reader is needed here. The rest of EngineTests runs under xUnit. -->
+    <Compile Include="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database\shared\EngineTests\HeldFile.cs" Link="TestObjects\HeldFile.cs" />
+  </ItemGroup>
 </Project>
