@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Pipelines;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -53,6 +54,31 @@ public class DuplexPipeStreamTests
 
         // Assert
         read.ShouldBe(0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Connections] - ReadAsync returns zero on every read after the last bytes")]
+    public async Task ReadAsync_AfterLastBytes_ShouldReturnZeroOnEveryReadAsync()
+    {
+        // Arrange
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+        Pipe input = new(new PipeOptions(useSynchronizationContext: false));
+        Pipe output = new(new PipeOptions(useSynchronizationContext: false));
+        using DuplexPipeStream stream = new(input.Reader, output.Writer);
+        byte[] payload = [1, 2, 3];
+        await input.Writer.WriteAsync(payload, timeout.Token);
+        input.Writer.Complete();
+        byte[] destination = new byte[payload.Length];
+
+        // Act
+        int read = await stream.ReadAsync(destination, timeout.Token);
+
+        // Assert
+        read.ShouldBe(payload.Length);
+        destination.ShouldBe(payload);
+        (await stream.ReadAsync(destination, timeout.Token)).ShouldBe(0);
+        (await stream.ReadAsync(destination, timeout.Token)).ShouldBe(0);
+        (await stream.ReadAsync(Memory<byte>.Empty, timeout.Token)).ShouldBe(0);
+        (await stream.ReadAsync(destination, timeout.Token)).ShouldBe(0);
     }
 
     [Fact]

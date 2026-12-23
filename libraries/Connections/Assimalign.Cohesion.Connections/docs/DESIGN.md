@@ -234,7 +234,8 @@ for the same reasons:
 - **Polarity.** Pipe → stream is a cheap lazy adapter (`DuplexPipeStream`, `AsStream()`);
   stream → pipe re-buffers. Making the pipe canonical lets hot consumers (HTTP/AMQP frame
   parsers) read zero-copy sequences while stream-based APIs (`SslStream`) adapt at their own
-  boundary.
+  boundary. The stream returns zero on every read at end of input because `SslStream`
+  reads twice, first with an empty buffer and then with a buffer for data.
 - **Interop is free.** Anything accepting `IDuplexPipe` accepts the connection itself.
 
 The shapes stay honest because the flattening is scoped: only the single-stream shape *is* a
