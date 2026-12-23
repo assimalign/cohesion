@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
@@ -49,7 +47,7 @@ internal record SqlIndexSeekPath(
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogIndex Index => _target.Index;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogIndex Index => _target.Index;
         public global::System.Collections.Generic.IReadOnlyList<object?> EqualityValues => _target.EqualityValues;
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlSeekBound? Lower => _target.Lower;
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlSeekBound? Upper => _target.Upper;

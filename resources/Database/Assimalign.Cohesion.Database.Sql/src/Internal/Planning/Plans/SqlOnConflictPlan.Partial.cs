@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>Inference proof exists only for explicitly targeted partial arbiters.</summary>

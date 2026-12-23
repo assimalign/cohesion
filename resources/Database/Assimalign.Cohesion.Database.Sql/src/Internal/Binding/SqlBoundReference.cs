@@ -1,4 +1,3 @@
-using Assimalign.Cohesion.Database.Sql.Catalog;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -30,9 +29,9 @@ internal sealed record SqlBoundReference(SqlCatalogTable Child, SqlCatalogConstr
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogTable Child => _target.Child;
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogConstraint Constraint => _target.Constraint;
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogTable Parent => _target.Parent;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogTable Child => _target.Child;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogConstraint Constraint => _target.Constraint;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogTable Parent => _target.Parent;
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundTableCache Definitions => _target.Definitions;
     }
 }

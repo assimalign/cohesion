@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,8 +9,6 @@ using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.KeyValuePair;
-using Assimalign.Cohesion.Database.Sql;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Shouldly;
@@ -21,8 +18,7 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed class DatabaseIndexPruneTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database] - Index prune: every B-tree model uses the coordinator pass and its current manager (#1195)")]
-    [InlineData("Sql")]
+    [Theory(DisplayName = "Cohesion Test [Database] - Index prune: KeyValuePair, Documents and Graph use the coordinator pass and their current managers (#1195)")]
     [InlineData("KeyValuePair")]
     [InlineData("Documents")]
     [InlineData("Graph")]
@@ -31,7 +27,6 @@ public sealed class DatabaseIndexPruneTests
         // Arrange
         await using DatabaseEngine engine = model switch
         {
-            "Sql" => SqlDatabaseEngine.Create("prune", new() { MaintenanceInterval = TimeSpan.FromHours(1), CheckpointInterval = TimeSpan.FromHours(1) }),
             "KeyValuePair" => KeyValueDatabaseEngine.Create("prune", new() { MaintenanceInterval = TimeSpan.FromHours(1), CheckpointInterval = TimeSpan.FromHours(1) }),
             "Documents" => DocumentDatabaseEngine.Create("prune", new() { MaintenanceInterval = TimeSpan.FromHours(1), CheckpointInterval = TimeSpan.FromHours(1) }),
             _ => GraphDatabaseEngine.Create("prune", new() { MaintenanceInterval = TimeSpan.FromHours(1), CheckpointInterval = TimeSpan.FromHours(1) }),
@@ -39,27 +34,8 @@ public sealed class DatabaseIndexPruneTests
         var database = await engine.CreateDatabaseAsync("db");
         TransactionCoordinator coordinator;
         BTreeIndexManager indexes;
-        BTreeIndex? index = null;
         switch (database)
         {
-            case SqlDatabase sql:
-                coordinator = Coordinator(sql);
-                await using (var session = await sql.CreateSessionAsync())
-                {
-                    await session.ExecuteAsync("CREATE TABLE prune_probe(v BIGINT)");
-                    await session.ExecuteAsync("CREATE INDEX prune_probe ON prune_probe(v)");
-                }
-                // Attach a probe handle to the published tree. The owning SQL
-                // directory must prune these same pages through its callback;
-                // this does not depend on that directory's private CLR type.
-                var registrations = Catalog(sql).GetIndexRegistrations();
-                indexes = BTreeIndexManager.Create(new BTreeIndexManagerOptions
-                {
-                    Storage = Storage(coordinator), ExistingIndexes = registrations,
-                    TransactionSource = _ => throw new InvalidOperationException("The probe uses explicit storage brackets."),
-                });
-                indexes.TryGetIndex(registrations.Single().ObjectId, "prune_probe", out index).ShouldBeTrue();
-                break;
             case KeyValueDatabase keyValue:
                 coordinator = Coordinator(keyValue);
                 indexes = Indexes(keyValue);
@@ -79,13 +55,10 @@ public sealed class DatabaseIndexPruneTests
             default: throw new InvalidOperationException("Unknown B-tree model.");
         }
 
-        if (index is null)
-        {
-            var setup = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-            index = await coordinator.ApplyStatementAsync<BTreeIndex>(setup,
-                _ => indexes.CreateIndexAsync(setup, (ulong)long.MaxValue, new IndexDefinition("prune-probe")));
-            await coordinator.CommitAsync(setup);
-        }
+        var setup = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var index = await coordinator.ApplyStatementAsync<BTreeIndex>(setup,
+            _ => indexes.CreateIndexAsync(setup, (ulong)long.MaxValue, new IndexDefinition("prune-probe")));
+        await coordinator.CommitAsync(setup);
         var creator = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         await coordinator.CommitAsync(creator);
         var deleter = await coordinator.BeginAsync(IsolationLevel.Snapshot);
@@ -117,15 +90,11 @@ public sealed class DatabaseIndexPruneTests
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Coordinator")]
-    private static extern TransactionCoordinator Coordinator(SqlDatabase database);
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Coordinator")]
     private static extern TransactionCoordinator Coordinator(KeyValueDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Coordinator")]
     private static extern TransactionCoordinator Coordinator(DocumentDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Coordinator")]
     private static extern TransactionCoordinator Coordinator(GraphDatabase database);
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Catalog")]
-    private static extern SqlCatalog Catalog(SqlDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IndexManager")]
     private static extern BTreeIndexManager Indexes(KeyValueDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Catalog")]

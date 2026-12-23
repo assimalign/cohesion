@@ -1,4 +1,3 @@
-using Assimalign.Cohesion.Database.Sql.Catalog;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -15,7 +14,7 @@ internal sealed record SqlCreateViewPlan(SqlCatalogView View, bool OrReplace) : 
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogView View => _target.View;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogView View => _target.View;
         public bool OrReplace => _target.OrReplace;
     }
 }

@@ -2,8 +2,6 @@ using System.IO;
 
 using Assimalign.Cohesion.Database.Types;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal static class SqlReclamationRecord

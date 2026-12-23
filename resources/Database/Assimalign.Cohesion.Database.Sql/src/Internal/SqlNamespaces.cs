@@ -1,8 +1,6 @@
 using System;
 using System.Globalization;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>The engine's SQL namespace resolution and creation rule.</summary>

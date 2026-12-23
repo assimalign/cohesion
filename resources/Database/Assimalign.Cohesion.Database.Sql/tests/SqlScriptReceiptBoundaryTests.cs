@@ -5,11 +5,11 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
-using Codec = Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalog.ScriptReceiptCodec;
+using Codec = Assimalign.Cohesion.Database.Sql.Internal.SqlCatalog.ScriptReceiptCodec;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 

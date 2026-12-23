@@ -9,7 +9,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
@@ -121,8 +120,9 @@ public sealed class SqlOnUpdateTests : IDisposable
     [InlineData("SET DEFAULT", SqlCatalogReferentialAction.SetDefault)]
     [InlineData("RESTRICT", SqlCatalogReferentialAction.Restrict)]
     [InlineData("NO ACTION", SqlCatalogReferentialAction.NoAction)]
-    public async Task OpenAsync_CatalogAction_ShouldRetainMetadata(string action, SqlCatalogReferentialAction expected)
+    public async Task OpenAsync_CatalogAction_ShouldRetainMetadata(string action, object value)
     {
+        var expected = (SqlCatalogReferentialAction)value;
         // Arrange
         await using (var engine = CreateEngine())
         {

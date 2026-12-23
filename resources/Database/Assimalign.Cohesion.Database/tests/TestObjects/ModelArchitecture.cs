@@ -183,7 +183,9 @@ internal static class ModelArchitecture
         // Check the linked checksum as Storage. The journal recovery code also depends on FileSystem.
         if (normalized.EndsWith("/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/Crc32C.cs", StringComparison.Ordinal)) { return Layer.Storage; }
         if (normalized.Contains("/src/Internal/Storage/", StringComparison.Ordinal) || normalized.Contains("/src/Storage/", StringComparison.Ordinal)) { return Layer.Storage; }
-        if (normalized.Contains("/src/Internal/Catalog/", StringComparison.Ordinal) || normalized.Contains("/src/Catalog/", StringComparison.Ordinal)) { return Layer.Catalog; }
+        if (normalized.Contains("/src/Internal/Catalog/", StringComparison.Ordinal) || normalized.Contains("/src/Catalog/", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/Exceptions/SqlCatalogException.cs", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/Exceptions/KeyValueCatalogException.cs", StringComparison.Ordinal)) { return Layer.Catalog; }
         // Event throttles and their shared test assertions are infrastructure for every layer.
         if (normalized.EndsWith("/Assimalign.Cohesion.Database/shared/EventThrottle/DatabaseEventThrottle.cs", StringComparison.Ordinal)
             || normalized.EndsWith("/Assimalign.Cohesion.Database/shared/EventThrottleTests/EventThrottleAssertions.cs", StringComparison.Ordinal)) { return Layer.Infrastructure; }

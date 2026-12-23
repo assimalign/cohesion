@@ -1,4 +1,3 @@
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -15,7 +14,7 @@ internal sealed record SqlAddConstraintPlan(SqlCatalogTable Table, SqlConstraint
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogTable Table => _target.Table;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogTable Table => _target.Table;
         public global::Assimalign.Cohesion.Database.Sql.Language.SqlConstraintDefinition Constraint => _target.Constraint;
     }
 }

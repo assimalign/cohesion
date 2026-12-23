@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
@@ -39,7 +37,7 @@ internal record SqlGroupPlan(
         }
 
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlan Input => _target.Input;
-        public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogColumn> SourceColumns => _target.SourceColumns;
+        public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogColumn> SourceColumns => _target.SourceColumns;
         public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Internal.SqlRelationBinding>? Bindings => _target.Bindings;
         public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundKey> Keys => _target.Keys;
         public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Internal.SqlGroupAggregate> Aggregates => _target.Aggregates;

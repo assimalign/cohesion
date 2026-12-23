@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>A child query's output schema and plan, without a storage identity.</summary>
@@ -24,7 +22,7 @@ internal record SqlDerivedRelation(string Name, SqlPlan Query, IReadOnlyList<Sql
 
         public string Name => _target.Name;
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlan Query => _target.Query;
-        public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogColumn> Columns => _target.Columns;
+        public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogColumn> Columns => _target.Columns;
         public bool IsCorrelated => _target.IsCorrelated;
     }
 }

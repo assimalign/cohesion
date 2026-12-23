@@ -97,7 +97,7 @@ public sealed class SqlProgramLimitConformanceTests
     public void Encode_AtRecordLimit_ShouldAcceptLimitAndRejectOneMoreByte()
     {
         // Arrange
-        var table = new Catalog.SqlCatalogTable(1, "dbo", "t", [new Catalog.SqlCatalogColumn("v", new DatabaseTypeInfo(DatabaseType.String))]);
+        var table = new Internal.SqlCatalogTable(1, "dbo", "t", [new Internal.SqlCatalogColumn("v", new DatabaseTypeInfo(DatabaseType.String))]);
         var writer = new TransactionSequence(1);
         int overhead = SqlRowCodec.Encode(table, [""], writer).Length;
 
@@ -229,7 +229,7 @@ public sealed class SqlProgramLimitConformanceTests
         }
         else
         {
-            var table = new Catalog.SqlCatalogTable(1, "dbo", "t", name == "SetDefault"
+            var table = new Internal.SqlCatalogTable(1, "dbo", "t", name == "SetDefault"
                 ? [new("id", new(DatabaseType.Int32)), new("pid", new(DatabaseType.String)), new("value", new(DatabaseType.String))]
                 : [new("id", new(DatabaseType.Int32)), new("value", new(DatabaseType.String))]);
             size = SqlRowCodec.Encode(table, name == "SetDefault" ? [1, "", new string('v', 7300)] : [1, ""], new(1)).Length

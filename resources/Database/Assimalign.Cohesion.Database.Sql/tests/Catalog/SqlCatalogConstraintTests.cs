@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
@@ -19,8 +20,9 @@ public sealed class SqlCatalogConstraintTests
     [InlineData(SqlCatalogReferentialAction.NoAction)]
     [InlineData(SqlCatalogReferentialAction.SetNull)]
     [InlineData(SqlCatalogReferentialAction.SetDefault)]
-    public async Task Constraints_AfterUncheckpointedReopen_ShouldRetainDefinitionsAndAlterations(SqlCatalogReferentialAction action)
+    public async Task Constraints_AfterUncheckpointedReopen_ShouldRetainDefinitionsAndAlterations(object value)
     {
+        var action = (SqlCatalogReferentialAction)value;
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
         using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "constraints");

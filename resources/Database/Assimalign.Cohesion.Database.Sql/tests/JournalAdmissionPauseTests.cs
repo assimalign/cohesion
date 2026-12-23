@@ -131,7 +131,7 @@ public sealed class JournalAdmissionPauseTests
             writing.IsCompleted.ShouldBeFalse();
             // A metadata mutation also waits and can leave the pause independently.
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(guard.Token);
-            var schema = database.Catalog.CreateSchemaAsync(new Catalog.SqlCatalogNamespace("waiting"), cancel.Token).AsTask();
+            var schema = database.Catalog.CreateSchemaAsync(new Internal.SqlCatalogNamespace("waiting"), cancel.Token).AsTask();
             schema.IsCompleted.ShouldBeFalse();
             cancel.Cancel();
             // Inspect the original cancellation directly, after bounding completion.

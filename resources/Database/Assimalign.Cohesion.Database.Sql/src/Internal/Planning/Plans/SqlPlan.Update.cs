@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 [global::System.Diagnostics.DebuggerDisplay("SqlUpdatePlan")]
@@ -26,7 +24,7 @@ internal sealed record SqlUpdatePlan(
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogTable Table => _target.Table;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogTable Table => _target.Table;
         public global::System.Collections.Generic.IReadOnlyList<(int Ordinal, global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundExpression Value)> Assignments => _target.Assignments;
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundExpression? Where => _target.Where;
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlAccessPath Access => _target.Access;
