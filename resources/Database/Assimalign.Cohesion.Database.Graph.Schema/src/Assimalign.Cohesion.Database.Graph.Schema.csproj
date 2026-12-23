@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Assimalign.Cohesion.Database.Graph.Schema</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <CohesionProjectReference Include="Assimalign.Cohesion.Database" />
+    <CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.Language" />
+    <CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.Protocol" />
+    <CohesionProjectReference Include="Assimalign.Cohesion.Database.Types" />
+  </ItemGroup>
+</Project>

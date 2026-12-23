@@ -77,10 +77,11 @@
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Documents.Protocol" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Documents.Language" />
 
-        <!-- The Graph engine, ISO GQL subset, definition catalog, and adjacency storage. -->
+        <!-- The Graph engine, GQL, wire types and C# schema declarations. -->
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Graph" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Graph.Protocol" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Graph.Language" />
+        <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Graph.Schema" />
 
     </ItemGroup>
     <ItemGroup>

@@ -127,6 +127,7 @@ jobs:
             'Assimalign.Cohesion.Database.Graph.Client',
             'Assimalign.Cohesion.Database.Graph.Language',
             'Assimalign.Cohesion.Database.Graph.Protocol',
+            'Assimalign.Cohesion.Database.Graph.Schema',
             'Assimalign.Cohesion.Database.Hosting',
             'Assimalign.Cohesion.Database.Indexing',
             'Assimalign.Cohesion.Database.KeyValuePair',
