@@ -735,8 +735,8 @@ Unchanged declarations, removed elements, nullable-property relaxations, removed
 and removed implied labels scan no members under open semantics. A proposed closed type that
 loses a declaration, implied label or property must pass the same complete proof as a close.
 This includes selective DROP. Two matching declarations can still cover the same label or key.
-Other changes retain the existing owner-posting selection. Scalar declarations currently use exact types after
-CLR normalization, without scalar subtyping; changing the scalar type requires validation.
+Other changes retain the existing owner-posting selection. Changing a scalar type requires
+validation after [numeric store assignment](#numeric-store-assignment).
 New or strengthened edge declarations stream relationship-type postings and validate endpoints and properties; unchanged or relaxed declarations scan no edges. Skipping these scans preserves deployment availability
 when previously validated typed owners have grown beyond the work budget, and avoids holding
 the writer lock over unaffected postings. Every node write continues to enforce the published
@@ -992,8 +992,8 @@ reports structured CG03009 whether the owner is empty or populated.
 GraphConstraintMetadata persists the owner GUID, name, property key and optional type. A null
 type denotes existence (a non-null property is required); a type rule permits absent/null values.
 CreateConstraintAsync streams the owner's label or relationship-type postings, including self-loops,
-under the writer lock and latest visibility, refusing violations with CG03010. It never materializes
-the graph or the owner's entities and stops at the first violation; an empty type visits no nodes.
+under the writer lock and latest visibility. It retains only members that need new values,
+stops at the first violation with CG03010 and visits no nodes for an empty type.
 Validation on INSERT, SET, REMOVE and MERGE uses the same effective property metadata as unnamed rules.
 DELETE can remove constrained entities. Property validation now carries CG03003 in structured
 diagnostics with unprefixed message text; catalog caller-error translation preserves its actual
@@ -2282,9 +2282,8 @@ WHERE threads the same bindings through its scalar evaluator. All references are
 on empty matches or skipped branches. EXPLAIN runs the same binder and planner without writes.
 The [language dialect](../../Assimalign.Cohesion.Database.Graph.Language/docs/DIALECT.md#named-scalar-parameters)
 records sigils, case rules, runtime type preservation and the remaining syntax boundaries.
-`GraphDatabase.TypeOf` promotion is reused without normalizing runtime values: an Int32
-parameter satisfies an Int32 schema key and reads back as Int32, while Decimal compares with
-integral stored values. This implements the owner's default, pending confirmation.
+Typed and query parameters follow the same [numeric store assignment](#numeric-store-assignment)
+when written to a property. Comparisons use their exact numeric values.
 
 Non-null parameters in inline maps or either side of a WHERE property equality supply index
 anchors, just as literals do; null supplies no anchor. Plans are rebuilt on every execution.
@@ -3220,13 +3219,32 @@ are created, ordinary graph writes cannot address or change these result rows.
 ## Metadata and diagnostics
 
 Labels, relationship types and discovered property keys persist even when the last data object is
-deleted. Discovery sees the session snapshot. New data introduces ad-hoc definitions. A supplied
-property definition can require a value and its database scalar type; adding a constraint
-validates existing objects first. Unsigned integer values map to the next wider signed database
-type (`byte` to Int16, `ushort` to Int32, `uint` to Int64, `ulong` to Decimal); persisted CLR types
-remain unchanged. This conversion is a lossless database-type classification, not a store-time
-rewrite (#1235 owner default): GraphValueCodec carries the original unsigned CLR type. GraphHygieneTests
-pins all four maximum unsigned values through storage and GraphValueCodec.
+deleted. Discovery sees the session snapshot. New data introduces ad-hoc definitions. A property definition
+can require a non-null value and a scalar type.
+
+### Numeric store assignment
+
+The catalog projects numeric rules from graph types, constraints and property keys by label
+or relationship type. It builds the directory from live records on open. The schema writer
+checks its proposal under the writer lock. The transaction's outcome determines which
+directory the next writer uses. Independent rules retain separate entries even when identical.
+
+Assignment shares CAST's numeric conversions, with whole numbers in range for INT8 and INT16
+as well. The [dialect](../../Assimalign.Cohesion.Database.Graph.Language/docs/DIALECT.md#numeric-store-assignment)
+defines the rounding and range rules. A map is copied only for a conversion. The original
+runtime type survives when no numeric rule applies or `GraphDatabase.TypeOf` already matches.
+It classifies byte as Int16, ushort as Int32, uint as Int64 and ulong as Decimal (#1235).
+All applicable rules check the assigned value. SET compares it with the stored value before
+counting changes. MERGE assigns its pattern before forming its lock identity, index probe
+and creation values. MATCH and WHERE retain exact comparison.
+
+Schema validation collects changed entities in the statement's update buffer, once per identity.
+The work and memory budgets cover the scan, retained entities and updates. After all cursors
+close, ordinary versioned writes maintain the indexes in the schema transaction. Older snapshots
+see their versions. A failed assignment rolls back the schema and data together.
+
+### Property diagnostics
+
 Unsupported property types are refused. Dropping an unknown relationship type names it in
 the CG01002 diagnostic, as the unknown-label path does. Dropping an in-use label/type is refused. Schema ownership is
 enforced on drop and every alter/index/property-metadata path with `DatabaseObjectLockedException`,

@@ -189,6 +189,7 @@ public sealed partial class GraphSchema
             var matching = new List<GraphNodeTypeDeclaration>(node.Labels.Count);
             try
             {
+                var assigned = op.Updates.AssignExisting(node, token);
                 foreach (string label in node.Labels)
                 {
                     visit();
@@ -197,11 +198,11 @@ public sealed partial class GraphSchema
                         matching.Add(match);
                         foreach (var _ in match.Properties) { visit(); }
                         foreach (var _ in match.ImpliedLabels) { visit(); }
-                        GraphDatabase.ValidateNodeType(match, node.Labels, node.Properties, false, existingData: true);
+                        GraphDatabase.ValidateNodeType(match, node.Labels, assigned, false, existingData: true);
                     }
                 }
                 foreach (var _ in node.Properties) { visit(); }
-                GraphDatabase.ValidateClosedNode(matching, node.Labels, node.Properties, false);
+                GraphDatabase.ValidateClosedNode(matching, node.Labels, assigned, false);
             }
             catch (DatabaseException error) when (ConformanceFailure(error))
             { throw ExistingViolation(ErrorMessages.ClosedGraphTypeExistingNode, node.Id, error); }
@@ -217,7 +218,8 @@ public sealed partial class GraphSchema
                 try
                 {
                     foreach (var _ in edge.Properties) { visit(); }
-                    GraphDatabase.ValidateClosedEdge(name, edgeType, edge.Properties);
+                    var assigned = op.Updates.AssignExisting(edge, token);
+                    GraphDatabase.ValidateClosedEdge(name, edgeType, assigned);
                     visit();
                     var source = store.FindNode(edge.SourceId, latest);
                     var target = source;
@@ -225,15 +227,17 @@ public sealed partial class GraphSchema
                     if (source is { } from) { member?.RetainValue(GraphDatabase.Materialize(from), token); }
                     if (target is { } to && edge.SourceId != edge.TargetId) { member?.RetainValue(GraphDatabase.Materialize(to), token); }
                     foreach (var _ in edgeType!.Properties) { visit(); }
-                    GraphDatabase.ValidateEdgeType(edgeType, source?.Labels ?? [], target?.Labels ?? [], edge.Properties, false, existingData: true);
+                    GraphDatabase.ValidateEdgeType(edgeType, source?.Labels ?? [], target?.Labels ?? [], assigned, false, existingData: true);
                 }
                 catch (DatabaseException error) when (ConformanceFailure(error))
                 { throw ExistingViolation(ErrorMessages.ClosedGraphTypeExistingEdge, edge.Id, error); }
             }
         }
-
-        static bool ConformanceFailure(DatabaseException error) => error.Diagnostics.Count != 0 && error.Diagnostics[0].Code is "CG03010" or "CG03014";
-        static DatabaseException ExistingViolation(string format, ulong id, DatabaseException error)
-            => DatabaseException.CreateGraphFailure("CG03010", string.Format(CultureInfo.CurrentCulture, format, id, error.Diagnostics[0].Message));
     }
+
+    private static bool ConformanceFailure(DatabaseException error)
+        => error.Diagnostics.Count != 0 && error.Diagnostics[0].Code is "CG03003" or "CG03010" or "CG03014";
+
+    private static DatabaseException ExistingViolation(string format, ulong id, DatabaseException error, string code = "CG03010")
+        => DatabaseException.CreateGraphFailure(code, string.Format(CultureInfo.CurrentCulture, format, id, error.Diagnostics[0].Message));
 }

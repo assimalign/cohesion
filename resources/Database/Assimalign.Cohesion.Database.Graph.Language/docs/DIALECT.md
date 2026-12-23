@@ -175,7 +175,7 @@ Standalone commands run on the session's database:
 
 Types are BOOLEAN (alias BOOL), INT8, INT16, INT32, INT64 (aliases INTEGER and INT),
 FLOAT32, FLOAT64 (alias FLOAT), DECIMAL, STRING, VECTOR and POINT. Type rules allow absent/NULL properties;
-existence rules require non-NULL. Matching uses the stored scalar type without coercion.
+existence rules require non-NULL. A numeric declaration determines the type stored on assignment.
 These spellings follow the approved Neo4j-style DDL surface, with Cohesion's existing scalar
 storage types. INTEGER/INT mean Int64 here; CAST retains its documented Int32 meaning.
 UNIQUE, composite constraints, composite or relationship exact and trigram indexes, ISO CREATE GRAPH TYPE and
@@ -257,10 +257,33 @@ source-free projection names use the same escape. A missing closing quote is CG0
 Catalog metadata must fit one 8,092-byte encoded record; an oversized name or schema name
 fails with CG02009 and preserves the session (#1235).
 
-Unsigned property parameters retain their CLR types at storage. Type checking classifies
-byte as Int16, UInt16 as Int32, UInt32 as Int64 and UInt64 as Decimal without loss; it does
-not rewrite persisted values. GraphValueCodec preserves unsigned runtime types on the wire. This is the
-documented owner default for #1235, preserving #1146's value contract.
+### Numeric store assignment
+
+Graph types, named constraints and typed property keys use store assignment for numbers
+(ISO/IEC 39075). Neo4j property type constraints check the supplied type without converting
+the value. In Cohesion, INSERT, SET, MERGE and the typed API store a number in its declared
+type. Adding a label applies its rules to the node's properties.
+Later stages and RETURN see the assigned value. Assigning the same stored value counts no change.
+All declarations on the entity must agree.
+
+An integer target requires a whole number in range, including for INT8 and INT16.
+FLOAT32 and FLOAT64 round to the nearest representable value. Overflow to infinity and
+rounding a nonzero number to zero fail. DECIMAL takes an integer exactly and takes a
+floating number's shortest round-trip text exactly. For example, assigning `19.99` to
+DECIMAL stores the decimal value 19.99. Strings never become numbers on assignment.
+
+Undeclared properties and numbers that already satisfy their declaration retain their
+runtime types. A byte satisfies INT16, UInt16 satisfies INT32, UInt32 satisfies INT64
+and UInt64 satisfies DECIMAL. GraphValueCodec preserves unsigned runtime types on the wire.
+
+MERGE assigns the pattern values using its labels or relationship type before matching
+or creating. MATCH and WHERE compare exact values. To find a stored DECIMAL 19.99, use
+`WHERE n.price = CAST(19.99 AS DECIMAL)` or pass a decimal parameter. The FLOAT64
+literal `19.99` compares unequal.
+
+Declaring or changing a numeric rule assigns existing values in the same transaction.
+If any value fails to fit or another rule conflicts, the statement changes neither
+the schema nor the data.
 
 ## Storage integrity errors (#1160)
 
@@ -1478,8 +1501,8 @@ Names bind by their exact, case-sensitive bare name; one leading sigil on a map 
 `$1` binds key `"1"`, never a positional slot. Supplied NULL is bound; unused values are ignored.
 Normalized-key collisions fail with CG01014, missing bindings with CG05001, and unsupported
 or non-finite values with CG03003, all while planning. EXPLAIN applies the same checks.
-Runtime scalar types are preserved (including Int32 and Decimal); schema type matching uses the
-typed graph API's promotion. Value expressions admit lists and maps. Pattern property
+Parameters keep their runtime scalar types during evaluation. Property writes apply
+[numeric store assignment](#numeric-store-assignment). Value expressions admit lists and maps. Pattern property
 maps remain scalar-only. See
 [DESIGN.md](DESIGN.md#named-scalar-parameters-1102-1138) for the complete contract and hand-offs.
 `$$name` and `(n $props)` remain CK00001; bare sigils and parameters in

@@ -34,6 +34,7 @@ internal sealed record CatalogRecord
 
     public GraphLabelMetadata? Label => _definition is GraphLabelMetadata label ? label : null;
     public GraphRelationshipTypeMetadata? RelationshipType => _definition is GraphRelationshipTypeMetadata type ? type : null;
+    internal GraphPropertyKeyMetadata? PropertyRule => _property;
     public GraphPropertyKeyMetadata? Property => _index is null ? _property : null;
     public GraphIndexMetadata? Index => _definition is GraphIndexMetadata index ? index : null;
     public GraphConstraintMetadata? Constraint => _property is { } property && _index is { } index

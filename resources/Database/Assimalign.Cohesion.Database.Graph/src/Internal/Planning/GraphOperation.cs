@@ -96,6 +96,7 @@ internal sealed class GraphOperation
     internal DateTimeOffset TransactionStart { get; }
     internal GraphEvaluationContext EvaluationContext => new(TransactionStart, Database, this);
     internal GraphUpdates Updates { get; }
+    internal GraphNumberRules NumberRules => Database.Catalog.Numbers(Context);
 
 #if DEBUG
     private bool _writerLockHeld;

@@ -44,7 +44,7 @@ public sealed partial class GraphDatabase
                 matching.Add(nodeType);
                 ValidateNodeType(nodeType, labels, properties, deferRequired, existingData: false);
             }
-            ValidateIndependentProperties(metadata.Value.Id, properties, operation, deferRequired);
+            ValidateIndependentProperties(metadata.Value.Id, label, properties, operation, deferRequired);
         }
         CheckPropertyTokens(operation, properties, token);
         ValidateClosedNode(matching, labels, properties, deferRequired);
@@ -123,11 +123,11 @@ public sealed partial class GraphDatabase
             }
             if (sourceLabels is not null && targetLabels is not null)
             { ValidateEdgeType(edgeType, sourceLabels, targetLabels, properties, deferRequired, false); }
-            else { ValidateEdgeProperties(edgeType, properties, deferRequired, false); }
+            else { ValidateEdgeProperties(edgeType, properties, deferRequired); }
         }
         CheckPropertyTokens(operation, properties, token);
         ValidateClosedEdge(type, edgeType, deferRequired ? null : properties);
-        ValidateIndependentProperties(metadata.Value.Id, properties, operation, deferRequired);
+        ValidateIndependentProperties(metadata.Value.Id, type, properties, operation, deferRequired);
         return metadata.Value.Id;
     }
 

@@ -54,6 +54,7 @@ internal sealed class GraphUpdates : IDisposable
     internal async ValueTask<GraphNode> CreateNodeAsync(IReadOnlyList<string> labels,
         IReadOnlyDictionary<string, object?> properties, CancellationToken token, bool deferRequired = false)
     {
+        properties = _operation.AssignNumbers(labels, null, properties);
         await _database.ValidateNodeAsync(_operation, labels, properties, token, deferRequired).ConfigureAwait(false);
         var node = new GraphNode(new GraphNodeId((ulong)_database.DataStorage.ReserveTransactionSequence()),
             Array.AsReadOnly(labels.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()),
@@ -67,6 +68,7 @@ internal sealed class GraphUpdates : IDisposable
     internal async ValueTask<GraphRelationship> CreateRelationshipAsync(GraphNode source, GraphNode target, string type,
         IReadOnlyDictionary<string, object?> properties, CancellationToken token, bool deferRequired = false)
     {
+        properties = _operation.AssignNumbers(null, type, properties);
         var typeId = await _database.ValidateRelationshipAsync(_operation, type, properties, token, deferRequired,
             ((GraphNode)Current(source)!).Labels, ((GraphNode)Current(target)!).Labels).ConfigureAwait(false);
         var from = source.Id;
@@ -662,6 +664,8 @@ internal sealed class GraphUpdates : IDisposable
                     if (FindNode(node.Id.Value) is null)
                     { throw new GraphPlanningException("CG03003", ErrorMessages.EntityBindingRequired, location); }
                     var replacement = (GraphNode)update(value);
+                    var assigned = _operation.AssignNumbers(replacement.Labels, null, replacement.Properties);
+                    if (!ReferenceEquals(assigned, replacement.Properties)) { replacement = replacement with { Properties = assigned }; }
                     if (!node.Labels.SequenceEqual(replacement.Labels) || !Identical(node.Properties, replacement.Properties))
                     {
                         if (removesLabels && !ReferenceEquals(node.Labels, replacement.Labels))
@@ -676,6 +680,8 @@ internal sealed class GraphUpdates : IDisposable
                     if (FindRelationship(relationship.Id.Value) is null)
                     { throw new GraphPlanningException("CG03003", ErrorMessages.EntityBindingRequired, location); }
                     var replacement = (GraphRelationship)update(value);
+                    var assigned = _operation.AssignNumbers(null, replacement.Type, replacement.Properties);
+                    if (!ReferenceEquals(assigned, replacement.Properties)) { replacement = replacement with { Properties = assigned }; }
                     if (!Identical(relationship.Properties, replacement.Properties))
                     {
                         RecordChange(false, relationship.Id.Value);
@@ -843,6 +849,39 @@ internal sealed class GraphUpdates : IDisposable
             { binding[name] = Refresh(binding[name], nodes, relationships, refreshed, aliases); }
             bindingMemory?.RetainValue(binding, token);
         }
+    }
+
+    // A schema scan can visit the same node through several labels. Keep just
+    // its final assignment in the charged statement overlay. Publish only after
+    // every scan has disposed its cursor, using the normal version and index writes.
+    internal bool HasAssignments => _nodes.Count != 0 || _relationships.Count != 0;
+
+    internal IReadOnlyDictionary<string, object?> AssignExisting(StoredGraphNode node, CancellationToken token)
+    {
+        if (_nodes.TryGetValue(node.Id, out var pending)) { return pending.Properties; }
+        var properties = _operation.AssignNumbers(node.Labels, null, node.Properties);
+        if (!ReferenceEquals(node.Properties, properties))
+        {
+            _operation.QueryBudget!.Consume();
+            var assigned = GraphDatabase.Materialize(node) with { Properties = properties };
+            AccountEntity(true, node.Id, assigned, token);
+            _nodes.Add(node.Id, assigned);
+        }
+        return properties;
+    }
+
+    internal IReadOnlyDictionary<string, object?> AssignExisting(StoredGraphRelationship edge, CancellationToken token)
+    {
+        if (_relationships.TryGetValue(edge.Id, out var pending)) { return pending.Properties; }
+        var properties = _operation.AssignNumbers(null, edge.Type, edge.Properties);
+        if (!ReferenceEquals(edge.Properties, properties))
+        {
+            _operation.QueryBudget!.Consume();
+            var assigned = GraphDatabase.Materialize(edge) with { Properties = properties };
+            AccountEntity(false, edge.Id, assigned, token);
+            _relationships.Add(edge.Id, assigned);
+        }
+        return properties;
     }
 
     internal async ValueTask<long> PublishAsync(CancellationToken token)

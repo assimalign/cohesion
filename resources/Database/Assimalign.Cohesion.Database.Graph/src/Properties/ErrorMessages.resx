@@ -7,8 +7,14 @@
   <data name="SchemaNameMissing" xml:space="preserve"><value>{0} '{1}' does not exist in this database.</value></data>
   <data name="ConstraintConflict" xml:space="preserve"><value>A constraint or property definition already constrains '{0}' with an incompatible type or the same constraint kind.</value></data>
   <data name="ConstraintTypeUnsupported" xml:space="preserve"><value>Property type '{0}' is not supported by graph storage.</value></data>
-  <data name="ConstraintDataViolation" xml:space="preserve"><value>Existing data violates constraint '{0}' on property '{1}'.</value></data>
   <data name="GraphTypeAbsentForClose" xml:space="preserve"><value>Closing a graph type requires a current graph type.</value></data>
+  <data name="RequiredGraphProperty" xml:space="preserve"><value>Property '{0}' is missing or NULL. '{1}' requires a non-null value.</value></data>
+  <data name="GraphPropertyMismatch" xml:space="preserve"><value>Property '{0}' on '{1}' requires {2}. The value has type {3}.</value></data>
+  <data name="GraphNumberOutOfRange" xml:space="preserve"><value>Property '{0}' on '{1}' requires {2}. The value {3} does not fit.</value></data>
+  <data name="GraphImpliedLabelMissing" xml:space="preserve"><value>Node type '{0}' requires the missing label '{1}'.</value></data>
+  <data name="ConstraintDataViolation" xml:space="preserve"><value>Cannot apply constraint '{0}'. {1}</value></data>
+  <data name="ExistingGraphNode" xml:space="preserve"><value>Existing graph data violates a property rule on node {0}. {1}</value></data>
+  <data name="ExistingGraphRelationship" xml:space="preserve"><value>Existing graph data violates a property rule on relationship {0}. {1}</value></data>
   <data name="ClosedGraphTypeExistingNode" xml:space="preserve"><value>Node {0} violates the proposed graph type. {1}</value></data>
   <data name="ClosedGraphTypeExistingEdge" xml:space="preserve"><value>Relationship {0} violates the proposed graph type. {1}</value></data>
   <data name="GraphTypeScalarInvalid" xml:space="preserve"><value>Graph types support only the graph scalar property types.</value></data>
@@ -16,7 +22,6 @@
   <data name="GraphTypeRecordInvalid" xml:space="preserve"><value>The graph type catalog record is malformed.</value></data>
   <data name="GraphTypeChangeInvalid" xml:space="preserve"><value>The graph type {0} operation cannot apply to element type '{1}'.</value></data>
   <data name="GraphTypeReferenceMissing" xml:space="preserve"><value>Edge type '{0}' references an absent node type.</value></data>
-  <data name="GraphTypeViolation" xml:space="preserve"><value>Node type '{0}' requires label or property '{1}' with its declared type and nullability.</value></data>
   <data name="ClosedNodeMembership" xml:space="preserve"><value>No node type identifies the node with labels [{0}].</value></data>
   <data name="ClosedNodeLabel" xml:space="preserve"><value>No matching node type declares or implies label '{0}'.</value></data>
   <data name="ClosedNodeProperty" xml:space="preserve"><value>No matching node type declares property '{0}'.</value></data>
@@ -26,7 +31,6 @@
   <data name="ClosedRelationshipToken" xml:space="preserve"><value>A closed graph type forbids discovery of relationship type token '{0}'.</value></data>
   <data name="ClosedPropertyToken" xml:space="preserve"><value>A closed graph type forbids discovery of property key token '{0}'.</value></data>
   <data name="GraphEdgeEndpointViolation" xml:space="preserve"><value>Edge type '{0}' requires source node type '{1}' and target node type '{2}'.</value></data>
-  <data name="GraphEdgePropertyViolation" xml:space="preserve"><value>Edge type '{0}' requires property '{1}' with its declared type and nullability.</value></data>
   <data name="TextIndexKindInvalid" xml:space="preserve"><value>Invalid graph index kind.</value></data>
   <data name="CatalogFormatUnsupported" xml:space="preserve"><value>This engine supports only format 9 of the Graph catalog. Found format {0}. Recreate the database.</value></data>
   <data name="CatalogIndexPropertyMismatch" xml:space="preserve"><value>Index '{0}' already identifies property '{1}' with a fixed index kind.</value></data>
@@ -218,7 +222,6 @@
   <data name="ShortestPathDirectionInvalid" xml:space="preserve"><value>A shortest-path search requires a defined graph direction.</value></data>
   <data name="GraphDatabaseTraverseAsyncDatabase" xml:space="preserve"><value>CG05001: Traversal depth and direction must be valid.</value></data>
   <data name="DatabaseRequireOwnSessionDatabase" xml:space="preserve"><value>CG07005: The session belongs to another database or engine.</value></data>
-  <data name="ValidatePropertiesAsyncDatabase" xml:space="preserve"><value>Property '{0}' does not match the graph definition.</value></data>
   <data name="GraphDatabaseTypeOfDatabase" xml:space="preserve"><value>CG03003: Unsupported graph property value.</value></data>
   <data name="GraphDatabaseLockWriterAsyncDatabase" xml:space="preserve"><value>The graph operation's transaction ended while waiting for the writer lock.</value></data>
   <data name="EngineDropDatabaseCoreAsyncFailure" xml:space="preserve"><value>Database '{0}' does not exist.</value></data>
@@ -231,7 +234,6 @@
   <data name="SessionDisposeAsyncCoreDatabase" xml:space="preserve"><value>The graph session closed while the operation was running.</value></data>
   <data name="GraphQueryRequestFromGqlDatabaseParse" xml:space="preserve"><value>GQL parse error {0}: {1}</value></data>
   <data name="SchemaSavePropertyKeyAsyncDatabase" xml:space="preserve"><value>Property type '{0}' is not supported by graph storage.</value></data>
-  <data name="SchemaSavePropertyKeyAsyncDatabase2" xml:space="preserve"><value>Existing graph data violates property '{0}'.</value></data>
   <data name="GraphSchemaDropLabelAsyncDatabase" xml:space="preserve"><value>The label is in use.</value></data>
   <data name="DropRelationshipTypeAsyncDatabase" xml:space="preserve"><value>The relationship type is in use.</value></data>
   <data name="GraphSchemaLabelDatabase" xml:space="preserve"><value>Unknown label '{0}'.</value></data>
