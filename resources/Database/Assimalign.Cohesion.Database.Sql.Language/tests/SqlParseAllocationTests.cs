@@ -9,6 +9,8 @@ using Xunit.Abstractions;
 
 namespace Assimalign.Cohesion.Database.Sql.Language.Tests;
 
+[CollectionDefinition(nameof(SqlParseAllocationTests), DisableParallelization = true)]
+[Collection(nameof(SqlParseAllocationTests))]
 public sealed class SqlParseAllocationTests : IClassFixture<SqlParseAllocationTests.Warmup>
 {
     private const int iterations = 64;
@@ -29,7 +31,7 @@ public sealed class SqlParseAllocationTests : IClassFixture<SqlParseAllocationTe
         { "CREATE TABLE t (id INT PRIMARY KEY, pid INT, v INT CHECK (v > 0), CONSTRAINT fk FOREIGN KEY (pid) REFERENCES p (id), UNIQUE (pid, v));", 3_224 },
         { "MERGE INTO t USING s ON t.id=s.id WHEN MATCHED THEN UPDATE SET v=s.v WHEN NOT MATCHED THEN INSERT (id,v) VALUES (s.id,s.v) RETURNING id;", 2_952 },
         { "SELECT row_number() OVER w, sum(v) OVER (PARTITION BY a ORDER BY b) FROM t WINDOW w AS (PARTITION BY a ORDER BY b);", 3_280 },
-        { "SELECT * FROM JSON_TABLE(d, '$[*]' PASSING 1 AS n COLUMNS (i FOR ORDINALITY, a INT PATH '$.a', NESTED PATH '$.b[*]' COLUMNS (b TEXT PATH '$'))) jt;", 4_304 },
+        { "SELECT * FROM JSON_TABLE(d, '$[*]' PASSING 1 AS n COLUMNS (i FOR ORDINALITY, a INT PATH '$.a', NESTED PATH '$.b[*]' COLUMNS (b TEXT PATH '$'))) jt;", 4_208 },
     };
 
     // Each QueryStatement creates a ConcurrentBag<Diagnostic>. Its ThreadLocal ID
@@ -53,6 +55,13 @@ public sealed class SqlParseAllocationTests : IClassFixture<SqlParseAllocationTe
             for (int i = 0; i < statements.Length; i++) { statements[i] = new SqlQueryStatement(expression); }
             GC.KeepAlive(statements);
         }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Allocation measurement: the test host excludes background-GC counter artifacts")]
+    public void TestHost_AllocationMeasurement_ShouldDisableBackgroundGc()
+    {
+        GC.GetConfigurationVariables().TryGetValue("ConcurrentGC", out object? enabled).ShouldBeTrue();
+        enabled.ShouldBeOfType<bool>().ShouldBeFalse();
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Parse: syntax tree allocations match the Release budget")]
