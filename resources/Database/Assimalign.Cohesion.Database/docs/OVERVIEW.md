@@ -19,7 +19,8 @@ child-owned vocabulary the contracts speak (`TransactionId` and `TransactionStat
 Database instances expose a nullable immutable `Provisioning` observation for model-owned deferred work: operation/object, step position, row progress and failure code. Hosting consumes it through the root. Application Build accepts a caller cancellation token, handed to engine factories through their application context (49a).
 
 Model servers require a configured listener. Applications can supply any compatible duplex
-listener or use Database.Tcp's `Listen(Uri)` to configure plain TCP.
+listener or use [Database.Tcp](../../Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md)
+for plain TCP or TLS.
 
 ## Scope
 
@@ -149,9 +150,10 @@ Root integration tests cover all four B-tree model engines' coordinator purge bi
 the current manager after catalog/store reattachment. No new root public API is introduced;
 the shared Indexing and Transactions packages own bounded pruning and its safe horizon.
 
-All five server-options leaves inherit DatabaseServerOptions. Database.Tcp provides generic
-Listen(Uri), retaining the concrete options type, and is public in App.Database (#1391, D7 B).
-The SQL-specific TCP integration is removed; import Assimalign.Cohesion.Database for the helper.
+The server options for all five models derive from `DatabaseServerOptions`.
+Import `Assimalign.Cohesion.Database` for
+[plain TCP and TLS listeners](../../Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md).
+Both `Listen` overloads return the concrete options type.
 
 ## Error and construction conventions (#1470)
 
@@ -203,6 +205,5 @@ The shared abstract DatabaseServerOptions carries the concrete-first deviation m
 represents the five sealed model options. The release inventory, Database CI project matrix and
 solution entries name Database.Tcp. SDK smoke watches its source, and the Linux NativeAOT job
 publishes and runs its five-model handshake/Ping guard with compiler and trimming warnings refused.
-The installed-SDK acceptance fixture compiles without explicit model or transport references and
-serves KeyValuePair, Graph and Blob through the framework-public Listen(Uri) extension. Public
-signatures, option defaults, coded refusals, protocol layouts and storage formats remain unchanged.
+The SDK fixture uses only framework references. It serves KeyValuePair, Graph and Blob
+over plain TCP and Documents over TLS.

@@ -9,5 +9,6 @@
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.Blob" />
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.KeyValuePair" />
     <CohesionProjectReference Include="Assimalign.Cohesion.Connections.Tcp" />
+    <CohesionProjectReference Include="Assimalign.Cohesion.Connections.Security" />
   </ItemGroup>
 </Project>

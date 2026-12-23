@@ -82,8 +82,8 @@ See [`docs/OVERVIEW.md`](docs/OVERVIEW.md) and [`docs/DESIGN.md`](docs/DESIGN.md
 
 ## Shared TCP SDK acceptance
 
-The separate TCP SDK fixture has no project/package references. Its compiler-reference artifact
-proves Database.Tcp is public in App.Database while Connections.Tcp stays runtime-private. Its
-process starts KeyValuePair, Graph and Blob servers through the ordinary `AddServer`/`Listen`
-builder calls. The test awaits explicit READY, authenticates and requires Pong for every model,
-then sends STOP and requires clean shutdown. Operation and cleanup budgets are hang guards.
+The [TCP SDK fixture](fixtures/Assimalign.Cohesion.Database.TcpSdkHost/README.md) uses only
+SDK framework references. It checks compiler visibility of `Database.Tcp` and
+`Connections.Security` and runtime-only delivery of `Connections.Tcp`. The parent checks
+authentication and Ping over plain TCP for KeyValuePair, Graph and Blob and over TLS
+for Documents. It verifies the server certificate against the SHA-256 hash in `READY`.

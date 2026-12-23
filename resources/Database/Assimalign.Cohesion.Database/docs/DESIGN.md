@@ -1676,9 +1676,9 @@ B-tree manager. Indexing DESIGN owns the physical rollback decision #1393 and pr
 ## Explicit server listeners
 
 Server creation snapshots the options, validates the timer and session limits, and refuses a
-missing listener with `CK08001`. To configure plain TCP, call Database.Tcp's `Listen(Uri)`.
-For TLS or another transport, supply a listener configured for it. The server owns the bind, drain,
-and terminal disposal of the listener. Multiple servers on the same host need distinct bind
+missing listener with `CK08001`. Call `server.Listen(endpoint)` for plain TCP or
+`server.Listen(endpoint, tlsOptions)` for TLS. For another transport, supply a compatible
+listener. The server binds, drains and disposes the listener. Multiple servers need distinct bind
 addresses. A duplicate bind reports `AddressAlreadyInUse`, and host startup rolls back the bind
 that succeeded.
 
@@ -1706,19 +1706,9 @@ for shutdown. TerminalDrainLinger remains on the model leaves, default two secon
 still snapshots every value before validation and owns the transferred listener through stop.
 No public Database interface is added; the count remains five.
 
-Database.Tcp replaces Database.Sql.Tcp. Its root-namespace extension
-Listen<TOptions>(this TOptions options, Uri endpoint) where TOptions : DatabaseServerOptions
-returns that same concrete options instance. AddServer(configure) and AddServer(factory) retain
-their existing ownership rules. Engines still reference generic Connections, never the TCP
-integration. App.Database publicly carries Database.Tcp; Connections.Tcp stays runtime-private.
-Consumer source migrates its package reference and imports Assimalign.Cohesion.Database.
-
-Binding preserves the previous SQL helper: Uri.IdnHost, literal IPv4/IPv6, localhost -> IPv4
-loopback, wildcard -> Any; DNS names are refused synchronously with CK07101. Endpoint URIs
-must be absolute, have a host and explicit positive port, and have no user information, query or
-fragment. Port zero remains invalid for a resolved endpoint URI; transport-level ephemeral binds
-remain available through the generic listener option. The old Sql.Tcp design's port-zero claim
-was inconsistent with Uri.ThrowIfNotEndpoint and is not carried forward.
+Both [Database.Tcp listener methods](../../Assimalign.Cohesion.Database.Tcp/docs/DESIGN.md#listener-composition)
+return the same concrete options instance. The application selects plain TCP or TLS.
+The engine uses the generic connection contracts.
 
 Missing Listener, invalid MaxSessions and invalid timers report model, engine and the exact
 option as ParamName, with kernel resx codes CK08001, CK08002 and CK08003. Existing timer
@@ -1804,9 +1794,8 @@ The shared abstract DatabaseServerOptions carries the concrete-first deviation m
 represents the five sealed model options. The release inventory, Database CI project matrix and
 solution entries name Database.Tcp. SDK smoke watches its source, and the Linux NativeAOT job
 publishes and runs its five-model handshake/Ping guard with compiler and trimming warnings refused.
-The installed-SDK acceptance fixture compiles without explicit model or transport references and
-serves KeyValuePair, Graph and Blob through the framework-public Listen(Uri) extension. Public
-signatures, option defaults, coded refusals, protocol layouts and storage formats remain unchanged.
+The SDK fixture uses only framework references. It serves KeyValuePair, Graph and Blob
+over plain TCP and Documents over TLS.
 
 ## Savepoint conformance assertions (#1726)
 

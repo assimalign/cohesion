@@ -3029,8 +3029,7 @@ no lock is held across callbacks or transport I/O. Soft stop permits the gracefu
 retains that notice after authentication, even before the ready loop begins.
 Capacity refusals follow the same rule without creating a session. They enter the rejection
 registry before I/O, and Stop joins them after joining the accept loop. Every resource release is
-attempted even when an earlier disposal fails. This Database-side close rule unblocks #1087;
-Connections.Tcp's transport disposal contract remains #1086.
+attempted even when an earlier disposal fails.
 
 TerminalDrainLinger defaults to two seconds and begins after output completion, including for
 capacity refusals. It bounds only the peer-close wait; ShutdownDrainTimeout remains the outer
@@ -4342,19 +4341,9 @@ still snapshots every value before validation and owns the transferred listener 
 Server creation validates timer and session limits before checking for a configured listener.
 No public Database interface is added; the count remains five.
 
-Database.Tcp replaces Database.Sql.Tcp. Its root-namespace extension
-Listen<TOptions>(this TOptions options, Uri endpoint) where TOptions : DatabaseServerOptions
-returns that same concrete options instance. AddServer(configure) and AddServer(factory) retain
-their existing ownership rules. Engines still reference generic Connections, never the TCP
-integration. App.Database publicly carries Database.Tcp; Connections.Tcp stays runtime-private.
-Consumer source migrates its package reference and imports Assimalign.Cohesion.Database.
-
-Binding preserves the previous SQL helper: Uri.IdnHost, literal IPv4/IPv6, localhost -> IPv4
-loopback, wildcard -> Any; DNS names are refused synchronously with CK07101. Endpoint URIs
-must be absolute, have a host and explicit positive port, and have no user information, query or
-fragment. Port zero remains invalid for a resolved endpoint URI; transport-level ephemeral binds
-remain available through the generic listener option. The old Sql.Tcp design's port-zero claim
-was inconsistent with Uri.ThrowIfNotEndpoint and is not carried forward.
+Both [Database.Tcp listener methods](../../Assimalign.Cohesion.Database.Tcp/docs/DESIGN.md#listener-composition)
+return the same concrete options instance. The application selects plain TCP or TLS.
+The engine uses the generic connection contracts.
 
 Missing Listener, invalid MaxSessions and invalid timers report model, engine and the exact
 option as ParamName, with kernel resx codes CK08001, CK08002 and CK08003. Existing timer

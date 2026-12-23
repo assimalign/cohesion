@@ -473,9 +473,10 @@ format change or new wire message is added.
 
 Pool return now rolls back unfinished SQL/Graph transactions using server status before reusing a session; uncertified sessions are discarded (#1540).
 
-All five server-options leaves inherit DatabaseServerOptions. Database.Tcp provides generic
-Listen(Uri), retaining the concrete options type, and is public in App.Database (#1391, D7 B).
-The SQL-specific TCP integration is removed; import Assimalign.Cohesion.Database for the helper.
+The server options for all five models derive from `DatabaseServerOptions`.
+Import `Assimalign.Cohesion.Database` for
+[plain TCP and TLS listeners](../../Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md).
+Both `Listen` overloads return the concrete options type.
 
 ## Error and construction conventions (#1470)
 

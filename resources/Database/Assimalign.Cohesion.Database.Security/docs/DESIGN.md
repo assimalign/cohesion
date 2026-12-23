@@ -106,5 +106,6 @@ One abstract base plus one branch-free internal implementation — nothing to tr
   security satellites, which were removed in the model consolidation.
 - No credential storage or key material (see `Security.DataProtection` at the
   platform level for that machinery).
-- No transport security: TLS belongs to `Connections.Security` under the server's
-  listener, not to database authentication.
+- No transport security. TLS belongs to the server's listener, whose options also request
+  and validate client certificates. The authenticator receives no certificate and still
+  decides whether to accept the principal.

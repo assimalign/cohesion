@@ -2,8 +2,6 @@ using System;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,22 +13,19 @@ using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Database.Tcp.AotSample;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 [Collection(nameof(SqlDatabaseEventSourceCollection))]
 public sealed class SqlServerTlsTerminalTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql.Client] - TLS missing databases retain their terminal code for at least 200 refusals",
-        Skip = "#1086 (Connections owner): TlsConnection completes SslStream without completing inner TCP output; Database-only fixes still lose terminal errors.")]
+    [Fact(DisplayName = "Cohesion Test [Sql.Client] - TLS missing databases retain their terminal code for at least 200 refusals")]
     public async Task ConnectAsync_RepeatedUnknownDatabaseOverTls_ShouldPreserveTerminalCode()
     {
         // Arrange: exercise the production Connections.Security decorator over real TCP.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var ephemeral = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        using var certificate = X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx), password: null);
+        using var certificate = TcpTestCertificate.Create();
         var tcp = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
         await using var listener = tcp.UseTls(new()
         {
@@ -45,14 +40,7 @@ public sealed class SqlServerTlsTerminalTests
         await using var client = SqlClient.Create(new()
         {
             Settings = new DatabaseConnectionSettings { Database = "absent", EndPoint = listener.EndPoint, MaxPoolSize = 1 },
-            ConnectionFactory = new TcpConnectionFactory().UseTls(new()
-            {
-                AuthenticationOptions = new SslClientAuthenticationOptions
-                {
-                    TargetHost = "localhost",
-                    RemoteCertificateValidationCallback = static (_, _, _, _) => true,
-                },
-            }),
+            ConnectionFactory = new TcpConnectionFactory().UseTls(TcpTestCertificate.ClientOptions(certificate)),
         });
         var elapsed = Stopwatch.StartNew();
         int refusals = 0;

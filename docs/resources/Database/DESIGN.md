@@ -344,8 +344,8 @@ facts it depicts are stated here in prose so the section stands without it:
   codes while leaving the session reusable. `Documents.Client` and `Graph.Client` are NuGet-only,
   outside `App.Database`.
 - **Transport selection belongs to the composition root.** All engine servers accept
-  `IDuplexConnectionListener`; `Database.Tcp` supplies the existing `Listen(Uri)` convenience
-  for consumers that choose TCP. Engine packages reference no concrete transport.
+  `IDuplexConnectionListener`. `Database.Tcp` supplies plain TCP and TLS listeners.
+  Engine packages reference no concrete transport.
 - **Wire version is 3.0** for all models. Startup and Ready require counted capability lists.
   Servers reject incompatible versions before authentication. See the
   [shared negotiation contract](../../../resources/Database/Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#statement-diagnostics).
@@ -434,8 +434,9 @@ The internal `DatabaseAdminEndpointService` uses private Web routes for health, 
 liveness. `DatabaseApplicationContext.GetHealthAsync` reports on engines, databases and the
 host's accept gate. The process check belongs only to HTTP.
 
-Each model server requires a listener supplied by the application. Database.Tcp's `Listen(Uri)`
-configures a plain TCP listener. Multiple servers need distinct bind addresses. If two servers
+Each model server requires a listener supplied by the application. Call `server.Listen(endpoint)`
+for plain TCP or `server.Listen(endpoint, tlsOptions)` for TLS.
+Multiple servers need distinct bind addresses. If two servers
 try to bind the same address, startup fails and the host rolls back the first bind.
 
 The framework-owned `Assimalign.Cohesion.Database.Application` executable is deleted; #973

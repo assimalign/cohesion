@@ -9,6 +9,9 @@
     <SelfContained>true</SelfContained>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../Assimalign.Cohesion.Database.Tcp/samples/Assimalign.Cohesion.Database.Tcp.AotSample/TcpTestCertificate.cs" Link="TcpTestCertificate.cs" />
+  </ItemGroup>
   <!-- Record real compiler inputs before trimming or runtime resolution could hide visibility. -->
   <Target Name="WriteTcpSdkCompilerClosure" AfterTargets="ResolveAssemblyReferences">
     <ItemGroup>

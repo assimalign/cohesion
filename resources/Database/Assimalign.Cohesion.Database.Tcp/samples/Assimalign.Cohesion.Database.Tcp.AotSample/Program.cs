@@ -13,6 +13,16 @@ for (int model = 0; model < TcpServerSmoke.Models.Length; model++)
     Console.WriteLine(TcpServerSmoke.Models[model] + ": TCP handshake and Ping passed.");
 }
 Console.WriteLine("Database.Tcp NativeAOT: 5/5 model servers passed.");
+using (var certificate = TcpTestCertificate.Create())
+{
+    for (int model = 0; model < TcpServerSmoke.Models.Length; model++)
+    {
+        var result = await TcpServerSmoke.RunAsync(model, timeout.Token, certificate: certificate);
+        if (!result.Responses.SequenceEqual(new[] { ProtocolMessageType.Authenticate, ProtocolMessageType.Ready, ProtocolMessageType.Pong }))
+        { throw new InvalidOperationException($"{TcpServerSmoke.Models[model]} failed its TLS handshake and Ping."); }
+    }
+}
+Console.WriteLine("Database.Tcp NativeAOT: 5/5 model servers passed over TLS.");
 for (int model = 0; model < TcpServerSmoke.Models.Length; model++)
 {
     var result = await TcpServerSmoke.RunAsync(model, timeout.Token, withPlatformAssignment: true);
