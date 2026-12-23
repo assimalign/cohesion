@@ -14,8 +14,6 @@ using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
-using Assimalign.Cohesion.Database.Transactions;
-
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 /// <summary>
@@ -67,6 +65,7 @@ public sealed partial class SqlCatalog
 {
     // Definitions and receipt chunks share the payload available in a single catalog slot.
     private const int maximumPayloadSize = SlottedPage.MaxRecordSize;
+    private const ulong metadataOwner = 0;
 
     private const int tableRecordKind = 1;
     private const int counterRecordKind = SqlCatalogCreation.CounterRecordKind;
@@ -84,7 +83,7 @@ public sealed partial class SqlCatalog
     private static string SizeRefusal(string format)
         => string.Format(System.Globalization.CultureInfo.CurrentCulture, format, maximumPayloadSize);
 
-    private readonly SqlStorage _storage;
+    private readonly SqlCatalogStorage _storage;
     private readonly Dictionary<(string Schema, string Name), TableSlot> _tables = new(TableNameComparer.Instance);
     private readonly Dictionary<ulong, (string Schema, string Name)> _tableNames = new();
     private readonly Dictionary<(ulong TableObjectId, string Name), IndexSlot> _indexes = new(IndexNameComparer.Instance);
@@ -104,7 +103,7 @@ public sealed partial class SqlCatalog
     private (PageId PageId, int SlotIndex)? _formatLocation;
     private (PageId PageId, int SlotIndex)? _defaultCollationLocation;
 
-    private SqlCatalog(SqlStorage storage)
+    private SqlCatalog(SqlCatalogStorage storage)
     {
         _storage = storage;
     }
@@ -121,7 +120,7 @@ public sealed partial class SqlCatalog
     public static SqlCatalog Open(SqlStorage storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
-        var catalog = new SqlCatalog(storage);
+        var catalog = new SqlCatalog(new SqlCatalogStorage(storage));
         catalog.Load();
         catalog._retiringIndexOwners = catalog._pendingReclamations.Keys.ToImmutableHashSet();
         return catalog;
@@ -148,7 +147,7 @@ public sealed partial class SqlCatalog
     {
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(defaultCollation);
-        var catalog = new SqlCatalog(storage);
+        var catalog = new SqlCatalog(new SqlCatalogStorage(storage));
         catalog.Load();
         catalog.InitializeDefaultCollation(defaultCollation);
         catalog._retiringIndexOwners = catalog._pendingReclamations.Keys.ToImmutableHashSet();
@@ -219,9 +218,9 @@ public sealed partial class SqlCatalog
             if (!_pendingReclamations.TryGetValue(objectId, out var location)) { return default; }
             if (_truncateRetirementsPublishing.Contains(objectId) ||
                 (intent is null ? _preparedTruncateOwners.Contains(objectId) : !ReferenceEquals(intent, location))) { return default; }
-            using var checkpointAdmission1 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)objectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)objectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)objectId));
-            _storage.DeleteRow(transaction, location.PageId, location.SlotIndex);
+            _storage.Delete(transaction, objectId, location.PageId, location.SlotIndex);
             DefinitionSlot<SqlCatalogSequence>[] orphaned = _sequences.Count == 0 ? [] : _sequences.Values.Where(slot => slot.Value.OwnerTableId == objectId).ToArray();
             foreach (var sequence in orphaned) { DeleteSequence(transaction, sequence); }
             var retiringOwners = _retiringIndexOwners.Remove(objectId);
@@ -284,9 +283,9 @@ public sealed partial class SqlCatalog
 
             var writer = new DatabaseKeyWriter();
             writer.AppendInt32(defaultCollationRecordKind).AppendInt8((sbyte)collation.Id);
-            using var checkpointAdmission2 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", waitForAdmission: false);
+            using var checkpointAdmission2 = _storage.Interlock.Enter("SqlCatalog", waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var location = UpsertRecord(transaction, _defaultCollationLocation, writer.ToArray());
+            var location = _storage.Upsert(transaction, metadataOwner, _defaultCollationLocation, writer.ToArray());
             CommitCatalogChange(transaction);
             _defaultCollationLocation = location;
             _defaultCollation = collation;
@@ -455,10 +454,10 @@ public sealed partial class SqlCatalog
             var table = new SqlCatalogTable(_nextObjectId, schema, name, columns, primaryKeyColumns, owner, owningSchema, constraints);
             ValidateConstraints(table);
 
-            using var checkpointAdmission3 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission3 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)table.ObjectId)))
             {
-                var location = _storage.InsertRow(transaction, EncodeTable(table));
+                var location = _storage.Insert(transaction, metadataOwner, EncodeTable(table));
                 ulong next = checked(_nextObjectId + 1);
                 var owned = StageOwnedSequences(transaction, null, table, ref next);
                 CommitCatalogChange(transaction, next, publication, actualObject: SqlObjectIdentity.Table(schema, name), createsObject: true);
@@ -548,22 +547,22 @@ public sealed partial class SqlCatalog
             // same self-committing transaction — a dropped table must not leave a
             // description promising an index, nor a registration re-attaching one.
             var droppedIndexes = IndexSlots(slot.Table.ObjectId).ToArray();
-            using var checkpointAdmission4 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)slot.Table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission4 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)slot.Table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)slot.Table.ObjectId)))
             {
                 // The intent and unpublication share this commit. Each retired identity owns
                 // its intent page, so maintenance never edits a live metadata page. The worker
                 // retires this record only after the data-file frees are durable.
-                var reclamationLocation = _storage.InsertRow(transaction, slot.Table.ObjectId,
-                    SqlReclamationRecord.Encode(slot.Table.ObjectId, schema, name));
+                var reclamationLocation = _storage.Insert(transaction, slot.Table.ObjectId,
+                    SqlReclamationRecord.Encode(slot.Table.ObjectId, slot.Table.Schema, slot.Table.Name));
                 var publishRegistrations = StageRegistrations(transaction, droppedIndexes, [], 1);
-                _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex);
+                _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
                 ulong next = _nextObjectId;
                 var owned = StageOwnedSequences(transaction, slot.Table, null, ref next);
 
                 foreach (var indexSlot in droppedIndexes)
                 {
-                    _storage.DeleteRow(transaction, indexSlot.Location.PageId, indexSlot.Location.SlotIndex);
+                    _storage.Delete(transaction, metadataOwner, indexSlot.Location.PageId, indexSlot.Location.SlotIndex);
                 }
 
                 CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Table(schema, name));
@@ -953,10 +952,10 @@ public sealed partial class SqlCatalog
             }
 
             var published = PublishedTrees(registrations, [index]);
-            using var checkpointAdmission5 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)index.TableObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission5 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)index.TableObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)index.TableObjectId)))
             {
-                var location = _storage.InsertRow(transaction, EncodeIndex(index));
+                var location = _storage.Insert(transaction, metadataOwner, EncodeIndex(index));
                 var publishRegistrations = StageRegistrations(transaction, [], published);
                 var publishTrees = StageTreePublications(transaction, published, out completedOwners);
                 CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Index(table.Schema, table.Name, index.Name), createsObject: true);
@@ -1047,10 +1046,10 @@ public sealed partial class SqlCatalog
 
             var table = FindTableByObjectId(tableObjectId)!;
             var registration = _registrations[(tableObjectId, slot.Index.Name)].Registration;
-            using var checkpointAdmission6 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)tableObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission6 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)tableObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)tableObjectId)))
             {
-                _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex);
+                _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
                 var publishRegistrations = StageRegistrations(transaction, [slot], []);
                 CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Index(table.Schema, table.Name, slot.Index.Name));
                 publishRegistrations();
@@ -1128,10 +1127,10 @@ public sealed partial class SqlCatalog
             writer.AppendInt32(RecordSpaceFormatKind).AppendInt32(version);
             byte[] record = writer.ToArray();
 
-            using var checkpointAdmission7 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission7 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using (var transaction = _storage.BeginTransaction("SqlCatalog"))
             {
-                var formatLocation = UpsertRecord(transaction, _formatLocation, record);
+                var formatLocation = _storage.Upsert(transaction, metadataOwner, _formatLocation, record);
                 CommitCatalogChange(transaction);
                 _formatLocation = formatLocation;
             }
@@ -1354,12 +1353,12 @@ public sealed partial class SqlCatalog
         ValidateColumns(updated.Schema, updated.Name, updated.Columns, updated.PrimaryKeyColumns);
         byte[] record = EncodeTable(updated);
 
-        using var checkpointAdmission9 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)updated.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+        using var checkpointAdmission9 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)updated.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
         using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)updated.ObjectId)))
         {
-            var location = UpsertRecord(transaction, slot.Location, record);
+            var location = _storage.Upsert(transaction, metadataOwner, slot.Location, record);
             droppedIndexes ??= [];
-            foreach (var index in droppedIndexes) { _storage.DeleteRow(transaction, index.Location.PageId, index.Location.SlotIndex); }
+            foreach (var index in droppedIndexes) { _storage.Delete(transaction, metadataOwner, index.Location.PageId, index.Location.SlotIndex); }
             var publishRegistrations = StageRegistrations(transaction, droppedIndexes, []);
             ulong next = _nextObjectId;
             var owned = StageOwnedSequences(transaction, slot.Table, updated, ref next);
@@ -1371,31 +1370,6 @@ public sealed partial class SqlCatalog
             foreach (var index in droppedIndexes) { RemoveIndexSlot((index.Index.TableObjectId, index.Index.Name)); }
         }
         IndexReclamationRequested?.Invoke();
-    }
-
-    /// <summary>
-    /// Rewrites a record in place when it fits, relocating it otherwise.
-    /// </summary>
-    private (PageId PageId, int SlotIndex) UpsertRecord(
-        StorageTransaction transaction,
-        (PageId PageId, int SlotIndex)? location,
-        byte[] record)
-    {
-        if (location is null)
-        {
-            return _storage.InsertRow(transaction, record);
-        }
-
-        try
-        {
-            _storage.UpdateRow(transaction, location.Value.PageId, location.Value.SlotIndex, record);
-            return location.Value;
-        }
-        catch (SlottedPageException)
-        {
-            _storage.DeleteRow(transaction, location.Value.PageId, location.Value.SlotIndex);
-            return _storage.InsertRow(transaction, record);
-        }
     }
 
     private void CommitCatalogChange(
@@ -1429,7 +1403,7 @@ public sealed partial class SqlCatalog
             script = StageScript(transaction, CreateScriptReceipt(publication, generation, actualObject!, createsObject, reservationOnly, parameterTypes));
         }
         transaction.Commit(awaitDurability);
-        _pendingReservationLsn = awaitDurability ? 0 : _storage.WriteAheadJournal.LastLsn;
+        _pendingReservationLsn = awaitDurability ? 0 : _storage.LastLsn;
         if (script is not null)
         {
             _scripts[script.Value.Name] = script;
@@ -1445,7 +1419,7 @@ public sealed partial class SqlCatalog
     {
         var writer = new DatabaseKeyWriter();
         writer.AppendInt32(counterRecordKind).AppendInt64((long)nextObjectId).AppendInt64((long)generation);
-        return UpsertRecord(transaction, _counterLocation, writer.ToArray());
+        return _storage.Upsert(transaction, metadataOwner, _counterLocation, writer.ToArray());
     }
 
     private static void ValidateColumns(
@@ -2232,9 +2206,9 @@ public sealed partial class SqlCatalog
             ValidateConstraints(table);
             // Refuse an unstorable definition before reserving an owner or evaluating CTAS.
             _ = EncodeTable(table);
-            using var checkpointAdmission10 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission10 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)table.ObjectId));
-            var intent = prepareOwner ? _storage.InsertRow(transaction, table.ObjectId,
+            var intent = prepareOwner ? _storage.Insert(transaction, table.ObjectId,
                 SqlReclamationRecord.Encode(table.ObjectId, schema, name)) : ((PageId PageId, int SlotIndex)?)null;
             CommitCatalogChange(transaction, checked(_nextObjectId + 1), publication, reservationOnly: true,
                 actualObject: SqlObjectIdentity.Table(schema, name), awaitDurability: awaitDurability);
@@ -2391,10 +2365,10 @@ public sealed partial class SqlCatalog
                 }
             }
             var published = PublishedTrees(registrations, indexes);
-            using var checkpointAdmission11 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission11 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)table.ObjectId));
-            var tableLocation = UpsertRecord(transaction, existing?.Location, EncodeTable(table));
-            var slots = indexes.Select(index => new IndexSlot(index, _storage.InsertRow(transaction, EncodeIndex(index)))).ToArray();
+            var tableLocation = _storage.Upsert(transaction, metadataOwner, existing?.Location, EncodeTable(table));
+            var slots = indexes.Select(index => new IndexSlot(index, _storage.Insert(transaction, metadataOwner, EncodeIndex(index)))).ToArray();
             var publishRegistrations = StageRegistrations(transaction, [], published);
             // CTAS's unreachable owner stays reclaimable until this same catalog commit
             // publishes its complete definition. Format 26 already understands kind 14.
@@ -2402,7 +2376,7 @@ public sealed partial class SqlCatalog
             if (prepared)
             {
                 var intent = _pendingReclamations[table.ObjectId];
-                _storage.DeleteRow(transaction, intent.PageId, intent.SlotIndex);
+                _storage.Delete(transaction, table.ObjectId, intent.PageId, intent.SlotIndex);
             }
             var publishTrees = StageTreePublications(transaction, published, out completedOwners);
             ulong next = _nextObjectId;

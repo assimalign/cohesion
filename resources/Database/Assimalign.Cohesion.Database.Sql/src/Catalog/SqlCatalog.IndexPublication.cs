@@ -42,7 +42,7 @@ public sealed partial class SqlCatalog
 
     internal void WaitForIndexAdmission(CancellationToken token)
     {
-        using var admission = TransactionCheckpointInterlock.ForStorage(_storage)
+        using var admission = _storage.Interlock
             .Enter("SqlIndexBuild", cancellationToken: token);
     }
     // Old snapshot descriptions can still read the same physical layout. Weak
@@ -89,10 +89,10 @@ public sealed partial class SqlCatalog
             ThrowIfOffline();
             token.ThrowIfCancellationRequested();
             ulong owner = _nextObjectId;
-            using var admission = TransactionCheckpointInterlock.ForStorage(_storage)
+            using var admission = _storage.Interlock
                 .Enter("SqlCatalog", unchecked((long)owner), token, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)owner));
-            var location = _storage.InsertRow(transaction, owner, SqlReclamationRecord.Encode(owner, schema, name));
+            var location = _storage.Insert(transaction, owner, SqlReclamationRecord.Encode(owner, schema, name));
             var counter = PersistCounter(transaction, checked(owner + 1), _ddlGeneration);
             var intent = new SqlReclamationIntent(location.PageId, location.SlotIndex);
             _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + 1);
@@ -118,7 +118,7 @@ public sealed partial class SqlCatalog
         foreach (ulong owner in owners)
         {
             var intent = _pendingReclamations[owner];
-            _storage.DeleteRow(transaction, intent.PageId, intent.SlotIndex);
+            _storage.Delete(transaction, owner, intent.PageId, intent.SlotIndex);
         }
         return () =>
         {
@@ -139,7 +139,7 @@ public sealed partial class SqlCatalog
         {
             var table = FindTableByObjectId(tree.ObjectId)!;
             ulong owner = PhysicalIndexOwner(tree);
-            var location = _storage.InsertRow(transaction, owner, SqlReclamationRecord.Encode(owner, table.Schema, table.Name));
+            var location = _storage.Insert(transaction, owner, SqlReclamationRecord.Encode(owner, table.Schema, table.Name));
             return (Owner: owner, Intent: new SqlReclamationIntent(location.PageId, location.SlotIndex));
         }).ToArray();
         _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + intents.Length + additionalOwners);

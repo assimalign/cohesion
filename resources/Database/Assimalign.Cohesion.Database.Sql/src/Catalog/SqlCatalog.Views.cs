@@ -10,8 +10,6 @@ using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
-using Assimalign.Cohesion.Database.Transactions;
-
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
@@ -97,10 +95,10 @@ public sealed partial class SqlCatalog
                 if (dependency.StartsWith("C:", StringComparison.Ordinal) && !_tables.Values.Any(slot => slot.Table.Columns.Any(column => SqlObjectIdentity.Column(slot.Table.ObjectId, column.Name).Equals(dependency, StringComparison.OrdinalIgnoreCase))))
                 { throw new SqlCatalogException("CS03033", ErrorMessages.ViewDependencyChanged); }
             }
-            using var checkpointAdmission1 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var orphan = StageOrphanSequenceName(transaction, view.Schema, view.Name);
-            var location = UpsertRecord(transaction, previous?.Location, record);
+            var location = _storage.Upsert(transaction, metadataOwner, previous?.Location, record);
             CommitCatalogChange(transaction, publication: publication, actualObject: key, createsObject: true);
             if (orphan is not null) { RemoveSequence(orphan); }
             _views[key] = new(view, location);
@@ -183,9 +181,9 @@ public sealed partial class SqlCatalog
             {
                 if (pair.Value != slot) { EnsureNoFunctionReads(pair.Value.Value); }
             }
-            using var checkpointAdmission2 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission2 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
-            foreach (var pair in dropped) { _storage.DeleteRow(transaction, pair.Value.Location.PageId, pair.Value.Location.SlotIndex); }
+            foreach (var pair in dropped) { _storage.Delete(transaction, metadataOwner, pair.Value.Location.PageId, pair.Value.Location.SlotIndex); }
             CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.View(slot.Value.Schema, slot.Value.Name));
             foreach (var pair in dropped) { _views.Remove(pair.Key); }
             return default;

@@ -10,8 +10,6 @@ using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
-using Assimalign.Cohesion.Database.Transactions;
-
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
@@ -33,10 +31,10 @@ public sealed partial class SqlCatalog
             if (expectedGeneration is { } generation && generation != DdlGeneration ||
                 !_functions.TryGetValue(key, out var slot) || !ReferenceEquals(slot.Value, previous))
             { throw new SqlCatalogException("CS04064", ErrorMessages.FunctionReplacementConflict); }
-            using var admission = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog",
+            using var admission = _storage.Interlock.Enter("SqlCatalog",
                 cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var location = UpsertRecord(transaction, slot.Location, record);
+            var location = _storage.Upsert(transaction, metadataOwner, slot.Location, record);
             var next = new DefinitionSlot<SqlCatalogFunction>(replacement, location);
             CommitCatalogChange(transaction, publication: publication, actualObject: "F:" + key,
                 parameterTypes: replacement.ParameterTypes);
@@ -282,10 +280,10 @@ public sealed partial class SqlCatalog
                     tables.Add(entry with { Table = updated });
                 }
             }
-            using var admission = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog",
+            using var admission = _storage.Interlock.Enter("SqlCatalog",
                 cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var next = record is null ? slot : new DefinitionSlot<SqlCatalogDomain>(replacement, UpsertRecord(transaction, slot.Location, record));
+            var next = record is null ? slot : new DefinitionSlot<SqlCatalogDomain>(replacement, _storage.Upsert(transaction, metadataOwner, slot.Location, record));
             // Joined readers check the identity of their table descriptors.
             // These versions still describe the same physical owners and layout.
             var before = changed ? CaptureSnapshot() : null;
@@ -314,7 +312,7 @@ public sealed partial class SqlCatalog
         lock (_sync)
         {
             ThrowIfOffline();
-            using var admission = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog",
+            using var admission = _storage.Interlock.Enter("SqlCatalog",
                 cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             foreach (string name in names)
@@ -324,7 +322,7 @@ public sealed partial class SqlCatalog
                     throw new SqlCatalogException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                         ErrorMessages.EnumTypeMissing, name));
                 }
-                _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex);
+                _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
             }
             CommitCatalogChange(transaction, publication: publication, actualObject: target);
             foreach (string name in names) { _domains.Remove(name); }
@@ -355,9 +353,9 @@ public sealed partial class SqlCatalog
             {
                 throw new SqlCatalogException(value is SqlCatalogFunction ? "CS03065" : "CS03050", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreateDefinitionAsyncSqlCatalog2, key));
             }
-            using var checkpointAdmission1 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var location = _storage.InsertRow(transaction, record);
+            var location = _storage.Insert(transaction, metadataOwner, record);
             CommitCatalogChange(transaction, publication: publication, actualObject: actualObject,
                 createsObject: value is SqlCatalogNamespace,
                 parameterTypes: value is SqlCatalogFunction function ? function.ParameterTypes : null);
@@ -389,9 +387,9 @@ public sealed partial class SqlCatalog
             }
             var dependentView = _views.Values.Select(value => value.Value).FirstOrDefault(view => view.Dependencies.Contains(actualObject, StringComparer.OrdinalIgnoreCase) || view.FunctionCalls.Contains(actualObject, StringComparer.OrdinalIgnoreCase));
             if (dependentView is not null) { RefuseViewDependency(dependentView); }
-            using var checkpointAdmission2 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission2 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
-            _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex);
+            _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
             CommitCatalogChange(transaction, publication: publication, actualObject: actualObject,
                 parameterTypes: requestedParameterTypes);
             directory.Remove(key);
