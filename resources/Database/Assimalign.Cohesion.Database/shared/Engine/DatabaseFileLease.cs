@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 
+using Microsoft.Win32.SafeHandles;
+
 // Deviates from RootNamespace because each model compiles its own file-system engine.
 namespace Assimalign.Cohesion.Database;
 
@@ -35,10 +37,19 @@ internal sealed class DatabaseFileLease
 
     private static FileAttributes? Lookup(string name, string path)
     {
-        try { return File.GetAttributes(path); }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        try
         {
-            return null;
+            try { return File.GetAttributes(path); }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                if (!OperatingSystem.IsWindows()) { return null; }
+            }
+
+            // On Windows only an open distinguishes a missing path from one behind a looping link.
+            SafeFileHandle handle;
+            try { handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
+            using (handle) { return File.GetAttributes(handle); }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

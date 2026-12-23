@@ -598,6 +598,8 @@ A complete database can coexist with unrelated files, subdirectories and file
 links. Its busy check covers only this model's files.
 
 Only `FileNotFoundException` and `DirectoryNotFoundException` mean an entry is absent.
+On Windows an attribute lookup also throws them for a path behind a link that
+points at itself, so opening the path has to confirm that it is absent.
 Create, open and drop report `CK06004` for a failed lookup, a non-directory at
 the database path or a link whose target cannot be inspected. Listing looks for
 the model's data file under each valid storage name. It skips entries without
