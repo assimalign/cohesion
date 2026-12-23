@@ -236,11 +236,9 @@ public sealed class GraphSchemaConstraintTests
                 await session.ExecuteAsync($"CREATE CONSTRAINT other FOR (n:N) REQUIRE n.p IS :: {type.ToString().ToUpperInvariant()}"));
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03009");
         }
-        Guid id = (Guid)(await GraphStatements.RowsAsync(session, "SHOW LABELS")).ShouldHaveSingleItem()[1]!;
+        (await GraphStatements.RowsAsync(session, "SHOW LABELS")).ShouldHaveSingleItem()[2].ShouldBe("N");
         await session.ExecuteAsync("INSERT (:N), (:N {p:NULL})");
-        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new(id, "N", DatabaseObjectOwner.Schema, "managed"), context));
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await GraphStatements.RunAsync(session, "DROP CONSTRAINT type"));
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await GraphStatements.RunAsync(session, "CREATE CONSTRAINT required FOR (n:N) REQUIRE n.p IS NOT NULL"));
+        (await GraphStatements.RowsAsync(session, "SHOW CONSTRAINTS")).ShouldHaveSingleItem()[4].ShouldBe("type");
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Schema names: a queued creator rechecks global reservations after commit or rollback")]

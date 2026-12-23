@@ -175,8 +175,8 @@ public sealed class GraphTypeFixTests
         await session.ExecuteAsync("UNWIND $rows AS i INSERT (:U:Extra)",
             new Dictionary<string, object?> { ["rows"] = Enumerable.Range(0, 100).Select(i => (object?)(long)i).ToArray() }, CancellationToken.None);
         // The untyped write peaks at 155,522 B at the end of the REMOVE binding loop.
-        // The declaration adds 256 (map) + 128 (kind-8 name) + 512 + 32 * 60 (R's record) + 2 * (256 + 2) (A/B) = 3,332 B.
-        long expected = typed ? 155_522 + 3_332 : 155_522;
+        // The declaration adds 256 (map) + 128 (kind-8 name) + 512 + 32 * 61 (R's record) + 2 * (256 + 2) (A/B) = 3,364 B.
+        long expected = typed ? 155_522 + 3_364 : 155_522;
         var limits = new GraphQueryLimits { MemoryBytes = expected };
         // Act
         await session.ExecuteAsync(GraphQueryRequest.FromGql("MATCH (a:U) REMOVE a:Extra", null, limits), CancellationToken.None);
@@ -191,7 +191,7 @@ public sealed class GraphTypeFixTests
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Label removal then indexed MATCH: only overlay entries add probe work (#1806)")]
     [InlineData(false, 13_740)]
-    [InlineData(true, 17_072)]
+    [InlineData(true, 17_104)]
     public async Task Execute_LabelRemovalThenIndexedMatch_ShouldKeepBaseOverlayWorkAsync(bool typed, long expectedPeak)
     {
         // Arrange
@@ -201,7 +201,7 @@ public sealed class GraphTypeFixTests
         if (typed) { await GraphStatements.RunAsync(session, definition, CancellationToken.None); }
         await session.ExecuteAsync("CREATE INDEX i FOR (n:I) ON (n.k)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT (:U:Extra),(:I {k:1})", cancellationToken: CancellationToken.None);
-        // 9973a4e36 measures 2 work and 13,740 B. The declaration retains only its 3,332 B map charge above that base.
+        // 9973a4e36 measures 2 work and 13,740 B. The declaration retains only its 3,364 B map charge above that base.
 
         // Act
         await session.ExecuteAsync(GraphQueryRequest.FromGql(

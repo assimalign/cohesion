@@ -488,8 +488,6 @@ public sealed class GqlProfileExecutionTests
         {
             new("SHOW PROPERTY KEYS", [["audit", "LABEL", _personLabelId, "Person", "age", "Int64", true]]),
             new("SHOW OBJECT OWNERSHIP", [
-                ["audit", "LABEL", _personLabelId, "Person", "LABEL", "Person", "Adhoc", null],
-                ["audit", "LABEL", _personLabelId, "Person", "PROPERTY KEY", "age", "Adhoc", null],
                 ["audit", "LABEL", _personLabelId, "Person", "CONSTRAINT", "age_exists", "Adhoc", null],
                 ["audit", "LABEL", _personLabelId, "Person", "CONSTRAINT", "age_type", "Adhoc", null]]),
         };

@@ -96,25 +96,38 @@ public sealed class GraphEngineTests
     [Fact]
     public async Task Definitions_are_discoverable_and_schema_owned_changes_name_object_schema_and_operation()
     {
-        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
-        var db = await engine.CreateDatabaseAsync("graph");
+        // Arrange
+        await using var engine = await GraphStatements.DeclaredAsync(
+            "CREATE INDEX by_name FOR (n:Person) ON (n.name)",
+            "CREATE CONSTRAINT since_required FOR ()-[r:KNOWS]-() REQUIRE r.since IS NOT NULL");
+        var db = await engine.OpenDatabaseAsync("graph");
         await using var session = await db.CreateSessionAsync();
-        var label = new GraphLabelMetadata(Guid.NewGuid(), "Person", DatabaseObjectOwner.Schema, "PeopleSchema");
-        var type = new GraphRelationshipTypeMetadata(Guid.NewGuid(), "KNOWS", DatabaseObjectOwner.Schema, "PeopleSchema");
-        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(label, context));
-        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveRelationshipTypeAsync(type, context));
-        (await GraphStatements.RowsAsync(session, "SHOW LABELS")).ShouldHaveSingleItem().ShouldBe(new object?[] { "graph", label.Id, label.Name });
-        (await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES")).ShouldHaveSingleItem().ShouldBe(new object?[] { "graph", type.Id, type.Name });
+
+        // Act
+        var label = (await GraphStatements.RowsAsync(session, "SHOW LABELS")).ShouldHaveSingleItem();
+        var type = (await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES")).ShouldHaveSingleItem();
         var ownership = await GraphStatements.RowsAsync(session, "SHOW OBJECT OWNERSHIP");
+
+        // Assert
+        label.ShouldBe(new object?[] { "graph", ownership[0][2], "Person" });
+        type.ShouldBe(new object?[] { "graph", ownership[1][2], "KNOWS" });
         ownership.Count.ShouldBe(2);
-        ownership.ShouldAllBe(row => Equals(row[6], "Schema") && Equals(row[7], "PeopleSchema"));
-        var error = await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await GraphStatements.RunAsync(session, $"DROP LABEL {label.Name}"));
-        error.Message.ShouldContain("Person"); error.Message.ShouldContain("PeopleSchema"); error.Message.ShouldContain("DROP LABEL");
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(label, context)));
-        error = await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await GraphStatements.RunAsync(session, $"DROP RELATIONSHIP TYPE {type.Name}"));
-        error.Message.ShouldContain("KNOWS"); error.Message.ShouldContain("PeopleSchema"); error.Message.ShouldContain("DROP RELATIONSHIP TYPE");
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveRelationshipTypeAsync(type, context)));
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await GraphStatements.RunAsync(session, $"CREATE INDEX by_name FOR (n:{label.Name}) ON (n.name)"));
+        ownership.ShouldAllBe(row => Equals(row[6], "Schema") && Equals(row[7], "graph"));
+        foreach (var (statement, blocker) in new[]
+        {
+            ("DROP LABEL Person", "by_name"), ("DROP RELATIONSHIP TYPE KNOWS", "since_required"),
+            ("DROP INDEX by_name", "by_name"), ("DROP CONSTRAINT since_required", "since_required"),
+        })
+        {
+            var error = await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await session.ExecuteAsync(statement));
+            error.ObjectName.ShouldBe(blocker);
+            error.OwningSchema.ShouldBe("graph");
+            error.Operation.ShouldBe(statement[..statement.LastIndexOf(' ')]);
+            error.Message.ShouldContain(blocker);
+            error.Message.ShouldContain("graph");
+            error.Message.ShouldContain(error.Operation);
+        }
+        (await session.ExecuteAsync("CREATE INDEX by_age FOR (n:Person) ON (n.age)")).AffectedCount.ShouldBe(1);
     }
 
     [Fact]

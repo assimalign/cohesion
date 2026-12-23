@@ -355,7 +355,7 @@ internal static class Program
         }
         else if (model != "KeyValuePair")
         {
-            byte current = model == "Graph" ? (byte)10 : (byte)2;
+            byte current = model == "Graph" ? (byte)11 : (byte)2;
             byte[] record = Metadata(legacy ? (model == "Graph" ? (byte)3 : (byte)0) : current);
             using var bracket = storage.BeginTransaction();
             InsertRecord(storage, bracket, record);
@@ -429,7 +429,7 @@ internal static class Program
             writer.Write(0UL); writer.Write(0UL); writer.Write((byte)1); writer.Write(version);
             writer.Write(Guid.NewGuid().ToByteArray());
             writer.Write(9); writer.Write("committed"u8);
-            writer.Write((byte)0); writer.Write(-1);
+            if (model != "Graph") { writer.Write((byte)0); writer.Write(-1); }
             return stream.ToArray();
         }
     }

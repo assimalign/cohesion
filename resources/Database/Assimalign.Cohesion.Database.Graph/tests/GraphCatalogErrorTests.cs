@@ -57,8 +57,8 @@ public sealed class GraphCatalogErrorTests
         cause.IsConflict.ShouldBeFalse();
         cause.IsCallerError.ShouldBeTrue();
         (await GraphStatements.RowsAsync(session, "SHOW LABELS", CancellationToken.None)).ShouldHaveSingleItem().ShouldBe(new object?[] { "test", label.Id, label.Name });
-        (await GraphStatements.RowsAsync(session, "SHOW OBJECT OWNERSHIP")).Single(row => Equals(row[4], "LABEL"))
-            .ShouldBe(new object?[] { "test", "LABEL", label.Id, label.Name, "LABEL", label.Name, "Adhoc", null });
+        (await GraphStatements.RowsAsync(session, "SHOW OBJECT OWNERSHIP")).ShouldHaveSingleItem()
+            .ShouldBe(new object?[] { "test", "LABEL", label.Id, label.Name, "INDEX", "i", "Adhoc", null });
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Catalog: explicit schema writes refuse before catalog mutation")]

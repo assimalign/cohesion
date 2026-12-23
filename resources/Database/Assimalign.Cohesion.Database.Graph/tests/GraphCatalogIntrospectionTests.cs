@@ -53,32 +53,34 @@ public sealed class GraphCatalogIntrospectionTests
     [Fact]
     public async Task OwnershipReportsActualDefinitionAuthorityAndChildEnforcement()
     {
-        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
-        var database = await engine.CreateDatabaseAsync("ownership");
+        // Arrange
+        await using var engine = await GraphStatements.DeclaredAsync(
+            "ALTER CURRENT GRAPH TYPE SET {(:Managed =>), (:Managed)-[:MANAGED_TYPE =>]->(:Managed)}",
+            "CREATE CONSTRAINT check_name FOR (n:Managed) REQUIRE n.name IS :: STRING",
+            "CREATE INDEX by_name FOR (n:Managed) ON (n.name)");
+        var database = await engine.OpenDatabaseAsync("graph");
         await using var session = await database.CreateSessionAsync();
-        await session.ExecuteAsync("CREATE LABEL Managed");
-        Guid managed = (Guid)(await Rows(session, "SHOW LABELS")).Single()[1]!;
-        await GraphStatements.RunAsync(session, "CREATE CONSTRAINT check_name FOR (n:Managed) REQUIRE n.name IS :: STRING");
-        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Managed) ON (n.name)");
-        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new(managed, "Managed", DatabaseObjectOwner.Schema, "Application"), context));
-        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveRelationshipTypeAsync(new(Guid.NewGuid(), "MANAGED_TYPE", DatabaseObjectOwner.Schema, "Application"), context));
-        await GraphStatements.RunAsync(session, "CREATE LABEL Adhoc");
+        await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE ADD {(:Adhoc =>)}");
 
+        // Act
         var rows = await Rows(session, "SHOW OBJECT OWNERSHIP");
-        rows.Count.ShouldBe(6);
+        await using var ownership = (DatabaseResultSet)await session.ExecuteAsync("SHOW OBJECT OWNERSHIP");
+
+        // Assert
+        ownership.Columns[7].IsNullable.ShouldBeTrue();
+        rows.Count.ShouldBe(5);
         var adhoc = rows.Single(row => Equals(row[5], "Adhoc"));
         adhoc[6].ShouldBe("Adhoc");
         adhoc[7].ShouldBeNull();
-        await using var ownership = (DatabaseResultSet)await session.ExecuteAsync("SHOW OBJECT OWNERSHIP");
-        ownership.Columns[7].IsNullable.ShouldBeTrue();
-        var managedRows = rows.Where(row => Equals(row[3], "Managed")).ToArray();
-        managedRows.Select(row => row[4]).ShouldBe(["LABEL", "PROPERTY KEY", "CONSTRAINT", "INDEX"]);
+        rows.Where(row => Equals(row[3], "Managed")).Select(row => row[4]).ShouldBe(["NODE TYPE", "CONSTRAINT", "INDEX"]);
+        rows.Single(row => Equals(row[3], "MANAGED_TYPE"))[4].ShouldBe("EDGE TYPE");
         foreach (var row in rows.Where(row => !ReferenceEquals(row, adhoc)))
         {
             row[6].ShouldBe("Schema");
-            row[7].ShouldBe("Application");
+            row[7].ShouldBe("graph");
         }
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await GraphStatements.RunAsync(session, "DROP LABEL Managed"));
+        var inUse = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("DROP LABEL Managed"));
+        inUse.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
             await session.ExecuteAsync("CREATE CONSTRAINT another FOR (n:Managed) REQUIRE n.other IS NOT NULL"));
     }

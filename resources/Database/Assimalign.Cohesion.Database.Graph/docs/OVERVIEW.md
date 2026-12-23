@@ -73,10 +73,10 @@ ALTER CURRENT GRAPH TYPE sets the node and edge rules for implied labels, scalar
 NOT NULL and directed endpoints. SHOW CURRENT GRAPH TYPE returns the canonical declaration.
 A type
 starts OPEN. Closing it validates all stored elements and then refuses undeclared data and token
-discovery. Reopening takes effect without a data scan. A refused close leaves the type OPEN. The catalog accepts format 10. `AddGraphEngine(name, graph => ...)` captures
+discovery. Reopening takes effect without a data scan. A refused close leaves the type OPEN. The catalog accepts format 11. `AddGraphEngine(name, graph => ...)` captures
 construction through `IDatabaseApplicationBuilder` and returns that builder. At Build the callback
 configures the sealed `GraphDatabaseEngineBuilder`: its `Options` (copied at build), the databases
-it declares (`AddDatabase(name)`: opened or created by the build, never dropped while declared), a
+it declares with `AddDatabase`, a
 server from options (`AddServer(options => ...)`), and deferred worker and server factories typed
 over `GraphDatabaseEngine`. The built engine owns their products. Creating the engine starts its
 four built-in maintenance workers; application Start starts the nested servers.
@@ -134,6 +134,33 @@ on `DatabaseSession`.
 
 GQL linear composition executes LET, FILTER, FOR/UNWIND, RETURN ... NEXT and Cypher WITH over streaming owned slot bindings for reads and bounded materialized mutation-target tables. Projection boundaries retain only carried columns, including entity kinds and aggregate types; statements observe their own source-ordered writes. See [planning and bounds](DESIGN.md#planning-execution-and-bounds).
 
+## Declare a database
+
+The build opens `shop` or creates it, then asks the callback for work. This example checks
+the index name in the fourth column of `SHOW INDEXES`.
+
+```csharp
+using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Graph;
+
+var builder = GraphDatabaseEngine.CreateBuilder("inventory");
+builder.AddDatabase("shop", database => database.Script(async (session, token) =>
+{
+    await using var indexes = (DatabaseResultSet)await session.ExecuteAsync(
+        "SHOW INDEXES", cancellationToken: token);
+    await foreach (var row in indexes.GetRowsAsync(token))
+    {
+        if (row.GetValue(3) is "prices") { return []; }
+    }
+    return ["CREATE INDEX prices FOR (n:Item) ON (n.price)"];
+}));
+await using var engine = await builder.BuildAsync();
+```
+
+By default the build applies each statement before asking the next callback. Set
+`database.Provisioning = GraphProvisioningMode.Verify` to require the database to exist
+and every callback to return an empty list. A declared database cannot be dropped through
+its engine. See [database provisioning](DESIGN.md#provisioning-declared-databases).
 
 ## Catalog component
 
@@ -142,18 +169,16 @@ The engine keeps schema metadata and index enums in `src/Internal/Catalog/ValueO
 
 `GraphCatalog` stores discovery and definition metadata
 for one logical graph database. It records node labels, relationship types, property keys, and
-named exact and trigram node indexes and full-text, vector and point indexes over labels or relationship types. Labels and relationship types carry `DatabaseObjectOwner` and
-an optional owning schema.
+named exact and trigram node indexes and full-text, vector and point indexes over labels or relationship types. The declaration
+can own node types, edge types, indexes and constraints. `SHOW OBJECT OWNERSHIP` lists them.
 
 The engine opens the catalog after the shared coordinator
 has analyzed and scrubbed recovery. Reads take a `TransactionSnapshot`; writes take an active
 `TransactionContext` and join that transaction without committing it. The engine holds the
 definition lock and coordinates changes to graph data and physical indexes.
 
-An initial definition can be marked schema-owned to exercise ownership enforcement.
-Subsequent alteration, drop, property change, or index change throws
-`DatabaseObjectLockedException` naming the definition, schema, and operation. Compiled graph
-schema provisioning remains a separate feature.
+A live statement that would change a protected definition raises
+`DatabaseObjectLockedException` with the object name, database name and operation.
 
 The implementation depends on the Database root for ownership contracts, `GraphStorage` for
 the file-set facade, and the shared Storage, Transactions, and Types packages. It has no

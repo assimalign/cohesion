@@ -221,33 +221,27 @@ public sealed class GraphTypeReviewRegressionTests
         else { await GraphStatements.RunAsync(session, $"DROP LABEL {name}", CancellationToken.None); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - graph types honor ownership of identifying implied and relationship definitions (#1806)")]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    public async Task SetGraphTypeAsync_SchemaOwnedDefinition_ShouldRefuseAsync(int kind)
+    [Theory(DisplayName = "Cohesion Test [Graph] - Constraints cannot narrow an owned identifying label, implied label or edge")]
+    [InlineData("(n:N)", "N")]
+    [InlineData("(n:Owned)", "N")]
+    [InlineData("()-[n:R]-()", "R")]
+    public async Task CreateConstraintAsync_OwnedElement_ShouldRefuseAsync(string target, string element)
     {
         // Arrange
-        await using var engine = GraphDatabaseEngine.Create("types", new());
-        var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
+        await using var engine = await GraphStatements.DeclaredAsync("ALTER CURRENT GRAPH TYPE SET {(:N => :Owned), (:N)-[:R =>]->(:N)}");
+        var database = await engine.OpenDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var id = Guid.NewGuid();
-        if (kind == 2) { await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveRelationshipTypeAsync(new(id, "Owned", DatabaseObjectOwner.Schema, "Application"), context, CancellationToken.None), CancellationToken.None); }
-        else { await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new(id, "Owned", DatabaseObjectOwner.Schema, "Application"), context, CancellationToken.None), CancellationToken.None); }
-        string type = "ALTER CURRENT GRAPH TYPE SET " + (kind switch
-        {
-            0 => "{(:Owned =>)}",
-            1 => "{(:N => :Owned)}",
-            _ => "{(:N =>), (:N)-[:Owned =>]->(:N)}",
-        });
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await GraphStatements.RunAsync(session, type, CancellationToken.None));
+        var error = await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
+            await session.ExecuteAsync($"CREATE CONSTRAINT c FOR {target} REQUIRE n.p IS NOT NULL"));
 
         // Assert
-        error.ObjectName.ShouldBe("Owned");
-        (await GraphStatements.CurrentAsync(session, CancellationToken.None)).ShouldBeNull();
-        (await GraphStatements.RowsAsync(session, "SHOW LABELS", CancellationToken.None)).ShouldNotContain(label => Equals(label[2], "N"));
+        error.ObjectName.ShouldBe(element);
+        error.Operation.ShouldBe("CREATE CONSTRAINT");
+        error.OwningSchema.ShouldBe("graph");
+        (await GraphStatements.RowsAsync(session, "SHOW CONSTRAINTS")).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW PROPERTY KEYS")).ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - graph type and independent property types reject conflicts in either order (#1806)")]

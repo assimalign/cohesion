@@ -52,7 +52,7 @@ public sealed class GraphCatalogClientTests
         (await connection.ExecuteAsync("SHOW INDEXES", cancellationToken: timeout.Token))
             .Rows.ShouldHaveSingleItem().ShouldBe(["own", label.Id, "Person", "by_name", "name", false, "EXACT", "NODE", null, null, null]);
         var ownership = await connection.ExecuteAsync("SHOW OBJECT OWNERSHIP", cancellationToken: timeout.Token);
-        ownership.Rows.Count.ShouldBe(6);
+        ownership.Rows.Select(row => row[5]).ShouldBe(["property_required", "property_type", "by_name"]);
         ownership.Rows.ShouldAllBe(row => (string)row[6]! == "Adhoc" && row[7] == null);
 
         await GraphStatements.RunAsync(session, "CREATE LABEL Later", timeout.Token);
@@ -64,17 +64,15 @@ public sealed class GraphCatalogClientTests
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
-        var database = await engine.CreateDatabaseAsync("own", timeout.Token);
-        await using var session = await database.CreateSessionAsync(timeout.Token);
-        await session.ExecuteAsync("CREATE CONSTRAINT property_type FOR (n:Managed) REQUIRE n.name IS :: STRING");
-        await session.ExecuteAsync("CREATE CONSTRAINT property_required FOR (n:Managed) REQUIRE n.name IS NOT NULL");
-        Guid id = (Guid)(await GraphStatements.RowsAsync(session, "SHOW LABELS")).Single()[1]!;
-        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new(id, "Managed", DatabaseObjectOwner.Schema, "Application"), context, timeout.Token), timeout.Token);
+        await using var engine = await GraphStatements.DeclaredAsync(
+            "ALTER CURRENT GRAPH TYPE SET {(:Managed =>), (:Managed)-[:LINK =>]->(:Managed)}",
+            "CREATE CONSTRAINT property_type FOR (n:Managed) REQUIRE n.name IS :: STRING",
+            "CREATE CONSTRAINT property_required FOR (n:Managed) REQUIRE n.name IS NOT NULL",
+            "CREATE INDEX by_name FOR (n:Managed) ON (n.name)");
         var listener = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
         await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
         await server.StartAsync(timeout.Token);
-        await using var client = CreateClient(listener, "own");
+        await using var client = CreateClient(listener, "graph");
         await using var connection = await client.RentAsync(timeout.Token);
 
         // Act
@@ -88,12 +86,16 @@ public sealed class GraphCatalogClientTests
         (await connection.ExecuteAsync("MATCH (n:Managed) RETURN n.name", cancellationToken: timeout.Token)).Rows.ShouldBeEmpty();
         await connection.ExecuteAsync("INSERT (:Managed {name: 'Allowed', extra: TRUE})", cancellationToken: timeout.Token);
         var keys = await connection.ExecuteAsync("SHOW PROPERTY KEYS", cancellationToken: timeout.Token);
-        keys.Rows.ShouldHaveSingleItem()[4].ShouldBe("name");
+        keys.Rows.Select(row => row[4]).ShouldBe(["extra", "name"]);
         var ownership = await connection.ExecuteAsync("SHOW OBJECT OWNERSHIP", cancellationToken: timeout.Token);
-        ownership.Rows.Count.ShouldBe(4);
-        ownership.Rows.ShouldAllBe(row => Equals(row[6], "Schema") && Equals(row[7], "Application"));
+        ownership.Rows.Select(row => (row[4], row[5])).ShouldBe(new (object?, object?)[]
+        {
+            ("NODE TYPE", "Managed"), ("CONSTRAINT", "property_required"), ("CONSTRAINT", "property_type"),
+            ("INDEX", "by_name"), ("EDGE TYPE", "LINK"),
+        });
+        ownership.Rows.ShouldAllBe(row => Equals(row[6], "Schema") && Equals(row[7], "graph"));
         await connection.ExecuteAsync("MATCH (n:Managed) DETACH DELETE n", cancellationToken: timeout.Token);
-        (await connection.ExecuteAsync("SHOW OBJECT OWNERSHIP", cancellationToken: timeout.Token)).Rows.Count.ShouldBe(4);
+        (await connection.ExecuteAsync("SHOW OBJECT OWNERSHIP", cancellationToken: timeout.Token)).Rows.ShouldBe(ownership.Rows);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Catalog client: startup selects one database")]

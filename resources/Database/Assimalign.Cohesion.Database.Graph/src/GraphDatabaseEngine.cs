@@ -48,7 +48,7 @@ namespace Assimalign.Cohesion.Database.Graph;
 /// <para>
 /// <b>Declared databases</b> (B3 of the engine extensibility design). An engine built through
 /// <see cref="CreateBuilder(string)"/> has opened, or created, every database its builder declared
-/// (<see cref="GraphDatabaseEngineBuilder.AddDatabase(string)"/>) before the build returns. The
+/// (<see cref="GraphDatabaseEngineBuilder.AddDatabase"/>) before the build returns. The
 /// declaration owns each of them, so <see cref="DatabaseEngine.DropDatabaseAsync"/> refuses it with
 /// <see cref="DatabaseObjectLockedException"/> (owner decision 56 of 2026-10-09).
 /// </para>

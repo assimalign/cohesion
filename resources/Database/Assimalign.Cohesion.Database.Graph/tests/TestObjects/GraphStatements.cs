@@ -13,6 +13,11 @@ namespace Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 internal static class GraphStatements
 {
+    internal static ValueTask<GraphDatabaseEngine> DeclaredAsync(params string[] statements)
+        => GraphDatabaseEngine.CreateBuilder("declarations")
+            .AddDatabase("graph", database => database.Script((_, _) => ValueTask.FromResult<IReadOnlyList<string>>(statements)))
+            .BuildAsync(TestTimeout.Token());
+
     internal static async ValueTask EditCatalogAsync(
         GraphDatabaseSession session,
         Func<GraphCatalog, TransactionContext, ValueTask> change,

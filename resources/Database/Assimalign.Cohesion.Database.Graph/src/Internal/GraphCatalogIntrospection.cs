@@ -80,7 +80,7 @@ internal static class GraphCatalogIntrospection
         {
             token.ThrowIfCancellationRequested();
             if (surface == GqlCatalogSurface.Labels) { rows.Add([name, label.Id, label.Name]); }
-            AddDefinition("LABEL", label.Id, label.Name, label.Owner, label.OwningSchema);
+            AddDefinition("LABEL", label.Id, label.Name);
         }
         if (surface is GqlCatalogSurface.Indexes or GqlCatalogSurface.RelationshipTypes or GqlCatalogSurface.PropertyKeys or GqlCatalogSurface.Constraints or GqlCatalogSurface.ObjectOwnership)
         {
@@ -88,14 +88,29 @@ internal static class GraphCatalogIntrospection
             {
                 token.ThrowIfCancellationRequested();
                 if (surface == GqlCatalogSurface.RelationshipTypes) { rows.Add([name, type.Id, type.Name]); }
-                AddDefinition("RELATIONSHIP TYPE", type.Id, type.Name, type.Owner, type.OwningSchema);
+                AddDefinition("RELATIONSHIP TYPE", type.Id, type.Name);
             }
         }
         return new GraphQueryResult(columns, rows);
 
-        void AddDefinition(string kind, Guid id, string definition, DatabaseObjectOwner owner, string? schema)
+        void AddDefinition(string kind, Guid id, string definition)
         {
-            if (surface == GqlCatalogSurface.ObjectOwnership) { Ownership(kind, id, definition, kind, definition, owner, schema); }
+            if (surface == GqlCatalogSurface.ObjectOwnership)
+            {
+                foreach (var record in catalog.GetOwnership(id, definition, kind == "RELATIONSHIP TYPE", snapshot))
+                {
+                    token.ThrowIfCancellationRequested();
+                    string element = record.Kind switch
+                    {
+                        7 => "NODE TYPE",
+                        8 => "EDGE TYPE",
+                        4 => "INDEX",
+                        _ => "CONSTRAINT",
+                    };
+                    bool owned = record.Owner == DatabaseObjectOwner.Schema;
+                    rows.Add([name, kind, id, definition, element, record.Name, owned ? "Schema" : "Adhoc", owned ? name : null]);
+                }
+            }
             if (surface == GqlCatalogSurface.Indexes)
             {
                 foreach (var index in catalog.GetIndexes(id, snapshot))
@@ -113,44 +128,22 @@ internal static class GraphCatalogIntrospection
                 foreach (var constraint in catalog.GetConstraints(id, snapshot))
                 { token.ThrowIfCancellationRequested(); rows.Add([name, kind, id, definition, constraint.Name, constraint.PropertyKey, constraint.Type?.ToString(), constraint.Type is null]); }
             }
-            if (surface is not (GqlCatalogSurface.PropertyKeys or GqlCatalogSurface.ObjectOwnership)) { return; }
+            if (surface != GqlCatalogSurface.PropertyKeys) { return; }
             var constraints = catalog.GetConstraints(id, snapshot);
             foreach (var property in catalog.GetPropertyKeys(id, snapshot))
             {
                 token.ThrowIfCancellationRequested();
-                if (surface == GqlCatalogSurface.PropertyKeys)
+                DatabaseType? type = null;
+                bool required = false;
+                foreach (var rule in constraints)
                 {
-                    DatabaseType? type = null;
-                    bool required = false;
-                    foreach (var rule in constraints)
-                    {
-                        if (rule.PropertyKey != property.Name) { continue; }
-                        if (rule.Type is { } scalar) { type = scalar; }
-                        else { required = true; }
-                    }
-                    rows.Add([name, kind, id, definition, property.Name, type?.ToString(), required]);
+                    if (rule.PropertyKey != property.Name) { continue; }
+                    if (rule.Type is { } scalar) { type = scalar; }
+                    else { required = true; }
                 }
-                else { Ownership(kind, id, definition, "PROPERTY KEY", property.Name, owner, schema); }
-            }
-            if (surface == GqlCatalogSurface.ObjectOwnership)
-            {
-                foreach (var constraint in constraints)
-                {
-                    token.ThrowIfCancellationRequested();
-                    Ownership(kind, id, definition, "CONSTRAINT", constraint.Name, owner, schema);
-                }
-                foreach (var index in catalog.GetIndexes(id, snapshot))
-                {
-                    token.ThrowIfCancellationRequested();
-                    Ownership(kind, id, definition, "INDEX", index.Name, owner, schema);
-                }
+                rows.Add([name, kind, id, definition, property.Name, type?.ToString(), required]);
             }
         }
-
-        void Ownership(string kind, Guid id, string definition, string objectType, string objectName,
-            DatabaseObjectOwner owner, string? schema)
-            => rows.Add([name, kind, id, definition, objectType, objectName,
-                owner == DatabaseObjectOwner.Schema ? "Schema" : "Adhoc", schema]);
     }
 
     private static DatabaseColumn[] Columns(GqlCatalogSurface surface)

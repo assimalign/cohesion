@@ -67,26 +67,14 @@ public sealed class GraphTypeSecondReviewTests
     [InlineData("edge")]
     public async Task ChangeGraphTypeAsync_AdoptedDefinition_ShouldLockOnlyChangesAsync(string change)
     {
-        // Arrange: publish ad hoc, then adopt an existing definition into a schema.
-        await using var engine = GraphDatabaseEngine.Create("types", new());
-        var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        // Arrange
         string implied = change == "implied" ? " :Owned" : "";
         string edge = change == "edge" ? ", (:Customer)-[:R =>]->(:Customer)" : "";
-        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:Customer =>" + implied +
+        await using var engine = await GraphStatements.DeclaredAsync("ALTER CURRENT GRAPH TYPE SET {(:Customer =>" + implied +
             " {email :: STRING NOT NULL})" + edge + "}");
-        string owned = change == "implied" ? "Owned" : "Customer";
-        if (change == "edge")
-        {
-            var relationship = (await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES", CancellationToken.None)).ShouldHaveSingleItem();
-            await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveRelationshipTypeAsync(new((Guid)relationship[1]!, "R", DatabaseObjectOwner.Schema, "Application"), context, CancellationToken.None), CancellationToken.None);
-            owned = "R";
-        }
-        else
-        {
-            var label = (await GraphStatements.RowsAsync(session, "SHOW LABELS", CancellationToken.None)).Single(item => Equals(item[2], owned));
-            await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new((Guid)label[1]!, owned, DatabaseObjectOwner.Schema, "Application"), context, CancellationToken.None), CancellationToken.None);
-        }
+        var database = await engine.OpenDatabaseAsync("graph", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        string owned = change == "edge" ? "R" : "Customer";
 
         // Act: an unrelated change proceeds despite the adopted definition.
         await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE ADD {(:Invoice =>)}", CancellationToken.None);
