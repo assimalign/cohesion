@@ -76,16 +76,18 @@ public sealed class StorageOfflineException : StorageException
     public StorageOfflineCause Cause { get; }
 
     /// <summary>
-    /// Gets whether the storage commit record of the operation that threw this exception was
-    /// appended before the drain or durable flush that was to confirm it failed (#1243, #1252).
+    /// Gets whether this bracket appended its commit record before confirmation failed
+    /// or was refused (#1243, #1252).
     /// Such a commit ended committed in memory and is decided by the reopen's recovery: it
     /// survives exactly when the record reached the journal file (stable storage, for a durable
     /// flush). An engine reports it as unconfirmed, never as refused, because a caller told
     /// "refused" would not look for effects that can survive.
     /// </summary>
     /// <remarks>
-    /// Only a storage bracket that awaits its own commit raises it (a catalog write, or a
-    /// self-committing statement's bracket); a refusal of a later operation is never flagged.
+    /// A bracket confirming its own record sets this flag both for an inline wait in
+    /// <see cref="StorageTransaction.Commit(bool)"/> and for <see cref="StorageTransaction.ConfirmCommit"/>.
+    /// A refusal of another operation, including <see cref="Storage.EnsureCommitDurable"/>,
+    /// leaves it clear.
     /// </remarks>
     public bool CommitRecordWritten { get; private init; }
 

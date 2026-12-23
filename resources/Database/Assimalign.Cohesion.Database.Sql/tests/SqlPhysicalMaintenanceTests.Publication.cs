@@ -149,7 +149,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             failure.ShouldBeOfType<TransactionCommitUnconfirmedException>();
             failure.InnerException.ShouldBeSameAs(database.CatalogStorage.OfflineError);
             database.CatalogStorage.OfflineError!.InnerException.ShouldBeSameAs(injected);
-            database.CatalogStorage.OfflineError.Message.ShouldContain("Storage replacement publication failed after its catalog commit", Case.Sensitive);
+            database.CatalogStorage.OfflineError.Message.ShouldContain("Catalog publication failed after its commit", Case.Sensitive);
         }
         await using var reopened = await Builder(crash!).BuildAsync(guard.Token);
         var current = await reopened.OpenDatabaseAsync("typed", guard.Token);

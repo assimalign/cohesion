@@ -1475,9 +1475,10 @@ B+Tree entries retain their own physical layout and existing stamp implementatio
 
 **Raw bracket admission (#1283, EN-C1).** TransactionCheckpointInterlock is one sealed concrete
 coordination primitive per storage, shared by the coordinator and synchronous catalog or
-reclamation scopes. SQL's ReserveIndexTreeOwner uses the catalog monitor, catalog interlock and
-attributed SqlCatalog bracket, just like publication and intent discard. Its weak-key registry does not retain closed storages. Catalog file sets use
-independent instances with a plain storage checkpoint; data storage binds the coordinator's
+reclamation scopes. SQL uses an attributed `SqlCatalog` bracket for `ReserveIndexTreeOwner`,
+publication and intent removal. The interlock's weak-key registry does not retain closed
+storages. Catalog file sets use independent instances with a plain storage checkpoint.
+Data storage binds the coordinator's
 writer-anchor checkpoint. All gate releases, including undo and pruning, service deferred work.
 Synchronous nested scopes share their entering thread's acquisition; the outermost disposal
 runs any deferred checkpoint after its brackets and page latches ended. Canceled acquisition
@@ -1528,13 +1529,15 @@ failed-wait handoff race; it is never held across model or storage work. A check
 a bracket exit publishes Checkpoint as its holder, so it cannot misattribute later deferrals to
 the ended bracket.
 
-Lock/latch order is model grants before the data gate; catalog publication takes its metadata
-monitor, its independent catalog interlock, then storage/page latches. Catalog checkpoint bodies
-never acquire the data gate. Deferred catalog checkpoints run at the writer's lease disposal
-while its catalog metadata monitor is still held, so catalog readers wait for the flush and fsync. Reclamation takes its run monitor, the data
-interlock, accounting monitor, then storage/page latches, releasing the interlock before catalog
-retirement. No raw body waits for a model lock inside the gate. The uncontended synchronous and asynchronous internal gate
-paths allocate zero bytes in the minimum of three warmed rounds, as does its SemaphoreSlim
+Model grants precede the data gate. SQL's
+[catalog publication protocol](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#catalog-publication)
+lets a statement holding the data gate read the catalog image during gate contention,
+checkpoint handoff or commit confirmation. Catalog checkpoints never acquire the data gate.
+Reclamation takes its run monitor, the data interlock, the accounting monitor, then storage
+and page latches. It releases the data interlock before catalog retirement.
+No raw body waits for a model grant inside the gate. The uncontended synchronous and
+asynchronous internal gate paths allocate zero bytes in the minimum of three warmed
+rounds, as does the SemaphoreSlim
 control. Ordinary `Enter` allocates no bytes after warming the nesting-identity set.
 Lease identities make repeated disposal of copies on the entering thread idempotent.
 `EnterIndependent` also allocates a marker and changes the execution context on
@@ -1587,12 +1590,14 @@ The policy follows owner decisions 25, 41 and 42, unchanged by T3-27. Neo4j's sc
 failures after success and panics after persistent failure (community/kernel/src/main/java/org/
 neo4j/wal/checkpoint/CheckPointScheduler.java:62-79).
 
-Order is model grants, the data admission semaphore, catalog _sync, the independent catalog
-admission semaphore, log monitor, storage transaction/header locks, then page/pool latches.
-Except for SQL CTAS copy, a caller parked on the pause task may retain model grants but owns neither admission semaphore, catalog monitor,
-TruncateSnapshotGate, reclamation run lock, provisioner apply gate, DDL metadata lease nor page
-latch. A fitting or spilled CTAS copy retains its shared SQL metadata lease and, in a declared
-script, the schema apply lease. Neither is needed by checkpoint work; the writer's own admission
+Admission follows model grants and precedes the log monitor, storage transaction and
+header locks, then page and pool latches. SQL takes `_writer` before catalog admission.
+A data apply can take `_sync` for a catalog lookup. A caller parked on the pause task
+can retain model grants. It holds no admission semaphore, catalog monitor,
+`TruncateSnapshotGate`, reclamation run lock, provisioner apply gate or page latch.
+SQL CTAS copy is the exception for metadata and schema application leases. A fitting
+or spilled copy retains its shared SQL metadata lease and, in a declared script, the
+schema apply lease. Checkpoint work needs neither lease. The writer's own admission
 release services a pending checkpoint after its bracket ends. No checkpoint holder waits for
 these leases, so the parked copy adds no cycle. Definition DDL remains excluded by the metadata
 lease, and a script also excludes ordinary DDL through its apply lease. In a session, a concurrent
@@ -1604,12 +1609,13 @@ other SQL DDL/copy paths use non-waiting admission while guards
 retain validated metadata; a pause refuses with TransactionAdmissionCanceledException / CK04014
 (57014). Ordinary physical semaphore exclusion remains cancellable; a lazy cancellation notice
 interrupts every guarded acquisition when a pause begins, before it can wait on the pause task.
-The _sync and _runLock transition regressions record physical wait entry, publish a pause and
-prove the guard is released while the original holder still runs.
-Ordinary identity/sequence reservation leaves _sync, waits with the caller token, then retakes
-_sync and revalidates. Data DML may wait without metadata leases. Reads that name tables, seeks
-and BEGIN plus reads remain available during a waiting identity reservation. Publication cannot
-park under TruncateSnapshotGate. Reclamation and version pruning yield on refused admission,
+The SQL catalog and reclamation tests record physical wait entry, publish a pause and
+verify that the writer or run monitor is released while the original holder still runs.
+Ordinary identity and sequence reservation releases `_writer`, waits with the caller token,
+then reacquires `_writer` and revalidates. Data DML may wait without metadata leases.
+Reads that name tables, seeks and BEGIN plus reads remain available during a waiting
+identity reservation. Publication cannot park under `TruncateSnapshotGate`.
+Reclamation and version pruning yield on refused admission,
 so the maintenance lane can retry deferred undo. Whole/partial undo and the three mandatory
 joint-intent cleanup discards drain through a pause. Nested scopes reuse outer admission;
 checkpoint work bypasses the pause. No holder waits for model grants.
@@ -1651,7 +1657,7 @@ deadline. Admission under retained apply/metadata gates refuses rather than park
 migrations unwind those gates, wait with the job token and retry the same prepared boundary.
 
 The merged raw-site audit covers every BeginTransaction call under Database src and shared:
-SQL catalog (including ReserveJointTreeOwner), key/value catalog, reclamation, statement apply,
+SQL catalog (including `ReserveIndexTreeOwner`), key/value catalog, reclamation, statement apply,
 undo and prune enter the matching storage interlock. RecordSpaceVersionStore recovery, SQL and
 key/value constructor index scrubs, DocumentCatalog.RecoverIndexesAsync and GraphStore.RecoverIndexesAsync
 run before sessions and remain ungated. KeepDeferredWritersInFlight adopts failed undo writers at

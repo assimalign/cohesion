@@ -76,8 +76,7 @@ public sealed partial class SqlCatalog
         var record = new DatabaseKeyWriter().AppendInt32(viewRecordKind)
             .AppendString(JsonSerializer.Serialize(SqlViewRecord.From(view), SqlCatalogJsonContext.Default.SqlViewRecord), Collation.Binary).ToArray();
         if (record.Length > maximumPayloadSize) { throw new SqlCatalogException("CS03033", SizeRefusal(ErrorMessages.ViewRecordTooLarge)); }
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             string key = SqlObjectIdentity.View(view.Schema, view.Name);
@@ -102,13 +101,18 @@ public sealed partial class SqlCatalog
                 if (dependency.StartsWith("C:", StringComparison.Ordinal) && !_tables.Values.Any(slot => slot.Table.Columns.Any(column => SqlObjectIdentity.Column(slot.Table.ObjectId, column.Name).Equals(dependency, StringComparison.OrdinalIgnoreCase))))
                 { throw new SqlCatalogException("CS03033", ErrorMessages.ViewDependencyChanged); }
             }
-            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var orphan = StageOrphanSequenceName(transaction, view.Schema, view.Name);
-            var location = _storage.Upsert(transaction, metadataOwner, previous?.Location, record);
-            CommitCatalogChange(transaction, publication: publication, actualObject: key, createsObject: true);
-            if (orphan is not null) { RemoveSequence(orphan); }
-            _views[key] = new(view, location);
+            Write(0, cancellationToken, transaction =>
+            {
+                var orphan = StageOrphanSequenceName(transaction, view.Schema, view.Name);
+                var location = _storage.Upsert(transaction, metadataOwner, previous?.Location, record);
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: key, createsObject: true);
+                return () =>
+                {
+                    publishChange();
+                    if (orphan is not null) { RemoveSequence(orphan); }
+                    _views[key] = new(view, location);
+                };
+            });
             return default;
         }
     }
@@ -177,8 +181,7 @@ public sealed partial class SqlCatalog
     private ValueTask DropViewCoreAsync(string schema, string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             string key = SqlObjectIdentity.View(schema, name);
@@ -195,11 +198,16 @@ public sealed partial class SqlCatalog
             {
                 if (pair.Value != slot) { EnsureNoFunctionReads(pair.Value.Value); }
             }
-            using var checkpointAdmission2 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            foreach (var pair in dropped) { _storage.Delete(transaction, metadataOwner, pair.Value.Location.PageId, pair.Value.Location.SlotIndex); }
-            CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.View(slot.Value.Schema, slot.Value.Name));
-            foreach (var pair in dropped) { _views.Remove(pair.Key); }
+            Write(0, cancellationToken, transaction =>
+            {
+                foreach (var pair in dropped) { _storage.Delete(transaction, metadataOwner, pair.Value.Location.PageId, pair.Value.Location.SlotIndex); }
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.View(slot.Value.Schema, slot.Value.Name));
+                return () =>
+                {
+                    publishChange();
+                    foreach (var pair in dropped) { _views.Remove(pair.Key); }
+                };
+            });
             return default;
         }
     }

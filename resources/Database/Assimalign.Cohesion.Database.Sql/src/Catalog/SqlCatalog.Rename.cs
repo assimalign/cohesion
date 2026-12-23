@@ -130,8 +130,7 @@ public sealed partial class SqlCatalog
         ArgumentNullException.ThrowIfNull(checkExpressions);
         ArgumentException.ThrowIfNullOrWhiteSpace(newName);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (!_tables.TryGetValue((expected.Schema, expected.Name), out var original) || !ReferenceEquals(original.Table, expected))
@@ -233,29 +232,34 @@ public sealed partial class SqlCatalog
                 }
                 return (Key: function.Signature, Function: function, Record: record);
             }).ToArray();
-            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)expected.ObjectId));
-            var tableSlots = tables.Select(item => new TableSlot(item.Table, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
-            var indexSlots = indexes.Select(item => new IndexSlot(item.Index, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
-            var viewSlots = views.Select(item => (item.Key, Slot: new DefinitionSlot<SqlCatalogView>(item.View,
-                _storage.Upsert(transaction, metadataOwner, _views[item.Key].Location, item.Record)))).ToArray();
-            var functionSlots = functions.Select(item => (item.Key, Slot: new DefinitionSlot<SqlCatalogFunction>(item.Function,
-                _storage.Upsert(transaction, metadataOwner, _functions[item.Key].Location, item.Record)))).ToArray();
-            ulong next = _nextObjectId;
-            var owned = StageOwnedSequences(transaction, expected, tableSlots.Single(slot => slot.Table.ObjectId == expected.ObjectId).Table,
-                ref next, renamedColumn: columnName, newColumn: newName);
-            CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Table(expected.Schema, expected.Name));
-            owned();
-            _tables.Remove((expected.Schema, expected.Name));
-            foreach (var slot in tableSlots)
+            Write(unchecked((long)expected.ObjectId), cancellationToken, transaction =>
             {
-                _tables[(slot.Table.Schema, slot.Table.Name)] = slot;
-                _tableNames[slot.Table.ObjectId] = (slot.Table.Schema, slot.Table.Name);
-            }
-            foreach (var slot in indexSlots) { SetIndexSlot(slot); }
-            foreach (var slot in viewSlots) { _views[slot.Key] = slot.Slot; }
-            foreach (var slot in functionSlots) { _functions[slot.Key] = slot.Slot; }
-            return new ValueTask<SqlCatalogTable>(tableSlots.Single(slot => slot.Table.ObjectId == expected.ObjectId).Table);
+                var tableSlots = tables.Select(item => new TableSlot(item.Table, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
+                var indexSlots = indexes.Select(item => new IndexSlot(item.Index, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
+                var viewSlots = views.Select(item => (item.Key, Slot: new DefinitionSlot<SqlCatalogView>(item.View,
+                    _storage.Upsert(transaction, metadataOwner, _views[item.Key].Location, item.Record)))).ToArray();
+                var functionSlots = functions.Select(item => (item.Key, Slot: new DefinitionSlot<SqlCatalogFunction>(item.Function,
+                    _storage.Upsert(transaction, metadataOwner, _functions[item.Key].Location, item.Record)))).ToArray();
+                ulong next = _nextObjectId;
+                var owned = StageOwnedSequences(transaction, expected, tableSlots.Single(slot => slot.Table.ObjectId == expected.ObjectId).Table,
+                    ref next, renamedColumn: columnName, newColumn: newName);
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Table(expected.Schema, expected.Name));
+                return () =>
+                {
+                    publishChange();
+                    owned();
+                    _tables.Remove((expected.Schema, expected.Name));
+                    foreach (var slot in tableSlots)
+                    {
+                        _tables[(slot.Table.Schema, slot.Table.Name)] = slot;
+                        _tableNames[slot.Table.ObjectId] = (slot.Table.Schema, slot.Table.Name);
+                    }
+                    foreach (var slot in indexSlots) { SetIndexSlot(slot); }
+                    foreach (var slot in viewSlots) { _views[slot.Key] = slot.Slot; }
+                    foreach (var slot in functionSlots) { _functions[slot.Key] = slot.Slot; }
+                };
+            });
+            return new ValueTask<SqlCatalogTable>(tables.Single(item => item.Table.ObjectId == expected.ObjectId).Table);
         }
     }
 }

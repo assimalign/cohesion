@@ -678,11 +678,12 @@ public sealed class TransactionCheckpointInterlock
         finally { pause.TrySetResult(); }
     }
 
-    // Lock order: model grants -> data admission semaphore -> catalog _sync ->
-    // independent catalog admission semaphore -> log monitor -> storage transaction/
-    // header locks -> page/pool latches. _state never spans storage work. A caller
-    // parked on the pause task may retain model grants, but owns neither admission semaphore, catalog
-    // monitor, TruncateSnapshotGate, reclamation run lock, provisioner apply gate,
+    // SQL order: model grants -> TruncateSnapshotGate when needed -> catalog
+    // writer -> admission semaphore. The image monitor is a leaf, released before
+    // storage work (log -> transaction/header locks -> page/pool latches).
+    // _state never spans storage work. A caller parked on the pause task may retain
+    // model grants but holds no admission semaphore, catalog writer or image monitor,
+    // TruncateSnapshotGate, reclamation run lock, provisioner apply gate,
     // DDL metadata lease nor page latch. Guarded callers refuse a pause; their ordinary
     // physical semaphore wait is token-cancellable and interrupted when a pause starts.
     // A holder never waits for model grants. Undo bypasses only the pause (still

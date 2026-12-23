@@ -27,7 +27,7 @@ internal sealed partial class SqlPlanExecutor
         // must not wait under old table X: definition DDL may own metadata while waiting
         // for that table. No apply gate
         // or page/tree latch spans catalog publication. The snapshot gate precedes the
-        // catalog monitor; catalog storage brackets are innermost. The statement epoch
+        // catalog writer, which takes admission for its bracket. The statement epoch
         // and logical transaction pin outlive all copying, directory cleanup and undo.
         // A source scan may retain a source-page pin (no latch) before target apply;
         // source and target owners are disjoint and reclamation waits for these pins.

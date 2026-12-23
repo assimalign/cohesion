@@ -151,7 +151,7 @@ internal sealed partial class SqlPlanExecutor
     private IEnumerable<object?[]> ReadCopyTable(SqlSelectPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         var defaults = _definitions.Get(plan.Table, cancellationToken).MissingValues;
-        // Lock/latch order: root session admission -> snapshot -> catalog publication monitor
+        // Lock/latch order: root session admission -> snapshot -> catalog image monitor
         // (binding only) -> page pin / optimistic page read. No row/object/writer lock or page
         // latch spans a destination await. The iterator retains at most one nonlocking pin.
         // Share SELECT's owner-scoped access path. Membership is checked while the iterator

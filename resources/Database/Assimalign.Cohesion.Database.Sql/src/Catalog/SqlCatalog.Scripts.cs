@@ -50,8 +50,7 @@ public sealed partial class SqlCatalog
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             var receipt = new SqlCatalogScript(name, contentHash, statementCount, 0, _ddlGeneration, _ddlGeneration);
@@ -63,11 +62,14 @@ public sealed partial class SqlCatalog
                 }
                 return ValueTask.FromResult(existing.Value);
             }
-            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var slot = StageScript(transaction, receipt);
-            transaction.Commit();
-            _scripts[receipt.Name] = slot;
+            Write(0, cancellationToken, transaction =>
+            {
+                var slot = StageScript(transaction, receipt);
+                return () =>
+                {
+                    _scripts[receipt.Name] = slot;
+                };
+            });
             return ValueTask.FromResult(receipt);
         }
     }
@@ -89,16 +91,18 @@ public sealed partial class SqlCatalog
     {
         ArgumentNullException.ThrowIfNull(publication);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             ValidateScriptPublication(publication, string.Empty);
-            using var checkpointAdmission2 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var slot = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, string.Empty, false, false));
-            transaction.Commit();
-            _scripts[publication.Name] = slot;
+            Write(0, cancellationToken, transaction =>
+            {
+                var slot = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, string.Empty, false, false));
+                return () =>
+                {
+                    _scripts[publication.Name] = slot;
+                };
+            });
         }
         return default;
     }
@@ -119,21 +123,23 @@ public sealed partial class SqlCatalog
     {
         ArgumentNullException.ThrowIfNull(state);
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             if (state.Generation != _ddlGeneration || state.ContentHash.Length != 64 || !state.ContentHash.All(Uri.IsHexDigit))
             {
                 throw new SqlCatalogException("CS03201", ErrorMessages.CatalogSaveScriptStateAsyncSqlCatalog);
             }
-            using var checkpointAdmission3 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var record = new DatabaseKeyWriter().AppendInt32(scriptStateRecordKind).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
-            var location = _storage.Upsert(transaction, metadataOwner, _scriptStateLocation, record);
-            transaction.Commit();
-            _scriptStateLocation = location;
-            _scriptState = state;
+            Write(0, cancellationToken, transaction =>
+            {
+                var record = new DatabaseKeyWriter().AppendInt32(scriptStateRecordKind).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
+                var location = _storage.Upsert(transaction, metadataOwner, _scriptStateLocation, record);
+                return () =>
+                {
+                    _scriptStateLocation = location;
+                    _scriptState = state;
+                };
+            });
         }
         return default;
     }
@@ -247,11 +253,14 @@ public sealed partial class SqlCatalog
     private void CommitScriptAbsence(SqlCatalogScriptPublication publication, string actualObject, CancellationToken cancellationToken)
     {
         ValidateScriptPublication(publication, actualObject);
-        using var checkpointAdmission4 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
-        using var transaction = _storage.BeginTransaction("SqlCatalog");
-        var script = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, actualObject, false, false));
-        transaction.Commit();
-        _scripts[publication.Name] = script;
+        Write(0, cancellationToken, transaction =>
+        {
+            var script = StageScript(transaction, CreateScriptReceipt(publication, _ddlGeneration, actualObject, false, false));
+            return () =>
+            {
+                _scripts[publication.Name] = script;
+            };
+        });
     }
 
     private static SqlCatalogScript CreateScriptReceipt(

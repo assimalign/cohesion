@@ -30,6 +30,18 @@ internal sealed class SqlCatalogStorage
     internal StorageTransaction BeginTransaction(string bracketClass, long owner = 0)
         => _storage.BeginTransaction(bracketClass, owner);
 
+    // A split commit still needs the durable bracket's pre-append capability
+    // check. Commit(false) by itself permits an append on a volatile journal.
+    internal void EnsureConfirmable(StorageTransaction transaction)
+    {
+        var policy = _storage.CommitDurability;
+        if (policy != StorageCommitDurability.None && !_storage.Journal.SupportsDurableFlush)
+        {
+            throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.CatalogCommitNotSupported, transaction.Sequence, policy));
+        }
+    }
+
     internal void ConfirmDdlCommit(long lsn) => _storage.ConfirmDdlCommit(lsn);
 
     internal void TakeOffline(StorageOfflineCause cause, string reason, Exception failure)

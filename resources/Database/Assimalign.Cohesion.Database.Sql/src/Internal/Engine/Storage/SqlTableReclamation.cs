@@ -215,8 +215,8 @@ internal sealed class SqlTableReclamation
 
     private void Discover(CancellationToken cancellationToken)
     {
-        // The catalog copies committed identities under its publication lock. Discovery
-        // never reads mutable slotted pages, and no catalog lock covers fencing or data I/O.
+        // The catalog copies committed identities under its image monitor. Discovery
+        // releases that monitor before fencing or data I/O.
         foreach (var (objectId, intent) in _database.Catalog.CaptureTableReclamations())
         {
             cancellationToken.ThrowIfCancellationRequested();

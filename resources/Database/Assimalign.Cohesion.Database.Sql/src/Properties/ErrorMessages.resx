@@ -1033,8 +1033,9 @@
   <data name="ReclamationContextBarrierTimeout" xml:space="preserve">
     <value>Timed out waiting for the reclamation context snapshot barrier.</value>
   </data>
-  <data name="StoragePublicationFailed" xml:space="preserve">
-    <value>Storage replacement publication failed after its catalog commit; recovery decides the outcome.</value>
+  <data name="CatalogCommitNotSupported" xml:space="preserve"><value>Storage transaction {0} cannot commit with CommitDurability '{1}': the journal's backing handle does not support a durable flush (SupportsDurableFlush = false). Nothing was journaled; the transaction is still active and can be rolled back.</value></data>
+  <data name="CatalogPublicationFailed" xml:space="preserve">
+    <value>Catalog publication failed after its commit. Recovery decides the outcome.</value>
   </data>
   <data name="TempRootInvalid" xml:space="preserve"><value>must be a valid path or an empty path for an in-memory engine; a default path is invalid.</value></data>
   <data name="SpillResultsUndisposed" xml:space="preserve"><value>The session has {0} undisposed spilled results. Dispose a result before spilling another statement.</value></data>

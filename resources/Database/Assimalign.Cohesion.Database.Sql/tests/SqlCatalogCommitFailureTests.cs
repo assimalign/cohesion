@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,11 +10,52 @@ using Xunit;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlCatalogCommitFailureTests
 {
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Function publication failure fences the committed catalog")]
+    public async Task ReplaceFunctionAsync_PublicationFails_ShouldFenceAndRecoverDefinitionAsync()
+    {
+        // Arrange
+        using var data = new MemoryStream();
+        using var journal = new MemoryStream();
+        using var backup = new MemoryStream();
+        using var storage = SqlTestCatalog.CreateStorage(data, journal, backup, "function-publication");
+        var catalog = SqlTestCatalog.Open(storage);
+        var original = Function("1");
+        await catalog.CreateFunctionAsync(original);
+        ulong generation = catalog.DdlGeneration;
+        ulong observed = 0;
+        var injected = new InvalidOperationException("Injected definition publication failure.");
+
+        // Act
+        var failure = await Should.ThrowAsync<TransactionCommitUnconfirmedException>(async () =>
+            await catalog.ReplaceFunctionAsync(original, Function("2"), null, () =>
+            {
+                observed = catalog.BindingGeneration.Definition;
+                throw injected;
+            }, CancellationToken.None));
+
+        // Assert
+        observed.ShouldBe(generation + 1);
+        storage.IsOffline.ShouldBeTrue();
+        storage.OfflineError!.Cause.ShouldBe(StorageOfflineCause.ProvisioningFailure);
+        failure.InnerException.ShouldBeSameAs(storage.OfflineError);
+        storage.OfflineError.InnerException.ShouldBeSameAs(injected);
+        Should.Throw<StorageOfflineException>(() => _ = catalog.Functions);
+        using var recovered = SqlTestCatalog.OpenStorage(new MemoryStream(data.ToArray()),
+            new MemoryStream(journal.ToArray()), new MemoryStream(backup.ToArray()));
+        var reopened = SqlTestCatalog.Open(recovered);
+        reopened.DdlGeneration.ShouldBe(observed);
+        reopened.Functions.Single().Body.ShouldBe("2");
+
+        static SqlCatalogFunction Function(string body) => new("f", "\"F\"()", [], [], "INT", "IMMUTABLE",
+            false, body, [], DatabaseObjectOwner.Adhoc, null);
+    }
+
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Unconfirmed catalog commit: both database file sets stay offline until recovery")]
     [InlineData(false)]
     [InlineData(true)]

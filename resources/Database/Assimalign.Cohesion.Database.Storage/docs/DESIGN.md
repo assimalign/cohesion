@@ -1325,15 +1325,12 @@ Neo4j `54a7dcf7c25` and RavenDB `83399cb8bc8`.
   that size; no page image is) is written directly after the buffered frames, from a pooled array.
 - **The drain rule.** The buffer drains to the operating system before:
   - **every commit is acknowledged, in every durability mode.** `Synchronous` and `Grouped` drain
-    in the durable flush they already made (`EnsureDurable`); `None`, which used to return at once,
-    now drains through the commit record (`StorageJournal.EnsureWritten`, internal, through
-    `Storage.EnsureCommitDurable`), without a durable flush. So a process crash loses no
-    acknowledged commit that survived it when every append was a write; a power loss under `None`
-    may lose it, as before. PostgreSQL's `synchronous_commit = off` acknowledges a commit while its
+    in the durable flush (`EnsureDurable`). `None` drains through the commit record
+    (`StorageJournal.EnsureWritten`) without a durable flush. A process crash loses no
+    acknowledged commit. A power loss under `None` may lose it. PostgreSQL's `synchronous_commit = off` acknowledges a commit while its
     record is still in the WAL buffers (`RecordTransactionCommit`, `src/backend/access/transam/xact.c:1553-1565`);
-    this journal does not. A storage bracket committed with `awaitDurability: false` (a statement
-    bracket, an undo batch) is not acknowledged and stays buffered until the outer commit drains it,
-    which is exactly the window in which it was always unproven.
+    this journal does not. A storage bracket committed with `awaitDurability: false`
+    can remain buffered until `ConfirmCommit` or another operation drains its record.
   - **every reader.** `ReadAll`, `ReadSequential` and a live `GetRecoverySummary` scan drain
     under the medium lock. An offline reader sees only the file. Appending invalidates the
     open-time summary before releasing the append lock, so a buffered commit participates
@@ -1980,15 +1977,16 @@ caller that tells the causes apart reads the enum, never the message:
   database before it reaches the storage, with the area root's `DatabaseOfflineException`
   (`Database` DESIGN.md, "Error model"; each engine's DESIGN.md, "Storage operations").
 - **A commit whose record was appended ends committed in memory.** `CommitTransaction`
-  appends the commit record, then waits for durability; when that wait fails the bracket is
-  completed as committed (its page locks and active count released, its pages left as
-  written) before the exception propagates. The bracket cannot be rolled back — its commit
-  record may already be on the media, and a rollback record could not be written anyway — and
+  appends the commit record. If the inline wait fails, the bracket ends committed
+  before the exception propagates. If a deferred confirmation fails, the bracket has
+  already released its page locks and active count and left its pages as written.
+  The bracket cannot be rolled back. Its commit record may already be on the media,
+  and a rollback record could not be written anyway. The bracket must end because
   leaving it active would block the close. Whether it committed is decided by the reopen's
   recovery: if the record's bytes reached the media it is redone, otherwise none of its changes is.
   The transaction layer reports it as committed-unconfirmed (`Database.Transactions` DESIGN.md).
-  The exception a bracket's own durable commit throws here says so:
-  `StorageOfflineException.CommitRecordWritten` is set (a refusal never sets it), so an engine
+  Either form of confirmation sets `StorageOfflineException.CommitRecordWritten`
+  on failure. A refusal of a different operation leaves it clear. The engine
   reports a self-committing statement whose bracket this was (a catalog write, an index build)
   as unconfirmed, never as refused. Before the #1243 review SQL DDL whose effect survived the
   reopen was reported as `DatabaseOfflineException`, which reads as "nothing happened".
@@ -2120,18 +2118,15 @@ engine) added three storage-side rules that keep the logical layer sound:
   supply because storage cannot see above its own layer. Symmetrically,
   `OpenExisting(checkpointOnOpen: false)` lets an engine analyze the recovered
   journal *before* the truncation destroys the records classification reads.
-- **Inner brackets may commit non-durably.** `Commit(awaitDurability: false)`
-  appends the same records (page deltas + commit record) without the durable
-  flush — for per-statement physical brackets whose durability is owned by the
-  outer logical transaction's commit record: the journal is ordered, so
-  flushing the later record makes the earlier ones durable first, and a crash
-  before that leaves the bracket unproven — recovery redoes none of its changes —
-  which is exactly the outer transaction's abort semantics. The write-ahead
-  gate protects stolen pages regardless of the flag; the flag never weakens
-  the rule that an *acknowledged* commit is durable, because acknowledgment
-  belongs to the outer commit. Such a bracket's frees return its pages to the
-  allocator once its commit record is appended, before the record is durable, so a
-  page written outside the journal must not reuse one first: a header write makes the
+- **A bracket may defer confirmation.** `Commit(awaitDurability: false)` appends
+  the same records and releases page locks. An outer logical commit can confirm its
+  statement brackets by confirming a later record in the same ordered journal.
+  A self-committing writer can instead release admission and call `ConfirmCommit()`
+  before publication ("Commit durability modes"). Recovery redoes any bracket whose
+  commit record survived. The write-ahead gate still protects stolen pages.
+  Its frees return pages to the allocator once its commit record is appended,
+  before the record is durable. A page written outside the journal must not reuse
+  one first. A header write makes the
   journal durable through its last record before it writes an anchor page ("Checkpoints").
 
 Until storage format 3 the journal carried two full 8 KiB images per page per bracket, chosen
@@ -2819,9 +2814,18 @@ flush writes every buffered record of every waiting committer in one write and o
 additive. The low-level `Storage` property retains its synchronous default for
 callers explicitly managing composition. Engine defaults are derived from the
 backing handles, and the resolved value is visible through `CommitDurability`.
-The policy is applied after the commit record exists; `EnsureCommitDurable` also
-lets an outer logical transaction apply the same policy to its later commit
-record. MVCC visibility, joins, and constraint enforcement do not read this setting.
+The policy applies after the commit record exists. `Commit()` waits inline with the
+page write locks held. After `Commit(false)`, any thread can call
+`StorageTransaction.ConfirmCommit()`, even after the bracket is disposed.
+Confirmation uses the bracket's own commit LSN and can be repeated. A durable
+prefix covering the record requires no I/O even on a storage that went offline
+later. An active or rolled-back bracket has nothing to confirm and raises
+`StorageTransactionException`. Both waits share one failure path. A failed wait
+takes the storage offline, reports event 11 for the bracket and sets
+`CommitRecordWritten` on the thrown exception. `Storage.EnsureCommitDurable(lsn)`
+can also apply the policy to another record, such as a logical commit. Its offline
+refusal leaves that flag clear. MVCC visibility, joins, and constraint enforcement
+do not read this setting.
 
 **Changing the setting (owner decision 26 of 2026-10-06).** Each model storage's
 `Create`/`Open` resolves the setting through `ConfigureCommitDurability` before it initializes
@@ -2854,8 +2858,9 @@ below cannot fire on it. The public setter is the low-level path, and it is vali
   is open.
 - **A commit reads one value.** `CommitTransaction` reads the setting once, when the bracket
   starts to commit, and uses it for both the #1018 check and the wait after the commit record;
-  `EnsureCommitDurable` reads it once for a logical commit's later record. A change made while a
-  commit journals applies from the next commit (`StorageCommitDurabilitySettingTests`).
+  a separate `ConfirmCommit` or `EnsureCommitDurable` reads the setting once at the
+  start of that call. A change during one wait applies to subsequent calls
+  (`StorageCommitDurabilitySettingTests`, `StorageCommitConfirmationTests`).
 - **A checkpoint reads one value.** The setter takes the transaction lock, which a checkpoint
   holds from its header write to its journal truncation, so a change waits for a running
   checkpoint, and the header's data flushes, its page write-backs and the truncation's flush all
@@ -2912,9 +2917,8 @@ record is refused as a defect in every mode. `StorageRedoTests` covers the pre-r
 rollback and the post-record fence in synchronous and grouped modes; the recovered page
 then accepts a later commit and recovers again with an intact delta chain.
 
-The gate lives in storage (not the engine) because commit blocks inside
-`CommitTransaction`; the engine contributes only the worker loop and the wake signal.
-Page write locks release after the durability wait, exactly as in synchronous mode.
+Storage owns the gate for both inline and deferred confirmation. The engine
+contributes the worker loop and the wake signal.
 
 ### Paced page write-back
 
@@ -3456,7 +3460,7 @@ session enables.
 | 8 | `PendingCommitsFlushed` | Verbose | `GroupCommit` | `database`, `durableLsn` | the gate's `FlushPending` (a flush worker's `FlushPendingCommits`), when it flushed |
 | 9 | `GroupCommitWindowMissed` | Verbose | `GroupCommit` | `database`, `lsn`, `windowMilliseconds` | the gate's `AwaitDurable`: the window passed before a group flush covered the commit, so the committer requested the journal flush itself (a no-op when another flush covered it first; a zero window does this on every grouped commit); not for a wait the storage going offline abandoned |
 | 10 | `StorageOffline` | Error | — | `database`, `cause` (the `StorageOfflineCause` name), `exceptionType`, `exceptionMessage` (of the failure that took it offline: the I/O error, or the engine worker's last failure) | `RaiseOffline`, once per instance, before `OnOffline` runs; for an engine give-up the root source writes its `DatabaseTakenOffline` too |
-| 11 | `StorageCommitUnconfirmed` | Error | — | `database`, `transactionSequence`, `commitLsn`, `exceptionMessage` (the failure that prevented confirmation, as event 10 writes it) | `CommitTransaction`: the commit record is in the journal but the wait for its durability failed; the storage goes offline, the bracket ends committed and recovery decides |
+| 11 | `StorageCommitUnconfirmed` | Error | — | `database`, `transactionSequence`, `commitLsn`, `exceptionMessage` (the failure that prevented confirmation, as event 10 writes it) | Inline or deferred confirmation failed. The storage goes offline, the bracket ends committed and recovery decides |
 | 12 | `ShutdownFlushSkipped` | Warning | — | `database`, `reason` (`Offline: <cause>`) | `ShutdownFlush` of an offline storage, which writes nothing |
 | 13 | `BufferPoolExhausted` | Error | — | `database`, `capacity` | the pool's eviction, when every resident page is pinned |
 | 14 | `DirtyPageEvicted` | Verbose | `BufferPool` | `database`, `pageId`, `pageLsn` | the pool's eviction of a dirty page, written back on the thread that needed the frame (a pin miss or a shrink) |
@@ -3525,7 +3529,7 @@ header slot write failed, or the engine gave up on the storage (owner decision 2
 storage writes nothing more until it is reopened, coded `CK06002`, carrying the I/O failure
 or the engine worker's last failure; `Cause` names which; `Find` locates one in an
 inner-exception or aggregate chain, and
-`CommitRecordWritten` says the throwing bracket's commit record was appended before the flush
+`CommitRecordWritten` says the throwing bracket appended its commit record before confirmation
 failed), and `JournalException` (journal framing violations: a record whose frame would exceed
 2 GiB; since #1252 a failed append no longer raises it) all derive from it, so consumers can
 catch the family or the specific failure.

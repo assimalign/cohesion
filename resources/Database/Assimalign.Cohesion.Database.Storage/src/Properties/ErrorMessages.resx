@@ -38,6 +38,8 @@
   <data name="StorageEnlistLatchFailure" xml:space="preserve"><value>Storage transaction {0} cannot change a page of a latched structure without holding the structure's latch exclusively.</value></data>
   <data name="StorageCheckpointFailure" xml:space="preserve"><value>Checkpoint requires no active transactions.</value></data>
   <data name="StorageInsertRecordSlottedPage" xml:space="preserve"><value>Record of {0} bytes exceeds the maximum record size of {1} bytes.</value></data>
+  <data name="CommitConfirmation" xml:space="preserve"><value>confirmation of an appended commit record</value></data>
+  <data name="CommitRecordMissing" xml:space="preserve"><value>Storage transaction {0} has no commit record to confirm.</value></data>
   <data name="StorageCommitTransactionNotSupported" xml:space="preserve"><value>Storage transaction {0} cannot commit with CommitDurability '{1}': the journal's backing handle does not support a durable flush (SupportsDurableFlush = false). Nothing was journaled; the transaction is still active and can be rolled back.</value></data>
   <data name="StorageLoadPreImageFailure" xml:space="preserve"><value>A storage transaction's pre-image does not decode: {0}.</value></data>
   <data name="StorageThrowIfLsnMovedFailure" xml:space="preserve"><value>Page {0} carries LSN {1}, but its storage transaction found it at LSN {2}: the page was changed outside the transaction, and its changes cannot be journaled.</value></data>

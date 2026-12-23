@@ -75,8 +75,7 @@ public sealed partial class SqlCatalog
 
     internal ulong ReserveIndexTreeOwner(ulong tableId, CancellationToken token)
     {
-        _storage.Interlock.ThrowIfWriteNested();
-        lock (_sync)
+        lock (Writer())
         {
             var table = FindTableByObjectId(tableId);
             return ReserveTreeOwner(table?.Schema ?? "dbo", table?.Name ?? "index", token);
@@ -85,26 +84,29 @@ public sealed partial class SqlCatalog
 
     private ulong ReserveTreeOwner(string schema, string name, CancellationToken token)
     {
-        lock (_sync)
+        lock (Writer())
         {
             ThrowIfOffline();
             token.ThrowIfCancellationRequested();
             ulong owner = _nextObjectId;
-            using var admission = _storage.Interlock
-                .EnterIndependent("SqlCatalog", unchecked((long)owner), token, waitForAdmission: false);
-            using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)owner));
-            var location = _storage.Insert(transaction, owner, SqlReclamationRecord.Encode(owner, schema, name));
-            var counter = PersistCounter(transaction, checked(owner + 1), _ddlGeneration);
-            var intent = new SqlReclamationIntent(location.PageId, location.SlotIndex);
-            _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + 1);
-            _preparedTruncateOwners.EnsureCapacity(_preparedTruncateOwners.Count + 1);
-            transaction.Commit();
-            // The intent and all preceding table identities must precede any durable tree page.
-            _pendingReservationLsn = 0;
-            _pendingReclamations.Add(owner, intent);
-            _preparedTruncateOwners.Add(owner);
-            _counterLocation = counter;
-            _nextObjectId = owner + 1;
+            Write(unchecked((long)owner), token, transaction =>
+            {
+                var location = _storage.Insert(transaction, owner, SqlReclamationRecord.Encode(owner, schema, name));
+                var counter = PersistCounter(transaction, checked(owner + 1), _ddlGeneration);
+                var intent = new SqlReclamationIntent(location.PageId, location.SlotIndex);
+                lock (_sync)
+                {
+                    _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + 1);
+                    _preparedTruncateOwners.EnsureCapacity(_preparedTruncateOwners.Count + 1);
+                }
+                return () =>
+                {
+                    _pendingReclamations.Add(owner, intent);
+                    _preparedTruncateOwners.Add(owner);
+                    _counterLocation = counter;
+                    _nextObjectId = owner + 1;
+                };
+            });
             return owner;
         }
     }
@@ -143,12 +145,18 @@ public sealed partial class SqlCatalog
             var location = _storage.Insert(transaction, owner, SqlReclamationRecord.Encode(owner, table.Schema, table.Name));
             return (Owner: owner, Intent: new SqlReclamationIntent(location.PageId, location.SlotIndex));
         }).ToArray();
-        _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + intents.Length + additionalOwners);
+        lock (_sync)
+        {
+            _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + intents.Length + additionalOwners);
+        }
         ulong[] hidden = publicationMarker is null ? [] : intents.Select(item => item.Owner).ToArray();
         if (hidden.Length != 0)
         {
-            _truncateRetirementsPublishing.EnsureCapacity(_truncateRetirementsPublishing.Count + hidden.Length + additionalOwners);
-            _indexRetirementsPublishing.EnsureCapacity(_indexRetirementsPublishing.Count + 1);
+            lock (_sync)
+            {
+                _truncateRetirementsPublishing.EnsureCapacity(_truncateRetirementsPublishing.Count + hidden.Length + additionalOwners);
+                _indexRetirementsPublishing.EnsureCapacity(_indexRetirementsPublishing.Count + 1);
+            }
         }
         var retiringOwners = _retiringIndexOwners.Union(intents.Select(item => item.Owner));
         return () =>

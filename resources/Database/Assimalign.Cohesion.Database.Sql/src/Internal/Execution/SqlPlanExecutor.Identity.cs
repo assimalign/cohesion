@@ -58,8 +58,8 @@ internal sealed partial class SqlPlanExecutor
         { throw new SqlPlanningException("CS04067", ErrorMessages.SequenceChanged); }
     }
 
-    // Lock/latch order: owned sequence X grants by id, then table X, then apply
-    // gate, catalog monitor and storage latches. No catalog monitor spans a wait.
+    // Acquire owned sequence X grants by id, then table X. Catalog allocation
+    // takes the writer before admission, outside the data apply gate.
     // Transaction/session cleanup owns every grant, including failures and cancellation.
     private async ValueTask<IReadOnlySet<ulong>> LockOwnedSequencesAsync(IEnumerable<SqlCatalogTable> tables, SqlStatementContext statement, CancellationToken cancellationToken)
     {

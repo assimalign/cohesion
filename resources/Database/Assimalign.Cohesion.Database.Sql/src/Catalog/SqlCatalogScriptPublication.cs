@@ -6,7 +6,9 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 /// <summary>The expected statement target and preceding state for one atomic script publication.</summary>
 public sealed class SqlCatalogScriptPublication
 {
-    /// <summary>Creates an immutable expectation; the catalog validates it against the actual mutation under its metadata lock.</summary>
+    /// <summary>
+    /// Creates an immutable expectation that the catalog checks under its writer monitor.
+    /// </summary>
     /// <param name="name">The stable, case-sensitive script name.</param>
     /// <param name="contentHash">The SHA-256 of the exact UTF-8 script body.</param>
     /// <param name="statementCount">The parsed statement count.</param>
