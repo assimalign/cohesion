@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -26,9 +25,7 @@ internal sealed partial class SqlPlanExecutor
         var schema = new SqlCatalogNamespace(plan.Name,
             statement.ProvisioningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema,
             statement.ProvisioningSchema);
-        await SelfCommitAsync(statement, statement.ScriptReceipt is { } publication
-            ? _catalog.CreateSchemaAsync(schema, publication, cancellationToken)
-            : _catalog.CreateSchemaAsync(schema, cancellationToken)).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.CreateSchemaAsync(schema, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
         return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
     }
 
@@ -83,7 +80,7 @@ internal sealed partial class SqlPlanExecutor
             if (!plan.IfExists) { SqlNamespaces.Require(_catalog, plan.Name); }
             if (statement.ScriptReceipt is { } absence)
             {
-                await SelfCommitAsync(statement, _catalog.DropSchemaAsync(plan.Name, plan.Cascade, absence, cancellationToken)).ConfigureAwait(false);
+                await SelfCommitAsync(statement, _catalog.DropSchemaAsync(plan.Name, plan.Cascade, cancellationToken, absence)).ConfigureAwait(false);
             }
             return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
         }
@@ -100,9 +97,7 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var table in contents.Tables) { _catalog.EnsureNoFunctionReads(table); }
         foreach (var view in contents.Views) { _catalog.EnsureNoFunctionReads(view); }
-        await SelfCommitAsync(statement, statement.ScriptReceipt is { } publication
-            ? _catalog.DropSchemaAsync(schema.Name, plan.Cascade, publication, cancellationToken)
-            : _catalog.DropSchemaAsync(schema.Name, plan.Cascade, cancellationToken)).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.DropSchemaAsync(schema.Name, plan.Cascade, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
         List<Exception>? failures = null;
         foreach (var child in contents.AffectedTables.Where(table => !table.Schema.Equals(schema.Name, StringComparison.OrdinalIgnoreCase)))
         {

@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>A correlated seek with a proof applying only to the indexed input.</summary>

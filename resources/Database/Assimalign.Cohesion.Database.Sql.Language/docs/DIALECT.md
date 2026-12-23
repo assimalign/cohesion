@@ -1562,8 +1562,8 @@ The same STORED expression fails during the write or backfill.
   even with IF EXISTS. An ordinary target without IF EXISTS reports CS03089.
   SET EXPRESSION reports CK00001. There is no conversion between kinds.
 * INFORMATION_SCHEMA.COLUMNS shows IS_GENERATED as ALWAYS for both kinds,
-  GENERATION_EXPRESSION as canonical SQL and COLUMN_DEFAULT as null. Use
-  `SqlCatalogColumn.IsVirtual` with GenerationExpression to distinguish them.
+  GENERATION_EXPRESSION as canonical SQL and COLUMN_DEFAULT as null.
+  The metadata views report stored and virtual generated columns the same way.
   Table-form COPY TO omits both kinds and refuses explicit names (CS01005).
   COPY of a query can export both.
 

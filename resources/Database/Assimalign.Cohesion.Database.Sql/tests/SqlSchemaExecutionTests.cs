@@ -8,7 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -247,14 +247,13 @@ public sealed partial class SqlSchemaExecutionTests
         {
             await ExecuteAsync(session, "CREATE SCHEMA sales");
             var parent = await database.Catalog.ReserveTableAsync("sales", "parent", [column], ["id"], [],
-                owner: owned == "contained" ? DatabaseObjectOwner.Schema : DatabaseObjectOwner.Adhoc,
                 owningSchema: owned == "contained" ? "App" : null, cancellationToken: CancellationToken.None);
             await database.Catalog.PublishTableAsync(parent, [], [], cancellationToken: CancellationToken.None);
             if (owned == "external")
             {
                 var child = await database.Catalog.ReserveTableAsync("dbo", "child", [column], [],
                     [new SqlCatalogConstraint("fk", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"])],
-                    DatabaseObjectOwner.Schema, "App", CancellationToken.None);
+                    "App", CancellationToken.None);
                 await database.Catalog.PublishTableAsync(child, [], [], cancellationToken: CancellationToken.None);
             }
         }

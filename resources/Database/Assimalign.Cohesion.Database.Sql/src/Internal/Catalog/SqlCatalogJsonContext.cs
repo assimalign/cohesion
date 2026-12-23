@@ -1,8 +1,6 @@
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 [global::System.Diagnostics.DebuggerDisplay("SqlCatalogJsonContext")]

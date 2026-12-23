@@ -7,6 +7,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
@@ -53,7 +54,7 @@ public sealed class SqlCatalogSnapshotTests
         var primaryKeyColumns = new List<string> { "id" };
         var indexColumns = new List<string> { "id" };
         var table = await catalog.ReserveTableAsync("dbo", "orders", columns, primaryKeyColumns, [],
-            DatabaseObjectOwner.Adhoc, null, CancellationToken.None);
+            null, CancellationToken.None);
         var index = new SqlCatalogIndex(table.ObjectId, "pk_orders", indexColumns, true, isPrimaryKey: true);
         await catalog.PublishTableAsync(table, [index],
             [await PreparedCatalogIndexes.CreateAsync(catalog, storage, table.ObjectId,
@@ -93,7 +94,7 @@ public sealed class SqlCatalogSnapshotTests
         var check = new SqlCatalogConstraint("ck_id", SqlCatalogConstraintKind.Check, ["id"], checkExpression: "id > 0");
         var table = await catalog.ReserveTableAsync("dbo", "orders",
             [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), false)],
-            ["id"], [check], DatabaseObjectOwner.Adhoc, null, CancellationToken.None);
+            ["id"], [check], null, CancellationToken.None);
         var beforePublish = catalog.CaptureSnapshot();
         var index = new SqlCatalogIndex(table.ObjectId, "pk_orders", ["id"], true, isPrimaryKey: true);
         BTreeIndexRegistration[] registrations =

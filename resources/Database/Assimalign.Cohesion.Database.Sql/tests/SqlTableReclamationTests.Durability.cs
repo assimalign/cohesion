@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
@@ -19,17 +18,13 @@ public sealed partial class SqlTableReclamationTests
 {
     /// <summary>
     /// A background removal leaves reservation confirmation to the reservation's owner.
-    /// A public removal confirms its own commit and covers any pending reservation too.
     /// </summary>
-    /// <param name="worker">Use the worker's exact intent token.</param>
     /// <param name="reserve">Leave a table reservation awaiting confirmation.</param>
     /// <returns>The asynchronous test.</returns>
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - CompleteTableReclamationAsync: only public completion confirms a pending reservation")]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    public async Task CompleteTableReclamationAsync_EmptyOwner_ShouldPreserveReservationPolicyAsync(bool worker, bool reserve)
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - CompleteTableReclamationAsync: the worker leaves a pending reservation to its owner")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompleteTableReclamationAsync_EmptyOwner_ShouldPreserveReservationPolicyAsync(bool reserve)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -43,19 +38,18 @@ public sealed partial class SqlTableReclamationTests
         var intent = catalog.CaptureTableReclamations().ShouldHaveSingleItem().Intent;
         if (reserve)
         {
-            await catalog.ReserveStatementTableAsync("dbo", "next", [id], null, [], null, null, ifNotExists: false, token);
+            await catalog.ReserveStatementTableAsync("dbo", "next", [id], null, [], null, ifNotExists: false, token);
         }
         int start = strategy.JournalFlushes("db");
 
         // Act
-        if (worker) { await catalog.CompleteTableReclamationAsync(table.ObjectId, intent, token); }
-        else { await catalog.CompleteTableReclamationAsync(table.ObjectId, token); }
+        await catalog.CompleteTableReclamationAsync(table.ObjectId, intent, token);
 
         // Assert
         catalog.CaptureTableReclamations().ShouldBeEmpty();
-        (strategy.JournalFlushes("db") - start).ShouldBe(worker ? 0 : 1);
+        (strategy.JournalFlushes("db") - start).ShouldBe(0);
         catalog.ConfirmReservation();
-        (strategy.JournalFlushes("db") - start).ShouldBe(worker && !reserve ? 0 : 1);
+        (strategy.JournalFlushes("db") - start).ShouldBe(reserve ? 1 : 0);
     }
 
     /// <summary>

@@ -1,5 +1,4 @@
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Types.Spatial;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;

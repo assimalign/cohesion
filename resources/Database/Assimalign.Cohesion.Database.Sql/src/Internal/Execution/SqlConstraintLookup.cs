@@ -1,5 +1,4 @@
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -20,7 +19,7 @@ internal sealed record SqlConstraintLookup(SqlCatalogIndex? Metadata, BTreeIndex
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogIndex? Metadata => _target.Metadata;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogIndex? Metadata => _target.Metadata;
         public global::Assimalign.Cohesion.Database.Indexing.BTreeIndex? Index => _target.Index;
         public int[] PrefixKeyOrdinals => _target.PrefixKeyOrdinals;
         public int[] IndexOrdinals => _target.IndexOrdinals;

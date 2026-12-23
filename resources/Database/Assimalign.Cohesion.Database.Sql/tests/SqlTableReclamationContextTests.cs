@@ -45,7 +45,7 @@ public sealed class SqlTableReclamationContextTests
         var writing = DedicatedTestTask.Run(() =>
         {
             SynchronizationContext.SetSynchronizationContext(new GateWaitSignal(queued));
-            var pending = database.Catalog.CreateSchemaAsync(new Catalog.SqlCatalogNamespace("waiting"), ceiling.Token);
+            var pending = database.Catalog.CreateSchemaAsync(new Internal.SqlCatalogNamespace("waiting"), ceiling.Token);
             retrying.TrySetResult();
             pending.AsTask().GetAwaiter().GetResult();
         });
@@ -62,7 +62,7 @@ public sealed class SqlTableReclamationContextTests
             var returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             second = DedicatedTestTask.Run(() =>
             {
-                var pending = database.Catalog.CreateSchemaAsync(new Catalog.SqlCatalogNamespace("second"), ceiling.Token);
+                var pending = database.Catalog.CreateSchemaAsync(new Internal.SqlCatalogNamespace("second"), ceiling.Token);
                 pending.IsCompleted.ShouldBeFalse();
                 returned.SetResult();
                 return pending.AsTask();

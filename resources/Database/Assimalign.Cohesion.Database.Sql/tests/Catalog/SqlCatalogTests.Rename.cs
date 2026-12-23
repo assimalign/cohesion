@@ -7,6 +7,8 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
@@ -42,8 +44,8 @@ public partial class SqlCatalogTests
         var table = await catalog.CreateTableAsync("dbo", "p", [Column("id", DatabaseType.Int32, false), Column("dropped", DatabaseType.String)], ["id"], CancellationToken.None);
         table = await catalog.DropColumnAsync("dbo", "p", "dropped", CancellationToken.None);
         var child = await catalog.CreateTableAsync("dbo", "c", [Column("pid", DatabaseType.Int32)], null,
-            DatabaseObjectOwner.Adhoc, null, CancellationToken.None,
-            [new SqlCatalogConstraint("fk", SqlCatalogConstraintKind.Reference, ["pid"], "dbo", "p", ["id"])]);
+            CancellationToken.None,
+            constraints: [new SqlCatalogConstraint("fk", SqlCatalogConstraintKind.Reference, ["pid"], "dbo", "p", ["id"])]);
         await catalog.CreateIndexAsync(new SqlCatalogIndex(table.ObjectId, "ix_id", ["id"], true),
             [await PreparedCatalogIndexes.CreateAsync(catalog, harness.Storage, table.ObjectId,
                 new IndexDefinition("ix_id", IndexKind.BTree, true))], CancellationToken.None);

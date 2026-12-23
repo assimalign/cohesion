@@ -15,7 +15,6 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
@@ -91,7 +90,7 @@ public sealed partial class SqlTruncatePublicationTests
     [Fact(DisplayName = "Cohesion Test [Sql] - TRUNCATE: the closure is rechecked at publication (#1716)")]
     public async Task ExecuteAsync_AddedDependentAfterPreparation_ShouldRefusePublication()
     {
-        // Arrange: the public catalog can publish independently of SQL's table locks.
+        // Arrange: publish directly to bypass the executor's table locks.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var engine = SqlDatabaseEngine.Create("truncate-publication-growth", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -104,7 +103,7 @@ public sealed partial class SqlTruncatePublicationTests
         SqlPlanExecutor.TruncatePrepared = () =>
         {
             database.Catalog.CreateTableAsync("dbo", "added", database.Catalog.Tables.Single(table => table.Name == "c").Columns,
-                primaryKeyColumns: null, DatabaseObjectOwner.Adhoc, owningSchema: null, timeout.Token,
+                primaryKeyColumns: null, timeout.Token,
                 constraints: [new SqlCatalogConstraint("added_fk", SqlCatalogConstraintKind.Reference, ["id"], "dbo", "p", ["id"])])
                 .GetAwaiter().GetResult();
             prepared++;

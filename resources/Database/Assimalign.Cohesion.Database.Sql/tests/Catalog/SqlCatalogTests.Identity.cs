@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
@@ -84,7 +85,7 @@ public partial class SqlCatalogTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Identity: stale descriptions and nonidentity tables cannot allocate or leave counters")]
-    public async Task AllocateIdentity_StaleOrNonidentityTable_ShouldRefuseWithoutPersistingCounter()
+    public async Task IdentitySequence_StaleOrNonidentityTable_ShouldRefuseWithoutPersistingCounter()
     {
         // Arrange
         var (catalog, harness) = OpenFresh();
@@ -97,8 +98,12 @@ public partial class SqlCatalogTests
         ulong generation = catalog.DdlGeneration;
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => catalog.AllocateIdentity(stale)).Message.ShouldContain("ids", Case.Sensitive);
-        Should.Throw<SqlCatalogException>(() => catalog.AllocateIdentity(ordinary)).Message.ShouldContain("ordinary", Case.Sensitive);
+        foreach (var table in new[] { stale, ordinary })
+        {
+            var failure = Should.Throw<SqlCatalogException>(() => catalog.IdentitySequence(table.ObjectId, "id"));
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04067");
+            failure.Message.ShouldBe(ErrorMessages.SequenceChanged);
+        }
         catalog.DdlGeneration.ShouldBe(generation);
         catalog.AllocateIdentity(current).ShouldBe(1);
         var restored = Reopen(harness);

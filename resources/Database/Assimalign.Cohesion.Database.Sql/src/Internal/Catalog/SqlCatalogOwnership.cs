@@ -1,7 +1,5 @@
 using System;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>Validates the durable ownership metadata shared by catalog objects.</summary>

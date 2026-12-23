@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -44,7 +43,7 @@ internal sealed partial class SqlPlanExecutor
                 _target = value;
             }
 
-            public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogTable Table => _target.Table;
+            public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogTable Table => _target.Table;
             public (global::Assimalign.Cohesion.Database.Storage.PageId PageId, int SlotIndex) Location => _target.Location;
             public object?[] OldValues => _target.OldValues;
             public object?[] NewValues => _target.NewValues;

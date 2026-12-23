@@ -47,7 +47,7 @@ SQL secondary indexes, document indexes, graph adjacency lookups, and the KeyVal
 `CREATE [UNIQUE] INDEX` / `DROP INDEX` compose `BTreeIndexManager` over each
 database's data file set, INSERT/UPDATE/DELETE maintain entries with the same
 MVCC stamps as the row versions they reference, the planner drives seek cursors
-with statement snapshots, and `Sql.Catalog` persists the manager's registrations
+with statement snapshots, and the internal SQL catalog persists the manager's registrations
 (plus the schema-level index descriptions) for re-attachment on open. The
 maintenance surfaces this consumer added — the stamp-preserving build path, the
 physical undo pair, the aborted-writer purge walk, and the snapshot cursor

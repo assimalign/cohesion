@@ -69,6 +69,8 @@ public sealed class SqlCatalogReclamationTests
         await catalog.CompleteTableReclamationAsync(table.ObjectId, CancellationToken.None);
         await catalog.CompleteTableReclamationAsync(table.ObjectId, CancellationToken.None);
         await catalog.CompleteTableReclamationAsync(replacement.ObjectId, CancellationToken.None);
+        // Include the worker's deferred removal in the image copied for recovery.
+        storage.EnsureCommitDurable(storage.WriteAheadJournal.LastLsn);
 
         // Assert: snapshots are stable, retirement is idempotent bookkeeping, and the live id is untouched.
         snapshot.ShouldBe([table.ObjectId]);

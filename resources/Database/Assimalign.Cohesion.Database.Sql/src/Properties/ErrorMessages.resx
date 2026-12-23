@@ -260,7 +260,6 @@
   <data name="IdentityUpdateForbidden" xml:space="preserve"><value>GENERATED ALWAYS forbids every UPDATE assignment</value></data>
   <data name="IdentityAlterForbidden" xml:space="preserve"><value>ALTER COLUMN cannot change identity generation, nullability or defaults</value></data>
   <data name="IdentityInsertForbidden" xml:space="preserve"><value>GENERATED ALWAYS forbids an explicit INSERT value</value></data>
-  <data name="IdentityBackfillForbidden" xml:space="preserve"><value>ADD COLUMN IDENTITY requires a table with no live rows</value></data>
   <data name="IdentityTypeChangeForbidden" xml:space="preserve"><value>ALTER COLUMN cannot change an identity storage type</value></data>
   <data name="IdentityReplacementRange" xml:space="preserve"><value>Identity column '{0}' has a current counter value outside the target type {1}.</value></data>
   <data name="IdentityColumnViolation" xml:space="preserve">
@@ -475,23 +474,13 @@
   <data name="DatabaseAlreadyExists" xml:space="preserve"><value>A database with name '{0}' already exists.</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
 
-  <data name="IdentityTableChanged" xml:space="preserve"><value>Table '{0}.{1}' changed before identity allocation.</value></data>
-
-  <data name="IdentityColumnMissing" xml:space="preserve"><value>Table '{0}.{1}' has no identity column.</value></data>
-
   <data name="IdentityRangeExhausted" xml:space="preserve"><value>Identity column '{0}' has exhausted its {1} range ({2}).</value></data>
-
-  <data name="IdentityIntegerRequired" xml:space="preserve"><value>An identity column requires an integer storage type.</value></data>
 
   <data name="IdentityNotNullRequired" xml:space="preserve"><value>The column must be NOT NULL before ADD GENERATED AS IDENTITY.</value></data>
   <data name="IdentityRequired" xml:space="preserve"><value>The column is not an identity column.</value></data>
   <data name="SequenceIdentityDependent" xml:space="preserve"><value>Sequence '{0}.{1}' is required by identity column '{2}.{3}.{4}'.</value></data>
   <data name="SequenceOwnershipInvalid" xml:space="preserve"><value>OWNED BY requires a column of a table in the sequence's schema; an identity sequence cannot change ownership.</value></data>
   <data name="SequenceDefaultDependent" xml:space="preserve"><value>Sequence '{0}.{1}' is required by the default of column '{2}.{3}.{4}'.</value></data>
-
-  <data name="IdentityCounterOrphaned" xml:space="preserve"><value>An identity counter has no owning identity column.</value></data>
-
-  <data name="IdentityCounterInvalid" xml:space="preserve"><value>Identity counter of column '{0}' is invalid.</value></data>
 
   <data name="IdentityMetadataInvalid" xml:space="preserve"><value>Column '{0}' has invalid or duplicate identity metadata.</value></data>
 
@@ -608,7 +597,6 @@
   <data name="CatalogDropColumnCoreAsyncSqlCatalog" xml:space="preserve"><value>Column '{0}' is part of the primary key of '{1}.{2}' and cannot be dropped.</value></data>
   <data name="CatalogDropColumnCoreAsyncSqlCatalog2" xml:space="preserve"><value>Column '{0}' is referenced by constraint '{1}'. Drop the constraint first.</value></data>
   <data name="CatalogDropColumnCoreAsyncSqlCatalog3" xml:space="preserve"><value>Column '{0}' is referenced by index '{1}' on '{2}.{3}'. Drop the index first.</value></data>
-  <data name="AdhocIndexColumnDependency" xml:space="preserve"><value>Column '{0}' is referenced by ad hoc index '{1}' on '{2}.{3}'. Drop the index first with {4}</value></data>
   <data name="CatalogDropColumnCoreAsyncSqlCatalog4" xml:space="preserve"><value>Cannot drop the last column of '{0}.{1}'.</value></data>
   <data name="CatalogCreateIndexCoreAsyncSqlCatalog" xml:space="preserve"><value>No table with object id {0} exists.</value></data>
   <data name="CatalogCreateIndexCoreAsyncSqlCatalog2" xml:space="preserve"><value>Index '{0}': table '{1}.{2}' has no column named '{3}'.</value></data>
@@ -649,7 +637,6 @@
   <data name="EnsurePhysicalLayoutKeptSqlCatalog" xml:space="preserve"><value>Table '{0}.{1}' cannot be created with dropped columns.</value></data>
   <data name="EnsurePhysicalLayoutKeptSqlCatalog2" xml:space="preserve"><value>The frozen missing value of column '{0}' cannot be changed by replacement publication.</value></data>
   <data name="ReplacementTableLayoutMismatch" xml:space="preserve"><value>Replacement table '{0}.{1}' must preserve existing physical column names, ordinals and dropped ordinals; this replacement does not keep the physical column layout.</value></data>
-  <data name="CatalogAddConstraintAsyncSqlCatalog" xml:space="preserve"><value>Constraint or index '{0}' already exists on '{1}.{2}'.</value></data>
   <data name="DropConstraintCoreAsyncSqlCatalog" xml:space="preserve"><value>Constraint '{0}' does not exist on '{1}.{2}'.</value></data>
   <data name="CatalogOwnerReserved" xml:space="preserve"><value>The page owner {0} is reserved for SQL catalog records.</value></data>
   <data name="CatalogRecordStampInvalid" xml:space="preserve"><value>A SQL catalog record must begin with 16 zero bytes.</value></data>
@@ -1003,7 +990,6 @@
   <data name="StarArgumentCountReceived" xml:space="preserve"><value>{0} arguments including '*'</value></data>
   <data name="OneOrMoreArgumentsExpected" xml:space="preserve"><value>1 or more arguments</value></data>
   <data name="TwoArgumentsExpected" xml:space="preserve"><value>exactly 2 arguments</value></data>
-  <data name="ColumnSubject" xml:space="preserve"><value>Column '{0}'</value></data>
   <data name="DamagedCatalogHint" xml:space="preserve"><value>The catalog is damaged or was written by an incompatible engine build; restore the database from a backup.</value></data>
   <data name="TempDirectoryInvalid" xml:space="preserve"><value>must name a dedicated directory below RootPath without link components; its first segment must not be a name a database could take, and a leading dot is safe. Empty or default paths are invalid.</value></data>
   <data name="FileNamesOrphanDirectory" xml:space="preserve"><value>Database '{0}' has a directory without a database in it at '{1}'. Call DropDatabaseAsync, then CreateDatabaseAsync.</value></data>

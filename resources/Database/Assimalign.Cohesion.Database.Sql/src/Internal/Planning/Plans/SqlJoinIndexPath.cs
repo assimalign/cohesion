@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
@@ -30,8 +28,8 @@ internal record SqlJoinIndexPath(
         }
 
         public int InnerBinding => _target.InnerBinding;
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogIndex Index => _target.Index;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogIndex Index => _target.Index;
         public global::System.Collections.Generic.IReadOnlyList<int> OuterOrdinals => _target.OuterOrdinals;
-        public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogColumn> InnerColumns => _target.InnerColumns;
+        public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogColumn> InnerColumns => _target.InnerColumns;
     }
 }

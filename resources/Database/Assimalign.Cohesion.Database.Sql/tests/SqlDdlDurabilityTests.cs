@@ -8,7 +8,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
@@ -476,7 +475,7 @@ public sealed class SqlDdlDurabilityTests
         // Act
         var reserved = await database.Catalog.ReserveTableAsync("dbo", "items",
             [new SqlCatalogColumn("v", new DatabaseTypeInfo(DatabaseType.Int32))], [], [],
-            DatabaseObjectOwner.Adhoc, null, token);
+            null, token);
         await using var recovered = CreateEngine(storage.CaptureDurableImages());
         var current = await recovered.OpenDatabaseAsync("db", token);
 

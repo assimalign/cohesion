@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
@@ -26,7 +27,7 @@ public sealed class SqlCatalogFunctionCallTests
 
         // Act
         await catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("qty", new DatabaseTypeInfo(DatabaseType.Int32))],
-            [], DatabaseObjectOwner.Adhoc, null, default, [check]);
+            [], default, constraints: [check]);
         var reopened = SqlTestCatalog.Open(storage).Tables.ShouldHaveSingleItem();
 
         // Assert
@@ -51,7 +52,7 @@ public sealed class SqlCatalogFunctionCallTests
             checkExpression: "p(f(f(1)), g(g(1)))", checkFunctionCalls: checkCalls);
         using var storage = SqlTestCatalog.CreateStorage("interleaved-calls");
         var catalog = SqlTestCatalog.Open(storage);
-        await catalog.CreateTableAsync("dbo", "t", columns, [], DatabaseObjectOwner.Adhoc, null, default, [check]);
+        await catalog.CreateTableAsync("dbo", "t", columns, [], default, constraints: [check]);
 
         // Act
         var reopened = SqlTestCatalog.Open(storage).Tables.ShouldHaveSingleItem();

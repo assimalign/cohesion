@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 [global::System.Diagnostics.DebuggerDisplay("SqlCreateIndexPlan")]
@@ -26,7 +24,7 @@ internal sealed record SqlCreateIndexPlan(
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogTable Table => _target.Table;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogTable Table => _target.Table;
         public string IndexName => _target.IndexName;
         public global::System.Collections.Generic.IReadOnlyList<string> ColumnNames => _target.ColumnNames;
         public bool IsUnique => _target.IsUnique;

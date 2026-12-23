@@ -5,7 +5,6 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 

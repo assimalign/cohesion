@@ -7,7 +7,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
@@ -387,7 +386,7 @@ public sealed class SqlBindingConcurrencyTests
         [
             new SqlCatalogConstraint("ck_binding", SqlCatalogConstraintKind.Check, [], checkExpression: "review_gate(1) > 0",
                 checkFunctionCalls: [SqlDefinitionBinder.Key(function)]),
-        ], DatabaseObjectOwner.Adhoc, null, cancellationToken: CancellationToken.None);
+        ], null, cancellationToken: CancellationToken.None);
         await database.Catalog.PublishTableAsync(table, [], [], cancellationToken: CancellationToken.None);
         return table;
     }

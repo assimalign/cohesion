@@ -268,9 +268,11 @@ diagnosis or its exception type.
 ## Model component boundaries
 
 Catalog and Storage are components of `Assimalign.Cohesion.Database.KeyValuePair`.
-`src/Catalog/` exposes `KeyValueCatalogException` and `src/Storage/` holds the public
-Storage types. The implementations under `src/Internal/Catalog/` and `src/Internal/Storage/`
-declare `Assimalign.Cohesion.Database.KeyValuePair.Internal`.
+The catalog exposes only `KeyValueCatalogException`, in `src/Exceptions/` under the
+model namespace. The public `KeyValueStorage` class in `src/Storage/` declares
+`Assimalign.Cohesion.Database.KeyValuePair.Storage`. The implementations under
+`src/Internal/Catalog/` and `src/Internal/Storage/` declare
+`Assimalign.Cohesion.Database.KeyValuePair.Internal`.
 
 Engine-owned storage strategies, entry codecs and bootstrap validation live in
 `src/Internal/Engine/Storage`. The Storage layer owns `TransactionRecordSpace` implementations
@@ -1707,11 +1709,9 @@ same interlock, then disposes storage. A failed undo leaves its writer in flight
 preventing a truncating close checkpoint. Offline disposal writes nothing.
 
 `WriteAheadJournal` publicly returns the storage's `StorageJournal` so a
-transaction coordinator can share the storage's actual WAL. This is the same
-composition seam exposed by Documents, Graph, and Blob storage and replaces the
-shipped-to-shipped friend grant. Storage retains ownership of the journal; callers
-coordinate writes and checkpoints through the transaction coordinator and do not
-dispose the journal separately.
+transaction coordinator can share the storage's write-ahead log. Storage owns
+the journal. Callers coordinate writes and checkpoints through the transaction
+coordinator and do not dispose the journal separately.
 
 #### Storage: Non-goals
 
@@ -1724,14 +1724,6 @@ dispose the journal separately.
 #### Storage: AOT posture
 
 No reflection, no codegen — inherited span-based record operations only.
-
-
-## Public assembly identity changes
-
-The following public types move from their Catalog or Storage assembly into Assimalign.Cohesion.Database.KeyValuePair. Their namespaces, members, diagnostic codes and serialized representations are unchanged. Public members whose signatures expose these types also reference their new assembly identity. Consumers must replace satellite project/package/assembly references with the model reference and recompile; assembly-qualified type names change. No type forwarding or compatibility assembly is supplied. Empty Security (and Cache Catalog/Storage) projects had no public types.
-
-- From `Assimalign.Cohesion.Database.KeyValuePair.Catalog`: `Assimalign.Cohesion.Database.KeyValuePair.Catalog.KeyValueCatalogException`.
-- From `Assimalign.Cohesion.Database.KeyValuePair.Storage`: `Assimalign.Cohesion.Database.KeyValuePair.Storage.KeyValueStorage`.
 
 ## Checkpoint progress observations (#1284)
 

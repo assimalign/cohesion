@@ -10,7 +10,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Catalog.Tests;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
@@ -74,9 +73,13 @@ public sealed class SqlCatalogSchedulingTests
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = timeout.Token;
-        await ExerciseWriteAsync(operation, StorageCommitDurability.Synchronous, false, token);
-        await ExerciseWriteAsync(operation, StorageCommitDurability.Grouped, false, token);
-        await ExerciseWriteAsync(operation, StorageCommitDurability.None, false, token);
+        // Reclamation commits without waiting, but its lease can still release a checkpoint.
+        if (operation != "reclaim")
+        {
+            await ExerciseWriteAsync(operation, StorageCommitDurability.Synchronous, false, token);
+            await ExerciseWriteAsync(operation, StorageCommitDurability.Grouped, false, token);
+            await ExerciseWriteAsync(operation, StorageCommitDurability.None, false, token);
+        }
         await ExerciseWriteAsync(operation, StorageCommitDurability.Synchronous, true, token);
     }
 
@@ -231,7 +234,8 @@ public sealed class SqlCatalogSchedulingTests
             case "format":
                 return (() => catalog.SetRecordSpaceFormatVersionAsync(1, token).AsTask(), () => catalog.RecordSpaceFormatVersion == 1);
             case "create-table":
-                return (() => catalog.CreateTableAsync("dbo", "other", [id], cancellationToken: token).AsTask(),
+                var reservedTable = await catalog.ReserveTableAsync("dbo", "other", [id], null, [], null, token);
+                return (() => catalog.PublishTableAsync(reservedTable, [], [], cancellationToken: token).AsTask(),
                     () => catalog.TryGetTable("dbo", "other", out _));
             case "drop-table":
                 return (() => catalog.DropTableAsync("dbo", "t", token).AsTask(), () => !catalog.TryGetTable("dbo", "t", out _));
@@ -324,7 +328,7 @@ public sealed class SqlCatalogSchedulingTests
                 string target = operation == "certify-absence" ? SqlObjectIdentity.Table("dbo", "missing") : string.Empty;
                 var publication = new SqlCatalogScriptPublication("seed", hash, 1, previous, catalog.DdlGeneration, target);
                 Func<Task> complete = operation == "certify-absence"
-                    ? () => catalog.DropTableAsync("dbo", "missing", publication, token).AsTask()
+                    ? () => catalog.DropTableAsync("dbo", "missing", token, publication).AsTask()
                     : () => catalog.CompleteScriptStatementAsync(publication, token).AsTask();
                 return (complete, () => catalog.Scripts.Single().CompletedStatements == 1);
             case "script-state":
@@ -463,7 +467,7 @@ public sealed class SqlCatalogSchedulingTests
         var catalog = SqlTestCatalog.Open(storage);
         var id = new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int64), false);
         ulong expected = catalog.DdlGeneration + 1;
-        var first = await catalog.ReserveStatementTableAsync("dbo", "first", [id], null, [], null, null, ifNotExists: false, token);
+        var first = await catalog.ReserveStatementTableAsync("dbo", "first", [id], null, [], null, ifNotExists: false, token);
         var log = storage.WriteAheadJournal;
         log.LastLsn.ShouldBeGreaterThan(log.DurableLsn);
 
@@ -479,7 +483,7 @@ public sealed class SqlCatalogSchedulingTests
             catalog.CaptureSnapshot().Tables.ShouldBeEmpty();
             catalog.NextReservedIdentity.ShouldBe(first!.ObjectId + 1);
             catalog.BindingGeneration.Definition.ShouldBe(expected);
-            second = catalog.ReserveStatementTableAsync("dbo", "second", [id], null, [], null, null, ifNotExists: false, token).GetAwaiter().GetResult();
+            second = catalog.ReserveStatementTableAsync("dbo", "second", [id], null, [], null, ifNotExists: false, token).GetAwaiter().GetResult();
         }, token);
 
         // Assert
@@ -488,7 +492,7 @@ public sealed class SqlCatalogSchedulingTests
         log.LastLsn.ShouldBeGreaterThan(log.DurableLsn);
         catalog.DdlGeneration.ShouldBe(expected + 1);
         log.DurableLsn.ShouldBe(log.LastLsn);
-        var third = await catalog.ReserveStatementTableAsync("dbo", "third", [id], null, [], null, null, ifNotExists: false, token);
+        var third = await catalog.ReserveStatementTableAsync("dbo", "third", [id], null, [], null, ifNotExists: false, token);
         log.LastLsn.ShouldBeGreaterThan(log.DurableLsn);
         await catalog.SaveScriptStateAsync(new SqlCatalogScriptState(new string('b', 64), expected + 2), token);
         log.DurableLsn.ShouldBe(log.LastLsn);

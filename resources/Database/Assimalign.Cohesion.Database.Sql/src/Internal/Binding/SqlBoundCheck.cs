@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -36,7 +35,7 @@ internal sealed record SqlBoundCheck(SqlCatalogConstraint Constraint, SqlExpress
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogConstraint Constraint => _target.Constraint;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogConstraint Constraint => _target.Constraint;
         public global::Assimalign.Cohesion.Database.Sql.Language.SqlExpression Predicate => _target.Predicate;
         public global::System.Collections.Generic.IReadOnlyList<int> ColumnOrdinals => _target.ColumnOrdinals;
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundExpression Bound => _target.Bound;

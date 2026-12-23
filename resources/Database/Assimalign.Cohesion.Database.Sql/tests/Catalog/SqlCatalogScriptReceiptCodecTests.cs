@@ -11,7 +11,7 @@ using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
-using Codec = Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalog.ScriptReceiptCodec;
+using Codec = Assimalign.Cohesion.Database.Sql.Internal.SqlCatalog.ScriptReceiptCodec;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
 
@@ -35,7 +35,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
 
         // Act
         var records = Codec.Encode(receipt);
-        var decoded = Codec.Decode(records);
+        var decoded = Codec.Decode(records, out _);
 
         // Assert
         AssertEqual(receipt, decoded);
@@ -80,7 +80,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
 
         // Assert
         records.ShouldHaveSingleItem().Length.ShouldBe(125 + receipt.Name.Length);
-        AssertEqual(receipt, Codec.Decode(records));
+        AssertEqual(receipt, Codec.Decode(records, out _));
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - A malformed script continuation fails as corrupt catalog data")]
@@ -121,7 +121,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         }
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => Codec.Decode(records));
+        var failure = Should.Throw<SqlCatalogException>(() => Codec.Decode(records, out _));
 
         // Assert
         var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
@@ -152,7 +152,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         foreach (int length in new[] { low, high })
         {
             var receipt = Create(length);
-            AssertEqual(receipt, Codec.Decode(Codec.Encode(receipt)));
+            AssertEqual(receipt, Codec.Decode(Codec.Encode(receipt), out _));
         }
 
         int Parts(int entries) => Codec.Encode(Create(entries)).Count(record => Codec.Key(record).Section == section);
@@ -180,7 +180,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         // Assert
         records.Count.ShouldBeGreaterThan(9);
         records.ShouldAllBe(record => record.Length <= SqlTestCatalog.PayloadLimit);
-        AssertEqual(receipt, Codec.Decode(records));
+        AssertEqual(receipt, Codec.Decode(records, out _));
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Extending a prefix preserves earlier full continuations of every list")]

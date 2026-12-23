@@ -355,7 +355,7 @@ public sealed class SqlJsonAccessTests
             {
                 foreach (object second in selectors)
                 {
-                    var evaluator = new SqlExpressionEvaluator([new Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogColumn("doc", new(source))],
+                    var evaluator = new SqlExpressionEvaluator([new Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogColumn("doc", new(source))],
                         new Dictionary<string, object?> { ["first"] = first, ["second"] = second });
                     foreach (bool text in new[] { false, true })
                     {

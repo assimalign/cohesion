@@ -862,7 +862,8 @@ column); CREATE also checks table primary keys after reading all definitions. Th
 PostgreSQL `src/backend/parser/parse_utilcmd.c:873`. INSERT target parsing leaves a bare
 OVERRIDING clause token unconsumed while explicit AS aliases retain their lexical meaning.
 SERIAL spellings live in the shared rejected-type table and cannot declare domains.
-Sql.Catalog has its own SQL-independent facet.
+The SQL engine stores the generation mode, start and increment in its internal
+`SqlCatalogIdentity` independently of the parser's `SqlIdentityDefinition`.
 
 ## RIGHT and parenthesized join AST (#1525)
 

@@ -10,10 +10,10 @@ using Xunit;
 
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Client;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -350,7 +350,7 @@ public sealed class SqlExecutionDiagnosticTests
         await using var engine = SqlDatabaseEngine.Create("ownership-diagnostics", new());
         var database = await engine.CreateDatabaseAsync("app", TestTimeout.Token());
         await database.Catalog.CreateTableAsync("dbo", "owned", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32))],
-            [], DatabaseObjectOwner.Schema, "model", TestTimeout.Token());
+            [], TestTimeout.Token(), owningSchema: "model");
         await using var session = await database.CreateSessionAsync(TestTimeout.Token());
         const string sql = "DROP TABLE owned";
 

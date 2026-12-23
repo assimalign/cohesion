@@ -1,7 +1,5 @@
 using System.Linq;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed record SqlViewRecord(string Schema, string Name, string Definition, SqlViewColumn[] Columns,

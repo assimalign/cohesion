@@ -53,7 +53,7 @@ public sealed class SqlCatalogScriptTests
 
         // Act
         var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.CreateTableAsync(actualSchema, actualTable,
-            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, publication, CancellationToken.None));
+            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, CancellationToken.None, publication));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
@@ -91,7 +91,7 @@ public sealed class SqlCatalogScriptTests
 
         // Act
         var failure = await Should.ThrowAsync<SqlCatalogException>(async () =>
-            await catalog.CreateIndexAsync(index, [registration], publication, CancellationToken.None));
+            await catalog.CreateIndexAsync(index, [registration], CancellationToken.None, publication));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
@@ -118,12 +118,12 @@ public sealed class SqlCatalogScriptTests
 
         // Act
         var table = await catalog.CreateTableAsync("a", "b.c", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)],
-            null, tablePublication, CancellationToken.None);
+            null, CancellationToken.None, tablePublication);
         var indexPublication = new SqlCatalogScriptPublication("001", hash, 2, catalog.Scripts.ShouldHaveSingleItem(),
             catalog.DdlGeneration, "I:\"A\".\"B.C\".\"D:E.F\"");
         var index = new SqlCatalogIndex(table.ObjectId, "d:e.f", ["id"], false);
         await catalog.CreateIndexAsync(index, [await PreparedCatalogIndexes.CreateAsync(catalog, storage, table.ObjectId, new IndexDefinition(index.Name))],
-            indexPublication, CancellationToken.None);
+            CancellationToken.None, indexPublication);
 
         // Assert
         var reopened = SqlTestCatalog.Open(storage);
@@ -147,7 +147,7 @@ public sealed class SqlCatalogScriptTests
 
         // Act
         var parameterTypes = new[] { "b" };
-        await catalog.DropFunctionAsync(function.Signature, parameterTypes, publication, CancellationToken.None);
+        await catalog.DropFunctionAsync(function.Signature, CancellationToken.None, publication, parameterTypes);
         parameterTypes[0] = "changed";
 
         // Assert
@@ -171,7 +171,7 @@ public sealed class SqlCatalogScriptTests
 
         // Act
         var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.DropFunctionAsync(function.Signature,
-            Enumerable.Repeat("BIGINT", count).ToArray(), publication, CancellationToken.None));
+            CancellationToken.None, publication, Enumerable.Repeat("BIGINT", count).ToArray()));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
@@ -198,7 +198,7 @@ public sealed class SqlCatalogScriptTests
 
         // Act
         await Should.ThrowAsync<ArgumentException>(async () => await catalog.DropFunctionAsync(function.Signature,
-            [parameterType!], publication, CancellationToken.None));
+            CancellationToken.None, publication, [parameterType!]));
 
         // Assert
         catalog.Functions.ShouldHaveSingleItem().ShouldBe(function);
@@ -221,8 +221,8 @@ public sealed class SqlCatalogScriptTests
         var publication = new SqlCatalogScriptPublication("001", previous.ContentHash, 1, previous, generation, target);
 
         // Act
-        if (index) { await catalog.DropIndexAsync(table.ObjectId, "missing", [], publication, CancellationToken.None); }
-        else { await catalog.DropTableAsync("dbo", "missing", publication, CancellationToken.None); }
+        if (index) { await catalog.DropIndexAsync(table.ObjectId, "missing", [], CancellationToken.None, publication); }
+        else { await catalog.DropTableAsync("dbo", "missing", CancellationToken.None, publication); }
 
         // Assert
         catalog.DdlGeneration.ShouldBe(generation);
@@ -236,14 +236,14 @@ public sealed class SqlCatalogScriptTests
         if (index)
         {
             await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.DropIndexAsync(table.ObjectId, "missing", [], CancellationToken.None));
-            var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.DropIndexAsync(table.ObjectId, "missing", [], publication, CancellationToken.None));
+            var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.DropIndexAsync(table.ObjectId, "missing", [], CancellationToken.None, publication));
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
             failure.Message.ShouldNotContain("CS03201:", Case.Sensitive);
         }
         else
         {
             await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.DropTableAsync("dbo", "missing", CancellationToken.None));
-            var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.DropTableAsync("dbo", "missing", publication, CancellationToken.None));
+            var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.DropTableAsync("dbo", "missing", CancellationToken.None, publication));
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
             failure.Message.ShouldNotContain("CS03201:", Case.Sensitive);
         }
@@ -260,9 +260,9 @@ public sealed class SqlCatalogScriptTests
         var create = new SqlCatalogScriptPublication("001", initial.ContentHash, 2, initial, catalog.DdlGeneration, "F:" + function.Signature);
 
         // Act
-        await catalog.CreateFunctionAsync(function, create, CancellationToken.None);
+        await catalog.CreateFunctionAsync(function, CancellationToken.None, create);
         var drop = new SqlCatalogScriptPublication("001", initial.ContentHash, 2, catalog.Scripts.ShouldHaveSingleItem(), catalog.DdlGeneration, "F:" + function.Signature);
-        await catalog.DropFunctionAsync(function.Signature, function.ParameterTypes, drop, CancellationToken.None);
+        await catalog.DropFunctionAsync(function.Signature, CancellationToken.None, drop, function.ParameterTypes);
 
         // Assert
         using var iterator = SqlTestCatalog.Scan(storage);
@@ -297,7 +297,7 @@ public sealed class SqlCatalogScriptTests
         var catalog = SqlTestCatalog.Open(storage);
         var function = new SqlCatalogFunction("identity", "\"IDENTITY\"(5)", ["p"], ["cents"], "BIGINT", "IMMUTABLE", false, "p", [], DatabaseObjectOwner.Schema, "App");
         var create = new SqlCatalogScriptPublication("001", new string('A', 64), 2, null, catalog.DdlGeneration, "F:" + function.Signature);
-        await catalog.CreateFunctionAsync(function, create, CancellationToken.None);
+        await catalog.CreateFunctionAsync(function, CancellationToken.None, create);
         var previous = catalog.Scripts.ShouldHaveSingleItem();
         var altered = new SqlCatalogScript(previous.Name, previous.ContentHash, previous.StatementCount, previous.CompletedStatements,
             previous.BaseGeneration, previous.Generation, previous.Objects, previous.StatementObjects, [["different_domain"]]);
@@ -372,7 +372,7 @@ public sealed class SqlCatalogScriptTests
 
         // Act
         var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.CreateTableAsync("dbo", "unrelated",
-            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, publication, CancellationToken.None));
+            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, CancellationToken.None, publication));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
@@ -395,13 +395,13 @@ public sealed class SqlCatalogScriptTests
         var previous = await catalog.BeginScriptAsync("001", new string('A', 64), 1, CancellationToken.None);
         var reservation = new SqlCatalogScriptPublication("001", previous.ContentHash, 1, previous, catalog.DdlGeneration, "T:\"dbo\".\"wanted\"");
         await catalog.ReserveTableAsync("dbo", "wanted", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)],
-            null, [], DatabaseObjectOwner.Schema, "App", reservation, CancellationToken.None);
+            null, [], "App", CancellationToken.None, reservation);
         var current = catalog.Scripts.ShouldHaveSingleItem();
         var stale = new SqlCatalogScriptPublication("001", previous.ContentHash, 1, previous, catalog.DdlGeneration, "T:\"dbo\".\"wanted\"");
 
         // Act
         var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.CreateTableAsync("dbo", "wanted",
-            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, stale, CancellationToken.None));
+            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, CancellationToken.None, stale));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
@@ -413,22 +413,6 @@ public sealed class SqlCatalogScriptTests
         reopened.Tables.ShouldBeEmpty();
         reopened.Scripts.ShouldHaveSingleItem().CompletedStatements.ShouldBe(0);
         reopened.DdlGeneration.ShouldBe(current.Generation);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Cancellation is the final publication parameter")]
-    public void PublicationMethods_CancellationParameter_ShouldBeLast()
-    {
-        // Arrange
-        var methods = typeof(SqlCatalog).GetMethods().Where(method => method.GetParameters().Any(parameter => parameter.ParameterType == typeof(CancellationToken)));
-
-        // Act
-        var invalid = methods.Where(method => method.GetParameters()[^1].ParameterType != typeof(CancellationToken)).Select(method => method.Name).ToArray();
-        var optionalPublication = methods.SelectMany(method => method.GetParameters()).Where(parameter =>
-            parameter.ParameterType == typeof(SqlCatalogScript) || parameter.ParameterType == typeof(SqlCatalogScriptPublication) && parameter.IsOptional).ToArray();
-
-        // Assert
-        invalid.ShouldBeEmpty();
-        optionalPublication.ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - A publication refuses inconsistent script identity atomically")]
@@ -452,7 +436,7 @@ public sealed class SqlCatalogScriptTests
 
         // Act
         var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.CreateTableAsync("dbo", "t",
-            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, invalid, CancellationToken.None));
+            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, CancellationToken.None, invalid));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
@@ -472,7 +456,7 @@ public sealed class SqlCatalogScriptTests
 
         // Act
         var table = await catalog.ReserveTableAsync("dbo", "t", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)],
-            null, [], DatabaseObjectOwner.Schema, "App", publication, CancellationToken.None);
+            null, [], "App", CancellationToken.None, publication);
 
         // Assert: the reservation is durable but the statement has not published.
         var reserved = catalog.Scripts.ShouldHaveSingleItem();
@@ -481,14 +465,14 @@ public sealed class SqlCatalogScriptTests
         reserved.StatementObjects.ShouldBeEmpty();
         catalog.Tables.ShouldBeEmpty();
         var refreshed = new SqlCatalogScriptPublication("001", publication.ContentHash, 1, reserved, catalog.DdlGeneration, "T:\"dbo\".\"t\"");
-        await catalog.PublishTableAsync(table, [], [], false, refreshed, CancellationToken.None);
+        await catalog.PublishTableAsync(table, [], [], false, CancellationToken.None, refreshed);
         catalog.Scripts.ShouldHaveSingleItem().CompletedStatements.ShouldBe(1);
         catalog.Scripts.ShouldHaveSingleItem().Generation.ShouldBe(catalog.DdlGeneration);
         catalog.Scripts.ShouldHaveSingleItem().StatementObjects.ShouldBe(["T:\"dbo\".\"t\""]);
         catalog.Scripts.ShouldHaveSingleItem().Objects.ShouldBe(["T:\"dbo\".\"t\""]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - A public table publication completes only its given script receipt")]
+    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - A table publication completes only its given script receipt")]
     public async Task CreateTableAsync_GivenReceipt_ShouldCompleteOnlyThatPublication()
     {
         // Arrange
@@ -497,7 +481,7 @@ public sealed class SqlCatalogScriptTests
         var receipt = new SqlCatalogScriptPublication("001", new string('A', 64), 1, null, catalog.DdlGeneration, "T:\"dbo\".\"t\"");
 
         // Act
-        await catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, receipt, CancellationToken.None);
+        await catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, CancellationToken.None, receipt);
         ulong publication = catalog.DdlGeneration;
         await catalog.CreateTableAsync("dbo", "unrelated", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], cancellationToken: CancellationToken.None);
 
@@ -508,7 +492,7 @@ public sealed class SqlCatalogScriptTests
         catalog.Scripts.ShouldHaveSingleItem().StatementObjects.ShouldBe(["T:\"dbo\".\"t\""]);
         catalog.Tables.Count.ShouldBe(2);
         await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.CreateTableAsync("dbo", "reused_receipt",
-            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, receipt, CancellationToken.None));
+            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, CancellationToken.None, receipt));
         catalog.Tables.Count.ShouldBe(2);
         catalog.Scripts.ShouldHaveSingleItem().Generation.ShouldBe(publication);
         SqlTestCatalog.Open(storage).Scripts.ShouldHaveSingleItem().StatementObjects.ShouldBe(["T:\"dbo\".\"t\""]);
@@ -552,7 +536,7 @@ public sealed class SqlCatalogScriptTests
         {
             string name = $"q{i}";
             var next = new SqlCatalogScriptPublication("s", hash, 250, receipt, catalog.DdlGeneration, SqlObjectIdentity.Table("dbo", name));
-            await catalog.CreateTableAsync("dbo", name, [column], null, next, CancellationToken.None);
+            await catalog.CreateTableAsync("dbo", name, [column], null, CancellationToken.None, next);
             receipt = catalog.Scripts.Single();
             if (i == 200) { catalog = SqlTestCatalog.Open(storage); }
         }
@@ -587,14 +571,14 @@ public sealed class SqlCatalogScriptTests
         var function = new SqlCatalogFunction("identity", "\"IDENTITY\"(5)", ["p"], ["BIGINT"], "BIGINT", "IMMUTABLE", false, "p", [], DatabaseObjectOwner.Schema, "App");
 
         // Act
-        await catalog.CreateTableAsync("dbo", "t", [column], null, Next("T:\"dbo\".\"t\""), CancellationToken.None);
-        await catalog.AddColumnAsync("dbo", "t", new SqlCatalogColumn("extra", new DatabaseTypeInfo(DatabaseType.Int32), true), Next("T:\"dbo\".\"t\""), CancellationToken.None);
-        await catalog.DropColumnAsync("dbo", "t", "extra", Next("T:\"dbo\".\"t\""), CancellationToken.None);
-        await catalog.DropTableAsync("dbo", "t", Next("T:\"dbo\".\"t\""), CancellationToken.None);
-        await catalog.CreateDomainAsync(domain, Next("D:\"cents\""), CancellationToken.None);
-        await catalog.CreateFunctionAsync(function, Next("F:\"IDENTITY\"(5)"), CancellationToken.None);
-        await catalog.DropFunctionAsync(function.Signature, function.ParameterTypes, Next("F:\"IDENTITY\"(5)"), CancellationToken.None);
-        await catalog.DropDomainAsync(domain.Name, Next("D:\"cents\""), CancellationToken.None);
+        await catalog.CreateTableAsync("dbo", "t", [column], null, CancellationToken.None, Next("T:\"dbo\".\"t\""));
+        await catalog.AddColumnAsync("dbo", "t", new SqlCatalogColumn("extra", new DatabaseTypeInfo(DatabaseType.Int32), true), CancellationToken.None, Next("T:\"dbo\".\"t\""));
+        await catalog.DropColumnAsync("dbo", "t", "extra", CancellationToken.None, Next("T:\"dbo\".\"t\""));
+        await catalog.DropTableAsync("dbo", "t", CancellationToken.None, Next("T:\"dbo\".\"t\""));
+        await catalog.CreateDomainAsync(domain, CancellationToken.None, Next("D:\"cents\""));
+        await catalog.CreateFunctionAsync(function, CancellationToken.None, Next("F:\"IDENTITY\"(5)"));
+        await catalog.DropFunctionAsync(function.Signature, CancellationToken.None, Next("F:\"IDENTITY\"(5)"), function.ParameterTypes);
+        await catalog.DropDomainAsync(domain.Name, CancellationToken.None, Next("D:\"cents\""));
 
         // Assert
         var receipt = SqlTestCatalog.Open(storage).Scripts.ShouldHaveSingleItem();
@@ -617,7 +601,7 @@ public sealed class SqlCatalogScriptTests
 
         // Act
         var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.CreateTableAsync("dbo", "wanted",
-            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, publication, CancellationToken.None));
+            [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], null, CancellationToken.None, publication));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");

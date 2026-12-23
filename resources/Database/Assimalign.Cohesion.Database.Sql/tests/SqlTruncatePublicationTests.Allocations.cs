@@ -94,9 +94,10 @@ public sealed partial class SqlTruncatePublicationTests
                 if (!pending.IsCompletedSuccessfully) { throw new InvalidOperationException("The measured publication did not complete synchronously."); }
                 pending.GetAwaiter().GetResult();
             }));
+            var intent = database.Catalog.CaptureTableReclamations().Single(item => item.ObjectId == owners[50]).Intent;
             remove = Math.Min(remove, Measure(() =>
             {
-                var pending = database.Catalog.CompleteTableReclamationAsync(owners[50], timeout.Token);
+                var pending = database.Catalog.CompleteTableReclamationAsync(owners[50], intent, timeout.Token);
                 if (!pending.IsCompletedSuccessfully) { throw new InvalidOperationException("The measured completion did not complete synchronously."); }
                 pending.GetAwaiter().GetResult();
             }));

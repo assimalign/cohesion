@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 [global::System.Diagnostics.DebuggerDisplay("SqlDeletePlan")]
@@ -22,7 +20,7 @@ internal sealed record SqlDeletePlan(SqlCatalogTable Table, SqlBoundExpression? 
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogTable Table => _target.Table;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogTable Table => _target.Table;
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundExpression? Where => _target.Where;
         public global::Assimalign.Cohesion.Database.Sql.Internal.SqlAccessPath Access => _target.Access;
         public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Sql.Internal.SqlProjection>? Returning => _target.Returning;

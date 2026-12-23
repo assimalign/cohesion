@@ -7,7 +7,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
@@ -119,7 +119,7 @@ public sealed class SqlCatalogPublicationTests
             [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true, "7")], [],
             [new SqlCatalogConstraint("fk", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"]),
              new SqlCatalogConstraint("ck", SqlCatalogConstraintKind.Check, [], checkExpression: "id > 0")],
-            DatabaseObjectOwner.Adhoc, null, timeout.Token);
+            null, timeout.Token);
         await database.Catalog.PublishTableAsync(child, [], database.Catalog.GetIndexRegistrations(), cancellationToken: timeout.Token);
         database.Definitions.IsBound(child).ShouldBeFalse();
 
@@ -156,7 +156,7 @@ public sealed class SqlCatalogPublicationTests
             var child = await database.Catalog.ReserveTableAsync("dbo", name, [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], [],
                 [new SqlCatalogConstraint("fk", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"]),
                  new SqlCatalogConstraint("bad_check", SqlCatalogConstraintKind.Check, [], checkExpression: "id >")],
-                DatabaseObjectOwner.Adhoc, null, timeout.Token);
+                null, timeout.Token);
             await database.Catalog.PublishTableAsync(child, [], database.Catalog.GetIndexRegistrations(), cancellationToken: timeout.Token);
         }
         await session.ExecuteAsync("CREATE TABLE good(id INT DEFAULT 7, CONSTRAINT ck CHECK (id > 0), CONSTRAINT fk FOREIGN KEY(id) REFERENCES sales.parent(id))", cancellationToken: timeout.Token);

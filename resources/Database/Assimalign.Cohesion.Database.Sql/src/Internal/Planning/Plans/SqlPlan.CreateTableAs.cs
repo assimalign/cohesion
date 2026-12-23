@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 [System.Diagnostics.DebuggerDisplay("CreateTableAs {Schema,nq}.{Name,nq}")]

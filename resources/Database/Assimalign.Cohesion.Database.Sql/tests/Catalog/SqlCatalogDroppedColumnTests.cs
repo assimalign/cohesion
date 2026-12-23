@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
@@ -155,7 +156,7 @@ public sealed class SqlCatalogDroppedColumnTests
 
         // A new table starts with no dropped column.
         var reserved = await catalog.ReserveTableAsync("dbo", "fresh", [Column("id"), Column("x")], null, [],
-            DatabaseObjectOwner.Adhoc, null, default);
+            null, default);
         var withDropped = new SqlCatalogTable(reserved.ObjectId, "dbo", "fresh", reserved.Columns, droppedColumnOrdinals: [0]);
         (await Should.ThrowAsync<SqlCatalogException>(async () =>
             await catalog.PublishTableAsync(withDropped, [], [])))

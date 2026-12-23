@@ -286,8 +286,8 @@ The records use the catalog slots, scan and WAL. Each registration fits in a sin
 Under `_writer`, the catalog locates a registration by table ID and
 case-insensitive name. Each entry remembers its page and slot. The SQL
 executor supplies only the roots for the descriptions it publishes. The
-public catalog still accepts a larger snapshot and checks for exactly one
-matching live tree per new description. Unrelated entries cannot resurrect
+catalog checks for exactly one matching live tree per new description,
+even when a snapshot includes other trees. Unrelated entries cannot resurrect
 a dropped tree or erase a concurrent publication.
 
 The storage transaction that writes or removes a description also inserts
@@ -3300,9 +3300,17 @@ write execution will need a different storage/buffering design.
 
 ## Model component boundaries
 
-Catalog, Storage and the empty Security satellite projects are consolidated into Assimalign.Cohesion.Database.Sql. Public Catalog and Storage types keep their existing namespaces and live under src/Catalog and src/Storage; their assembly identity is now Assimalign.Cohesion.Database.Sql. Internal component types live under src/Internal/Catalog and src/Internal/Storage and declare Assimalign.Cohesion.Database.Sql.Internal.
+The SQL engine, catalog and storage share the `Assimalign.Cohesion.Database.Sql` assembly.
+The catalog and storage internals live in `src/Internal/Catalog/` and `src/Internal/Storage/`
+under `Assimalign.Cohesion.Database.Sql.Internal`. The public `SqlStorage` class lives
+in `src/Storage/` under `Assimalign.Cohesion.Database.Sql.Storage`. The architecture
+test counts `src/Exceptions/SqlCatalogException.cs` as part of the catalog.
 
-Engine-owned storage strategies, row/entry codecs and catalog-aware persistence glue live in src/Internal/Engine/Storage; the architecture test enforces strategy placement there. TransactionRecordSpace implementations and physical location-packing helpers belong to the Storage layer (src/Internal/Storage, or nested within a public Storage type); adapter placement is also enforced. This refines the original fold folder map without changing namespaces, members or behavior.
+Engine-owned storage strategies, row codecs and catalog-aware persistence code live
+in `src/Internal/Engine/Storage/`. The Storage layer owns `TransactionRecordSpace`
+implementations and helpers that pack physical locations, either in
+`src/Internal/Storage/` or nested inside a public Storage type. The architecture test
+enforces both strategy and adapter placement.
 
 The dependency direction remains engine → Catalog → Storage → shared kernel. Storage-folder types must reference neither Catalog-folder nor engine types; Catalog-folder types must reference no engine types. The build exports the actual compiler inputs, and this model's architecture test recompiles them with Roslyn and checks resolved type/member symbols by their declaring source folders, including partial and generated types. Referenced types also pass a per-layer containing-assembly allowlist seeded from the retired satellite csprojs at a64426436: Storage permits shared Storage, Transactions, Indexing and the actual BCL reference pack; Catalog additionally permits the area root and Types. Engine code is unrestricted. See the area README for the common placement and assembly rules. Build-generated resource accessors and assembly metadata are shared infrastructure, outside the three layers. No new shipped-assembly visibility grant, wire or disk format, diagnostic code, or behavior is introduced.
 
@@ -3931,7 +3939,7 @@ unopenable. That review left its unreleased formats 12, v6 and result-header 2 u
 
 The SQL engine (area architecture: [docs/resources/Database/DESIGN.md](../../../../docs/resources/Database/DESIGN.md)
 §3.3): parse (`Sql.Language`) → plan (`SqlPlanner`) → execute (`SqlPlanExecutor`)
-against shared storage, with the catalog (`Sql.Catalog`) as schema authority.
+against shared storage, with `SqlCatalog` as the schema authority.
 
 ## Pagination (#1107)
 
@@ -5985,8 +5993,8 @@ drop set use SqlPlanExecutor.Schemas.ObjectsInNamespace over a catalog snapshot.
 check remains an independent invariant guard.
 Incoming external FKs are removed while external tables survive, following PostgreSQL's constraint
 dependency direction (src/backend/catalog/pg_constraint.c:304-324). Typed external child ownership
-blocks this metadata change too. SQL namespace checks stay in planning/execution, preserving the
-bare catalog API's independent use. Reads and DML in missing namespaces retain CS01014;
+blocks this metadata change too. The planner and executor check SQL namespace membership.
+Reads and DML in missing namespaces retain CS01014.
 CREATE TABLE, unguarded DROP TABLE, ALTER TABLE and table-qualified CREATE/DROP INDEX use
 CS01028 (3F000). DROP TABLE IF EXISTS checks for absence again after the exclusive
 table lock. Absence at either check gives the same no-op and declared-script absence
@@ -6101,7 +6109,7 @@ the catalog remains the source of stored object descriptions:
 flowchart LR
     Planner["SqlPlanner"] --> ViewPlan["SqlSystemViewPlan"]
     Executor["SqlPlanExecutor.SystemViews"] --> ViewPlan
-    Executor --> Snapshot["Sql.Catalog snapshot"]
+    Executor --> Snapshot["SqlCatalogSnapshot"]
     Snapshot --> Catalog["Stored table and index descriptions"]
 ```
 
@@ -7003,7 +7011,7 @@ project reference or InternalsVisibleTo change is required.
     versions.
   - *Replacements keep the layout.* Every catalog alteration (ADD/DROP COLUMN,
     ADD/DROP CONSTRAINT) carries the dropped ordinals forward, and
-    `SqlCatalog.PublishTableAsync` refuses a replacement that does not keep the
+    the catalog refuses a replacement that does not keep the
     current layout as its prefix (same dropped ordinals, every live column in
     place; it may only append), and a new table published with dropped columns.
   - *Crash safety.* The catalog commit is the drop's only durable step. A crash
@@ -7457,8 +7465,7 @@ CREATE TABLE, index builds and table replacements use this order.
 1. CREATE TABLE appends its unpublished identity and generation. With no tree, the
    catalog publication confirms both brackets. With a tree, the first catalog owner
    reservation confirms both reservations, including the abandonment intent, before
-   root allocation. Public reservations, script receipts and prepared CTAS owners
-   each wait independently.
+   root allocation. Script receipts and prepared CTAS owners each wait independently.
 2. Roots, copied rows and index entries commit in bounded brackets without
    per-bracket durability waits. Each additional tree has its own owner reservation
    and build. CREATE TABLE AS commits its row writer before publication, covering
@@ -10445,21 +10452,20 @@ The engine processes each declared database in order.
 
 Scripts use statement-granular recovery. An internal `ExecuteScriptAsync(request, publication)`
 call carries the statement's expected object, exact preceding receipt and observed catalog
-generation through its context. Ordinary catalog mutations retain their pre-E4 signatures;
-explicit publication overloads take `SqlCatalogScriptPublication` before the final optional
-CancellationToken (owner decision 81, 2026-10-15; revisit if a second caller needs script
-publication). Under `_writer`, the catalog compares the expectation with the actual
+generation through its context. The executor passes this expectation to the catalog
+as the optional `SqlCatalogScriptPublication` argument. Under `_writer`, the
+catalog compares the expectation with the actual
 mutation and durable preceding state, derives the object claims itself, and atomically commits
-metadata and the next receipt. Catalog and SQL compile one stateless identity encoder from the
-catalog shared source: every schema, table, index, function and domain name is double-quoted,
+metadata and the next receipt. The engine and catalog share `SqlObjectIdentity`,
+which double-quotes every schema, table, index, function and domain name,
 with embedded quotes doubled. Function storage type codes remain separate signature components.
 Publication, persisted targets, dependency keys and script ownership checks use this encoding
 with the catalog's case-insensitive name rules; script names, digests and preceding receipt
 snapshots retain exact comparison. A mismatched target or preceding receipt/generation is
-`CS03201` before commit. `BeginScriptAsync` records the checksum before effects. Explicit
-object-id reservations advance the generation without completing a statement; direct catalog
-table creation completes it. An IF EXISTS drop verifies absence and completes its receipt
-without advancing DDL generation. Data
+`CS03201` before commit. `BeginScriptAsync` records the checksum before effects.
+Reserving a table identity advances the generation and retains the completed prefix.
+Publishing the table completes the statement. An IF EXISTS drop verifies absence
+and completes its receipt without advancing DDL generation. Data
 statements add an MVCC receipt in the same logical transaction, in a reserved internal chain
 (owner ulong.MaxValue, which the checked catalog allocator cannot hand out), never exposed as a SQL table. If data commits before catalog progress,
 recovery finds that receipt and advances without replay. The ordinary row recovery protocol
@@ -11077,7 +11083,10 @@ mutable test-hook field on the shared pattern.
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.Sql`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The internal catalog in `src/Internal/Catalog/` owns the SQL engine's durable metadata.
+Only `SqlCatalogException` is public. Callers catch it in the model namespace,
+`Assimalign.Cohesion.Database.Sql`. The [model component boundaries](#model-component-boundaries)
+govern the catalog's dependencies.
 
 ### Catalog: Sql catalog design
 
@@ -11133,7 +11142,7 @@ that needs the new image takes `_sync` and sees the complete change.
    after releasing both monitors.
 
 [Background intent removal](#deferred-table-reclamation-decision-77) skips step 3
-and leaves the pending reservation LSN alone. Public completion waits. An ordinary
+and leaves the pending reservation LSN alone. An ordinary
 statement's unpublished table reservation defers step 3 and records its LSN
 with the generation under `_sync`. The next confirmed catalog
 commit covers that LSN and clears it. `ConfirmReservation` and `DdlGeneration`
@@ -11222,9 +11231,10 @@ advance DDL generation and is independent of the data transaction, so rollback l
 The identity cursor retains T1's three-field carrier layout; sequence-only restart metadata
 lives in its sealed internal derived carrier, without an extra object. Cached sequence allocation allocates zero managed bytes;
 cached identity allocation retains T1's existing readonly-column facet lookup budget.
-Internal allocator captures use Catalog.Sequences. SQ-S2 extends SqlCatalogSnapshot internally
-with immutable sequence descriptions; empty sequence directories reuse the empty array. Identities use owned kind-9 definitions and kind-4 counters in SQ-S3; their bounds, 32-value gaps, diagnostics,
-TRUNCATE RESTART/CONTINUE, rewrite and TYPE behavior remain unchanged.
+With dynamic names, sequence execution captures `SqlCatalog.Sequences`. The
+statement's `SqlCatalogSnapshot` holds
+immutable sequence descriptions and reuses the empty array for an empty directory.
+Identities use owned kind-9 definitions and kind-4 counters.
 
 Refills follow [catalog publication](#catalog-publication). Cached allocation needs only
 `_writer`. The allocator never takes a model grant. Callers can cancel before storage
@@ -11275,9 +11285,8 @@ so script verification can check the recorded target. A declared TRUNCATE script
 publishes its receipt with the first written table as its logical target in that same commit.
 All columns, constraints, ownership, physical ordinals
 and frozen missing values are copied. CONTINUE moves the exact volatile cursor/block and the
-durable last reservation; RESTART removes the counter so allocation resumes at START. No new
-record layout, durable record kind, public catalog member, interface or format version is needed:
-SQL remains format 29. Failed preparation and crash recovery use kind 14 unchanged.
+durable last reservation. RESTART removes the counter so allocation resumes at START.
+Failed preparation and crash recovery use the kind 14 reclamation intent.
 
 A short-lived coordinator snapshot pin brackets catalog publication: it is active before the
 swap and rolled back just afterwards. Its sequence is a visibility marker, with no persisted
@@ -11403,9 +11412,8 @@ this irrevocable boundary. Every exit after reservation clears the owner's volat
 including reservation-hook, lock, binding and builder failures and a lost name race. Its durable
 intent is then listed as pending until reclamation finishes, matching reopen. Earlier failures leave
 no table; the existing worker reclaims the abandoned owner after the statement/snapshot fences
-clear. Recovery restores either no table plus reclamation
-work, or the entire table with no intent. SQL stays format 29: ordinary table records and kind 14
-already express this protocol. There is no public catalog seam, friend grant or new interface.
+clear. Recovery restores either no table plus a kind 14 reclamation intent,
+or the entire table with no intent.
 CTAS follows existing self-committing DDL and is refused inside BEGIN with CS04003 (25001);
 commit-time transactional DDL requires catalog support that the engine does not provide.
 
@@ -11645,19 +11653,18 @@ and advances the identity allocator past every pending id. Reusing a name never 
 
 The catalog loads each intent's identity and record location at open. It adds the intent
 on unpublication or TRUNCATE preparation and removes it on retirement or successful
-prepared-owner publication under both monitors. The worker captures an internal immutable
-intent token and rechecks that incarnation after transaction and statement pins clear before freeing
-any page. TRUNCATE retirement is discoverable only after its visibility marker ends.
-`GetPendingTableReclamations()` returns an independent read-only snapshot of permanently retired
-identities, hiding prepared owners that can still become live. Public completion ignores prepared
-owners; the internal worker captures and completes exact intent incarnations;
-`CompleteTableReclamationAsync()` idempotently retires an identity without advancing the DDL
-generation. Record locations and the kind-14 codec stay private to this assembly. These two concrete
-catalog members are the narrow boundary change requested in review #1443; no interface, friend grant,
-or dependency is added. An unconfirmed retirement commit fences cached reads until reopen, just like DDL.
+prepared-owner publication under both monitors. `GetPendingTableReclamations()` returns
+a read-only snapshot of permanently retired identities. TRUNCATE retirement is
+discoverable only after its visibility marker ends.
 
-The SQL version-purge worker captures that snapshot after Build. It releases `_sync`
-before allocating reader fences, waits for older transactions and statements, then
+The SQL version-purge worker calls `CaptureTableReclamations()` to capture the exact
+intent for each owner. It skips prepared owners that can still become live.
+`CompleteTableReclamationAsync` removes only the captured intent, without advancing
+the DDL generation. Record locations and the kind-14 codec stay private to this assembly.
+An unconfirmed retirement commit fences cached reads until reopen, just like DDL.
+
+The worker releases `_sync` before allocating reader fences, waits for older transactions
+and statements, rechecks that the captured intent is current, then
 [reclaims the owner](#deferred-table-reclamation-decision-77) in bounded batches.
 It never walks mutable catalog pages because a storage iterator's pin does not protect
 a record against ordinary deletion and page reuse.
@@ -11757,7 +11764,7 @@ dropped list.
   RewriteTableAsync compacts the layout through the recoverable replacement described
   below; older snapshots retain the original physical owner and layout.
 - **Every alteration carries the layout.** ADD/DROP COLUMN and ADD/DROP CONSTRAINT
-  copy the dropped ordinals into the replacement, and `PublishTableAsync` refuses,
+  copy the dropped ordinals into the replacement. Publication refuses,
   with `SqlCatalogException`, a replacement that does not keep the current layout as
   its prefix (the same dropped ordinals, every existing live column in place by
   name; it may only append) and a new table published with dropped columns. A
@@ -11799,9 +11806,10 @@ codec, the key encoding and every comparison read, so they do not consult the do
 
 SQL namespaces (#1030) are immutable SqlCatalogNamespace descriptions. Kind 15 stores strict source-generated JSON with Name, Owner
 and OwningSchema. Namespaces join the atomic SqlCatalogSnapshot, so empty namespaces persist
-and appear in SCHEMATA without inferring them from tables. CreateSchemaAsync and DropSchemaAsync
-are instance operations, with declared-script publication overloads and an S: identity. Opening
-the catalog seeds nothing and commits nothing; SQL creation completion seeds dbo before its final format marker.
+and appear in SCHEMATA without inferring them from tables. `CreateSchemaAsync` and
+`DropSchemaAsync` take an optional script publication with an `S:` identity.
+Opening the catalog seeds nothing and commits nothing. SQL creation seeds `dbo`
+before the final format marker.
 
 DROP SCHEMA CASCADE holds `_writer` for one storage transaction covering
 namespace/table/index removal, incoming external-FK replacement, identity-counter
@@ -11872,8 +11880,8 @@ operations continue to accept namespace strings without requiring a namespace re
 
 Tree builds on different tables can finish before either publishes. Their exported
 registration snapshots are therefore not authoritative replacements for the directory.
-Under `_writer`, `CreateIndexAsync` and `PublishTableAsync` merge only
-the registrations for the new descriptions they publish into the current directory.
+Under `_writer`, index and table publication merge only the registrations for
+the new descriptions into the current directory.
 `DropIndexAsync` removes only the named index from that current directory. Table drops
 already remove only that table's registrations. Each changed registration is committed with
 its description, so an unrelated publication cannot erase a completed tree's durable
@@ -11910,9 +11918,9 @@ These are ordered interleavings, with no scheduler-dependent race window.
 #### Catalog: DDL generation and crash convergence (B2)
 
 The kind-2 identity counter also persists `SqlCatalog.DdlGeneration`, a monotonically
-increasing `ulong`. Every committed metadata change writes the next generation in the
-same storage transaction: table identity reservation and publication, direct table
-creation and drop, column and constraint changes, index creation and drop,
+increasing `ulong`. The same transaction commits a schema change and its next generation.
+Table identity reservation and table publication advance it separately. Other changes
+include table drops, column and constraint changes, index creation and drop,
 default-collation initialization and format-marker changes.
 Schema-owned and ad-hoc objects follow the same path. `StageCatalogChange` stages
 the counter with the change and returns the generation and identity update for
@@ -11934,26 +11942,13 @@ the catalog error stands. Successful opens read the marker during the catalog sc
 Table and secondary-index records persist `DatabaseObjectOwner` and the owning
 database name. `SqlCatalogTable.Schema` is the SQL namespace (for example, dbo).
 `OwningSchema` records the script ownership identifier and is null for ad-hoc
-objects. Ordinary creation defaults to `Adhoc`. The script runner's
-`SqlCatalog.ReserveTableAsync`/`SqlCatalog.PublishTableAsync` path stamps `Schema` ownership and `OwningSchema`
-atomically with the first table record. Index creation already accepts a complete
-description and persists the same metadata. Column add/drop replacements retain
-the table's ownership unchanged.
+objects. Script publication writes `Schema` ownership and `OwningSchema` atomically
+with the first table record. Index creation persists the same metadata. Column
+add/drop replacements retain the table's ownership.
 
-The ownership fields are required. Ad-hoc creation writes `Adhoc`
-explicitly; ownership is never inferred from a database-wide schema marker. Invalid owner/name combinations are
-rejected. The tuple encoding is positional and never persisted CLR property
-identifiers; renaming the ownership property to `OwningSchema` therefore does not
-change the on-disk format and needed no compatibility alias. B2's format gate now
-refuses those older files.
-
-The engine enforces the live-session DDL lock; the catalog remains the durable
-metadata component used by declared scripts. Ownership
-metadata is accepted by the staged-publication members of `SqlCatalog`
-(`ReserveTableAsync`, `PublishTableAsync`); authorization to change an existing
-schema-owned object remains an engine/session decision. The older direct-creation
-helpers (`CreateTableAsync` with ownership and constraints, `AddConstraintAsync`)
-remain internal and are used only by catalog tests.
+The positional tuple requires both ownership fields. Ad-hoc creation writes `Adhoc`
+explicitly. The catalog rejects invalid owner/name combinations. The engine enforces
+the live-session DDL lock and authorizes changes to schema-owned objects.
 
 #### Catalog: Renames and frozen missing values (#1122)
 
@@ -11963,9 +11958,9 @@ Table extension 6 appends one optional missing literal per live column after the
 facets; SQL record-space format 17 gates it. No record kind, upgrade path or compatibility
 reader is added. Replacing column definitions preserves this facet, as it preserves ordinals.
 
-RenameTableAsync and RenameColumnAsync retain the table ObjectId and physical layout. Under
-`_writer` they pre-encode all affected table/index records, rewrite incoming and self
-FK target names and local/key column lists, then commit those records, generation and an optional
+`TryRenameAsync` retains the table ObjectId and physical layout for both table and column
+renames. Under `_writer` it pre-encodes all affected table/index records, rewrites incoming and self
+FK target names and local/key column lists, then commits those records, generation and an optional
 script receipt in one storage transaction. Cache publication follows commit. Existing index
 registrations and identity counters are keyed by ObjectId and remain valid. Constraint/index
 names remain unchanged. The engine supplies canonical CHECK text and proves its binding before
@@ -12005,13 +12000,11 @@ then the engine commits the empty index trees before publishing the table,
 constraints, index descriptions, and registrations in one catalog transaction.
 A crash before publication leaves no visible table with missing enforcement.
 Replacement publication similarly commits newly added columns/constraints and
-their new indexes together. `SqlCatalog.ReserveTableAsync` and
-`SqlCatalog.PublishTableAsync` expose this composition lifecycle. A reservation
-persists only the identity counter and does not lock the name; callers serialize
-DDL and finish the enforcing indexes before publishing. New publications reject
-zero or unallocated identities so they cannot bypass the durable identity counter.
-Replacement publication
-retains existing index descriptions while adding the supplied new descriptions.
+their new indexes together. `ReserveStatementTableAsync` persists the identity
+counter and leaves the name available. The executor holds the table grant through
+publication and finishes the enforcing indexes first. `PublishTableAsync` rejects
+zero or unallocated identities so publication cannot bypass the counter. On
+replacement it retains existing index descriptions while adding the new ones.
 `SqlCatalog.DropConstraintAsync` owns removal of persisted foreign-key/check
 metadata, alongside the catalog's table, column, and index mutations.
 
@@ -12084,20 +12077,13 @@ virtual/system flag. System-relation names, columns, binding and row projection 
 engine. Persisted user views are immutable SqlCatalogView records in this catalog;
 the engine still owns parsing, binding and execution.
 
-`SqlCatalog.CaptureSnapshot()` returns a `SqlCatalogSnapshot` containing
-an atomic capture of tables, index descriptions, and default collation under
-`_sync`. `SqlCatalogSnapshot` is a public sealed type with an internal
-constructor, the return type of a public member; callers can retain
-the read-only capture without holding a storage handle or disposing it. Table
-columns, primary-key columns, and index key-column names are copied into read-only
-collections when descriptions are created; callers cannot mutate retained input
-lists to alter a published table or an already captured directory. The SQL
-session captures it at transaction begin for snapshot isolation and at statement
-start for `ReadCommitted` or auto-commit. The engine derives every view row and
-referenced constraint from that capture, preventing an enumeration from mixing
-metadata before and after a DDL publication. Captures expose existing catalog
-descriptions, with no SQL view binding, query execution, or mutable persistence
-capability. These `SqlCatalog` members replace a shipped-to-shipped friend grant.
+`SqlCatalog.CaptureSnapshot()` captures tables, index descriptions and default collation
+together under `_sync`. The internal `SqlCatalogSnapshot` holds no storage handle and needs
+no disposal. Each description copies its columns, primary-key columns and index key-column
+names into read-only collections. Mutating an input list cannot alter a published table
+or a retained snapshot. The engine derives every view row and referenced constraint
+from one capture so a query cannot mix metadata from different DDL publications.
+See [the statement snapshot](#the-relation-seam-and-statement-snapshot) for capture timing.
 After a table drop, fresh snapshots contain none of its table, index, constraint,
 column, or ownership metadata. See the SQL engine's
 [virtual relation design](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#virtual-system-relations-c1)
@@ -12105,8 +12091,8 @@ for the query surface and the two deliberately non-standard extension views.
 
 #### Catalog construction
 
-`SqlCatalog` is a public sealed class. Its two internal `Open` factories construct the
-catalog over the database's `SqlStorage`. The catalog scans only its owner's chain.
+`SqlCatalog.Open` constructs the internal sealed `SqlCatalog` over the database's
+`SqlStorage` and scans only the catalog owner's chain.
 
 #### Catalog: Error model
 
@@ -12118,8 +12104,8 @@ missing tables/columns, primary-key drops, malformed persisted records).
 Identities use the shared kind-9 sequence definition
 and kind-4 durable reservation. The definition records the owning table id, column and identity
 flag. Ownership and table metadata publish atomically, and load checks both directions.
-AllocateIdentity remains the existing concrete public entry point and uses the same allocator
-as standalone sequences. Cached allocation creates no managed objects. Durable reservations
+Identity columns and standalone sequences use `AllocateSequence`. Cached allocation
+creates no managed objects. Durable reservations
 self-commit outside data transactions, so rollback leaves gaps and reopen skips unused values.
 Dropping a table or column removes its owned sequences in the catalog publication transaction.
 
@@ -12207,18 +12193,16 @@ validation and the script runner's ownership checks. Name comparisons use the ca
 `OrdinalIgnoreCase` rule. Script names, checksums and exact preceding receipt-state vectors retain
 ordinal comparisons.
 
-Ordinary mutation methods retain their pre-E4 signatures. Explicit publication overloads take
-`SqlCatalogScriptPublication` before a final optional CancellationToken, with one parameter per
-line and full XML documentation. This immutable expectation names the statement's intended
-table, index, function signature or domain and supplies the exact preceding receipt and live
-DDL generation. Under `_writer`, the catalog compares all preceding receipt fields and
-vectors, generation and target with durable state and its actual mutation before committing;
-a mismatch is `CS03201`. The catalog derives every object claim from that mutation and commits
-the new receipt with its metadata. Callers cannot publish a progress DTO or supply object claims.
-This API protects receipt consistency. It assumes the caller cannot modify database files directly.
+A mutation's optional `SqlCatalogScriptPublication` names the statement's intended
+object and supplies the exact preceding receipt and live DDL generation. Under
+`_writer`, the catalog checks all receipt fields and vectors, generation and target
+against durable state and the actual mutation. A mismatch raises `CS03201` before
+commit. The catalog derives every object claim from that mutation and commits
+the new receipt with its metadata. These checks assume the application cannot
+modify database files directly.
 
-`BeginScriptAsync` records the script identity before effects. `ReserveTableAsync` retains the
-prior prefix while reserving an identifier; publishing `CreateTableAsync` completes the statement.
+`BeginScriptAsync` records the script identity before effects. Table reservation retains
+the preceding receipt prefix. Publication completes the CREATE TABLE statement.
 An IF EXISTS drop that finds its target absent records that verified absence and completes the
 prefix without advancing DDL generation. `CompleteScriptStatementAsync` accepts only a non-DDL
 expectation after the read or data statement succeeds; the engine owns atomic DML receipts.
@@ -12309,12 +12293,11 @@ by — `Assimalign.Cohesion.Database.Storage`.
   and process-crash persistence for None.
 - **The journal is a public composition seam.** `WriteAheadJournal` returns the
   storage's `StorageJournal`, matching Documents, Graph, and Blob storage.
-  It replaces the shipped-to-shipped friend grant and hands the
-  engine's transaction coordinator the same journal the storage brackets write page
-  images to, for the manager's journal-bound transaction log and open-time recovery
-  analysis. `Open(..., checkpointOnOpen: false)` exists for the same reason — the
-  engine analyzes the recovered journal before the truncating checkpoint destroys
-  the records classification reads (see the Sql model's internal `SqlStorageStrategy`). Storage retains
+  The engine's transaction coordinator uses this same journal for the manager's
+  journal-bound transaction log and open-time recovery analysis. Storage brackets
+  write page images there too. `Open(..., checkpointOnOpen: false)` lets the
+  engine analyze the recovered journal before a checkpoint truncates the records
+  it needs for classification (see `SqlStorageStrategy`). Storage retains
   ownership of the journal; composers coordinate journal writes and checkpoints
   through their transaction coordinator and must not dispose it independently.
 
@@ -12336,22 +12319,10 @@ codecs); this component adds no reflection and no serialization.
 
 #### Storage: Non-goals
 
-- SQL semantics (types, visibility, catalogs) belong to this assembly's engine and Catalog
-  components (`src/Catalog/`), with row codecs under `src/Internal/Engine/Storage/`.
+- The engine and internal catalog own SQL types and visibility. Row codecs live
+  in `src/Internal/Engine/Storage/`.
 - No bespoke page formats until a measured need exists; the slotted layout is the
   layout.
-
-
-## Public assembly identity changes
-
-The following public types move from their Catalog or Storage assembly into Assimalign.Cohesion.Database.Sql. Their namespaces, members, diagnostic codes and serialized representations are unchanged. Public members whose signatures expose these types also reference their new assembly identity. Consumers must replace satellite project/package/assembly references with the model reference and recompile; assembly-qualified type names change. No type forwarding or compatibility assembly is supplied. Empty Security (and Cache Catalog/Storage) projects had no public types.
-
-- From `Assimalign.Cohesion.Database.Sql.Catalog`: `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalog`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogColumn`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogConstraint`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogConstraintKind`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogDomain`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogException`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogFunction`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogIdentity`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogIndex`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogNamespace`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogReferentialAction`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogScript`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogScriptPublication`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogScriptState`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogSnapshot`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogTable`, `Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogView`.
-- From `Assimalign.Cohesion.Database.Sql.Storage`: `Assimalign.Cohesion.Database.Sql.Storage.SqlStorage`.
-
-SQL resource collisions retain the catalog keys and original messages; the engine accessors become `EngineIdentityIntegerRequired` (formerly `IdentityIntegerRequired`), `EngineNamespaceMissing` (formerly `NamespaceMissing`), `EngineNamespaceDependentObjects` (formerly `NamespaceDependentObjects`), `EngineViewDependent` (formerly `ViewDependent`), `EngineViewDropDependent` (formerly `ViewDropDependent`). These are internal resource identifiers.
-
-Identical resource keys `ViewMissing` are stored once with their unchanged values.
 
 ## Temporal and floating text input fixes (#1422, #1267)
 
