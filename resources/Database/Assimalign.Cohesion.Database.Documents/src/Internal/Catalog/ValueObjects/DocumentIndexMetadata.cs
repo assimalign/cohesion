@@ -3,15 +3,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 
-using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 /// <summary>
 /// Describes a tree, full-text, vector, planar or geospatial index with ordered, case-sensitive document key paths.
 /// </summary>
-public readonly record struct DocumentIndexMetadata
+internal readonly record struct DocumentIndexMetadata
 {
     // Both spatial methods share this one reference. A null reference denotes a nonspatial index.
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]

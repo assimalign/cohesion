@@ -5,12 +5,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
-namespace Assimalign.Cohesion.Database.Graph.Catalog;
+namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 /// <summary>The durable, snapshot-visible definitions of one logical graph database.</summary>
 /// <remarks>
@@ -28,8 +27,8 @@ namespace Assimalign.Cohesion.Database.Graph.Catalog;
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("GraphCatalog")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Catalog.GraphCatalog.DebugView))]
-public sealed partial class GraphCatalog
+[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphCatalog.DebugView))]
+internal sealed partial class GraphCatalog
 {
     private readonly GraphStorage _storage;
     private readonly TransactionCoordinator _coordinator;
@@ -937,7 +936,7 @@ public sealed partial class GraphCatalog
 
     private sealed class DebugView
     {
-        public DebugView(global::Assimalign.Cohesion.Database.Graph.Catalog.GraphCatalog value)
+        public DebugView(global::Assimalign.Cohesion.Database.Graph.Internal.GraphCatalog value)
         {
             _ = value;
         }

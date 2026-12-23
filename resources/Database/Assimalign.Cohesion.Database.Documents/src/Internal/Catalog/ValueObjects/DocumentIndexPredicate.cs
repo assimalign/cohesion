@@ -2,12 +2,11 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 
-using Assimalign.Cohesion.Database.Documents.Internal;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 /// <summary>The supported comparison operations in a normalized array-key filter.</summary>
-public enum DocumentIndexComparison : byte
+internal enum DocumentIndexComparison : byte
 {
     /// <summary>Equal.</summary>
     Equal,
@@ -24,7 +23,7 @@ public enum DocumentIndexComparison : byte
 }
 
 /// <summary>The operation of a normalized array-key predicate node.</summary>
-public enum DocumentIndexPredicateKind : byte
+internal enum DocumentIndexPredicateKind : byte
 {
     /// <summary>A path compared with a scalar constant.</summary>
     Comparison = 1,
@@ -44,7 +43,7 @@ public enum DocumentIndexPredicateKind : byte
 /// <remarks>Supports scalar comparisons, IS NULL, IS MISSING, AND, OR and NOT. Comparisons
 /// propagate unknown values; only TRUE admits an element. Depth is at most 32 and size at most
 /// 128 nodes. Constants are normalized to null, Boolean, Decimal or String.</remarks>
-public sealed record DocumentIndexPredicate
+internal sealed record DocumentIndexPredicate
 {
     private DocumentIndexPredicate(byte kind, string? path = null, DocumentIndexComparison comparison = default,
         object? value = null, DocumentIndexPredicate? left = null, DocumentIndexPredicate? right = null)

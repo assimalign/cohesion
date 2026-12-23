@@ -9,7 +9,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
-using Assimalign.Cohesion.Database.Graph.Catalog;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 

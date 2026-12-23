@@ -46,7 +46,7 @@ public sealed class DocumentIndexDamagedOwnerTests
         {
             using var storage = strategy.OpenStorage("source", null);
             await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
-            var direct = Should.Throw<StorageCorruptionException>(() => Catalog.DocumentCatalog.Open(storage, coordinator));
+            var direct = Should.Throw<StorageCorruptionException>(() => Internal.DocumentCatalog.Open(storage, coordinator));
             direct.Code.ShouldBe("CK06003");
         }
         else
@@ -69,7 +69,7 @@ public sealed class DocumentIndexDamagedOwnerTests
         await using var engine = DocumentDatabaseEngine.Create("failed-root", new()
         { MaintenanceInterval = TimeSpan.FromHours(1), CheckpointInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("test", guard.Token);
-        var collection = new Catalog.DocumentCollectionMetadata(Guid.NewGuid(), "items");
+        var collection = new Internal.DocumentCollectionMetadata(Guid.NewGuid(), "items");
         var seed = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot, guard.Token);
         await database.Catalog.SaveCollectionAsync(collection, seed, guard.Token);
         await database.Coordinator.CommitAsync(seed, guard.Token);
@@ -79,7 +79,7 @@ public sealed class DocumentIndexDamagedOwnerTests
         database.Catalog.BeforeIndexRegistrationInsert = () =>
         {
             database.DataStorage.GetOwnerIndexPages(owner).ShouldHaveSingleItem();
-            var status = typeof(Catalog.DocumentCatalog).GetMethod("IndexRetirementStatus", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            var status = typeof(Internal.DocumentCatalog).GetMethod("IndexRetirementStatus", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                 .Invoke(database.Catalog, [owner, database.Coordinator.Manager.OldestActive, false]);
             status.ShouldBe(1, "the creator must pin even an unregistered reserved owner");
             refusals++;

@@ -11,7 +11,6 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Indexing;
@@ -20,9 +19,9 @@ using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-public sealed partial class DocumentCatalog
+internal sealed partial class DocumentCatalog
 {
     // The engine supplies the spatial operation, as it supplies the text analyzer.
     internal Func<DocumentPlanarOptions, Types.DatabaseCoordinate, ulong>? PlanarCellAt { get; set; }
@@ -987,7 +986,7 @@ public sealed partial class DocumentCatalog
             ? bracket : throw new InvalidOperationException(ErrorMessages.CatalogResolveStatementBracketFailure);
 
     [global::System.Diagnostics.DebuggerDisplay("IndexUndo")]
-    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalog.IndexUndo.DebugView))]
+    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Internal.DocumentCatalog.IndexUndo.DebugView))]
     private sealed class IndexUndo : RecordVersionIndex
     {
         private readonly DocumentCatalog _catalog;
@@ -1019,7 +1018,7 @@ public sealed partial class DocumentCatalog
 
         private sealed class DebugView
         {
-            public DebugView(global::Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalog.IndexUndo value)
+            public DebugView(global::Assimalign.Cohesion.Database.Documents.Internal.DocumentCatalog.IndexUndo value)
             {
                 _ = value;
             }

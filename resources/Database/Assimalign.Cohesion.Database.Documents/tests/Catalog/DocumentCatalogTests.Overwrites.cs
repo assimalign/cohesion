@@ -5,6 +5,7 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;

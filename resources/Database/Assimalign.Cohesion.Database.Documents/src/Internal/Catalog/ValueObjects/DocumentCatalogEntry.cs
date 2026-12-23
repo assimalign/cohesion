@@ -2,7 +2,7 @@ using System;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 /// <summary>
 /// Describes a document version and its immutable UTF-8 JSON chunk chain.
@@ -17,17 +17,17 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog;
 /// <c>0x82F63B78</c>, initial value <c>0xFFFFFFFF</c>, final XOR <c>0xFFFFFFFF</c>).
 /// </param>
 [global::System.Diagnostics.DebuggerDisplay("DocumentCatalogEntry Id={Id}")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalogEntry.DebugView))]
-public readonly record struct DocumentCatalogEntry(Guid CollectionId, string Id, ulong Version,
+[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Internal.DocumentCatalogEntry.DebugView))]
+internal readonly record struct DocumentCatalogEntry(Guid CollectionId, string Id, ulong Version,
     ulong HeadLocation, long Length, uint Checksum)
 {
     internal string Name => Id;
 
     private sealed class DebugView
     {
-        private readonly global::Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalogEntry _target;
+        private readonly global::Assimalign.Cohesion.Database.Documents.Internal.DocumentCatalogEntry _target;
 
-        public DebugView(global::Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalogEntry value)
+        public DebugView(global::Assimalign.Cohesion.Database.Documents.Internal.DocumentCatalogEntry value)
         {
             _target = value;
         }

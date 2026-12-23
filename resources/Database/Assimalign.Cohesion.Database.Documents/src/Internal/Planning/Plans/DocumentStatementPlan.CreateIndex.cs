@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Assimalign.Cohesion.Database.Documents.Catalog;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 

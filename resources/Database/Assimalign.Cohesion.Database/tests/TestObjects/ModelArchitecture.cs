@@ -183,7 +183,13 @@ internal static class ModelArchitecture
         // Check the linked checksum as Storage. The journal recovery code also depends on FileSystem.
         if (normalized.EndsWith("/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/Crc32C.cs", StringComparison.Ordinal)) { return Layer.Storage; }
         if (normalized.Contains("/src/Internal/Storage/", StringComparison.Ordinal) || normalized.Contains("/src/Storage/", StringComparison.Ordinal)) { return Layer.Storage; }
-        if (normalized.Contains("/src/Internal/Catalog/", StringComparison.Ordinal) || normalized.Contains("/src/Catalog/", StringComparison.Ordinal)
+        if (normalized.Contains("/src/Internal/Catalog/", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/Exceptions/DocumentConstraintViolationException.cs", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/ValueObjects/GraphLabelMetadata.cs", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/ValueObjects/GraphRelationshipTypeMetadata.cs", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/ValueObjects/GraphPropertyKeyMetadata.cs", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/ValueObjects/GraphIndexMetadata.cs", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/ValueObjects/GraphConstraintMetadata.cs", StringComparison.Ordinal)
             || normalized.EndsWith("/src/Exceptions/SqlCatalogException.cs", StringComparison.Ordinal)
             || normalized.EndsWith("/src/Exceptions/KeyValueCatalogException.cs", StringComparison.Ordinal)) { return Layer.Catalog; }
         // Event throttles and their shared test assertions are infrastructure for every layer.
@@ -233,7 +239,7 @@ internal static class ModelArchitecture
         var externalProbe = CSharpCompilation.Create("ExternalArchitectureProbe",
         [
             CSharpSyntaxTree.ParseText("using Alias = System.Outside; public class Store { public System.Collections.Generic.List<Alias>? Values; public void Run() { Alias.Run(); } }", path: "/src/Storage/Store.cs"),
-            CSharpSyntaxTree.ParseText("public class Catalog { public System.Outside? Value; }", path: "/src/Catalog/Catalog.cs"),
+            CSharpSyntaxTree.ParseText("public class Catalog { public System.Outside? Value; }", path: "/src/Internal/Catalog/Catalog.cs"),
             CSharpSyntaxTree.ParseText("public class Engine { public System.Outside? Value; }", path: "/src/Engine.cs"),
         ], references.Append(MetadataReference.CreateFromImage(bytes.ToArray())),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));

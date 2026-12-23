@@ -4,7 +4,7 @@ using System.Linq;
 
 using Assimalign.Cohesion.Database.Graph.Internal;
 
-namespace Assimalign.Cohesion.Database.Graph.Catalog;
+namespace Assimalign.Cohesion.Database.Graph;
 
 /// <summary>
 /// Identifies the access method of a named Graph index.

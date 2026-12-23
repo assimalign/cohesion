@@ -1,6 +1,5 @@
 using System.IO;
 
-using Assimalign.Cohesion.Database.Documents.Catalog;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 

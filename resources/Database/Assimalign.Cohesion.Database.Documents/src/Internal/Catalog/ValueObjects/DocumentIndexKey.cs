@@ -1,13 +1,12 @@
 using System;
 
-using Assimalign.Cohesion.Database.Documents.Internal;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 /// <summary>A normalized scalar path or DISTINCT array projection owned by the catalog.</summary>
 /// <remarks>Array variable names are removed by binding. Element paths are relative to one element;
 /// an empty element path denotes the element itself. No engine expression or callback is persisted.</remarks>
-public sealed record DocumentIndexKey
+internal sealed record DocumentIndexKey
 {
     private DocumentIndexKey(string path, string? arraySource, DocumentIndexPredicate? when)
     {

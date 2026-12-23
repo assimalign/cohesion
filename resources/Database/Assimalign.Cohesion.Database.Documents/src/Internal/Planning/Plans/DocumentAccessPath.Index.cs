@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Indexing;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
@@ -19,7 +18,7 @@ internal sealed record DocumentIndexPath(DocumentIndexMetadata Index, DocumentSe
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Documents.Catalog.DocumentIndexMetadata Index => _target.Index;
+        public global::Assimalign.Cohesion.Database.Documents.Internal.DocumentIndexMetadata Index => _target.Index;
         public global::Assimalign.Cohesion.Database.Documents.Internal.DocumentSeekBound? Lower => _target.Lower;
         public global::Assimalign.Cohesion.Database.Documents.Internal.DocumentSeekBound? Upper => _target.Upper;
         public global::System.Collections.Generic.IReadOnlyList<object>? EqualityPrefix => _target.EqualityPrefix;

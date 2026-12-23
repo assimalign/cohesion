@@ -3,10 +3,10 @@ using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Types;
 
-namespace Assimalign.Cohesion.Database.Graph.Catalog;
+namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 /// <summary>Reports invalid graph metadata or a conflicting catalog definition.</summary>
-public sealed class GraphCatalogException : Exception
+internal sealed class GraphCatalogException : Exception
 {
     /// <summary>Gets the structured diagnostics; empty when none were supplied.</summary>
     public IReadOnlyList<Diagnostic> Diagnostics { get; } = Array.Empty<Diagnostic>();

@@ -28,7 +28,7 @@ public sealed class GraphIndexOpenRecoveryTests
         await database.DisposeAsync();
         var faults = strategy.Faults("test");
         var denied = new UnauthorizedAccessException("Registration read denied.");
-        var wrapper = new Catalog.GraphCatalogException("Registration read failed.", denied);
+        var wrapper = new Internal.GraphCatalogException("Registration read failed.", denied);
         faults.RottenPage = registration;
         faults.WrapCorruption = _ => wrapper;
 

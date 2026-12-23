@@ -6,10 +6,10 @@ using Assimalign.Cohesion.Database.Storage;
 
 using Assimalign.Cohesion.Database.Types;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 /// <summary>Reports malformed or unsupported persisted document catalog metadata.</summary>
-public sealed class DocumentCatalogException : Exception
+internal sealed class DocumentCatalogException : Exception
 {
     /// <summary>Gets the structured diagnostics; empty when none were supplied.</summary>
     public IReadOnlyList<Diagnostic> Diagnostics { get; } = Array.Empty<Diagnostic>();

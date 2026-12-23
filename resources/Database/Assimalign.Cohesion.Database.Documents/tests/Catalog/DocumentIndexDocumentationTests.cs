@@ -16,13 +16,13 @@ public sealed class DocumentIndexDocumentationTests
     {
         // Arrange.
         string project = ProjectDirectory();
-        string source = File.ReadAllText(Path.Combine(project, "src/Catalog/ValueObjects/DocumentIndexMetadata.cs"));
+        string source = File.ReadAllText(Path.Combine(project, "src/Internal/Catalog/ValueObjects/DocumentIndexMetadata.cs"));
 
         // Act.
         var single = Documentation(source, "public DocumentIndexMetadata(Guid collectionId, string name, string path,");
         var paths = Documentation(source, "public DocumentIndexMetadata(Guid collectionId, string name, IReadOnlyList<string> paths,");
         var path = Documentation(source, "public string Path =>");
-        var seek = Documentation(File.ReadAllText(Path.Combine(project, "src/Catalog/DocumentCatalog.Indexes.cs")),
+        var seek = Documentation(File.ReadAllText(Path.Combine(project, "src/Internal/Catalog/DocumentCatalog.Indexes.cs")),
             "public async ValueTask<IReadOnlyList<DocumentCatalogEntry>> SearchIndexAsync(Guid collectionId, string indexName,\n        IReadOnlyList<object> equalityPrefix,");
 
         // Assert.
@@ -37,7 +37,7 @@ public sealed class DocumentIndexDocumentationTests
     public void PredicateXml_ArgumentGuards_ShouldDescribeConstantsDepthAndNodeLimit()
     {
         // Arrange.
-        string source = File.ReadAllText(Path.Combine(ProjectDirectory(), "src/Catalog/ValueObjects/DocumentIndexPredicate.cs"));
+        string source = File.ReadAllText(Path.Combine(ProjectDirectory(), "src/Internal/Catalog/ValueObjects/DocumentIndexPredicate.cs"));
 
         // Act.
         var compare = Documentation(source, "public static DocumentIndexPredicate Compare(");

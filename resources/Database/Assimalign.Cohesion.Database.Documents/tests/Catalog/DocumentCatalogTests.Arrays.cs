@@ -26,14 +26,14 @@ public sealed partial class DocumentCatalogTests
     [InlineData(DocumentIndexComparison.LessThanOrEqual, "2,3")]
     [InlineData(DocumentIndexComparison.GreaterThan, "4")]
     [InlineData(DocumentIndexComparison.GreaterThanOrEqual, "3,4")]
-    public async Task CreateIndexAsync_WhenComparison_ShouldUseScalarTypeEquality(DocumentIndexComparison operation, string expected)
+    public async Task CreateIndexAsync_WhenComparison_ShouldUseScalarTypeEquality(object operation, string expected)
     {
         // Arrange: unknowns never qualify; mismatched valued kinds are unequal, but not ordered.
         await using var f = await Fixture.Create();
         await f.Write("a", "{\"items\":[{\"p\":false,\"q\":0},{\"p\":null,\"q\":1},{\"p\":1,\"q\":2},{\"p\":2.00,\"q\":3},{\"p\":3,\"q\":4},{\"p\":\"2\",\"q\":5},{\"q\":6}]}");
 
         // Act.
-        var metadata = await CreateTypedIndexAsync(f, "ix", [DocumentIndexKey.DistinctArray("items", "q", DocumentIndexPredicate.Compare("p", operation, 2))]);
+        var metadata = await CreateTypedIndexAsync(f, "ix", [DocumentIndexKey.DistinctArray("items", "q", DocumentIndexPredicate.Compare("p", (DocumentIndexComparison)operation, 2))]);
         var keys = await ReadRawKeysAsync(f, metadata, Latest());
 
         // Assert.

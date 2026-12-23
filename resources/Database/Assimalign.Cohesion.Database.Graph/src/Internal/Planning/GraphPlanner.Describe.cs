@@ -153,7 +153,7 @@ internal sealed partial class GraphPlanner
                     if (anchor.Property is not null && _database.Catalog.FindLabel(anchor.Label!, _snapshot) is { } label)
                     {
                         index = _database.Catalog.GetIndexes(label.Id, _snapshot)
-                            .Where(candidate => candidate.Properties[0] == anchor.Property && candidate.Kind == (anchor.Value is GraphTextAnchor ? Catalog.GraphIndexKind.Text : Catalog.GraphIndexKind.Exact))
+                            .Where(candidate => candidate.Properties[0] == anchor.Property && candidate.Kind == (anchor.Value is GraphTextAnchor ? GraphIndexKind.Text : GraphIndexKind.Exact))
                             .OrderBy(candidate => candidate.Name, StringComparer.Ordinal).FirstOrDefault().Name ?? index;
                     }
                     var shape = path.Shape ?? GraphPathShape.Create(path.Pattern);

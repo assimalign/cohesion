@@ -30,7 +30,7 @@ public sealed class ParameterBindingTests
                 var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(query, parameters, CancellationToken.None));
                 failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
             }
-            Should.Throw<Catalog.DocumentCatalogException>(() => Catalog.DocumentIndexPredicate.Compare("v", Catalog.DocumentIndexComparison.Equal, parameters["v"])).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+            Should.Throw<Internal.DocumentCatalogException>(() => Internal.DocumentIndexPredicate.Compare("v", Internal.DocumentIndexComparison.Equal, parameters["v"])).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
         }
         foreach (var type in new[] { DatabaseType.Vector, DatabaseType.Geometry, DatabaseType.Geography })
         {
@@ -76,7 +76,7 @@ public sealed class ParameterBindingTests
         await session.ExecuteAsync("ROLLBACK", parameters, CancellationToken.None);
         Should.Throw<DatabaseException>(() => new DocumentContextFunction(DatabaseType.Array)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
         Should.Throw<DatabaseException>(() => DocumentScalarFunction.Create<int?[], string>("bad", _ => "v")).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
-        Should.Throw<Catalog.DocumentCatalogException>(() => Catalog.DocumentIndexPredicate.Compare("v", Catalog.DocumentIndexComparison.Equal, parameters["v"])).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        Should.Throw<Internal.DocumentCatalogException>(() => Internal.DocumentIndexPredicate.Compare("v", Internal.DocumentIndexComparison.Equal, parameters["v"])).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
         await collection.PutAsync(session, "next", "{}"u8.ToArray(), cancellationToken: CancellationToken.None);
     }
 

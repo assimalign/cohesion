@@ -3,8 +3,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Documents;
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Indexing;
@@ -18,9 +16,8 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed class DatabaseIndexPruneTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database] - Index prune: KeyValuePair, Documents and Graph use the coordinator pass and their current managers (#1195)")]
+    [Theory(DisplayName = "Cohesion Test [Database] - Index prune: KeyValuePair and Graph use the coordinator pass and their current managers (#1195)")]
     [InlineData("KeyValuePair")]
-    [InlineData("Documents")]
     [InlineData("Graph")]
     public async Task RunVersionPurgePass_EachModel_ShouldPruneCurrentIndexManager(string model)
     {
@@ -28,7 +25,6 @@ public sealed class DatabaseIndexPruneTests
         await using DatabaseEngine engine = model switch
         {
             "KeyValuePair" => KeyValueDatabaseEngine.Create("prune", new() { MaintenanceInterval = TimeSpan.FromHours(1), CheckpointInterval = TimeSpan.FromHours(1) }),
-            "Documents" => DocumentDatabaseEngine.Create("prune", new() { MaintenanceInterval = TimeSpan.FromHours(1), CheckpointInterval = TimeSpan.FromHours(1) }),
             _ => GraphDatabaseEngine.Create("prune", new() { MaintenanceInterval = TimeSpan.FromHours(1), CheckpointInterval = TimeSpan.FromHours(1) }),
         };
         var database = await engine.CreateDatabaseAsync("db");
@@ -39,12 +35,6 @@ public sealed class DatabaseIndexPruneTests
             case KeyValueDatabase keyValue:
                 coordinator = Coordinator(keyValue);
                 indexes = Indexes(keyValue);
-                break;
-            case DocumentDatabase documents:
-                coordinator = Coordinator(documents);
-                var catalog = Catalog(documents);
-                ReloadIndexes(catalog, scheduleReclamation: true);
-                indexes = Indexes(catalog);
                 break;
             case GraphDatabase graph:
                 coordinator = Coordinator(graph);
@@ -92,23 +82,15 @@ public sealed class DatabaseIndexPruneTests
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Coordinator")]
     private static extern TransactionCoordinator Coordinator(KeyValueDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Coordinator")]
-    private static extern TransactionCoordinator Coordinator(DocumentDatabase database);
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Coordinator")]
     private static extern TransactionCoordinator Coordinator(GraphDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IndexManager")]
     private static extern BTreeIndexManager Indexes(KeyValueDatabase database);
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Catalog")]
-    private static extern DocumentCatalog Catalog(DocumentDatabase database);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Store")]
     private static extern GraphStore Store(GraphDatabase database);
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_indexes")]
-    private static extern ref BTreeIndexManager Indexes(DocumentCatalog catalog);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_indexes")]
     private static extern ref BTreeIndexManager Indexes(GraphStore store);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_storage")]
     private static extern ref Storage.Storage Storage(TransactionCoordinator coordinator);
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OpenIndexes")]
-    private static extern void ReloadIndexes(DocumentCatalog catalog, bool scheduleReclamation);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OpenIndexes")]
     private static extern void ReloadIndexes(GraphStore store);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_EntriesExamined")]

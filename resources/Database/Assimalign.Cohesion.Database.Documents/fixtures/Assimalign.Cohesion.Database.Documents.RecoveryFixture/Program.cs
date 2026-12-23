@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Blob.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Documents;
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Documents.RecoveryFixture;
 using Assimalign.Cohesion.Database.Execution;
 

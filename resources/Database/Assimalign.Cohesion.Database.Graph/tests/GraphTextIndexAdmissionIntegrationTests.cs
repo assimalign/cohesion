@@ -166,7 +166,7 @@ public sealed class GraphTextIndexAdmissionIntegrationTests
             gate.JournalSizeLimit = 0; holder.Rollback(); database.Coordinator.Checkpoint(guard.Token);
             await building.WaitAsync(guard.Token);
             inserted.ShouldBe(8 * 1022);
-            (await GraphSchema.Open(database, session).GetIndexesAsync(guard.Token)).ShouldHaveSingleItem().Kind.ShouldBe(Catalog.GraphIndexKind.Text);
+            (await GraphSchema.Open(database, session).GetIndexesAsync(guard.Token)).ShouldHaveSingleItem().Kind.ShouldBe(GraphIndexKind.Text);
         }
         finally { database.Store.AfterTextIndexMutation = null; gate.JournalSizeLimit = 0; holder.Dispose(); await building.WaitAsync(guard.Token); }
     }

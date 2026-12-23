@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
@@ -12,7 +11,7 @@ using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog;
+namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 /// <summary>The snapshot-visible collection and document metadata of one logical database.</summary>
 /// <remarks>
@@ -29,8 +28,8 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog;
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("DocumentCatalog")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalog.DebugView))]
-public sealed partial class DocumentCatalog
+[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Internal.DocumentCatalog.DebugView))]
+internal sealed partial class DocumentCatalog
 {
     private readonly DocumentStorage _storage;
     private readonly TransactionCoordinator _coordinator;
@@ -717,7 +716,7 @@ public sealed partial class DocumentCatalog
 
     private sealed class DebugView
     {
-        public DebugView(global::Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalog value)
+        public DebugView(global::Assimalign.Cohesion.Database.Documents.Internal.DocumentCatalog value)
         {
             _ = value;
         }

@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Text;
 using Assimalign.Cohesion.Database.Transactions;
 
-using Assimalign.Cohesion.Database.Documents.Catalog;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
