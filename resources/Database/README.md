@@ -147,15 +147,20 @@ The root session has lifecycle, state and transactions. Sql, Documents and Graph
 `DatabaseLanguageSession<TRequest>`; KeyValuePair uses `DatabaseExecutionSession<KeyValueRequest>`
 with an internal wire parser, and Blob has no execute member.
 
-Each model owns its engine, catalog, storage and future model-specific security in one project. Public Catalog and Storage types keep their namespaces in `src/Catalog/` and `src/Storage/`; internals live in `src/Internal/Catalog/` and `src/Internal/Storage/`. The Blob catalog is entirely internal. The code dependency direction remains engine → Catalog → Storage → shared kernel, enforced by a Roslyn architecture test in each model suite. `.Language` (where implemented), `.Protocol`, `.Client`, SQL `.Schema` and optional `.Tcp` remain separate projects. (The empty `.Replication` satellites and the shared `Database.Replication` and `Database.Governance` placeholders were deleted with #1257; replication returns as its own design when it is built.)
+Each model owns its engine, catalog and storage. SQL and KeyValuePair keep their
+catalogs in `src/Internal/Catalog/` and expose only `SqlCatalogException` and
+`KeyValueCatalogException`, respectively, in their model namespaces. Documents and
+Graph provide public catalog types in `src/Catalog/`. The Blob catalog is internal.
+Each model's Roslyn architecture test enforces engine → Catalog → Storage → shared kernel.
+`.Language` (where implemented), `.Protocol`, `.Client`, SQL `.Schema` and optional
+`.Tcp` are separate projects.
 
 `src/Internal/Engine/Storage/` holds engine persistence composition: storage strategies,
 catalog-aware glue, and engine row/entry codecs. These types may use Catalog and engine types.
 Transaction record-space adapters and their physical location-packing helpers belong to the
 Storage layer (`src/Internal/Storage/`, or nested inside a public Storage type), since they bind
 physical records to the shared transaction kernel without engine dependencies. The architecture
-test enforces both adapter and strategy placement across all five implemented models. This
-refines the original fold's folder map without changing namespaces or public members.
+test enforces both adapter and strategy placement across all five implemented models.
 
 The guard also checks each referenced type's containing assembly. Storage permits only the
 shared `Database.Storage`, `Database.Transactions`, `Database.Indexing` assemblies

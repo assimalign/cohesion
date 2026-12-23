@@ -12,130 +12,18 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlCatalog
 {
-    /// <summary>
-    /// Renames a table within its schema and its dependent foreign-key metadata in one catalog transaction.
-    /// </summary>
-    /// <param name="expected">The current immutable table definition; a stale definition is refused.</param>
-    /// <param name="newName">The unqualified new name.</param>
-    /// <param name="checkExpressions">Canonical rewritten CHECK and partial-index predicates, keyed by their unique names, for the renamed table.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The durably published table definition.</returns>
-    /// <exception cref="ArgumentException">A required name is blank.</exception>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="SqlCatalogException">The definition is stale, a name collides, or predicate metadata is incomplete or too large.</exception>
-    /// <exception cref="DatabaseTypeException">Metadata text contains invalid UTF-16.</exception>
-    /// <exception cref="StorageException">The catalog cannot persist the change.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested before publication.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> RenameTableAsync(
-        SqlCatalogTable expected,
-        string newName,
-        IReadOnlyDictionary<string, string> checkExpressions,
-        CancellationToken cancellationToken = default)
-    {
-        return RenameCoreAsync(expected, null, newName, checkExpressions, null, cancellationToken);
-    }
-
-    /// <summary>
-    /// Renames a table within its schema and its dependent foreign-key metadata in one catalog transaction.
-    /// </summary>
-    /// <param name="expected">The current immutable table definition; a stale definition is refused.</param>
-    /// <param name="newName">The unqualified new name.</param>
-    /// <param name="checkExpressions">Canonical rewritten CHECK and partial-index predicates, keyed by their unique names, for the renamed table.</param>
-    /// <param name="publication">The expected script target and exact preceding receipt and generation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The durably published table definition.</returns>
-    /// <exception cref="ArgumentException">A required name is blank.</exception>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="SqlCatalogException">The definition is stale, a name collides, or predicate metadata is incomplete or too large.</exception>
-    /// <exception cref="DatabaseTypeException">Metadata text contains invalid UTF-16.</exception>
-    /// <exception cref="StorageException">The catalog cannot persist the change.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested before publication.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> RenameTableAsync(
-        SqlCatalogTable expected,
-        string newName,
-        IReadOnlyDictionary<string, string> checkExpressions,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return RenameCoreAsync(expected, null, newName, checkExpressions, publication, cancellationToken);
-    }
-
-    /// <summary>
-    /// Renames a column and its dependent foreign-key and index metadata in one catalog transaction.
-    /// </summary>
-    /// <param name="expected">The current immutable table definition; a stale definition is refused.</param>
-    /// <param name="columnName">The existing column name.</param>
-    /// <param name="newName">The unqualified new name.</param>
-    /// <param name="checkExpressions">Canonical rewritten CHECK and partial-index predicates, keyed by their unique names, for the renamed table.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The durably published table definition.</returns>
-    /// <exception cref="ArgumentException">A required name is blank.</exception>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="SqlCatalogException">The definition is stale, a name collides, or predicate metadata is incomplete or too large.</exception>
-    /// <exception cref="DatabaseTypeException">Metadata text contains invalid UTF-16.</exception>
-    /// <exception cref="StorageException">The catalog cannot persist the change.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested before publication.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> RenameColumnAsync(
-        SqlCatalogTable expected,
-        string columnName,
-        string newName,
-        IReadOnlyDictionary<string, string> checkExpressions,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(columnName);
-        return RenameCoreAsync(expected, columnName, newName, checkExpressions, null, cancellationToken);
-    }
-
-    /// <summary>
-    /// Renames a column and its dependent foreign-key and index metadata in one catalog transaction.
-    /// </summary>
-    /// <param name="expected">The current immutable table definition; a stale definition is refused.</param>
-    /// <param name="columnName">The existing column name.</param>
-    /// <param name="newName">The unqualified new name.</param>
-    /// <param name="checkExpressions">Canonical rewritten CHECK and partial-index predicates, keyed by their unique names, for the renamed table.</param>
-    /// <param name="publication">The expected script target and exact preceding receipt and generation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The durably published table definition.</returns>
-    /// <exception cref="ArgumentException">A required name is blank.</exception>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="SqlCatalogException">The definition is stale, a name collides, or predicate metadata is incomplete or too large.</exception>
-    /// <exception cref="DatabaseTypeException">Metadata text contains invalid UTF-16.</exception>
-    /// <exception cref="StorageException">The catalog cannot persist the change.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested before publication.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> RenameColumnAsync(
-        SqlCatalogTable expected,
-        string columnName,
-        string newName,
-        IReadOnlyDictionary<string, string> checkExpressions,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        ArgumentException.ThrowIfNullOrWhiteSpace(columnName);
-        return RenameCoreAsync(expected, columnName, newName, checkExpressions, publication, cancellationToken);
-    }
-
-    // Direct catalog callers supply no dependent image, so a generation retry cannot occur.
-    private ValueTask<SqlCatalogTable> RenameCoreAsync(SqlCatalogTable expected, string? columnName, string newName,
-        IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
-        => WriteAsync(() => RenameCoreAttempt(expected, columnName, newName, checkExpressions, publication, cancellationToken,
-            null, null, null, null)!, cancellationToken);
-
+    // Before admission the executor rewrites the columns and supplies CHECK and partial
+    // index predicates by name. A generation change asks it to prepare dependents again.
     internal ValueTask<SqlCatalogTable?> TryRenameAsync(SqlCatalogTable expected, string? columnName, string newName,
-        IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string> checkExpressions, CancellationToken cancellationToken,
         IReadOnlyList<SqlCatalogColumn> rewrittenColumns, ulong? expectedGeneration,
-        SqlCatalogView[]? rewrittenViews, SqlCatalogFunction[]? rewrittenFunctions)
-        => WriteAsync(() => RenameCoreAttempt(expected, columnName, newName, checkExpressions, publication, cancellationToken,
+        SqlCatalogView[]? rewrittenViews, SqlCatalogFunction[]? rewrittenFunctions, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => RenameAttempt(expected, columnName, newName, checkExpressions, publication, cancellationToken,
             rewrittenColumns, expectedGeneration, rewrittenViews, rewrittenFunctions), cancellationToken);
 
-    private SqlCatalogTable? RenameCoreAttempt(SqlCatalogTable expected, string? columnName, string newName,
+    private SqlCatalogTable? RenameAttempt(SqlCatalogTable expected, string? columnName, string newName,
         IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken,
-        IReadOnlyList<SqlCatalogColumn>? rewrittenColumns, ulong? expectedGeneration,
+        IReadOnlyList<SqlCatalogColumn> rewrittenColumns, ulong? expectedGeneration,
         SqlCatalogView[]? rewrittenViews, SqlCatalogFunction[]? rewrittenFunctions)
     {
         ArgumentNullException.ThrowIfNull(expected);
@@ -172,8 +60,7 @@ internal sealed partial class SqlCatalog
             }
             var checks = expected.Constraints.Where(constraint => constraint.Kind == SqlCatalogConstraintKind.Check).ToArray();
             var partials = IndexSlots(expected.ObjectId).Where(slot => slot.Index.Predicate is not null).Select(slot => slot.Index).ToArray();
-            if (expected.HasGeneratedColumns && rewrittenColumns is null ||
-                checks.Length + partials.Length != checkExpressions.Count || checks.Select(check => check.Name).Concat(partials.Select(index => index.Name))
+            if (checks.Length + partials.Length != checkExpressions.Count || checks.Select(check => check.Name).Concat(partials.Select(index => index.Name))
                 .Any(name => !checkExpressions.TryGetValue(name, out var text) || string.IsNullOrWhiteSpace(text)))
             {
                 throw new SqlCatalogException("CS05060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogRenameCoreAsyncSqlCatalog2, expected.Name));
@@ -196,10 +83,7 @@ internal sealed partial class SqlCatalog
                     References(constraint) ? constraint.ReferencedColumns.Select(RenameColumn).ToArray() : constraint.ReferencedColumns,
                     own && constraint.Kind == SqlCatalogConstraintKind.Check ? checkExpressions[constraint.Name] : constraint.CheckExpression,
                     constraint.OnDelete, constraint.CheckFunctionCalls, constraint.OnUpdate)).ToArray();
-                var columns = own && rewrittenColumns is not null ? rewrittenColumns :
-                    own && columnName is not null ? table.Columns.Select(column => new SqlCatalogColumn(
-                    RenameColumn(column.Name), column.Type, column.IsNullable, column.DefaultLiteral, column.Collation,
-                    column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault, Spatial = column.Spatial }).ToArray() : table.Columns;
+                var columns = own ? rewrittenColumns : table.Columns;
                 var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, own && columnName is null ? newName : table.Name,
                     columns, own ? table.PrimaryKeyColumns.Select(RenameColumn).ToArray() : table.PrimaryKeyColumns,
                     table.Owner, table.OwningSchema, constraints, table.DroppedColumnOrdinals);

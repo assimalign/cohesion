@@ -24,7 +24,7 @@ internal sealed partial class SqlCatalog
     internal ulong PhysicalIndexOwner(BTreeIndexRegistration registration)
         => _registrations[(registration.ObjectId, registration.Definition.Name)].Owner;
 
-    // Snapshots supplied to the public catalog can be stale or contain unrelated
+    // Registration snapshots can be stale or contain unrelated
     // builds. Validate exactly one live root per published description under _writer.
     private BTreeIndexRegistration[] PublishedTrees(IReadOnlyList<BTreeIndexRegistration> registrations,
         IReadOnlyList<SqlCatalogIndex> indexes)

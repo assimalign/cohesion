@@ -8,6 +8,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 

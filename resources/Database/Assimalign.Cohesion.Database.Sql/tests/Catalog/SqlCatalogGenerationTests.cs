@@ -32,7 +32,7 @@ public sealed class SqlCatalogGenerationTests
         await catalog.SetRecordSpaceFormatVersionAsync(8, CancellationToken.None);
         catalog.DdlGeneration.ShouldBe(1UL);
         var table = await catalog.ReserveTableAsync("dbo", "owned", [Column("id")], ["id"], [],
-            DatabaseObjectOwner.Schema, "App", CancellationToken.None);
+            "App", CancellationToken.None);
         catalog.DdlGeneration.ShouldBe(2UL);
         catalog.Tables.ShouldBeEmpty();
         await catalog.PublishTableAsync(table, [], [], cancellationToken: CancellationToken.None);
@@ -54,25 +54,25 @@ public sealed class SqlCatalogGenerationTests
         await catalog.DropIndexAsync(table.ObjectId, "ix_id", [], CancellationToken.None);
         catalog.DdlGeneration.ShouldBe(9UL);
         await catalog.CreateTableAsync("dbo", "adhoc", [Column("id")], cancellationToken: CancellationToken.None);
-        catalog.DdlGeneration.ShouldBe(10UL);
-        await catalog.DropTableAsync("dbo", "adhoc", CancellationToken.None);
         catalog.DdlGeneration.ShouldBe(11UL);
+        await catalog.DropTableAsync("dbo", "adhoc", CancellationToken.None);
+        catalog.DdlGeneration.ShouldBe(12UL);
         registration = await PreparedCatalogIndexes.CreateAsync(catalog, storage, table.ObjectId, new IndexDefinition("ix_id"));
         await catalog.CreateIndexAsync(new SqlCatalogIndex(table.ObjectId, "ix_id", ["id"], false), [registration], CancellationToken.None);
-        catalog.DdlGeneration.ShouldBe(12UL);
+        catalog.DdlGeneration.ShouldBe(13UL);
         catalog.GetIndexRegistrations().ShouldBe([registration]);
         await catalog.DropTableAsync("dbo", "owned", CancellationToken.None);
-        catalog.DdlGeneration.ShouldBe(13UL);
+        catalog.DdlGeneration.ShouldBe(14UL);
 
         using var reopenedStorage = Reopen(data, journal);
         var reopened = SqlTestCatalog.Open(reopenedStorage);
-        reopened.DdlGeneration.ShouldBe(13UL);
+        reopened.DdlGeneration.ShouldBe(14UL);
         reopened.Tables.ShouldBeEmpty();
         reopened.GetIndexRegistrations().ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - DDL generation: failed first commit rolls back counter and table")]
-    public async Task CreateTable_CommitRefused_ShouldKeepGenerationAndPermitRetry()
+    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - DDL generation: failed first commit rolls back counter and table reservation")]
+    public async Task ReserveTableAsAsync_CommitRefused_ShouldKeepGenerationAndPermitRetry()
     {
         // Arrange
         using var data = new MemoryStream();
@@ -83,30 +83,38 @@ public sealed class SqlCatalogGenerationTests
         var catalog = SqlTestCatalog.Open(storage);
         journalHandle.SupportsDurableFlush = false;
 
-        // Act: the journal handle has lost its durability capability. The real
-        // commit refuses after the catalog has staged the table and counter in its transaction.
+        // Act. A table-as reservation needs its own durable commit. The journal
+        // refuses after the catalog has staged both the counter and the intent.
         await Should.ThrowAsync<NotSupportedException>(async () =>
-            await catalog.CreateTableAsync("dbo", "refused", [Column("id")], cancellationToken: CancellationToken.None));
+            await catalog.ReserveTableAsAsync("dbo", "refused", [Column("id")], null, null, false, CancellationToken.None));
 
         // Assert
         storage.IsOffline.ShouldBeFalse();
         catalog.DdlGeneration.ShouldBe(0UL);
         catalog.Tables.ShouldBeEmpty();
+        catalog.CaptureTableReclamations().ShouldBeEmpty();
         using (var rolledBackStorage = Reopen(data, journal))
         {
             var rolledBack = SqlTestCatalog.Open(rolledBackStorage);
             rolledBack.DdlGeneration.ShouldBe(0UL);
             rolledBack.Tables.ShouldBeEmpty();
+            rolledBack.CaptureTableReclamations().ShouldBeEmpty();
         }
 
         // Act / Assert: failed publication left no counter location or identity to poison a retry.
         journalHandle.SupportsDurableFlush = true;
-        var table = await catalog.CreateTableAsync("dbo", "accepted", [Column("id")], cancellationToken: CancellationToken.None);
+        var table = (await catalog.ReserveTableAsAsync("dbo", "accepted", [Column("id")], null, null, false,
+            CancellationToken.None)).ShouldNotBeNull();
         table.ObjectId.ShouldBe(1UL);
         catalog.DdlGeneration.ShouldBe(1UL);
+        catalog.CaptureTableReclamations().ShouldHaveSingleItem().ObjectId.ShouldBe(table.ObjectId);
+        (await catalog.PublishTableAsync(table, [], [], cancellationToken: CancellationToken.None)).ShouldBeTrue();
+        catalog.CaptureTableReclamations().ShouldBeEmpty();
+        catalog.DdlGeneration.ShouldBe(2UL);
         using var reopenedStorage = Reopen(data, journal);
         var reopened = SqlTestCatalog.Open(reopenedStorage);
-        reopened.DdlGeneration.ShouldBe(1UL);
+        reopened.DdlGeneration.ShouldBe(2UL);
+        reopened.CaptureTableReclamations().ShouldBeEmpty();
         reopened.TryGetTable("dbo", "accepted", out _).ShouldBeTrue();
         reopened.TryGetTable("dbo", "refused", out _).ShouldBeFalse();
     }
@@ -133,10 +141,10 @@ public sealed class SqlCatalogGenerationTests
 
         // Assert
         storage.IsOffline.ShouldBeFalse();
-        catalog.DdlGeneration.ShouldBe(1UL);
+        catalog.DdlGeneration.ShouldBe(2UL);
         catalog.TryGetTable("dbo", "t", out var live).ShouldBeTrue();
         live.Columns.Count.ShouldBe(1);
-        reopened.DdlGeneration.ShouldBe(1UL);
+        reopened.DdlGeneration.ShouldBe(2UL);
         reopened.TryGetTable("dbo", "t", out var persisted).ShouldBeTrue();
         persisted.Columns.Count.ShouldBe(1);
     }
@@ -278,7 +286,7 @@ public sealed class SqlCatalogGenerationTests
         // Act / Assert: the failed fsync's bytes survived; recovery owns their outcome.
         using var reopenedStorage = Reopen(data, journal);
         var reopened = SqlTestCatalog.Open(reopenedStorage);
-        reopened.DdlGeneration.ShouldBe(1UL);
+        reopened.DdlGeneration.ShouldBe(2UL);
         reopened.TryGetTable("dbo", "first", out var first).ShouldBeTrue();
         first.ObjectId.ShouldBe(1UL);
         reopened.TryGetTable("dbo", "retry", out _).ShouldBeFalse();
@@ -290,8 +298,8 @@ public sealed class SqlCatalogGenerationTests
         }
         var second = await reopened.CreateTableAsync("dbo", "second", [Column("id")], cancellationToken: CancellationToken.None);
         second.ObjectId.ShouldBe(2UL);
-        reopened.DdlGeneration.ShouldBe(2UL);
-        SqlTestCatalog.Open(reopenedStorage).DdlGeneration.ShouldBe(2UL);
+        reopened.DdlGeneration.ShouldBe(4UL);
+        SqlTestCatalog.Open(reopenedStorage).DdlGeneration.ShouldBe(4UL);
     }
 
     private static SqlCatalogColumn Column(string name)

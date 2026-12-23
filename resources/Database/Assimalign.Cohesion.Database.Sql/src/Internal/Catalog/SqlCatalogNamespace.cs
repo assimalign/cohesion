@@ -2,15 +2,12 @@ using System;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>A persisted SQL namespace with its declaration owner.</summary>
+/// <summary>
+/// A persisted SQL namespace with its declaration owner.
+/// </summary>
 internal sealed class SqlCatalogNamespace
 {
-    /// <summary>Creates immutable SQL namespace metadata.</summary>
-    /// <param name="name">The namespace's spelling, compared without case.</param>
-    /// <param name="owner">The namespace's durable owner.</param>
-    /// <param name="owningSchema">The script ownership identifier, or null for an ad-hoc namespace.</param>
-    /// <exception cref="ArgumentException">The name or ownership metadata is invalid.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The owner is unknown.</exception>
+    // Preserve spelling and compare names without case.
     public SqlCatalogNamespace(string name, DatabaseObjectOwner owner = DatabaseObjectOwner.Adhoc, string? owningSchema = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -20,12 +17,9 @@ internal sealed class SqlCatalogNamespace
         OwningSchema = owningSchema;
     }
 
-    /// <summary>Gets the SQL namespace name in its stored spelling.</summary>
     public string Name { get; }
 
-    /// <summary>Gets the durable owner.</summary>
     public DatabaseObjectOwner Owner { get; }
 
-    /// <summary>Gets the script ownership identifier, or null for an ad-hoc namespace.</summary>
     public string? OwningSchema { get; }
 }

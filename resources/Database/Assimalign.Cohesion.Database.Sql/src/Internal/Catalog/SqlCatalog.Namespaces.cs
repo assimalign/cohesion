@@ -17,87 +17,17 @@ internal sealed partial class SqlCatalog
     private readonly Dictionary<string, DefinitionSlot<SqlCatalogNamespace>> _namespaces = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<SqlCatalogNamespace>? _namespaceCapture;
 
-    /// <summary>Gets an immutable capture of the persisted SQL namespaces.</summary>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     public IReadOnlyList<SqlCatalogNamespace> Namespaces
     {
         get { lock (_sync) { ThrowIfOffline(); return _namespaceCapture ??= Array.AsReadOnly(_namespaces.Values.Select(slot => slot.Value).ToArray()); } }
     }
 
-    /// <summary>
-    /// Creates a SQL namespace in one durable catalog transaction.
-    /// </summary>
-    /// <param name="schema">The namespace metadata.</param>
-    /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>A completed operation after the durable commit.</returns>
-    /// <exception cref="ArgumentNullException">The namespace is null.</exception>
-    /// <exception cref="SqlCatalogException">The name exists or its record is too large.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageException">Storage is offline or cannot persist the change.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask CreateSchemaAsync(SqlCatalogNamespace schema, CancellationToken cancellationToken = default)
-        => CreateSchemaCoreAsync(schema, null, cancellationToken);
-
-    /// <summary>
-    /// Creates a SQL namespace and its declared-script receipt atomically.
-    /// </summary>
-    /// <param name="schema">The namespace metadata.</param>
-    /// <param name="publication">The expected target, preceding receipt and catalog generation.</param>
-    /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>A completed operation after the durable commit.</returns>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="SqlCatalogException">The name exists, the record is too large or the publication is stale.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageException">Storage is offline or cannot persist the change.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask CreateSchemaAsync(SqlCatalogNamespace schema, SqlCatalogScriptPublication publication, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return CreateSchemaCoreAsync(schema, publication, cancellationToken);
-    }
-
-    private ValueTask CreateSchemaCoreAsync(SqlCatalogNamespace schema, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+    internal ValueTask CreateSchemaAsync(SqlCatalogNamespace schema,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
     {
         ArgumentNullException.ThrowIfNull(schema);
         return CreateDefinitionAsync(_namespaces, schema.Name, schema, NamespaceRecordKind,
             SqlCatalogJsonContext.Default.SqlCatalogNamespace, cancellationToken, publication, SqlObjectIdentity.Schema(schema.Name));
-    }
-
-    /// <summary>
-    /// Drops a SQL namespace and, with CASCADE, its tables, indexes, views, external dependent views and incoming foreign keys in one transaction.
-    /// </summary>
-    /// <param name="name">The SQL namespace name.</param>
-    /// <param name="cascade">Whether dependent tables, views and incoming constraints are removed; false means RESTRICT.</param>
-    /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>A completed operation after the durable commit.</returns>
-    /// <remarks>The SQL executor owns DDL interlocks, object locks and ownership checks. This catalog operation serializes publication only.</remarks>
-    /// <exception cref="ArgumentException">The name is blank.</exception>
-    /// <exception cref="SqlCatalogException">The namespace is absent or RESTRICT finds contained objects.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageException">Storage is offline or cannot persist the change.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask DropSchemaAsync(string name, bool cascade = false, CancellationToken cancellationToken = default)
-        => DropSchemaCoreAsync(name, cascade, null, cancellationToken);
-
-    /// <summary>
-    /// Drops a SQL namespace and records its declared-script statement atomically.
-    /// </summary>
-    /// <param name="name">The SQL namespace name.</param>
-    /// <param name="cascade">Whether dependent tables, views and incoming constraints are removed.</param>
-    /// <param name="publication">The expected target, preceding receipt and catalog generation. An absent target records an absence receipt.</param>
-    /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>A completed operation after the durable commit.</returns>
-    /// <remarks>The SQL executor owns DDL interlocks, object locks and ownership checks.</remarks>
-    /// <exception cref="ArgumentException">The name is blank.</exception>
-    /// <exception cref="ArgumentNullException">The publication is null.</exception>
-    /// <exception cref="SqlCatalogException">RESTRICT finds contained objects or the publication is stale.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageException">Storage is offline or cannot persist the change.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask DropSchemaAsync(string name, bool cascade, SqlCatalogScriptPublication publication, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return DropSchemaCoreAsync(name, cascade, publication, cancellationToken);
     }
 
     // Commit-time invariant guard. SQL admission uses the snapshot enumeration in
@@ -105,10 +35,11 @@ internal sealed partial class SqlCatalog
     private TableSlot[] ObjectsInNamespace(string name)
         => _tables.Values.Where(slot => slot.Table.Schema.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
 
-    private ValueTask DropSchemaCoreAsync(string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
-        => WriteAsync(() => DropSchemaCoreAttempt(name, cascade, publication, cancellationToken), cancellationToken);
+    internal ValueTask DropSchemaAsync(string name, bool cascade = false,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => DropSchemaAttempt(name, cascade, publication, cancellationToken), cancellationToken);
 
-    private void DropSchemaCoreAttempt(string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+    private void DropSchemaAttempt(string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         cancellationToken.ThrowIfCancellationRequested();

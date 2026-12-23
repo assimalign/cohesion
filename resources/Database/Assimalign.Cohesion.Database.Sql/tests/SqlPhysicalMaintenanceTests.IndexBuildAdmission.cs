@@ -87,7 +87,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             var wrongTarget = new SqlCatalogScriptPublication("drop", new string('A', 64), 1, null,
                 catalog.DdlGeneration, "I:\"dbo\".\"items\".\"other\"");
             var refusal = await Should.ThrowAsync<SqlCatalogException>(async () =>
-                await catalog.DropIndexAsync(table, "lost", [], wrongTarget, guard.Token));
+                await catalog.DropIndexAsync(table, "lost", [], guard.Token, wrongTarget));
             refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
             catalog.GetPendingTableReclamations().ShouldBeEmpty();
             catalog.GetIndexRegistrations().ShouldHaveSingleItem().ShouldBe(original);

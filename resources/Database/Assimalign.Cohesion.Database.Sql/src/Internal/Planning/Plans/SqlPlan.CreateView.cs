@@ -1,4 +1,3 @@
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>Publishes a canonical read-only view.</summary>

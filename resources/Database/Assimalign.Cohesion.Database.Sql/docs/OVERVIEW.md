@@ -87,11 +87,9 @@ refuses them with CS04064. Foreign keys validate the composed final action state
 `Assimalign.Cohesion.Database.Sql.Protocol` owns this model's wire messages, codecs, family singleton and transferred value shapes (5 public types). Both engine and remote client reference that one assembly. Its public namespace and RootNamespace equal its project name. Engine requests, planning, catalog, storage and server lifecycle stay in `Assimalign.Cohesion.Database.Sql`. This extraction preserves wire bytes and validation; moved public types intentionally change namespace and assembly identity with no forwarders.
 
 
-The SQL model engine of the Cohesion Data Platform: `SqlDatabaseEngine` manages
-database lifecycles; sessions execute real SQL through the planner
-(`Internal/Planning/SqlPlanner`) and plan executor (`Internal/Execution/SqlPlanExecutor`) against
-shared storage, with DDL flowing through this assembly's relational Catalog component
-(`src/Catalog/`, namespace `Database.Sql.Catalog`) and transactions riding the storage write-ahead log.
+`SqlDatabaseEngine` manages database lifecycles. Sessions execute SQL through
+`SqlPlanner` and `SqlPlanExecutor`. DDL reaches the [internal catalog](#catalog-component),
+which shares the database's write-ahead log with row changes.
 
 ## Scope
 
@@ -309,7 +307,10 @@ header generation proves completion. See [SQL creation](DESIGN.md#sql-creation).
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.Sql`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The catalog is internal to `Assimalign.Cohesion.Database.Sql` and lives in
+`src/Internal/Catalog/`. Its only public type is `SqlCatalogException` in
+the model namespace, under `src/Exceptions/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Catalog: Sql catalog overview
 
@@ -332,16 +333,16 @@ physical index registrations exported by `Database.Indexing`.
 - **Metadata model** — table descriptions with stable `ObjectId`s, ordered columns
   typed by the shared type system (`DatabaseTypeInfo`), nullability, default
   literals, and primary-key constraints.
-- **Transactional DDL** — create/drop table, add/drop column; each operation is a
-  self-committing storage transaction (durable when the call returns).
-  DROP atomically records the retired identity for the SQL worker to reclaim afterwards.
+- **Transactional DDL** — CREATE TABLE reserves an identity before publishing the table.
+  Each table or column change is durable when the statement returns. DROP atomically
+  records the retired identity for the SQL worker to reclaim afterwards.
 - **Physical column layout** — each table records which physical ordinals its
   dropped columns kept (`DroppedColumnOrdinals`, `PhysicalColumnCount`,
   `GetPhysicalOrdinal`): drop marks a column's ordinal dropped and never renumbers
   the others, and add appends a new ordinal, so stored rows are never rewritten
   (#1241).
-- **Atomic index publication** — `CreateIndexAsync` and `PublishTableAsync` require
-  each new index description and its matching physical registration together.
+- **Atomic index publication** — the catalog publishes each new index description
+  and its matching physical registration together.
   `GetIndexRegistrations` returns the committed logical directory. SQL verifies
   the physical tree owners against the root headers before attaching the trees.
   Checkpoint and shutdown leave the directory unchanged.
@@ -419,8 +420,9 @@ change. The callback follows the current manager after catalog/store reattachmen
 ## Confirmed decode failures (#1372)
 
 Storage's D1 seqlock confirms private record copies before models decode them. Malformed
-copies report the existing corruption code with page and slot. Direct catalog APIs retain
-their model exception type and cause; engine boundaries use the common corruption exception. The shared version store rejects records shorter than its
+copies report the existing corruption code with page and slot. The catalog retains
+the cause in `SqlCatalogException`. Engine boundaries use the common corruption
+exception. The shared version store rejects records shorter than its
 16-byte stamp header and retains failed undo/prune work for retry. StorageCorruptionException
 adds a record-scoped constructor and nullable SlotIndex. Formats and wire frames are unchanged.
 

@@ -1,4 +1,3 @@
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 // Statement-local edges are discovered before locking. Endpoint projections are requested

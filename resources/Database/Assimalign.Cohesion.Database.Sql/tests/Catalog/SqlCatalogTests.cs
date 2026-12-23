@@ -122,7 +122,7 @@ public partial class SqlCatalogTests
         var (catalog, harness) = OpenFresh();
         var table = await catalog.CreateTableAsync("dbo", "customers",
             [Column("id", DatabaseType.Int64), Column("legacy", DatabaseType.String)],
-            null, DatabaseObjectOwner.Schema, "AppSchema", default);
+            null, default, owningSchema: "AppSchema");
         await catalog.CreateIndexAsync(new SqlCatalogIndex(table.ObjectId, "ix_customers_id", ["id"], false,
             DatabaseObjectOwner.Schema, "AppSchema"), [await PreparedCatalogIndexes.CreateAsync(catalog, harness.Storage,
                 table.ObjectId, new IndexDefinition("ix_customers_id"))]);

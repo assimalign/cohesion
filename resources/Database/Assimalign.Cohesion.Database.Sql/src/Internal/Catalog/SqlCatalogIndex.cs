@@ -14,24 +14,12 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// the description is schema while the registration is physical topology that the
 /// index manager owns (its root page stays fixed through splits since #1159).
 /// </summary>
-/// <remarks>Key-column names are copied into a read-only collection so published descriptions remain stable.</remarks>
+/// <remarks>
+/// Key-column names are copied into a read-only collection so published descriptions remain stable.
+/// </remarks>
 internal sealed class SqlCatalogIndex
 {
-    /// <summary>
-    /// Initializes a new index description.
-    /// </summary>
-    /// <param name="tableObjectId">The object identity of the table the index belongs to.</param>
-    /// <param name="name">The index name, unique within its table.</param>
-    /// <param name="columnNames">The ordered key column names.</param>
-    /// <param name="isUnique">Whether the index enforces key uniqueness.</param>
-    /// <param name="owner">Whether a declared script or an ad-hoc statement created the index.</param>
-    /// <param name="owningSchema">The database whose scripts provisioned the index, or null for an ad-hoc index.</param>
-    /// <param name="predicate">Canonical predicate text, or null for an unconditional index.</param>
-    /// <param name="predicateColumns">The columns referenced by the predicate.</param>
-    /// <param name="predicateFunctionCalls">Resolved function identities in predicate preorder.</param>
-    /// <param name="keyOrders">Effective per-column orders, or null for ASC NULLS FIRST on every column.</param>
-    /// <param name="isPrimaryKey">Whether this index is the physical enforcement of the table's primary key.</param>
-    /// <exception cref="SqlCatalogException">Keys are empty, key orders are invalid, a primary key is partial or directed, or predicate metadata is inconsistent.</exception>
+    // Missing key orders mean ASC NULLS FIRST for every column.
     public SqlCatalogIndex(
         ulong tableObjectId,
         string name,
@@ -81,19 +69,10 @@ internal sealed class SqlCatalogIndex
         PredicateFunctionCalls = predicateFunctionCalls is null ? Array.Empty<string>() : Array.AsReadOnly(predicateFunctionCalls.ToArray());
     }
 
-    /// <summary>
-    /// Gets the object identity of the table the index belongs to.
-    /// </summary>
     public ulong TableObjectId { get; }
 
-    /// <summary>
-    /// Gets the index name, unique within its table.
-    /// </summary>
     public string Name { get; }
 
-    /// <summary>
-    /// Gets the ordered key column names.
-    /// </summary>
     public IReadOnlyList<string> ColumnNames { get; }
 
     internal SqlPostingOptions? Posting { get; init; }
@@ -144,35 +123,27 @@ internal sealed class SqlCatalogIndex
             Predicate is not null && (PredicateColumns.Contains(columnName, StringComparer.OrdinalIgnoreCase) ||
                 ColumnNames.Contains(columnName, StringComparer.OrdinalIgnoreCase));
 
-    /// <summary>Gets the effective order of each key column, in column order.</summary>
+    // The effective order of each key column, in column order.
     public IReadOnlyList<SqlCatalogIndexKeyOrder> KeyOrders { get; }
 
-    /// <summary>
-    /// Gets a value indicating whether the index enforces key uniqueness.
-    /// </summary>
     public bool IsUnique { get; }
 
-    /// <summary>Gets whether this index enforces the table's primary key rather than a separately declared unique constraint.</summary>
+    // Whether this index enforces the table's primary key rather than a separately declared unique constraint.
     public bool IsPrimaryKey { get; }
 
-    /// <summary>Gets canonical predicate text, or null for an unconditional index.</summary>
+    // Canonical predicate text, or null for an unconditional index.
     public string? Predicate { get; }
 
-    /// <summary>Gets the columns read by the predicate.</summary>
     public IReadOnlyList<string> PredicateColumns { get; }
 
-    /// <summary>Gets the predicate calls' resolved identities in preorder.</summary>
+    // The predicate calls' resolved identities in preorder.
     public IReadOnlyList<string> PredicateFunctionCalls { get; }
 
-    /// <summary>
-    /// Gets what created this index. Script-owned indexes can only be changed by
-    /// declared scripts. Ad-hoc indexes remain mutable through sessions.
-    /// </summary>
+    // What created this index. Script-owned indexes can only be changed by
+    // declared scripts. Ad-hoc indexes remain mutable through sessions.
     public DatabaseObjectOwner Owner { get; }
 
-    /// <summary>
-    /// Gets the database whose scripts provisioned this index, or null for an ad-hoc index.
-    /// This is ownership metadata, not the SQL namespace of the index's table.
-    /// </summary>
+    // The database whose scripts provisioned this index, or null for an ad-hoc index.
+    // This is ownership metadata, not the SQL namespace of the index's table.
     public string? OwningSchema { get; }
 }

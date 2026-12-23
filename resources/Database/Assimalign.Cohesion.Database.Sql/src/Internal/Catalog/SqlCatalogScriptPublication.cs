@@ -3,20 +3,15 @@ using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>The expected statement target and preceding state for one atomic script publication.</summary>
+/// <summary>
+/// The expected statement target and preceding state for one atomic script publication.
+/// </summary>
 internal sealed class SqlCatalogScriptPublication
 {
-    /// <summary>
-    /// Creates an immutable expectation that the catalog checks under its writer monitor.
-    /// </summary>
-    /// <param name="name">The stable, case-sensitive script name.</param>
-    /// <param name="contentHash">The SHA-256 of the exact UTF-8 script body.</param>
-    /// <param name="statementCount">The parsed statement count.</param>
-    /// <param name="previous">The exact preceding durable receipt, or null if the script has not begun.</param>
-    /// <param name="expectedGeneration">The catalog generation observed before the mutation.</param>
-    /// <param name="expectedObject">The statement's expected target: T:"schema"."table", I:"schema"."table"."index", F:"name"(storage types) or D:"name"; empty for a non-DDL statement. Every identifier is double-quoted and embedded quotes are doubled. Names compare case-insensitively.</param>
-    /// <exception cref="ArgumentException">A name, digest, statement count or target is invalid.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="expectedObject"/> is null.</exception>
+    // Under the writer monitor, match both the generation and the exact preceding receipt.
+    // Targets use T:"schema"."table", I:"schema"."table"."index", F:"name"(storage types)
+    // or D:"name". Double embedded quotes and compare identifiers without case.
+    // Non-DDL statements have an empty target.
     public SqlCatalogScriptPublication(
         string name,
         string contentHash,
@@ -41,20 +36,18 @@ internal sealed class SqlCatalogScriptPublication
         ExpectedObject = expectedObject;
     }
 
-    /// <summary>Gets the stable, case-sensitive script name.</summary>
+    // A stable, case-sensitive script name.
     public string Name { get; }
-    /// <summary>Gets the SHA-256 of the exact script body.</summary>
+    // The SHA-256 digest of the exact UTF-8 script body.
     public string ContentHash { get; }
-    /// <summary>Gets the parsed statement count.</summary>
     public int StatementCount { get; }
-    /// <summary>Gets the exact expected preceding receipt, or null before the script starts.</summary>
+    // The exact expected preceding receipt, or null before the script starts.
     public SqlCatalogScript? Previous { get; }
-    /// <summary>Gets the expected live catalog generation before publication.</summary>
     public ulong ExpectedGeneration { get; }
-    /// <summary>Gets the expected mutation target; an empty string identifies a non-DDL statement.</summary>
+    // The expected mutation target; an empty string identifies a non-DDL statement.
     public string ExpectedObject { get; }
-    /// <summary>Gets the prefix that successful publication completes.</summary>
+    // The prefix that successful publication completes.
     public int CompletedStatements => (Previous?.CompletedStatements ?? 0) + 1;
-    /// <summary>Gets the catalog generation before this script began.</summary>
+    // The catalog generation before this script began.
     public ulong BaseGeneration => Previous?.BaseGeneration ?? ExpectedGeneration;
 }

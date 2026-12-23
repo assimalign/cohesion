@@ -13,24 +13,19 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <remarks>
 /// All descriptions and the default collation are captured together under the catalog's
 /// image lock. Later catalog publications do not change this capture; it owns no storage
-/// or disposal lifetime. <b>Shape (concrete-types plan, phase 4, #1260):</b> the former
-/// <c>ISqlCatalogSnapshot</c> interface and its internal implementation collapsed into this
-/// sealed type, whose constructor is internal.
+/// or disposal lifetime.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlCatalogSnapshot")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogSnapshot.DebugView))]
 internal sealed class SqlCatalogSnapshot
 {
-    /// <summary>Gets the SQL functions present at capture time.</summary>
     public IReadOnlyList<SqlCatalogFunction> Functions { get; }
 
-    /// <summary>Gets the SQL domains present at capture time.</summary>
     public IReadOnlyList<SqlCatalogDomain> Domains { get; }
 
-    /// <summary>Gets the SQL namespaces, including empty namespaces, present at capture time.</summary>
+    // The SQL namespaces, including empty namespaces, present at capture time.
     public IReadOnlyList<SqlCatalogNamespace> Namespaces { get; }
 
-    /// <summary>Gets the persisted user views present at capture time.</summary>
     public IReadOnlyList<SqlCatalogView> Views { get; }
 
     // Keep ordinary captures at their existing size: only a nonempty sequence directory
@@ -62,23 +57,14 @@ internal sealed class SqlCatalogSnapshot
             group => group.Key, group => (IReadOnlyList<SqlCatalogIndex>)Array.AsReadOnly(group.ToArray()));
     }
 
-    /// <summary>Gets the table descriptions present at capture time.</summary>
     public IReadOnlyList<SqlCatalogTable> Tables { get; }
 
-    /// <summary>Gets the database default collation at capture time.</summary>
     public Collation DefaultCollation { get; }
 
-    /// <summary>Gets the captured index descriptions for a table.</summary>
-    /// <param name="objectId">The table's catalog object identity.</param>
-    /// <returns>The captured indexes, or an empty list when none exist.</returns>
     public IReadOnlyList<SqlCatalogIndex> GetIndexes(ulong objectId)
         => IndexDirectory.TryGetValue(objectId, out var indexes) ? indexes : Array.Empty<SqlCatalogIndex>();
 
-    /// <summary>Finds a captured table by its case-insensitive SQL namespace and name.</summary>
-    /// <param name="schema">The SQL namespace.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="table">The captured table when found; otherwise null.</param>
-    /// <returns>True when the captured directory contains the table; otherwise false.</returns>
+    // Finds a captured table by its case-insensitive SQL namespace and name.
     public bool TryGetTable(string schema, string name, out SqlCatalogTable table)
     {
         foreach (var candidate in Tables)

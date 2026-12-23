@@ -16,32 +16,18 @@ internal sealed partial class SqlCatalog
     private SqlCatalogScriptState? _scriptState;
     private (PageId PageId, int SlotIndex)? _scriptStateLocation;
 
-    /// <summary>Gets the immutable durable script receipts, including interrupted prefixes.</summary>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
+    // The immutable durable script receipts, including interrupted prefixes.
     public IReadOnlyList<SqlCatalogScript> Scripts
     {
         get { lock (_sync) { ThrowIfOffline(); return Array.AsReadOnly(_scripts.Values.Select(slot => slot.Value).ToArray()); } }
     }
-    /// <summary>Gets the constant-time script-set reconciliation marker.</summary>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
+    // The constant-time script-set reconciliation marker.
     public SqlCatalogScriptState? ScriptState
     {
         get { lock (_sync) { ThrowIfOffline(); return _scriptState; } }
     }
 
-    /// <summary>
-    /// Records a script's identity before any statements execute, or returns its matching durable receipt.
-    /// </summary>
-    /// <param name="name">The stable, case-sensitive script name.</param>
-    /// <param name="contentHash">The SHA-256 of the exact UTF-8 script body.</param>
-    /// <param name="statementCount">The parsed statement count.</param>
-    /// <param name="cancellationToken">Cancels before the commit.</param>
-    /// <returns>The matching durable receipt, initially with no completed statements or object claims.</returns>
-    /// <exception cref="ArgumentException">A name, digest or statement count is invalid.</exception>
-    /// <exception cref="SqlCatalogException">The script identity changed or the name exceeds the header limit.</exception>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
+    // Records a script's identity before any statements execute, or returns its matching durable receipt.
     public ValueTask<SqlCatalogScript> BeginScriptAsync(
         string name,
         string contentHash,
@@ -80,17 +66,7 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Completes one non-DDL statement after its read or independently committed data transaction succeeds.
-    /// </summary>
-    /// <param name="publication">The expected preceding receipt and catalog generation, with an empty expected object.</param>
-    /// <param name="cancellationToken">Cancels before the commit.</param>
-    /// <returns>A completed durable operation.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The preceding state changed or the publication targets a DDL object.</exception>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
+    // Completes one non-DDL statement after its read or independently committed data transaction succeeds.
     public ValueTask CompleteScriptStatementAsync(
         SqlCatalogScriptPublication publication,
         CancellationToken cancellationToken = default)
@@ -117,16 +93,7 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Saves the script-set marker after all declared scripts were reconciled.
-    /// </summary>
-    /// <param name="state">The compiled declaration digest and current generation.</param>
-    /// <param name="cancellationToken">Cancels before the commit.</param>
-    /// <returns>A completed durable operation.</returns>
-    /// <exception cref="SqlCatalogException">The generation changed or the digest is invalid.</exception>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
+    // Saves the script-set marker after all declared scripts were reconciled.
     public ValueTask SaveScriptStateAsync(
         SqlCatalogScriptState state,
         CancellationToken cancellationToken = default)

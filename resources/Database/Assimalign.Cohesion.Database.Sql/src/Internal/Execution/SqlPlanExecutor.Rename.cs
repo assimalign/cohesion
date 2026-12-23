@@ -138,7 +138,7 @@ internal sealed partial class SqlPlanExecutor
                 if (retry) { _definitions.RefreshDefinitions(token); }
                 var dependents = generation.HasValue ? RenameDependents(plan, provisional, statement, token) : default;
                 var renamed = await _catalog.TryRenameAsync(plan.Table, plan.ColumnName, plan.NewName,
-                    checks, statement.ScriptReceipt, token, columns, generation, dependents.Views, dependents.Functions).ConfigureAwait(false);
+                    checks, token, columns, generation, dependents.Views, dependents.Functions, statement.ScriptReceipt).ConfigureAwait(false);
                 if (renamed is not null) { return (renamed, dependents.Functions is { Length: > 0 }); }
                 retry = true;
             }

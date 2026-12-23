@@ -47,10 +47,6 @@ internal sealed partial class SqlCatalog
     internal long AllocateSequence(ulong objectId, CancellationToken cancellationToken = default)
         => AllocateSequence(objectId, null, cancellationToken);
 
-    internal ValueTask<SqlCatalogSequence> CreateSequenceAsync(string schema, string name, SqlSequenceOptions options,
-        CancellationToken cancellationToken = default, ulong ownerTableId = 0, string? ownerColumn = null)
-        => WriteAsync(() => CreateSequenceAttempt(schema, name, options, cancellationToken, ownerTableId, ownerColumn), cancellationToken);
-
     private SqlCatalogSequence CreateSequenceAttempt(string schema, string name, SqlSequenceOptions options,
         CancellationToken cancellationToken, ulong ownerTableId, string? ownerColumn)
     {
@@ -157,35 +153,6 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    internal ValueTask DropSequenceAsync(SqlCatalogSequence expected, CancellationToken cancellationToken = default)
-        => WriteAsync(() => DropSequenceAttempt(expected, cancellationToken), cancellationToken);
-
-    private void DropSequenceAttempt(SqlCatalogSequence expected, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(expected);
-        cancellationToken.ThrowIfCancellationRequested();
-        lock (Writer())
-        {
-            ThrowIfOffline();
-            cancellationToken.ThrowIfCancellationRequested();
-            var slot = RequireSequence(expected);
-            EnsureSequenceDroppable(expected);
-            Write(unchecked((long)expected.ObjectId), cancellationToken, transaction =>
-            {
-                StageSequenceDefaults(transaction, [expected], false);
-                DeleteSequence(transaction, slot);
-                var publishChange = StageCatalogChange(transaction);
-                return () =>
-                {
-                    publishChange();
-                    _sequences.Remove((expected.Schema, expected.Name));
-                    _sequencesById.Remove(expected.ObjectId);
-                    _sequenceCounters.Remove(expected.ObjectId);
-                };
-            });
-        }
-    }
-
     internal long AllocateSequence(SqlCatalogSequence sequence, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(sequence);
@@ -217,7 +184,7 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    // Caller owns _writer. Identity and standalone entry points share this allocator.
+    // Caller owns _writer. Identity columns use the same sequence allocator.
     private long AllocateSequenceCore(SqlCatalogSequence sequence, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_allocationClosed, this);

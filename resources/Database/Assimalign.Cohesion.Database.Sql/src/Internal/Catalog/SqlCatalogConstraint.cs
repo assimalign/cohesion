@@ -4,24 +4,12 @@ using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>Describes a foreign-key or check constraint persisted with its owning table.</summary>
+/// <summary>
+/// Describes a foreign-key or check constraint persisted with its owning table.
+/// </summary>
 internal sealed class SqlCatalogConstraint
 {
-    /// <summary>Initializes an immutable constraint definition.</summary>
-    /// <param name="name">The constraint name, unique within the table.</param>
-    /// <param name="kind">The constraint kind.</param>
-    /// <param name="columns">The constrained column names.</param>
-    /// <param name="referencedSchema">The referenced SQL namespace for a foreign key.</param>
-    /// <param name="referencedTable">The referenced table for a foreign key.</param>
-    /// <param name="referencedColumns">The ordered referenced column names.</param>
-    /// <param name="checkExpression">
-    /// The SQL Boolean expression for a check constraint, as the canonical text the SQL engine
-    /// renders from the parsed predicate. The catalog stores it as an opaque string.
-    /// </param>
-    /// <param name="checkFunctionCalls">Resolved normalized function signatures in expression preorder, retaining repeated calls.</param>
-    /// <param name="onUpdate">The action when a referenced parent key is updated; defaults to NO ACTION.</param>
-    /// <param name="onDelete">The action when a referenced parent row is deleted.</param>
-    /// <exception cref="ArgumentException">The definition is incomplete or inconsistent.</exception>
+    // CHECK predicates persist as opaque canonical SQL. Keep repeated calls in expression preorder.
     public SqlCatalogConstraint(
         string name,
         SqlCatalogConstraintKind kind,
@@ -100,39 +88,27 @@ internal sealed class SqlCatalogConstraint
         }
     }
 
-    /// <summary>Gets the constraint name.</summary>
     public string Name { get; }
-    /// <summary>Gets the constraint kind.</summary>
     public SqlCatalogConstraintKind Kind { get; }
-    /// <summary>Gets the constrained column names.</summary>
     public IReadOnlyList<string> Columns { get; }
-    /// <summary>Gets the referenced SQL namespace, when applicable.</summary>
     public string? ReferencedSchema { get; }
-    /// <summary>Gets the referenced table, when applicable.</summary>
     public string? ReferencedTable { get; }
-    /// <summary>Gets the ordered referenced column names.</summary>
     public IReadOnlyList<string> ReferencedColumns { get; }
     /// <summary>
-    /// Gets the persisted SQL Boolean expression, when applicable: canonical SQL rendered from
+    /// The persisted SQL Boolean expression, when applicable: canonical SQL rendered from
     /// the parsed predicate (for example <c>qty &gt; 0 AND qty &lt; 100</c>), never the text as
     /// the user wrote it.
     /// </summary>
     public string? CheckExpression { get; }
-    /// <summary>Gets each CHECK call's resolved normalized signature in expression preorder.</summary>
+    // Each CHECK call's resolved normalized signature in expression preorder.
     public IReadOnlyList<string> CheckFunctionCalls { get; }
-    /// <summary>Gets the action when a referenced parent row is deleted.</summary>
     public SqlCatalogReferentialAction OnDelete { get; }
-    /// <summary>Gets the action when a referenced parent key is updated; defaults to NO ACTION.</summary>
     public SqlCatalogReferentialAction OnUpdate { get; }
 
-    /// <summary>
-    /// Gets whether this foreign key accepts SET CONSTRAINTS.
-    /// </summary>
+    // Whether this foreign key accepts SET CONSTRAINTS.
     internal bool IsDeferrable { get; }
 
-    /// <summary>
-    /// Gets whether a transaction starts with this foreign key deferred.
-    /// </summary>
+    // Whether a transaction starts with this foreign key deferred.
     internal bool InitiallyDeferred { get; }
 
     private static IReadOnlyList<string> Snapshot(IReadOnlyList<string> values)

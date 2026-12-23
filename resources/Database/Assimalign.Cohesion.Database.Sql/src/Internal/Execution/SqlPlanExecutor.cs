@@ -1809,7 +1809,8 @@ internal sealed partial class SqlPlanExecutor
         // The authoritative step: the catalog checks the drop again under its own lock
         // and commits it. Bind the published version before the statement completes, as
         // every DDL does, so no later write parses its definitions.
-        var updated = await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.DropColumnAsync(plan.Schema, plan.Name, plan.ColumnName, cancellationToken) : _catalog.DropColumnAsync(plan.Schema, plan.Name, plan.ColumnName, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
+        var updated = await SelfCommitAsync(statement, _catalog.DropColumnAsync(
+            plan.Schema, plan.Name, plan.ColumnName, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
         await RemoveDroppedIndexesAsync(statement, droppedIndexes, cancellationToken: CancellationToken.None).ConfigureAwait(false);
         if (prepared is not null) { _definitions.Adopt(updated, prepared, CancellationToken.None); }
         else { _definitions.Get(updated, CancellationToken.None); }
@@ -1824,7 +1825,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (statement.ScriptReceipt is { } publication)
                 {
-                    await SelfCommitAsync(statement, _catalog.DropTableAsync(plan.Schema, plan.Name, publication, cancellationToken)).ConfigureAwait(false);
+                    await SelfCommitAsync(statement, _catalog.DropTableAsync(plan.Schema, plan.Name, cancellationToken, publication)).ConfigureAwait(false);
                 }
                 return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
             }
@@ -1866,7 +1867,7 @@ internal sealed partial class SqlPlanExecutor
         // second, all under the exclusive lock so no writer maintains a ghost.
         var droppedIndexes = _catalog.GetIndexes(table.ObjectId);
 
-        await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.DropTableAsync(plan.Schema, plan.Name, cancellationToken) : _catalog.DropTableAsync(plan.Schema, plan.Name, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.DropTableAsync(plan.Schema, plan.Name, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
 
         await RemoveDroppedIndexesAsync(statement, droppedIndexes, cancellationToken: CancellationToken.None).ConfigureAwait(false);
 
@@ -2013,11 +2014,8 @@ internal sealed partial class SqlPlanExecutor
             // reverse). The abandonment intent covers a crash before this write.
             var registrations = PublishedRegistrations([metadata]);
             IndexBuildBoundary?.Invoke("publication-before", 0, _storage.JournalLength);
-            await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.CreateIndexAsync(
-                metadata,
-                registrations, cancellationToken) : _catalog.CreateIndexAsync(
-                metadata,
-                registrations, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
+            await SelfCommitAsync(statement, _catalog.CreateIndexAsync(
+                metadata, registrations, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
             IndexBuildBoundary?.Invoke("publication-after", 0, _storage.JournalLength);
         }
         catch
@@ -2050,7 +2048,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (statement.ScriptReceipt is { } publication)
                 {
-                    await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, plan.IndexName, [], publication, cancellationToken)).ConfigureAwait(false);
+                    await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, plan.IndexName, [], cancellationToken, publication)).ConfigureAwait(false);
                 }
                 return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
             }
@@ -2069,7 +2067,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (statement.ScriptReceipt is { } publication)
                 {
-                    await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, plan.IndexName, [], publication, cancellationToken)).ConfigureAwait(false);
+                    await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, plan.IndexName, [], cancellationToken, publication)).ConfigureAwait(false);
                 }
                 return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
             }
@@ -2082,7 +2080,7 @@ internal sealed partial class SqlPlanExecutor
         EnsureSameIdentity(plan.Table, currentTable);
 
         // DROP uses the current catalog slot under _writer.
-        await SelfCommitAsync(statement, _catalog.DropIndexCoreAsync(plan.Table.ObjectId, metadata.Name, [],
+        await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [],
             cancellationToken, statement.ScriptReceipt, sessionDrop: true)).ConfigureAwait(false);
 
         await RemoveDroppedIndexesAsync(statement, [metadata], cancellationToken: CancellationToken.None).ConfigureAwait(false);

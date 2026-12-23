@@ -48,6 +48,8 @@ public sealed class SqlCatalogWriterRaceTests
                 var values = new ConcurrentBag<long>();
                 var samples = new ConcurrentBag<(int Step, ulong Before, SqlCatalogSnapshot Snapshot, ulong After)>();
                 var anchors = new ulong[writers];
+                var temporary = new SqlCatalogTable[writers];
+                var saved = new SqlCatalogTable[writers];
                 var indexes = new BTreeIndexRegistration[writers];
                 var retained = new BTreeIndexRegistration[writers];
                 var id = new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int64), false);
@@ -59,6 +61,9 @@ public sealed class SqlCatalogWriterRaceTests
                     indexes[i] = await PreparedCatalogIndexes.CreateAsync(catalog, storage, anchors[i], new IndexDefinition("ix"));
                     identities.Add(catalog.NextReservedIdentity);
                     retained[i] = await PreparedCatalogIndexes.CreateAsync(catalog, storage, anchors[i], new IndexDefinition("stay"));
+                    // Reserve before measuring so each concurrent publication advances exactly one generation.
+                    temporary[i] = await catalog.ReserveTableAsync("dbo", $"temp{i}", [id], null, [], null, token);
+                    saved[i] = await catalog.ReserveTableAsync("dbo", $"saved{i}", [id], null, [], null, token);
                 }
                 ulong baseline = catalog.DdlGeneration;
                 var finished = new int[steps + 1];
@@ -107,8 +112,8 @@ public sealed class SqlCatalogWriterRaceTests
                             switch (step)
                             {
                                 case 1:
-                                    var temp = await catalog.CreateTableAsync("dbo", $"temp{i}", [id], cancellationToken: token);
-                                    identities.Add(temp.ObjectId);
+                                    (await catalog.PublishTableAsync(temporary[i], [], [], cancellationToken: token)).ShouldBeTrue();
+                                    identities.Add(temporary[i].ObjectId);
                                     break;
                                 case 2:
                                     await catalog.AddColumnAsync("dbo", $"temp{i}",
@@ -134,8 +139,8 @@ public sealed class SqlCatalogWriterRaceTests
                                     await catalog.DropSequenceAsync(sequence!, token);
                                     break;
                                 case 9:
-                                    var saved = await catalog.CreateTableAsync("dbo", $"saved{i}", [id], cancellationToken: token);
-                                    identities.Add(saved.ObjectId);
+                                    (await catalog.PublishTableAsync(saved[i], [], [], cancellationToken: token)).ShouldBeTrue();
+                                    identities.Add(saved[i].ObjectId);
                                     break;
                                 case 10:
                                     identities.Add((await catalog.CreateSequenceAsync("dbo", $"kept{i}", new(), token)).ObjectId);

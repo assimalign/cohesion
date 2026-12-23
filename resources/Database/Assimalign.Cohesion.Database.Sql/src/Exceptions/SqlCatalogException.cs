@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 
-using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql;
@@ -28,18 +26,5 @@ public sealed class SqlCatalogException : DatabaseException
             Line = location?.Line ?? 1,
         }], innerException)
     {
-    }
-
-    internal static SqlCatalogException IndexBlocksColumnDrop(SqlCatalogTable table, SqlCatalogIndex index, string column)
-    {
-        if (index.Owner == DatabaseObjectOwner.Adhoc)
-        {
-            string drop = $"DROP INDEX {SqlObjectIdentity.Quote(index.Name)} ON {SqlObjectIdentity.Quote(table.Schema)}.{SqlObjectIdentity.Quote(table.Name)};";
-            return new SqlCatalogException("CS03056", string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.AdhocIndexColumnDependency, column, index.Name, table.Schema, table.Name, drop));
-        }
-
-        return new SqlCatalogException("CS03056", string.Format(CultureInfo.CurrentCulture,
-            ErrorMessages.CatalogDropColumnCoreAsyncSqlCatalog3, column, index.Name, table.Schema, table.Name));
     }
 }

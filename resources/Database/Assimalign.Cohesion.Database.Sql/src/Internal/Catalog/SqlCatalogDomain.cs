@@ -4,7 +4,9 @@ using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>A persisted SQL domain definition.</summary>
+/// <summary>
+/// A persisted SQL domain definition.
+/// </summary>
 internal sealed class SqlCatalogDomain
 {
     // A non-null descriptor, including one with no labels, selects the enum variant of kind 11.
@@ -13,20 +15,7 @@ internal sealed class SqlCatalogDomain
     [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
     internal SqlEnumDefinition? Enum { get; init; }
 
-    /// <summary>Creates immutable domain metadata.</summary>
-    /// <param name="name">The SQL name.</param>
-    /// <param name="baseType">The canonical base SQL type.</param>
-    /// <param name="defaultLiteral">The canonical default literal, if any.</param>
-    /// <param name="isNotNull">The whether NULL is refused.</param>
-    /// <param name="constraintName">The CHECK name, if any.</param>
-    /// <param name="checkExpression">The canonical CHECK predicate over VALUE, if any.</param>
-    /// <param name="dependencies">The function signature dependency identities.</param>
-    /// <param name="owner">The durable owner.</param>
-    /// <param name="owningSchema">The owning schema, or null for an ad-hoc definition.</param>
-    /// <param name="checkFunctionCalls">Resolved normalized function signatures in expression preorder, retaining repeated calls.</param>
-    /// <param name="defaultFunctionCalls">Resolved normalized function signatures in expression preorder, retaining repeated calls.</param>
-    /// <exception cref="ArgumentException">A required name or ownership value is invalid.</exception>
-    /// <exception cref="ArgumentNullException">A required collection is null.</exception>
+    // Keep repeated calls in expression preorder so binding can replay each resolution.
     public SqlCatalogDomain(string name, string baseType, string? defaultLiteral, bool isNotNull, string? constraintName, string? checkExpression, IReadOnlyList<string> dependencies, DatabaseObjectOwner owner, string? owningSchema, IReadOnlyList<string>? checkFunctionCalls = null, IReadOnlyList<string>? defaultFunctionCalls = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -59,36 +48,32 @@ internal sealed class SqlCatalogDomain
         OwningSchema = owningSchema;
     }
 
-    /// <summary>Gets the SQL name.</summary>
     public string Name { get; }
 
-    /// <summary>Gets the canonical base SQL type.</summary>
+    // The canonical base SQL type.
     public string BaseType { get; }
 
-    /// <summary>Gets the canonical default literal, if any.</summary>
+    // The canonical default literal, if any.
     public string? DefaultLiteral { get; }
 
-    /// <summary>Gets the whether NULL is refused.</summary>
     public bool IsNotNull { get; }
 
-    /// <summary>Gets the CHECK name, if any.</summary>
     public string? ConstraintName { get; }
 
-    /// <summary>Gets the canonical CHECK predicate over VALUE, if any.</summary>
+    // The canonical CHECK predicate over VALUE, if any.
     public string? CheckExpression { get; }
 
-    /// <summary>Gets the function signature dependency identities.</summary>
+    // The function signature dependency identities.
     public IReadOnlyList<string> Dependencies { get; }
 
-    /// <summary>Gets the expression's resolved normalized function signatures in preorder.</summary>
+    // The expression's resolved normalized function signatures in preorder.
     public IReadOnlyList<string> CheckFunctionCalls { get; }
 
-    /// <summary>Gets the expression's resolved normalized function signatures in preorder.</summary>
+    // The expression's resolved normalized function signatures in preorder.
     public IReadOnlyList<string> DefaultFunctionCalls { get; }
 
-    /// <summary>Gets the durable owner.</summary>
     public DatabaseObjectOwner Owner { get; }
 
-    /// <summary>Gets the owning schema, or null for an ad-hoc definition.</summary>
+    // The owning schema, or null for an ad-hoc definition.
     public string? OwningSchema { get; }
 }

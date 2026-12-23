@@ -117,7 +117,7 @@ then execution through the public typed NVI. Results use `DatabaseResult` and
 ## Catalog component
 
 The catalog and its snapshot are internal to `Assimalign.Cohesion.Database.KeyValuePair`.
-Only `KeyValueCatalogException` is public, under `src/Catalog/Exceptions/`.
+Only `KeyValueCatalogException` is public, under `src/Exceptions/` in the model namespace.
 The [model component boundaries](DESIGN.md#model-component-boundaries) govern the component's dependencies.
 
 ### Catalog: KeyValuePair catalog overview
@@ -211,8 +211,9 @@ change. The callback follows the current manager after catalog/store reattachmen
 ## Confirmed decode failures (#1372)
 
 Storage's D1 seqlock confirms private record copies before models decode them. Malformed
-copies report the existing corruption code with page and slot. Direct catalog APIs retain
-their model exception type and cause; engine boundaries use the common corruption exception. The shared version store rejects records shorter than its
+copies report the existing corruption code with page and slot. The catalog retains
+the cause in `KeyValueCatalogException`. Engine boundaries use the common corruption
+exception. The shared version store rejects records shorter than its
 16-byte stamp header and retains failed undo/prune work for retry. StorageCorruptionException
 adds a record-scoped constructor and nullable SlotIndex. Formats and wire frames are unchanged.
 

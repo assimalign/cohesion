@@ -32,25 +32,8 @@ internal sealed class SqlCatalogTable
 {
     private readonly int[] _physicalOrdinals;
 
-    /// <summary>
-    /// Initializes a new table description.
-    /// </summary>
-    /// <param name="objectId">The table's stable object identity.</param>
-    /// <param name="schema">The SQL namespace the table belongs to, for example <c>dbo</c>.</param>
-    /// <param name="name">The table name, unique within its schema.</param>
-    /// <param name="columns">The ordered live column definitions.</param>
-    /// <param name="primaryKeyColumns">The primary-key column names, or empty when the table has no primary key.</param>
-    /// <param name="owner">Whether a declared script or an ad-hoc statement created the table.</param>
-    /// <param name="owningSchema">The database whose scripts provisioned the table, or null for an ad-hoc table.</param>
-    /// <param name="constraints">The foreign-key and check constraints; unique constraints are catalog indexes.</param>
-    /// <param name="droppedColumnOrdinals">
-    /// The physical ordinals of the table's dropped columns, in any order, or null when no
-    /// column was ever dropped. The live columns take the remaining physical ordinals in order.
-    /// </param>
-    /// <exception cref="ArgumentException">
-    /// A dropped ordinal is negative, repeated, or not below the physical column count
-    /// (the live columns plus the dropped ones).
-    /// </exception>
+    // Dropped ordinals may arrive in any order. Live columns take the remaining
+    // positions in order. Unique constraints are represented by indexes.
     public SqlCatalogTable(
         ulong objectId,
         string schema,
@@ -127,77 +110,51 @@ internal sealed class SqlCatalogTable
         }
     }
 
-    /// <summary>
-    /// Gets the table's stable object identity — the value data rows, index
-    /// registrations, and lock resources are keyed by.
-    /// TRUNCATE and table rewrite replace this owner identity atomically; older snapshots retain this description.
-    /// </summary>
+    // The table's stable object identity — the value data rows, index
+    // registrations, and lock resources are keyed by.
+    // TRUNCATE and table rewrite replace this owner identity atomically; older snapshots retain this description.
     public ulong ObjectId { get; }
 
     internal bool HasGeneratedColumns { get; }
     internal bool HasVirtualColumns { get; }
 
-    /// <summary>
-    /// Gets the SQL namespace the table belongs to, for example <c>dbo</c>.
-    /// </summary>
     public string Schema { get; }
 
-    /// <summary>
-    /// Gets the table name, unique within its schema.
-    /// </summary>
     public string Name { get; }
 
-    /// <summary>
-    /// Gets what created this table. Script-owned tables can only be changed by
-    /// declared scripts. Ad-hoc tables remain mutable through sessions.
-    /// </summary>
+    // What created this table. Script-owned tables can only be changed by
+    // declared scripts. Ad-hoc tables remain mutable through sessions.
     public DatabaseObjectOwner Owner { get; }
 
     /// <summary>
-    /// Gets the database whose scripts provisioned this table, or null for an ad-hoc table.
+    /// The database whose scripts provisioned this table, or null for an ad-hoc table.
     /// This is distinct from <see cref="Schema"/>, which is the table's SQL namespace.
     /// </summary>
     public string? OwningSchema { get; }
 
-    /// <summary>
-    /// Gets the ordered live column definitions. A dropped column is not among them.
-    /// </summary>
     public IReadOnlyList<SqlCatalogColumn> Columns { get; }
 
-    /// <summary>
-    /// Gets the number of physical columns: one per live column and one per dropped column.
-    /// A row version written under this definition stores a component for each of them up to
-    /// the last live column; dropped ordinals behind it store nothing. A version written under
-    /// an earlier definition can store fewer (the columns added since are its missing tail)
-    /// and one written under a later definition can store more.
-    /// </summary>
+    // The number of physical columns: one per live column and one per dropped column.
+    // A row version written under this definition stores a component for each of them up to
+    // the last live column; dropped ordinals behind it store nothing. A version written under
+    // an earlier definition can store fewer (the columns added since are its missing tail)
+    // and one written under a later definition can store more.
     public int PhysicalColumnCount { get; }
 
-    /// <summary>
-    /// Gets the physical ordinals of the dropped columns, ascending. A version stores a
-    /// component at each of them that comes before one of its live columns (the dropped
-    /// value, or NULL when written after the drop), which every read skips; the ordinals
-    /// are never reused within this owner. A table rewrite publishes a fresh compact owner.
-    /// </summary>
+    // The physical ordinals of the dropped columns, ascending. A version stores a
+    // component at each of them that comes before one of its live columns (the dropped
+    // value, or NULL when written after the drop), which every read skips; the ordinals
+    // are never reused within this owner. A table rewrite publishes a fresh compact owner.
     public IReadOnlyList<int> DroppedColumnOrdinals { get; }
 
-    /// <summary>
-    /// Gets the primary-key column names (empty when the table has none).
-    /// </summary>
     public IReadOnlyList<string> PrimaryKeyColumns { get; }
 
-    /// <summary>Gets the immutable foreign-key and check constraint definitions.</summary>
     public IReadOnlyList<SqlCatalogConstraint> Constraints { get; }
 
     internal bool HasDeferrableForeignKeys { get; }
 
-    /// <summary>
-    /// Gets the physical ordinal of a live column: the position of its component in every
-    /// row version stored for the table.
-    /// </summary>
-    /// <param name="ordinal">The column's position in <see cref="Columns"/>.</param>
-    /// <returns>The column's physical ordinal, at least <paramref name="ordinal"/>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="ordinal"/> is not a position in <see cref="Columns"/>.</exception>
+    // The physical ordinal of a live column: the position of its component in every
+    // row version stored for the table.
     public int GetPhysicalOrdinal(int ordinal)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(ordinal);
@@ -205,11 +162,7 @@ internal sealed class SqlCatalogTable
         return _physicalOrdinals[ordinal];
     }
 
-    /// <summary>
-    /// Finds a column by name (ordinal, case-insensitive per SQL identifier rules).
-    /// </summary>
-    /// <param name="name">The column name.</param>
-    /// <returns>The column, or null when no column has the name.</returns>
+    // Finds a column by name (ordinal, case-insensitive per SQL identifier rules).
     public SqlCatalogColumn? FindColumn(string name)
     {
         for (int i = 0; i < Columns.Count; i++)

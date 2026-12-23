@@ -52,16 +52,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// table, one per index registration and one for the object-id counter. They
 /// rewrite in place when they fit and relocate (delete and insert) when they grow.
 /// </para>
-/// <para>
-/// <b>Shape (concrete-types plan, phase 4, #1260).</b> One sealed type: the former
-/// <c>ISqlCatalog</c> interface, its internal default implementation and the static
-/// <c>SqlCatalog</c> class collapsed into it. <see cref="CaptureSnapshot"/>,
-/// <see cref="ReserveTableAsync"/>, <see cref="PublishTableAsync"/> and
-/// <see cref="DropConstraintAsync"/> were statics over the interface, kept off it so other
-/// implementations need not honour them; with one type they are instance methods.
-/// The two <c>Open</c> overloads, <see cref="Open(SqlStorage)"/> and
-/// <see cref="Open(SqlStorage, Collation)"/>, are the only ways to create it.
-/// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlCatalog")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalog.DebugView))]
@@ -116,15 +106,8 @@ internal sealed partial class SqlCatalog
         _storage = storage;
     }
 
-    /// <summary>
-    /// Opens the catalog persisted in the given storage (an empty storage yields an
-    /// empty catalog).
-    /// </summary>
-    /// <param name="storage">The database storage.</param>
-    /// <returns>The catalog.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="storage"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">A persisted record is malformed.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
+    // Opens the catalog persisted in the given storage (an empty storage yields an
+    // empty catalog).
     internal static SqlCatalog Open(SqlStorage storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
@@ -134,40 +117,7 @@ internal sealed partial class SqlCatalog
         return catalog;
     }
 
-    /// <summary>
-    /// Opens the catalog and establishes its database default string collation.
-    /// </summary>
-    /// <param name="storage">The database storage.</param>
-    /// <param name="defaultCollation">
-    /// The collation requested at creation. A declaration can replace the default
-    /// of an unfinished database before any tables exist. An established database
-    /// opens with its persisted default.
-    /// </param>
-    /// <returns>The catalog.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="storage"/> or <paramref name="defaultCollation"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">
-    /// A persisted record is malformed, or the catalog already contains tables under a different
-    /// default. Their index keys are encoded through the collation they inherited, so it cannot be
-    /// changed.
-    /// </exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">Writing the default collation would reenter an active operation on this storage.</exception>
-    internal static SqlCatalog Open(SqlStorage storage, Collation defaultCollation)
-    {
-        ArgumentNullException.ThrowIfNull(storage);
-        ArgumentNullException.ThrowIfNull(defaultCollation);
-        var catalog = new SqlCatalog(storage);
-        catalog.Load();
-        catalog.InitializeDefaultCollation(defaultCollation);
-        catalog._retiringIndexOwners = catalog._pendingReclamations.Keys.ToImmutableHashSet();
-        return catalog;
-    }
-
-    /// <summary>
-    /// Captures namespaces, tables, views, definitions, index descriptions and default collation atomically.
-    /// </summary>
-    /// <returns>A read-only capture unaffected by later catalog publications.</returns>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
+    // Captures namespaces, tables, views, definitions, index descriptions and default collation atomically.
     public SqlCatalogSnapshot CaptureSnapshot()
     {
         lock (_sync)
@@ -180,13 +130,15 @@ internal sealed partial class SqlCatalog
     }
 
     // The worker captures immutable snapshots of committed reclamation intents.
-    /// <summary>Captures permanently retired table-owner identities whose storage reclamation is pending.</summary>
-    /// <returns>A read-only snapshot unaffected by later publications or completed reclamations.</returns>
-    /// <remarks>Prepared TRUNCATE and CTAS owners remain internal while they can become live.
+    /// <summary>
+    /// Captures permanently retired table-owner identities whose storage reclamation is pending.
+    /// </summary>
+    /// <remarks>
+    /// Prepared TRUNCATE and CTAS owners remain internal while they can become live.
     /// Abandoned CTAS owners become pending as soon as the build exits, including a lost name race.
     /// Reclamation must wait for transaction and statement pins before freeing owner pages. Retired owners become
-    /// discoverable after the TRUNCATE visibility marker ends, so the fence covers every old reader.</remarks>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
+    /// discoverable after the TRUNCATE visibility marker ends, so the fence covers every old reader.
+    /// </remarks>
     public IReadOnlyList<ulong> GetPendingTableReclamations()
     {
         lock (_sync)
@@ -197,29 +149,9 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Retires a table's reclamation intent after its data and index pages have been reclaimed.
-    /// </summary>
-    /// <param name="objectId">The retired table identity, never a table name.</param>
-    /// <param name="cancellationToken">Cancels before the retirement transaction begins.</param>
-    /// <returns>A completed task after the retirement commit; an already retired or unknown identity is a no-op.</returns>
-    /// <remarks>
-    /// The caller must finish reclaiming the identity's data and index pages using their storage's
-    /// commit durability policy before calling this method. Catalog retirement does not walk data
-    /// pages or advance the DDL generation. Writers serialize removal with publication.
-    /// Release data admission before retiring an intent.
-    /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="objectId"/> is zero.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested before retirement began.</exception>
-    /// <exception cref="StorageOfflineException">The catalog is offline or the retirement commit is unconfirmed.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask CompleteTableReclamationAsync(ulong objectId, CancellationToken cancellationToken = default)
-        => CompleteTableReclamationCoreAsync(objectId, null, cancellationToken);
-
+    // The worker has released admission and found no pages left for this intent.
+    // Removing it follows the last free in journal order and leaves DDL generation unchanged.
     internal ValueTask CompleteTableReclamationAsync(ulong objectId, SqlReclamationIntent intent, CancellationToken cancellationToken)
-        => CompleteTableReclamationCoreAsync(objectId, intent, cancellationToken);
-
-    private ValueTask CompleteTableReclamationCoreAsync(ulong objectId, SqlReclamationIntent? intent, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfZero(objectId);
         cancellationToken.ThrowIfCancellationRequested();
@@ -229,7 +161,7 @@ internal sealed partial class SqlCatalog
             cancellationToken.ThrowIfCancellationRequested();
             if (!_pendingReclamations.TryGetValue(objectId, out var location)) { return default; }
             if (_truncateRetirementsPublishing.Contains(objectId) ||
-                (intent is null ? _preparedTruncateOwners.Contains(objectId) : !ReferenceEquals(intent, location))) { return default; }
+                !ReferenceEquals(intent, location)) { return default; }
             // Refuse here so maintenance can yield its run lock until the next pass.
             Write(unchecked((long)objectId), cancellationToken, transaction =>
             {
@@ -250,20 +182,19 @@ internal sealed partial class SqlCatalog
                         RemoveOrderedTruncation(objectId);
                     }
                 };
-            }, intent is null ? Confirmation.Wait : Confirmation.BackgroundReclamation);
+            }, Confirmation.BackgroundReclamation);
             return default;
         }
     }
 
     /// <summary>
-    /// Gets the persisted default string collation, or Binary when none was configured.
+    /// The persisted default string collation, or Binary when none was configured.
     /// </summary>
     /// <remarks>
     /// Creation, including a resumed creation, sets the default before the engine
     /// publishes the database. Later opens read it unchanged because index keys
     /// on columns that inherit it use its byte transform.
     /// </remarks>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public Collation DefaultCollation
     {
         get
@@ -273,12 +204,8 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Sets the default collation during creation. Only a catalog without tables can
-    /// adopt a different default when creation resumes.
-    /// </summary>
-    /// <param name="collation">The database default collation.</param>
-    /// <exception cref="SqlCatalogException">The catalog contains tables and the default would change.</exception>
+    // Sets the default collation during creation. Only a catalog without tables can
+    // adopt a different default when creation resumes.
     internal void InitializeDefaultCollation(Collation collation)
     {
         ArgumentNullException.ThrowIfNull(collation);
@@ -310,13 +237,12 @@ internal sealed partial class SqlCatalog
     }
 
     /// <summary>
-    /// Gets the durable generation of committed logical catalog definitions.
+    /// The durable generation of committed logical catalog definitions.
     /// </summary>
     /// <remarks>
     /// The counter and metadata change share a transaction. Saving a receipt or an unchanged
     /// index directory and replacing storage with TRUNCATE leave the generation unchanged.
     /// </remarks>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public ulong DdlGeneration
     {
         get
@@ -334,10 +260,6 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Gets every table in the catalog.
-    /// </summary>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public IReadOnlyList<SqlCatalogTable> Tables
     {
         get
@@ -350,14 +272,7 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Finds a table by schema and name (case-insensitive).
-    /// </summary>
-    /// <param name="schema">The schema name.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="table">When this method returns true, the table.</param>
-    /// <returns>True when the table exists; otherwise false.</returns>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
+    // Finds a table by schema and name (case-insensitive).
     public bool TryGetTable(string schema, string name, out SqlCatalogTable table)
     {
         lock (_sync)
@@ -374,191 +289,12 @@ internal sealed partial class SqlCatalog
         return false;
     }
 
-    /// <summary>
-    /// Creates a table. The definition's object identity is assigned by the catalog.
-    /// </summary>
-    /// <param name="schema">The schema name.</param>
-    /// <param name="name">The table name, unique within the schema.</param>
-    /// <param name="columns">The ordered column definitions.</param>
-    /// <param name="primaryKeyColumns">The primary-key column names, when declared.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The created table with its assigned object identity.</returns>
-    /// <exception cref="SqlCatalogException">A table with the name already exists, or the definition is invalid.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> CreateTableAsync(
-        string schema,
-        string name,
-        IReadOnlyList<SqlCatalogColumn> columns,
-        IReadOnlyList<string>? primaryKeyColumns = null,
-        CancellationToken cancellationToken = default)
-        => CreateTableCoreAsync(schema, name, columns, primaryKeyColumns, cancellationToken, publication: null);
+    // A script can certify absence without advancing the generation.
+    internal ValueTask DropTableAsync(string schema, string name,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => DropTableAttempt(schema, name, cancellationToken, publication), cancellationToken);
 
-    /// <summary>
-    /// Creates a table. The definition's object identity is assigned by the catalog.
-    /// </summary>
-    /// <param name="schema">The schema name.</param>
-    /// <param name="name">The table name, unique within the schema.</param>
-    /// <param name="columns">The ordered column definitions.</param>
-    /// <param name="primaryKeyColumns">The primary-key column names, when declared.</param>
-    /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The created table with its assigned object identity.</returns>
-    /// <exception cref="SqlCatalogException">A table with the name already exists, or the definition is invalid.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> CreateTableAsync(
-        string schema,
-        string name,
-        IReadOnlyList<SqlCatalogColumn> columns,
-        IReadOnlyList<string>? primaryKeyColumns,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return CreateTableCoreAsync(schema, name, columns, primaryKeyColumns, cancellationToken, publication);
-    }
-
-    private ValueTask<SqlCatalogTable> CreateTableCoreAsync(
-        string schema,
-        string name,
-        IReadOnlyList<SqlCatalogColumn> columns,
-        IReadOnlyList<string>? primaryKeyColumns,
-        CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
-        => CreateTableOwnedCoreAsync(schema, name, columns, primaryKeyColumns,
-            DatabaseObjectOwner.Adhoc, owningSchema: null, constraints: null, publication, cancellationToken);
-
-    /// <summary>
-    /// Creates a table with its ownership and constraints in one write, for the catalog's tests;
-    /// engine provisioning uses the reserve, build and publish lifecycle
-    /// (<see cref="ReserveTableAsync"/>, <see cref="PublishTableAsync"/>).
-    /// </summary>
-    internal ValueTask<SqlCatalogTable> CreateTableAsync(
-        string schema,
-        string name,
-        IReadOnlyList<SqlCatalogColumn> columns,
-        IReadOnlyList<string>? primaryKeyColumns,
-        DatabaseObjectOwner owner,
-        string? owningSchema,
-        CancellationToken cancellationToken,
-        IReadOnlyList<SqlCatalogConstraint>? constraints = null)
-        => CreateTableOwnedCoreAsync(schema, name, columns, primaryKeyColumns, owner, owningSchema,
-            constraints, publication: null, cancellationToken);
-
-    private ValueTask<SqlCatalogTable> CreateTableOwnedCoreAsync(
-        string schema,
-        string name,
-        IReadOnlyList<SqlCatalogColumn> columns,
-        IReadOnlyList<string>? primaryKeyColumns,
-        DatabaseObjectOwner owner,
-        string? owningSchema,
-        IReadOnlyList<SqlCatalogConstraint>? constraints,
-        SqlCatalogScriptPublication? publication,
-        CancellationToken cancellationToken)
-        => WriteAsync(() => CreateTableOwnedCoreAttempt(schema, name, columns, primaryKeyColumns, owner, owningSchema, constraints, publication,
-            cancellationToken), cancellationToken);
-
-    private SqlCatalogTable CreateTableOwnedCoreAttempt(
-        string schema,
-        string name,
-        IReadOnlyList<SqlCatalogColumn> columns,
-        IReadOnlyList<string>? primaryKeyColumns,
-        DatabaseObjectOwner owner,
-        string? owningSchema,
-        IReadOnlyList<SqlCatalogConstraint>? constraints,
-        SqlCatalogScriptPublication? publication,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        lock (Writer())
-        {
-            ThrowIfOffline();
-            if (RelationExists(schema, name))
-            {
-                if (_sequences.ContainsKey((schema, name))) { throw RelationNameCollision(schema, name); }
-                throw new SqlCatalogException("CS03049", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RenameTableCollision, schema, name));
-            }
-
-            ValidateColumns(schema, name, columns, primaryKeyColumns);
-
-            var table = new SqlCatalogTable(_nextObjectId, schema, name, columns, primaryKeyColumns, owner, owningSchema, constraints);
-            ValidateConstraints(table);
-
-            Write(unchecked((long)table.ObjectId), cancellationToken, transaction =>
-            {
-                var location = _storage.WriteCatalogRecord(transaction, null, EncodeTable(table));
-                ulong next = checked(_nextObjectId + 1);
-                var owned = StageOwnedSequences(transaction, null, table, ref next);
-                var publishChange = StageCatalogChange(transaction, next, publication, actualObject: SqlObjectIdentity.Table(schema, name), createsObject: true);
-                return () =>
-                {
-                    publishChange();
-                    owned();
-                    BindEnums(table);
-                    _tables[(schema, name)] = new TableSlot(table, location);
-                    _tableNames.Add(table.ObjectId, (schema, name));
-                };
-            });
-
-            return table;
-        }
-    }
-
-    /// <summary>
-    /// Drops a table.
-    /// </summary>
-    /// <param name="schema">The schema name.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A task that completes once the drop is durable.</returns>
-    /// <exception cref="SqlCatalogException">The table does not exist, or another table references it.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask DropTableAsync(
-        string schema,
-        string name,
-        CancellationToken cancellationToken = default)
-        => DropTableCoreAsync(schema, name, cancellationToken, publication: null);
-
-    /// <summary>
-    /// Drops a table or certifies its absence for one declared script statement.
-    /// </summary>
-    /// <param name="schema">The schema name.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A task that completes once the drop or absence receipt is durable. An absence receipt does not advance DDL generation.</returns>
-    /// <exception cref="SqlCatalogException">Another table references it.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask DropTableAsync(
-        string schema,
-        string name,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return DropTableCoreAsync(schema, name, cancellationToken, publication);
-    }
-
-    private ValueTask DropTableCoreAsync(
-        string schema,
-        string name,
-        CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
-        => WriteAsync(() => DropTableCoreAttempt(schema, name, cancellationToken, publication), cancellationToken);
-
-    private void DropTableCoreAttempt(
+    private void DropTableAttempt(
         string schema,
         string name,
         CancellationToken cancellationToken,
@@ -627,72 +363,12 @@ internal sealed partial class SqlCatalog
         IndexReclamationRequested?.Invoke();
     }
 
-    /// <summary>
-    /// Adds a column to a table. The column takes the next physical ordinal, after every
-    /// live and dropped one (<see cref="SqlCatalogTable.PhysicalColumnCount"/>), so versions
-    /// stored before the addition read it from their missing tail.
-    /// </summary>
-    /// <param name="schema">The schema name.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="column">The column to add.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The updated table description.</returns>
-    /// <exception cref="SqlCatalogException">
-    /// The table does not exist or already has the column, or the definition no longer fits
-    /// one catalog record.
-    /// </exception>
-    /// <exception cref="ArgumentNullException"><paramref name="column"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> AddColumnAsync(
-        string schema,
-        string name,
-        SqlCatalogColumn column,
-        CancellationToken cancellationToken = default)
-        => AddColumnCoreAsync(schema, name, column, cancellationToken, publication: null);
+    // Append after every live and dropped physical ordinal. Earlier rows read the missing tail.
+    internal ValueTask<SqlCatalogTable> AddColumnAsync(string schema, string name, SqlCatalogColumn column,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => AddColumnAttempt(schema, name, column, cancellationToken, publication), cancellationToken);
 
-    /// <summary>
-    /// Adds a column to a table. The column takes the next physical ordinal, after every
-    /// live and dropped one (<see cref="SqlCatalogTable.PhysicalColumnCount"/>), so versions
-    /// stored before the addition read it from their missing tail.
-    /// </summary>
-    /// <param name="schema">The schema name.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="column">The column to add.</param>
-    /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The updated table description.</returns>
-    /// <exception cref="SqlCatalogException">
-    /// The table does not exist or already has the column, or the definition no longer fits
-    /// one catalog record.
-    /// </exception>
-    /// <exception cref="ArgumentNullException"><paramref name="column"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> AddColumnAsync(
-        string schema,
-        string name,
-        SqlCatalogColumn column,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return AddColumnCoreAsync(schema, name, column, cancellationToken, publication);
-    }
-
-    private ValueTask<SqlCatalogTable> AddColumnCoreAsync(
-        string schema,
-        string name,
-        SqlCatalogColumn column,
-        CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
-        => WriteAsync(() => AddColumnCoreAttempt(schema, name, column, cancellationToken, publication), cancellationToken);
-
-    private SqlCatalogTable AddColumnCoreAttempt(
+    private SqlCatalogTable AddColumnAttempt(
         string schema,
         string name,
         SqlCatalogColumn column,
@@ -725,74 +401,12 @@ internal sealed partial class SqlCatalog
         return updated;
     }
 
-    /// <summary>
-    /// Drops a column from a table: the column leaves <see cref="SqlCatalogTable.Columns"/>
-    /// and its physical ordinal joins <see cref="SqlCatalogTable.DroppedColumnOrdinals"/>,
-    /// never to be reused. This is the whole of the drop: stored rows keep the column's
-    /// component, which every read skips.
-    /// </summary>
-    /// <param name="schema">The schema name.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="columnName">The column to drop.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The updated table description.</returns>
-    /// <exception cref="SqlCatalogException">
-    /// The table or column does not exist; the column is part of the primary key, a
-    /// constraint or an unconditional index; it is the table's last column; or the definition, which keeps
-    /// every dropped column's physical ordinal, no longer fits one catalog record.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> DropColumnAsync(
-        string schema,
-        string name,
-        string columnName,
-        CancellationToken cancellationToken = default)
-        => DropColumnCoreAsync(schema, name, columnName, cancellationToken, publication: null);
+    // Retire the physical ordinal permanently. Readers skip that component in stored rows.
+    internal ValueTask<SqlCatalogTable> DropColumnAsync(string schema, string name, string columnName,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => DropColumnAttempt(schema, name, columnName, cancellationToken, publication), cancellationToken);
 
-    /// <summary>
-    /// Drops a column from a table: the column leaves <see cref="SqlCatalogTable.Columns"/>
-    /// and its physical ordinal joins <see cref="SqlCatalogTable.DroppedColumnOrdinals"/>,
-    /// never to be reused. This is the whole of the drop: stored rows keep the column's
-    /// component, which every read skips.
-    /// </summary>
-    /// <param name="schema">The schema name.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="columnName">The column to drop.</param>
-    /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The updated table description.</returns>
-    /// <exception cref="SqlCatalogException">
-    /// The table or column does not exist; the column is part of the primary key, a
-    /// constraint or an unconditional index; it is the table's last column; or the definition, which keeps
-    /// every dropped column's physical ordinal, no longer fits one catalog record.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> DropColumnAsync(
-        string schema,
-        string name,
-        string columnName,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return DropColumnCoreAsync(schema, name, columnName, cancellationToken, publication);
-    }
-
-    private ValueTask<SqlCatalogTable> DropColumnCoreAsync(
-        string schema,
-        string name,
-        string columnName,
-        CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
-        => WriteAsync(() => DropColumnCoreAttempt(schema, name, columnName, cancellationToken, publication), cancellationToken);
-
-    private SqlCatalogTable DropColumnCoreAttempt(
+    private SqlCatalogTable DropColumnAttempt(
         string schema,
         string name,
         string columnName,
@@ -882,12 +496,6 @@ internal sealed partial class SqlCatalog
         return updated;
     }
 
-    /// <summary>
-    /// Gets the secondary indexes declared on a table.
-    /// </summary>
-    /// <param name="tableObjectId">The table's object identity.</param>
-    /// <returns>The table's index descriptions; empty when it has none.</returns>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public IReadOnlyList<SqlCatalogIndex> GetIndexes(ulong tableObjectId)
     {
         lock (_sync)
@@ -903,14 +511,7 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Finds an index by owning table and name (case-insensitive).
-    /// </summary>
-    /// <param name="tableObjectId">The table's object identity.</param>
-    /// <param name="name">The index name.</param>
-    /// <param name="index">When this method returns true, the index description.</param>
-    /// <returns>True when the index exists; otherwise false.</returns>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
+    // Finds an index by owning table and name (case-insensitive).
     public bool TryGetIndex(ulong tableObjectId, string name, out SqlCatalogIndex index)
     {
         lock (_sync)
@@ -927,67 +528,13 @@ internal sealed partial class SqlCatalog
         return false;
     }
 
-    /// <summary>
-    /// Creates an index description and persists the given physical registrations
-    /// in the same self-committing catalog transaction — the schema description and
-    /// the tree registration must never tear apart across a crash (a registration
-    /// without a description is an unused tree; a description without a
-    /// registration would promise uniqueness no tree enforces).
-    /// A standalone public catalog has no live tree directory, so this publication refuses CS05060.
-    /// </summary>
-    /// <param name="index">The index description to persist.</param>
-    /// <param name="registrations">A physical registration snapshot containing exactly one registration for the created index, matching its table, name (case-insensitively), and uniqueness, with B-tree kind and a positive root page id. Only that registration is merged into the current directory.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The created index description.</returns>
-    /// <exception cref="SqlCatalogException">The table or a key column does not exist, the index name already exists on the table, or the required matching physical registration is missing, duplicated, or invalid.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="index"/> or <paramref name="registrations"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogIndex> CreateIndexAsync(
-        SqlCatalogIndex index,
-        IReadOnlyList<BTreeIndexRegistration> registrations,
-        CancellationToken cancellationToken = default)
-        => CreateIndexCoreAsync(index, registrations, cancellationToken, publication: null);
+    // Publish the description and its one matching live tree atomically. A description
+    // without a registration could promise uniqueness that no tree enforces.
+    internal ValueTask<SqlCatalogIndex> CreateIndexAsync(SqlCatalogIndex index, IReadOnlyList<BTreeIndexRegistration> registrations,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => CreateIndexAttempt(index, registrations, cancellationToken, publication), cancellationToken);
 
-    /// <summary>
-    /// Creates an index description and persists the given physical registrations
-    /// in the same self-committing catalog transaction — the schema description and
-    /// the tree registration must never tear apart across a crash (a registration
-    /// without a description is an unused tree; a description without a
-    /// registration would promise uniqueness no tree enforces).
-    /// A standalone public catalog has no live tree directory, so this publication refuses CS05060.
-    /// </summary>
-    /// <param name="index">The index description to persist.</param>
-    /// <param name="registrations">A physical registration snapshot containing exactly one registration for the created index, matching its table, name (case-insensitively), and uniqueness, with B-tree kind and a positive root page id. Only that registration is merged into the current directory.</param>
-    /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The created index description.</returns>
-    /// <exception cref="SqlCatalogException">The table or a key column does not exist, the index name already exists on the table, or the required matching physical registration is missing, duplicated, or invalid.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="index"/> or <paramref name="registrations"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogIndex> CreateIndexAsync(
-        SqlCatalogIndex index,
-        IReadOnlyList<BTreeIndexRegistration> registrations,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return CreateIndexCoreAsync(index, registrations, cancellationToken, publication);
-    }
-
-    private ValueTask<SqlCatalogIndex> CreateIndexCoreAsync(
-        SqlCatalogIndex index,
-        IReadOnlyList<BTreeIndexRegistration> registrations,
-        CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
-        => WriteAsync(() => CreateIndexCoreAttempt(index, registrations, cancellationToken, publication), cancellationToken);
-
-    private SqlCatalogIndex CreateIndexCoreAttempt(
+    private SqlCatalogIndex CreateIndexAttempt(
         SqlCatalogIndex index,
         IReadOnlyList<BTreeIndexRegistration> registrations,
         CancellationToken cancellationToken,
@@ -1052,70 +599,16 @@ internal sealed partial class SqlCatalog
         return index;
     }
 
-    /// <summary>
-    /// Drops an index description and removes its current physical registration in
-    /// the same self-committing catalog transaction (see
-    /// <see cref="CreateIndexAsync"/> for why the two writes are atomic).
-    /// </summary>
-    /// <param name="tableObjectId">The table's object identity.</param>
-    /// <param name="name">The index name.</param>
-    /// <param name="registrations">The caller's remaining registration snapshot. Unrelated registrations are retained from the current directory instead of this possibly stale snapshot.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A task that completes once the drop is durable.</returns>
-    /// <exception cref="SqlCatalogException">The index does not exist.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="registrations"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask DropIndexAsync(
-        ulong tableObjectId,
-        string name,
-        IReadOnlyList<BTreeIndexRegistration> registrations,
-        CancellationToken cancellationToken = default)
-        => DropIndexCoreAsync(tableObjectId, name, registrations, cancellationToken, publication: null);
-
-    /// <summary>
-    /// Drops an index description and removes its current physical registration in
-    /// the same self-committing catalog transaction (see
-    /// <see cref="CreateIndexAsync"/> for why the two writes are atomic), or certifies
-    /// the index's absence on an existing table for one declared script statement.
-    /// </summary>
-    /// <param name="tableObjectId">The table's object identity.</param>
-    /// <param name="name">The index name.</param>
-    /// <param name="registrations">The caller's remaining registration snapshot. Unrelated registrations are retained from the current directory instead of this possibly stale snapshot.</param>
-    /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A task that completes once the drop or absence receipt is durable. An absence receipt does not advance DDL generation.</returns>
-    /// <exception cref="SqlCatalogException">The table does not exist.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="registrations"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask DropIndexAsync(
-        ulong tableObjectId,
-        string name,
-        IReadOnlyList<BTreeIndexRegistration> registrations,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return DropIndexCoreAsync(tableObjectId, name, registrations, cancellationToken, publication);
-    }
-
     internal Action<BTreeIndexRegistration>? DetachIndex { get; set; }
 
-    internal ValueTask DropIndexCoreAsync(
-        ulong tableObjectId,
-        string name,
+    // Keep unrelated registrations from the live directory. The caller's snapshot
+    // can be stale by the time the writer monitor is acquired.
+    internal ValueTask DropIndexAsync(ulong tableObjectId, string name,
         IReadOnlyList<BTreeIndexRegistration> registrations,
-        CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication,
-        bool sessionDrop = false)
-        => WriteAsync(() => DropIndexCoreAttempt(tableObjectId, name, registrations, cancellationToken, publication, sessionDrop), cancellationToken);
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null, bool sessionDrop = false)
+        => WriteAsync(() => DropIndexAttempt(tableObjectId, name, registrations, cancellationToken, publication, sessionDrop), cancellationToken);
 
-    private void DropIndexCoreAttempt(
+    private void DropIndexAttempt(
         ulong tableObjectId,
         string name,
         IReadOnlyList<BTreeIndexRegistration> registrations,
@@ -1169,8 +662,6 @@ internal sealed partial class SqlCatalog
     /// header and can differ from that table identity. These registrations alone are not safe
     /// inputs for re-attaching trees: the SQL engine resolves physical owners before attachment.
     /// </remarks>
-    /// <returns>The stored logical registrations, empty when none were saved.</returns>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public IReadOnlyList<BTreeIndexRegistration> GetIndexRegistrations()
     {
         lock (_sync)
@@ -1180,11 +671,8 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Gets the format of the rows and index trees, or zero before creation writes the marker.
-    /// An existing database requires exactly the engine's current version.
-    /// </summary>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
+    // The format of the rows and index trees, or zero before creation writes the marker.
+    // An existing database requires exactly the engine's current version.
     public int RecordSpaceFormatVersion
     {
         get
@@ -1197,16 +685,7 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Persists the single record-space format marker in a self-committing write.
-    /// </summary>
-    /// <param name="version">The format version to persist.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A task that completes once the marker is durable.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="version"/> is zero or negative.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
+    // Persists the single record-space format marker in a self-committing write.
     public ValueTask SetRecordSpaceFormatVersionAsync(int version, CancellationToken cancellationToken = default)
         => WriteAsync(() => SetRecordSpaceFormatVersionAttempt(version, cancellationToken), cancellationToken);
 
@@ -1583,11 +1062,6 @@ internal sealed partial class SqlCatalog
     /// definition that outgrew a page as a catalog error rather than letting a storage
     /// failure reach the client half-way through a relocation.
     /// </summary>
-    /// <param name="record">The encoded record.</param>
-    /// <param name="description">What the record describes, for the message.</param>
-    /// <param name="remedy">A sentence the message ends with, or null.</param>
-    /// <returns><paramref name="record"/>.</returns>
-    /// <exception cref="SqlCatalogException">The record exceeds the maximum record size.</exception>
     private static byte[] EnsureStorable(byte[] record, string description, string? remedy = null)
     {
         if (record.Length > maximumPayloadSize)
@@ -2182,95 +1656,14 @@ internal sealed partial class SqlCatalog
         return reader.ReadString(out _);
     }
 
-    /// <summary>
-    /// Reserves a durable object identity for a table before its enforcing indexes are built.
-    /// </summary>
-    /// <param name="schema">The SQL namespace.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="columns">The ordered column definitions.</param>
-    /// <param name="primaryKeyColumns">The primary-key columns, or null for no primary key.</param>
-    /// <param name="constraints">The foreign-key and check definitions.</param>
-    /// <param name="owner">The table's ownership classification.</param>
-    /// <param name="owningSchema">The script ownership identifier for schema-owned tables; otherwise null.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The unpublished table definition with an assigned object identity.</returns>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="ArgumentException">A name is empty or whitespace, a constraint is null, or ownership metadata is inconsistent.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The ownership classification is unsupported.</exception>
-    /// <exception cref="SqlCatalogException">The table exists or its definition is invalid.</exception>
-    /// <exception cref="StorageException">The backing storage cannot persist the metadata change.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <remarks>
-    /// Only the identity counter is persisted. The table remains invisible until
-    /// <see cref="PublishTableAsync"/> succeeds; abandoning a reservation never reuses
-    /// its identity. Callers serialize DDL; a reservation does not lock the name.
-    /// </remarks>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> ReserveTableAsync(
-        string schema,
-        string name,
-        IReadOnlyList<SqlCatalogColumn> columns,
-        IReadOnlyList<string>? primaryKeyColumns,
-        IReadOnlyList<SqlCatalogConstraint> constraints,
-        DatabaseObjectOwner owner,
-        string? owningSchema,
-        CancellationToken cancellationToken = default)
-        => ReserveTableCoreAsync(schema, name, columns, primaryKeyColumns, constraints, owner, owningSchema, cancellationToken, publication: null);
-
-    /// <summary>
-    /// Reserves a durable object identity for a table before its enforcing indexes are built.
-    /// </summary>
-    /// <param name="schema">The SQL namespace.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="columns">The ordered column definitions.</param>
-    /// <param name="primaryKeyColumns">The primary-key columns, or null for no primary key.</param>
-    /// <param name="constraints">The foreign-key and check definitions.</param>
-    /// <param name="owner">The table's ownership classification.</param>
-    /// <param name="owningSchema">The script ownership identifier for schema-owned tables; otherwise null.</param>
-    /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The unpublished table definition with an assigned object identity.</returns>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="ArgumentException">A name is empty or whitespace, a constraint is null, or ownership metadata is inconsistent.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The ownership classification is unsupported.</exception>
-    /// <exception cref="SqlCatalogException">The table exists or its definition is invalid.</exception>
-    /// <exception cref="StorageException">The backing storage cannot persist the metadata change.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <remarks>
-    /// The identity counter and validated receipt are persisted together. The receipt retains
-    /// its preceding completed prefix and object claims, and advances its generation.
-    /// Final publication requires a new expectation with that exact reserved receipt and
-    /// generation. The table remains invisible until
-    /// <see cref="PublishTableAsync"/> succeeds; abandoning a reservation never reuses
-    /// its identity. Callers serialize DDL; a reservation does not lock the name.
-    /// </remarks>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> ReserveTableAsync(
-        string schema,
-        string name,
-        IReadOnlyList<SqlCatalogColumn> columns,
-        IReadOnlyList<string>? primaryKeyColumns,
-        IReadOnlyList<SqlCatalogConstraint> constraints,
-        DatabaseObjectOwner owner,
-        string? owningSchema,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return ReserveTableCoreAsync(schema, name, columns, primaryKeyColumns, constraints, owner, owningSchema, cancellationToken, publication);
-    }
-
-    // Only the executor can guarantee a following owner reservation or publication.
-    // Public reservations, script receipts and CTAS abandonment intents stand alone.
+    // The counter reserves an identity, never a name. Only a statement can defer
+    // durability to tree reservation or publication. Script receipts and CTAS intents
+    // must stand alone. A failed statement still consumes its reserved identity.
     internal ValueTask<SqlCatalogTable?> ReserveStatementTableAsync(string schema, string name,
         IReadOnlyList<SqlCatalogColumn> columns, IReadOnlyList<string>? primaryKeyColumns,
         IReadOnlyList<SqlCatalogConstraint> constraints, string? owningSchema,
-        SqlCatalogScriptPublication? publication, bool ifNotExists, CancellationToken cancellationToken)
-        => WriteAsync(() => ReserveTableCoreAttempt(schema, name, columns, primaryKeyColumns, constraints,
+        bool ifNotExists, CancellationToken cancellationToken, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => ReserveTableAttempt(schema, name, columns, primaryKeyColumns, constraints,
             owningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, owningSchema,
             cancellationToken, publication, prepareOwner: false, awaitDurability: publication is not null, ifNotExists), cancellationToken);
 
@@ -2292,20 +1685,7 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    private ValueTask<SqlCatalogTable> ReserveTableCoreAsync(
-        string schema,
-        string name,
-        IReadOnlyList<SqlCatalogColumn> columns,
-        IReadOnlyList<string>? primaryKeyColumns,
-        IReadOnlyList<SqlCatalogConstraint> constraints,
-        DatabaseObjectOwner owner,
-        string? owningSchema,
-        CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
-        => WriteAsync(() => ReserveTableCoreAttempt(schema, name, columns, primaryKeyColumns, constraints, owner, owningSchema, cancellationToken,
-            publication, prepareOwner: false, awaitDurability: true, ifNotExists: false)!, cancellationToken);
-
-    private SqlCatalogTable? ReserveTableCoreAttempt(
+    private SqlCatalogTable? ReserveTableAttempt(
         string schema,
         string name,
         IReadOnlyList<SqlCatalogColumn> columns,
@@ -2362,114 +1742,19 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Publishes a table definition and its new index descriptions with their physical
-    /// registrations atomically.
-    /// </summary>
-    /// <param name="table">The reserved table, or a replacement definition with the existing table's identity.</param>
-    /// <param name="indexes">New index descriptions whose physical trees have already been committed.</param>
-    /// <param name="registrations">A physical registration snapshot containing exactly one registration per new index, matching its table, name (case-insensitively), and uniqueness, with B-tree kind and a positive root page id. Only those registrations are merged into the current directory.</param>
-    /// <param name="replaceExisting">Whether the definition replaces an existing table with the same identity.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A task representing durable publication of all supplied metadata.</returns>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="SqlCatalogException">
-    /// The identity was not reserved; the identity, table definition, or index registrations are
-    /// inconsistent; or the definition does not keep the table's physical column layout.
-    /// </exception>
-    /// <exception cref="DatabaseTypeException">Metadata text contains invalid UTF-16.</exception>
-    /// <exception cref="StorageException">The backing storage cannot persist the metadata change.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <remarks>
-    /// New definitions require a nonzero identity already allocated by this catalog.
-    /// Callers serialize DDL and commit enforcing index trees before publication.
-    /// Existing index descriptions are retained during replacement. A new definition has no
-    /// dropped columns, and a replacement keeps the physical column layout of the definition it
-    /// replaces (<see cref="SqlCatalogTable.DroppedColumnOrdinals"/> unchanged, every existing
-    /// live column in place); it may only append columns, so no stored row is decoded onto
-    /// another column. The catalog owns metadata persistence; physical tree creation and row
-    /// validation remain the caller's responsibility.
-    /// </remarks>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask PublishTableAsync(
-        SqlCatalogTable table,
-        IReadOnlyList<SqlCatalogIndex> indexes,
-        IReadOnlyList<BTreeIndexRegistration> registrations,
-        bool replaceExisting = false,
-        CancellationToken cancellationToken = default)
-        => PublishTableCoreAsync(table, indexes, registrations, replaceExisting, cancellationToken, publication: null);
-
-    /// <summary>
-    /// Publishes a table definition and its new index descriptions with their physical
-    /// registrations atomically.
-    /// </summary>
-    /// <param name="table">The reserved table, or a replacement definition with the existing table's identity.</param>
-    /// <param name="indexes">New index descriptions whose physical trees have already been committed.</param>
-    /// <param name="registrations">A physical registration snapshot containing exactly one registration per new index, matching its table, name (case-insensitively), and uniqueness, with B-tree kind and a positive root page id. Only those registrations are merged into the current directory.</param>
-    /// <param name="replaceExisting">Whether the definition replaces an existing table with the same identity.</param>
-    /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A task representing durable publication of all supplied metadata.</returns>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="SqlCatalogException">
-    /// The identity was not reserved; the identity, table definition, or index registrations are
-    /// inconsistent; or the definition does not keep the table's physical column layout.
-    /// </exception>
-    /// <exception cref="DatabaseTypeException">Metadata text contains invalid UTF-16.</exception>
-    /// <exception cref="StorageException">The backing storage cannot persist the metadata change.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <remarks>
-    /// New definitions require a nonzero identity already allocated by this catalog.
-    /// Callers serialize DDL and commit enforcing index trees before publication.
-    /// Existing index descriptions are retained during replacement. A new definition has no
-    /// dropped columns, and a replacement keeps the physical column layout of the definition it
-    /// replaces (<see cref="SqlCatalogTable.DroppedColumnOrdinals"/> unchanged, every existing
-    /// live column in place); it may only append columns, so no stored row is decoded onto
-    /// another column. The catalog owns metadata persistence; physical tree creation and row
-    /// validation remain the caller's responsibility.
-    /// </remarks>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask PublishTableAsync(
-        SqlCatalogTable table,
-        IReadOnlyList<SqlCatalogIndex> indexes,
-        IReadOnlyList<BTreeIndexRegistration> registrations,
-        bool replaceExisting,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return PublishTableCoreAsync(table, indexes, registrations, replaceExisting, cancellationToken, publication);
-    }
-
-    private ValueTask PublishTableCoreAsync(
-        SqlCatalogTable table,
-        IReadOnlyList<SqlCatalogIndex> indexes,
-        IReadOnlyList<BTreeIndexRegistration> registrations,
-        bool replaceExisting,
-        CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
-        => WriteAsync(() =>
-        {
-            PublishTableCoreAttempt(table, indexes, registrations, replaceExisting, cancellationToken, publication, ifNotExists: false);
-        }, cancellationToken);
-
+    // The executor serializes DDL on the target and validates the rows before publication.
+    // Commit enforcing trees before publication. New definitions use reserved identities.
+    // Replacements retain existing indexes, dropped ordinals and every live column's
+    // physical position. Only new columns may extend the layout.
     // Reservation does not lock a name. Decide again under _writer, including on
     // admission retries, so a losing CREATE can retire its unpublished trees.
-    internal ValueTask<bool> PublishStatementTableAsync(
-        SqlCatalogTable table,
-        IReadOnlyList<SqlCatalogIndex> indexes,
-        IReadOnlyList<BTreeIndexRegistration> registrations,
-        bool replaceExisting,
-        SqlCatalogScriptPublication? publication,
-        bool ifNotExists,
-        CancellationToken cancellationToken)
-        => WriteAsync(() => PublishTableCoreAttempt(table, indexes, registrations, replaceExisting, cancellationToken, publication, ifNotExists), cancellationToken);
+    internal ValueTask<bool> PublishTableAsync(SqlCatalogTable table, IReadOnlyList<SqlCatalogIndex> indexes,
+        IReadOnlyList<BTreeIndexRegistration> registrations, bool replaceExisting = false,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null,
+        bool ifNotExists = false)
+        => WriteAsync(() => PublishTableAttempt(table, indexes, registrations, replaceExisting, cancellationToken, publication, ifNotExists), cancellationToken);
 
-    private bool PublishTableCoreAttempt(
+    private bool PublishTableAttempt(
         SqlCatalogTable table,
         IReadOnlyList<SqlCatalogIndex> indexes,
         IReadOnlyList<BTreeIndexRegistration> registrations,
@@ -2580,16 +1865,11 @@ internal sealed partial class SqlCatalog
         return true;
     }
 
-    /// <summary>
-    /// Refuses a published definition that would move a stored component to another
-    /// column. A new table starts with no dropped column. A replacement keeps the
-    /// definition it replaces as its prefix. Every stored version is decoded through these
-    /// ordinals, so a replacement that renumbered them would read each value from
-    /// another column's component.
-    /// </summary>
-    /// <param name="existing">The definition being replaced, or null for a new table.</param>
-    /// <param name="table">The definition being published.</param>
-    /// <exception cref="SqlCatalogException">The published definition renumbers a physical column.</exception>
+    // Refuses a published definition that would move a stored component to another
+    // column. A new table starts with no dropped column. A replacement keeps the
+    // definition it replaces as its prefix. Every stored version is decoded through these
+    // ordinals, so a replacement that renumbered them would read each value from
+    // another column's component.
     private static void EnsurePhysicalLayoutKept(SqlCatalogTable? existing, SqlCatalogTable table)
     {
         if (existing is null)
@@ -2623,99 +1903,11 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Adds a persisted foreign-key or check constraint to a table, for the catalog's tests; the
-    /// engine publishes a table's constraints through <see cref="ReserveTableAsync"/> and
-    /// <see cref="PublishTableAsync"/>.
-    /// </summary>
-    internal ValueTask<SqlCatalogTable> AddConstraintAsync(
-        string schema, string name, SqlCatalogConstraint constraint, CancellationToken cancellationToken)
-        => WriteAsync(() => AddConstraintAttempt(schema, name, constraint, cancellationToken), cancellationToken);
+    internal ValueTask<SqlCatalogTable> DropConstraintAsync(string schema, string name, string constraintName,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => DropConstraintAttempt(schema, name, constraintName, cancellationToken, publication), cancellationToken);
 
-    private SqlCatalogTable AddConstraintAttempt(
-        string schema, string name, SqlCatalogConstraint constraint, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(constraint);
-        cancellationToken.ThrowIfCancellationRequested();
-        SqlCatalogTable updated;
-        lock (Writer())
-        {
-            ThrowIfOffline();
-            var slot = GetSlot(schema, name);
-            if (_indexes.ContainsKey((slot.Table.ObjectId, constraint.Name)))
-            {
-                throw new SqlCatalogException("CS03050", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogAddConstraintAsyncSqlCatalog, constraint.Name, schema, name));
-            }
-            updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, slot.Table.Columns,
-                slot.Table.PrimaryKeyColumns, slot.Table.Owner, slot.Table.OwningSchema,
-                slot.Table.Constraints.Append(constraint).ToArray(), slot.Table.DroppedColumnOrdinals);
-            ValidateConstraints(updated);
-            ReplaceTable(slot, updated, publication: null, cancellationToken: cancellationToken);
-        }
-        IndexReclamationRequested?.Invoke();
-        return updated;
-    }
-
-    /// <summary>
-    /// Drops a persisted foreign-key or check constraint from a table.
-    /// </summary>
-    /// <param name="schema">The SQL namespace.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="constraintName">The constraint name, compared case-insensitively.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The durably updated table description.</returns>
-    /// <exception cref="ArgumentNullException">A required name is null.</exception>
-    /// <exception cref="ArgumentException">A required name is empty or whitespace.</exception>
-    /// <exception cref="SqlCatalogException">The table or constraint does not exist.</exception>
-    /// <exception cref="StorageException">The backing storage cannot persist the metadata change.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> DropConstraintAsync(
-        string schema,
-        string name,
-        string constraintName,
-        CancellationToken cancellationToken = default)
-        => DropConstraintCoreAsync(schema, name, constraintName, cancellationToken, publication: null);
-
-    /// <summary>
-    /// Drops a persisted foreign-key or check constraint from a table.
-    /// </summary>
-    /// <param name="schema">The SQL namespace.</param>
-    /// <param name="name">The table name.</param>
-    /// <param name="constraintName">The constraint name, compared case-insensitively.</param>
-    /// <param name="publication">The expected statement target and exact preceding receipt and catalog generation, validated before commit. Claims are derived from this mutation.</param>
-    /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>The durably updated table description.</returns>
-    /// <exception cref="ArgumentNullException">A required name is null.</exception>
-    /// <exception cref="ArgumentException">A required name is empty or whitespace.</exception>
-    /// <exception cref="SqlCatalogException">The table or constraint does not exist.</exception>
-    /// <exception cref="StorageException">The backing storage cannot persist the metadata change.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
-    /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask<SqlCatalogTable> DropConstraintAsync(
-        string schema,
-        string name,
-        string constraintName,
-        SqlCatalogScriptPublication publication,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(publication);
-        return DropConstraintCoreAsync(schema, name, constraintName, cancellationToken, publication);
-    }
-
-    private ValueTask<SqlCatalogTable> DropConstraintCoreAsync(
-        string schema,
-        string name,
-        string constraintName,
-        CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
-        => WriteAsync(() => DropConstraintCoreAttempt(schema, name, constraintName, cancellationToken, publication), cancellationToken);
-
-    private SqlCatalogTable DropConstraintCoreAttempt(
+    private SqlCatalogTable DropConstraintAttempt(
         string schema,
         string name,
         string constraintName,

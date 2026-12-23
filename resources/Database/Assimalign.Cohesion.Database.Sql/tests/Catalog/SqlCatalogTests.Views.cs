@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Shouldly;
 using Xunit;
@@ -50,13 +51,13 @@ public partial class SqlCatalogTests
         await catalog.CreateSchemaAsync(new SqlCatalogNamespace("dbo"), CancellationToken.None);
         var source = await catalog.CreateTableAsync("dbo", "source", [Column("id", DatabaseType.Int32)], [], CancellationToken.None);
         var other = await catalog.CreateTableAsync("dbo", "other", [Column("id", DatabaseType.Int32)], [], CancellationToken.None);
-        var reserved = await catalog.ReserveTableAsync("dbo", "v", source.Columns, [], [], DatabaseObjectOwner.Adhoc, null, CancellationToken.None);
+        var reserved = await catalog.ReserveTableAsync("dbo", "v", source.Columns, [], [], null, CancellationToken.None);
         await catalog.CreateViewAsync(new SqlCatalogView("dbo", "v", "SELECT id FROM source", source.Columns,
             [source.ObjectId], [SqlObjectIdentity.Column(source.ObjectId, "id")], []), cancellationToken: CancellationToken.None);
         ulong before = catalog.DdlGeneration;
         // Act / Assert
         await Should.ThrowAsync<SqlCatalogException>(() => catalog.CreateTableAsync("dbo", "v", source.Columns, [], CancellationToken.None).AsTask());
-        await Should.ThrowAsync<SqlCatalogException>(() => catalog.ReserveTableAsync("dbo", "v", source.Columns, [], [], DatabaseObjectOwner.Adhoc, null, CancellationToken.None).AsTask());
+        await Should.ThrowAsync<SqlCatalogException>(() => catalog.ReserveTableAsync("dbo", "v", source.Columns, [], [], null, CancellationToken.None).AsTask());
         var publication = await Should.ThrowAsync<SqlCatalogException>(() => catalog.PublishTableAsync(reserved, [], [], cancellationToken: CancellationToken.None).AsTask());
         await Should.ThrowAsync<SqlCatalogException>(() => catalog.RenameTableAsync(other, "v", new Dictionary<string, string>(), CancellationToken.None).AsTask());
         publication.Message.ShouldContain("dbo.v", Case.Sensitive);

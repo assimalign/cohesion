@@ -4,21 +4,11 @@ using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>An immutable persisted, read-only SQL view definition.</summary>
+/// <summary>
+/// An immutable persisted, read-only SQL view definition.
+/// </summary>
 internal sealed class SqlCatalogView
 {
-    /// <summary>Creates view metadata with frozen names and types and resolved dependencies.</summary>
-    /// <param name="schema">The SQL namespace.</param>
-    /// <param name="name">The relation name.</param>
-    /// <param name="definition">The canonical query with expanded projection stars.</param>
-    /// <param name="columns">The frozen output names, types, domains and collations. View columns are always nullable in catalog metadata.</param>
-    /// <param name="tableDependencies">The identities of stored tables read directly by the query.</param>
-    /// <param name="dependencies">Resolved view, column, function and domain identities.</param>
-    /// <param name="functionCalls">Function identities in query traversal order.</param>
-    /// <param name="owner">The durable object owner.</param>
-    /// <param name="owningSchema">The script ownership identifier for a schema-owned view.</param>
-    /// <exception cref="ArgumentException">A name, definition, column or dependency is invalid.</exception>
-    /// <exception cref="ArgumentNullException">A required collection is null.</exception>
     public SqlCatalogView(string schema, string name, string definition, IReadOnlyList<SqlCatalogColumn> columns,
         IReadOnlyList<ulong> tableDependencies, IReadOnlyList<string> dependencies, IReadOnlyList<string> functionCalls,
         DatabaseObjectOwner owner = DatabaseObjectOwner.Adhoc, string? owningSchema = null)
@@ -42,22 +32,18 @@ internal sealed class SqlCatalogView
         Dependencies = Array.AsReadOnly(dependencies.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         FunctionCalls = Array.AsReadOnly(functionCalls.ToArray());
     }
-    /// <summary>Gets the SQL namespace.</summary>
     public string Schema { get; }
-    /// <summary>Gets the relation name.</summary>
     public string Name { get; }
-    /// <summary>Gets the canonical body, with projection stars expanded.</summary>
+    // The canonical body, with projection stars expanded.
     public string Definition { get; }
-    /// <summary>Gets the frozen output contract; view columns are always nullable.</summary>
+    // The frozen output contract; view columns are always nullable.
     public IReadOnlyList<SqlCatalogColumn> Columns { get; }
-    /// <summary>Gets the stored table identities the view reads directly.</summary>
+    // The stored table identities the view reads directly.
     public IReadOnlyList<ulong> TableDependencies { get; }
-    /// <summary>Gets resolved view, column, function and domain dependencies.</summary>
+    // Resolved view, column, function and domain identities.
     public IReadOnlyList<string> Dependencies { get; }
-    /// <summary>Gets the ordered resolved function identities.</summary>
+    // Resolved function identities in query traversal order.
     public IReadOnlyList<string> FunctionCalls { get; }
-    /// <summary>Gets the durable owner.</summary>
     public DatabaseObjectOwner Owner { get; }
-    /// <summary>Gets the script ownership identifier, or null for an ad-hoc view.</summary>
     public string? OwningSchema { get; }
 }

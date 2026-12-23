@@ -475,7 +475,7 @@ public sealed class SqlDdlDurabilityTests
         // Act
         var reserved = await database.Catalog.ReserveTableAsync("dbo", "items",
             [new SqlCatalogColumn("v", new DatabaseTypeInfo(DatabaseType.Int32))], [], [],
-            DatabaseObjectOwner.Adhoc, null, token);
+            null, token);
         await using var recovered = CreateEngine(storage.CaptureDurableImages());
         var current = await recovered.OpenDatabaseAsync("db", token);
 

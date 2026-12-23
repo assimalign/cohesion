@@ -37,7 +37,14 @@ internal static class SqlTestCatalog
         => strategy.OpenStorage(name);
 
     internal static SqlCatalog Open(SqlStorage storage) => SqlCatalog.Open(storage);
-    internal static SqlCatalog Open(SqlStorage storage, Collation collation) => SqlCatalog.Open(storage, collation);
+
+    internal static SqlCatalog Open(SqlStorage storage, Collation collation)
+    {
+        var catalog = Open(storage);
+        catalog.InitializeDefaultCollation(collation);
+        return catalog;
+    }
+
     internal static SqlCatalog Open(SqlDatabase database) => Open(Storage(database));
 
     internal static bool Exists(SqlStorageStrategy strategy, string name) => strategy.StorageExists(name);

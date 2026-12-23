@@ -241,7 +241,7 @@ public class SqlCatalogIndexTests
             [existing], CancellationToken.None);
         var table = publication == 1
             ? await catalog.ReserveTableAsync("dbo", "new_users", original.Columns, [], [],
-                DatabaseObjectOwner.Adhoc, null, CancellationToken.None)
+                null, CancellationToken.None)
             : new SqlCatalogTable(original.ObjectId, original.Schema, original.Name,
                 [.. original.Columns, Column("added", DatabaseType.Int32)]);
         var index = new SqlCatalogIndex(table.ObjectId, "ix_email", ["email"], true);

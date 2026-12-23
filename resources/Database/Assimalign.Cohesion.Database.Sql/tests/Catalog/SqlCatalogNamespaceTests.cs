@@ -62,9 +62,9 @@ public sealed class SqlCatalogNamespaceTests
         await catalog.CreateSchemaAsync(new SqlCatalogNamespace("sales"), CancellationToken.None);
         var parent = await catalog.CreateTableAsync("sales", "parent", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), false,
             identity: new SqlCatalogIdentity(true, 1, 1))], ["id"], cancellationToken: CancellationToken.None);
-        await catalog.CreateTableAsync("sales", "sibling", [Column()], [], DatabaseObjectOwner.Adhoc, null, CancellationToken.None, constraints:
+        await catalog.CreateTableAsync("sales", "sibling", [Column()], [], CancellationToken.None, constraints:
             [new SqlCatalogConstraint("fk_sibling", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"])]);
-        await catalog.CreateTableAsync("dbo", "external", [Column()], [], DatabaseObjectOwner.Adhoc, null, CancellationToken.None, constraints:
+        await catalog.CreateTableAsync("dbo", "external", [Column()], [], CancellationToken.None, constraints:
             [new SqlCatalogConstraint("fk_external", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"])]);
         catalog.AllocateIdentity(parent).ShouldBe(1L);
         ulong generation = catalog.DdlGeneration;

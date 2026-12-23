@@ -4,20 +4,14 @@ using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>An immutable, forward-only declared-script receipt read from durable catalog state.</summary>
+/// <summary>
+/// An immutable, forward-only declared-script receipt read from durable catalog state.
+/// </summary>
 internal sealed record SqlCatalogScript
 {
-    /// <summary>Creates a validated script receipt.</summary>
-    /// <param name="name">The stable script name.</param>
-    /// <param name="contentHash">The SHA-256 of the exact UTF-8 script body.</param>
-    /// <param name="statementCount">The parsed statement count.</param>
-    /// <param name="completedStatements">The durably completed statement prefix.</param>
-    /// <param name="baseGeneration">The catalog generation before this script began.</param>
-    /// <param name="generation">The last catalog generation committed by the script.</param>
-    /// <param name="objects">Table and index identities introduced by this script.</param>
-    /// <param name="statementObjects">One catalog-derived target per completed statement, or an empty string for a non-DDL statement.</param>
-    /// <param name="statementParameterTypes">One parameter-type vector per completed statement: CREATE FUNCTION retains the definition's types, DROP FUNCTION retains its requested types resolved by SQL to the removed signature, and other statements have an empty vector. Null supplies empty vectors.</param>
-    /// <exception cref="ArgumentException">An identity, digest or prefix is invalid.</exception>
+    // Each completed statement has one target and one parameter vector. A missing
+    // parameter list supplies empty vectors. DROP FUNCTION preserves the requested
+    // types resolved to the removed signature.
     public SqlCatalogScript(
         string name,
         string contentHash,
@@ -58,22 +52,21 @@ internal sealed record SqlCatalogScript
             ? Enumerable.Range(0, completedStatements).Select(_ => (IReadOnlyList<string>)Array.Empty<string>()).ToArray()
             : statementParameterTypes.Select(types => (IReadOnlyList<string>)Array.AsReadOnly(types.ToArray())).ToArray());
     }
-    /// <summary>Gets the script-owned table and index identities.</summary>
+    // The script-owned table and index identities.
     public IReadOnlyList<string> Objects { get; }
-    /// <summary>Gets the ordered catalog-derived target of each completed statement; non-DDL statements have an empty target.</summary>
+    // The ordered catalog-derived target of each completed statement; non-DDL statements have an empty target.
     public IReadOnlyList<string> StatementObjects { get; }
-    /// <summary>Gets the created definition's parameter types or the drop's requested types resolved by SQL; other statements have an empty vector.</summary>
+    // The created definition's parameter types or the drop's requested types resolved by SQL; other statements have an empty vector.
     public IReadOnlyList<IReadOnlyList<string>> StatementParameterTypes { get; }
-    /// <summary>Gets the stable, case-sensitive name.</summary>
+    // The stable, case-sensitive name.
     public string Name { get; }
-    /// <summary>Gets the SHA-256 of the exact script body.</summary>
+    // The SHA-256 digest of the exact UTF-8 script body.
     public string ContentHash { get; }
-    /// <summary>Gets the statement count.</summary>
     public int StatementCount { get; }
-    /// <summary>Gets the durably committed statement prefix.</summary>
+    // The durably committed statement prefix.
     public int CompletedStatements { get; }
-    /// <summary>Gets the generation before the script began.</summary>
+    // The generation before the script began.
     public ulong BaseGeneration { get; }
-    /// <summary>Gets the last generation committed by the script.</summary>
+    // The last generation committed by the script.
     public ulong Generation { get; }
 }

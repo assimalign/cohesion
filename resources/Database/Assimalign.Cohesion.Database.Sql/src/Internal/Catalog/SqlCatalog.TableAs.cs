@@ -11,7 +11,7 @@ internal sealed partial class SqlCatalog
     internal ValueTask<SqlCatalogTable?> ReserveTableAsAsync(string schema, string name,
         IReadOnlyList<SqlCatalogColumn> columns, string? owningSchema, SqlCatalogScriptPublication? publication,
         bool ifNotExists, CancellationToken cancellationToken)
-        => WriteAsync(() => ReserveTableCoreAttempt(schema, name, columns, [], [],
+        => WriteAsync(() => ReserveTableAttempt(schema, name, columns, [], [],
             owningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, owningSchema,
             cancellationToken, publication, prepareOwner: true, awaitDurability: true, ifNotExists), cancellationToken);
 
@@ -33,5 +33,5 @@ internal sealed partial class SqlCatalog
 
     internal ValueTask<bool> PublishTableAsAsync(SqlCatalogTable table, bool ifNotExists,
         SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
-        => PublishStatementTableAsync(table, [], [], replaceExisting: false, publication, ifNotExists, cancellationToken);
+        => PublishTableAsync(table, [], [], replaceExisting: false, cancellationToken, publication, ifNotExists);
 }

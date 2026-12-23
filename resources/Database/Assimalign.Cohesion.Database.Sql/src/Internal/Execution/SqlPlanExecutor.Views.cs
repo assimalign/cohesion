@@ -22,9 +22,7 @@ internal sealed partial class SqlPlanExecutor
         }
         if (statement.ProvisioningSchema is { } schema)
         { view = new SqlCatalogView(view.Schema, view.Name, view.Definition, view.Columns, view.TableDependencies, view.Dependencies, view.FunctionCalls, DatabaseObjectOwner.Schema, schema); }
-        await SelfCommitAsync(statement, statement.ScriptReceipt is { } receipt
-            ? _catalog.CreateViewAsync(view, plan.OrReplace, receipt, cancellationToken)
-            : _catalog.CreateViewAsync(view, plan.OrReplace, cancellationToken)).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.CreateViewAsync(view, plan.OrReplace, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
         return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
     }
 
@@ -35,7 +33,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (!plan.IfExists) { throw new SqlPlanningException("CS03033", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ViewMissing, plan.Schema, plan.Name)); }
             if (statement.ScriptReceipt is { } absence)
-            { await SelfCommitAsync(statement, _catalog.DropViewAsync(plan.Schema, plan.Name, plan.Cascade, absence, cancellationToken)).ConfigureAwait(false); }
+            { await SelfCommitAsync(statement, _catalog.DropViewAsync(plan.Schema, plan.Name, plan.Cascade, cancellationToken, absence)).ConfigureAwait(false); }
             return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
         }
         var views = DependentViews(_catalog.CaptureSnapshot(), [view], []);
@@ -44,9 +42,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (plan.Cascade || ReferenceEquals(dependent, view)) { _catalog.EnsureNoFunctionReads(dependent); }
         }
-        await SelfCommitAsync(statement, statement.ScriptReceipt is { } receipt
-            ? _catalog.DropViewAsync(view.Schema, view.Name, plan.Cascade, receipt, cancellationToken)
-            : _catalog.DropViewAsync(view.Schema, view.Name, plan.Cascade, cancellationToken)).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.DropViewAsync(view.Schema, view.Name, plan.Cascade, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
         return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
     }
 

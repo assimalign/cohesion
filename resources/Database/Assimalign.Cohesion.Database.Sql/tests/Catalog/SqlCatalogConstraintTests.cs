@@ -33,7 +33,7 @@ public sealed class SqlCatalogConstraintTests
             ["qty"], checkExpression: "qty > 0");
         await catalog.CreateTableAsync("dbo", "child",
             [Column("id"), Column("parent_id"), Column("qty")], ["id"],
-            DatabaseObjectOwner.Schema, "app", default, [reference]);
+            default, owningSchema: "app", constraints: [reference]);
         await catalog.AddConstraintAsync("dbo", "child", check, default);
         await catalog.AddColumnAsync("dbo", "child", Column("extra"));
 
@@ -101,7 +101,7 @@ public sealed class SqlCatalogConstraintTests
         SqlCatalog catalog = SqlTestCatalog.Open(storage);
         var check = new SqlCatalogConstraint("ck_id", SqlCatalogConstraintKind.Check, ["id"], checkExpression: "id > 0");
         SqlCatalogTable table = await catalog.ReserveTableAsync("dbo", "t", [Column("id")], [], [check],
-            DatabaseObjectOwner.Adhoc, null, default);
+            null, default);
         catalog.Tables.ShouldBeEmpty();
         using (var reservedStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream()))
         {
@@ -130,7 +130,7 @@ public sealed class SqlCatalogConstraintTests
         using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "pk-index");
         SqlCatalog catalog = SqlTestCatalog.Open(storage);
         SqlCatalogTable table = await catalog.ReserveTableAsync("dbo", "t", [Column("id")], ["id"], [],
-            DatabaseObjectOwner.Adhoc, null, default);
+            null, default);
         SqlCatalogIndex[] indexes = [new(table.ObjectId, "pk_t", ["id"], true, isPrimaryKey: true), new(table.ObjectId, "uq_id", ["id"], true)];
         BTreeIndexRegistration[] registrations =
         [

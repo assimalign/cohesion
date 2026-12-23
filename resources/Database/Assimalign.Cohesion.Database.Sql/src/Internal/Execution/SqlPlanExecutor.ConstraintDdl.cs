@@ -41,14 +41,14 @@ internal sealed partial class SqlPlanExecutor
         // becomes durable before any physical work under the first tree owner's intent.
         bool ifNotExists = plan.IfNotExists && statement.ProvisioningSchema is null;
         var table = await _catalog.ReserveStatementTableAsync(plan.Schema, plan.Name, plan.Columns, plan.PrimaryKey,
-            constraints, statement.ProvisioningSchema, statement.ScriptReceipt, ifNotExists, cancellationToken).ConfigureAwait(false);
+            constraints, statement.ProvisioningSchema, ifNotExists, cancellationToken, statement.ScriptReceipt).ConfigureAwait(false);
         if (table is null) { return; }
         SqlCatalogScriptPublication? publication = null;
         if (statement.ScriptReceipt is { } expected)
         {
             // Reservation advances exactly one generation and preserves the completed prefix.
             // Derive that expected state instead of accepting a fresh snapshot that could include
-            // an intervening publication through the public catalog API.
+            // an intervening publication.
             var previous = expected.Previous!;
             ulong reservedGeneration = checked(expected.ExpectedGeneration + 1);
             var reserved = new SqlCatalogScript(previous.Name, previous.ContentHash, previous.StatementCount,
@@ -161,8 +161,8 @@ internal sealed partial class SqlPlanExecutor
                         () => created.Add(metadata.Name), cancellationToken).ConfigureAwait(false);
                 }
             }
-            if (!await _catalog.PublishStatementTableAsync(table, indexes, PublishedRegistrations(indexes),
-                replaceExisting, publication, ifNotExists, cancellationToken).ConfigureAwait(false))
+            if (!await _catalog.PublishTableAsync(table, indexes, PublishedRegistrations(indexes),
+                replaceExisting, cancellationToken, publication, ifNotExists).ConfigureAwait(false))
             {
                 return false;
             }
@@ -320,7 +320,7 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
             _definitions.Adopt(await SelfCommitAsync(statement,
-                (statement.ScriptReceipt is null ? _catalog.AddColumnAsync(plan.Schema, plan.Name, column, cancellationToken) : _catalog.AddColumnAsync(plan.Schema, plan.Name, column, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false), replacement, CancellationToken.None);
+                _catalog.AddColumnAsync(plan.Schema, plan.Name, column, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false), replacement, CancellationToken.None);
             return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
         }
         if (column.Identity is not null || column.Generation is { IsVirtual: false })
@@ -386,7 +386,8 @@ internal sealed partial class SqlPlanExecutor
         {
             // The catalog publishes its own copy of the replacement definition, built from the
             // same column and constraint instances, so it adopts the replacement's bindings.
-            _definitions.Adopt(await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.AddColumnAsync(plan.Schema, plan.Name, column, cancellationToken) : _catalog.AddColumnAsync(plan.Schema, plan.Name, column, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false),
+            _definitions.Adopt(await SelfCommitAsync(statement, _catalog.AddColumnAsync(
+                plan.Schema, plan.Name, column, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false),
                 replacement, CancellationToken.None);
         }
         else
@@ -404,7 +405,8 @@ internal sealed partial class SqlPlanExecutor
         {
             // The new version no longer carries the constraint, so the dropped predicate is
             // never evaluated again; it keeps the other bindings of the version it came from.
-            _definitions.Adopt(await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.DropConstraintAsync(plan.Table.Schema, plan.Table.Name, plan.ConstraintName, cancellationToken) : _catalog.DropConstraintAsync(plan.Table.Schema, plan.Table.Name, plan.ConstraintName, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false), plan.Table, CancellationToken.None);
+            _definitions.Adopt(await SelfCommitAsync(statement, _catalog.DropConstraintAsync(
+                plan.Table.Schema, plan.Table.Name, plan.ConstraintName, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false), plan.Table, CancellationToken.None);
         }
         else if (_catalog.TryGetIndex(plan.Table.ObjectId, plan.ConstraintName, out var index) && index.IsUnique)
         {

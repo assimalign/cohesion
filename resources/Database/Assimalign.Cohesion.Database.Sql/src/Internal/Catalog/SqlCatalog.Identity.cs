@@ -7,8 +7,6 @@ using System.Threading;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
-using Assimalign.Cohesion.Database.Transactions;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlCatalog
@@ -39,44 +37,6 @@ internal sealed partial class SqlCatalog
                 }
                 _sequenceDefaultGeneration = _ddlGeneration;
                 return _hasSequenceDefaults;
-            }
-        }
-    }
-    /// <summary>
-    /// Allocates through the column's owned sequence.
-    /// </summary>
-    /// <param name="table">The current table description.</param>
-    /// <param name="cancellationToken">Cancels a reservation before it enters storage admission.</param>
-    /// <returns>The next generated value.</returns>
-    /// <exception cref="ArgumentNullException">The table is null.</exception>
-    /// <exception cref="SqlCatalogException">The table is stale, has no identity, or its sequence is exhausted.</exception>
-    /// <exception cref="StorageException">The reservation cannot be persisted.</exception>
-    /// <exception cref="ObjectDisposedException">Allocation has closed.</exception>
-    /// <exception cref="TransactionAdmissionCanceledException">Cancellation interrupted a wait for a checkpoint before reservation.</exception>
-    /// <exception cref="OperationCanceledException">Reservation was canceled.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public long AllocateIdentity(SqlCatalogTable table, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(table);
-        cancellationToken.ThrowIfCancellationRequested();
-        while (true)
-        {
-            try
-            {
-                lock (Writer(allocating: true))
-                {
-                    ObjectDisposedException.ThrowIf(_allocationClosed, this);
-                    ThrowIfOffline();
-                    if (!_tables.TryGetValue((table.Schema, table.Name), out var current) || !ReferenceEquals(current.Table, table))
-                    { throw new SqlCatalogException("CS04064", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IdentityTableChanged, table.Schema, table.Name)); }
-                    if (!_identitySequences.TryGetValue(table.ObjectId, out var sequence))
-                    { throw new SqlCatalogException("CS01015", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IdentityColumnMissing, table.Schema, table.Name)); }
-                    return AllocateSequenceCore(sequence, cancellationToken);
-                }
-            }
-            catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                WaitForAdmission(cancellationToken);
             }
         }
     }

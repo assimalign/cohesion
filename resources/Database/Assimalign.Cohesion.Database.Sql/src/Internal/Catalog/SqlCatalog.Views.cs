@@ -16,17 +16,9 @@ internal sealed partial class SqlCatalog
     private const int viewRecordKind = 6;
     private readonly Dictionary<string, DefinitionSlot<SqlCatalogView>> _views = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Gets an immutable capture of persisted user views.</summary>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     public IReadOnlyList<SqlCatalogView> Views
     { get { lock (_sync) { ThrowIfOffline(); return Array.AsReadOnly(_views.Values.Select(slot => slot.Value).ToArray()); } } }
 
-    /// <summary>Finds a persisted view by SQL namespace and relation name.</summary>
-    /// <param name="schema">The SQL namespace.</param>
-    /// <param name="name">The relation name.</param>
-    /// <param name="view">The immutable definition when found.</param>
-    /// <returns>Whether the view exists.</returns>
-    /// <exception cref="StorageOfflineException">The catalog is offline.</exception>
     public bool TryGetView(string schema, string name, out SqlCatalogView view)
     {
         lock (_sync)
@@ -37,41 +29,12 @@ internal sealed partial class SqlCatalog
         }
     }
 
-    /// <summary>
-    /// Publishes a new view or replaces a view with a compatible output contract.
-    /// </summary>
-    /// <param name="view">The engine-validated canonical definition.</param>
-    /// <param name="orReplace">Whether an existing view may be replaced.</param>
-    /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>The completed durable publication.</returns>
-    /// <exception cref="ArgumentNullException">The view is null.</exception>
-    /// <exception cref="SqlCatalogException">A name collides, a dependency changed, replacement is incompatible or the record exceeds the catalog payload limit.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageException">Storage cannot persist the change.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask CreateViewAsync(SqlCatalogView view, bool orReplace = false, CancellationToken cancellationToken = default)
-        => CreateViewCoreAsync(view, orReplace, null, cancellationToken);
+    // A replacement must keep the existing output contract.
+    internal ValueTask CreateViewAsync(SqlCatalogView view, bool orReplace = false,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => CreateViewAttempt(view, orReplace, publication, cancellationToken), cancellationToken);
 
-    /// <summary>
-    /// Publishes a view and its declared-script receipt in one transaction.
-    /// </summary>
-    /// <param name="view">The engine-validated canonical definition.</param>
-    /// <param name="orReplace">Whether an existing view may be replaced.</param>
-    /// <param name="publication">The exact preceding script receipt and generation.</param>
-    /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>The completed durable publication.</returns>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-    /// <exception cref="SqlCatalogException">The definition is invalid or the publication is stale.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageException">Storage cannot persist the change.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask CreateViewAsync(SqlCatalogView view, bool orReplace, SqlCatalogScriptPublication publication, CancellationToken cancellationToken = default)
-    { ArgumentNullException.ThrowIfNull(publication); return CreateViewCoreAsync(view, orReplace, publication, cancellationToken); }
-
-    private ValueTask CreateViewCoreAsync(SqlCatalogView view, bool orReplace, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
-        => WriteAsync(() => CreateViewCoreAttempt(view, orReplace, publication, cancellationToken), cancellationToken);
-
-    private void CreateViewCoreAttempt(SqlCatalogView view, bool orReplace, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+    private void CreateViewAttempt(SqlCatalogView view, bool orReplace, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(view);
         cancellationToken.ThrowIfCancellationRequested();
@@ -147,42 +110,11 @@ internal sealed partial class SqlCatalog
             left.Type.MaxLength == right.Type.MaxLength && left.Type.Precision == right.Type.Precision && left.Type.Scale == right.Type.Scale &&
             left.Collation == right.Collation && string.Equals(left.DomainName, right.DomainName, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Drops a view, optionally cascading to dependent views.
-    /// </summary>
-    /// <param name="schema">The SQL namespace.</param>
-    /// <param name="name">The view name.</param>
-    /// <param name="cascade">Whether dependent views are removed.</param>
-    /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>The completed durable removal.</returns>
-    /// <exception cref="SqlCatalogException">The target is absent, is a table, has dependent views under RESTRICT, or a function depends on a view being removed.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageException">Storage cannot persist the change.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask DropViewAsync(string schema, string name, bool cascade = false, CancellationToken cancellationToken = default)
-        => DropViewCoreAsync(schema, name, cascade, null, cancellationToken);
+    internal ValueTask DropViewAsync(string schema, string name, bool cascade = false,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => DropViewAttempt(schema, name, cascade, publication, cancellationToken), cancellationToken);
 
-    /// <summary>
-    /// Drops a view and commits its declared-script receipt, including verified absence.
-    /// </summary>
-    /// <param name="schema">The SQL namespace.</param>
-    /// <param name="name">The view name.</param>
-    /// <param name="cascade">Whether dependent views are removed.</param>
-    /// <param name="publication">The exact preceding receipt and generation.</param>
-    /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>The completed durable removal.</returns>
-    /// <exception cref="ArgumentNullException">The publication is null.</exception>
-    /// <exception cref="SqlCatalogException">The target is invalid, has dependents, or the publication is stale.</exception>
-    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageException">Storage cannot persist the change.</exception>
-    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
-    public ValueTask DropViewAsync(string schema, string name, bool cascade, SqlCatalogScriptPublication publication, CancellationToken cancellationToken = default)
-    { ArgumentNullException.ThrowIfNull(publication); return DropViewCoreAsync(schema, name, cascade, publication, cancellationToken); }
-
-    private ValueTask DropViewCoreAsync(string schema, string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
-        => WriteAsync(() => DropViewCoreAttempt(schema, name, cascade, publication, cancellationToken), cancellationToken);
-
-    private void DropViewCoreAttempt(string schema, string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+    private void DropViewAttempt(string schema, string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (Writer())

@@ -2,14 +2,11 @@ using System;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>Immutable identity generation metadata. Counter state is stored separately.</summary>
+/// <summary>
+/// Immutable identity generation metadata. Counter state is stored separately.
+/// </summary>
 internal sealed class SqlCatalogIdentity
 {
-    /// <summary>Creates an identity description.</summary>
-    /// <param name="isAlways">Whether explicit assignments are forbidden.</param>
-    /// <param name="start">The first generated value.</param>
-    /// <param name="increment">The nonzero signed increment.</param>
-    /// <exception cref="ArgumentOutOfRangeException">The increment is zero.</exception>
     public SqlCatalogIdentity(bool isAlways, long start = 1, long increment = 1)
     {
         ArgumentOutOfRangeException.ThrowIfZero(increment);
@@ -23,10 +20,8 @@ internal sealed class SqlCatalogIdentity
     [global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]
     internal SqlSequenceOptions? Options { get; init; }
 
-    /// <summary>Gets whether explicit assignments are forbidden.</summary>
+    // Whether explicit assignments are forbidden.
     public bool IsAlways { get; }
-    /// <summary>Gets the first generated value.</summary>
     public long Start { get; }
-    /// <summary>Gets the increment.</summary>
     public long Increment { get; }
 }

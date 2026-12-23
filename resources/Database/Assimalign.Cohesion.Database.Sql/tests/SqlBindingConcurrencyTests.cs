@@ -386,7 +386,7 @@ public sealed class SqlBindingConcurrencyTests
         [
             new SqlCatalogConstraint("ck_binding", SqlCatalogConstraintKind.Check, [], checkExpression: "review_gate(1) > 0",
                 checkFunctionCalls: [SqlDefinitionBinder.Key(function)]),
-        ], DatabaseObjectOwner.Adhoc, null, cancellationToken: CancellationToken.None);
+        ], null, cancellationToken: CancellationToken.None);
         await database.Catalog.PublishTableAsync(table, [], [], cancellationToken: CancellationToken.None);
         return table;
     }

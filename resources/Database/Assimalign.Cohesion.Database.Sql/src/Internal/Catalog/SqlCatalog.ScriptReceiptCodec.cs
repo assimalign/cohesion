@@ -82,9 +82,6 @@ internal sealed partial class SqlCatalog
         }
 
         // Input is one receipt in logical order. Do not sort, skip or coalesce records here.
-        internal static SqlCatalogScript Decode(IReadOnlyList<byte[]> records)
-            => Decode(records, out _);
-
         internal static SqlCatalogScript Decode(IReadOnlyList<byte[]> records, out int recordIndex)
         {
             int position = 0;

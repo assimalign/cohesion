@@ -77,15 +77,15 @@ public sealed class SqlDdlCrashOutcomeTests
     }
 
     /// <summary>
-    /// Trace direct publication independently of the executor's two-step table creation.
+    /// A sequence definition, its identity and the generation share one catalog commit.
     /// </summary>
     /// <param name="durability">The crash model used by the captured journal images.</param>
     /// <returns>The asynchronous test.</returns>
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - CreateTable: Direct catalog creation consumes its identity with the table")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - CreateSequence: Publication consumes its identity with the sequence")]
     [InlineData(StorageCommitDurability.Synchronous)]
     [InlineData(StorageCommitDurability.Grouped)]
     [InlineData(StorageCommitDurability.None)]
-    public async Task CreateTableAsync_DirectCatalogWrite_ShouldPublishOneGenerationWithItsIdentityAsync(StorageCommitDurability durability)
+    public async Task CreateSequenceAsync_CatalogWrite_ShouldPublishOneGenerationWithItsIdentityAsync(StorageCommitDurability durability)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
@@ -98,8 +98,7 @@ public sealed class SqlDdlCrashOutcomeTests
 
         // Act
         using var points = storage.RecordCrashPoints();
-        await catalog.CreateTableAsync("dbo", "items", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32))],
-            cancellationToken: token);
+        await catalog.CreateSequenceAsync("dbo", "items", new(), token);
         points.Dispose();
 
         // Assert
@@ -108,9 +107,10 @@ public sealed class SqlDdlCrashOutcomeTests
         {
             await using var reopened = CreateEngine(points.Open(point));
             var recovered = (await reopened.OpenDatabaseAsync("db", token)).Catalog;
-            bool present = recovered.TryGetTable("dbo", "items", out var table);
+            var sequence = recovered.FindSequence("dbo", "items");
+            bool present = sequence is not null;
             observed.Add(present);
-            if (present) { table.ObjectId.ShouldBe(next); }
+            if (sequence is not null) { sequence.ObjectId.ShouldBe(next); }
             recovered.NextReservedIdentity.ShouldBe(present ? next + 1 : next);
             recovered.DdlGeneration.ShouldBe(present ? generation + 1 : generation);
             recovered.GetPendingTableReclamations().ShouldBeEmpty();

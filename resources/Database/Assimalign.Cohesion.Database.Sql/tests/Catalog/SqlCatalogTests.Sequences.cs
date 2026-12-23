@@ -20,7 +20,7 @@ public partial class SqlCatalogTests
         // Arrange
         var (catalog, harness) = OpenFresh();
         await catalog.CreateSchemaAsync(new SqlCatalogNamespace("dbo"));
-        var table = await catalog.ReserveTableAsync("dbo", "shared", [Column("id", DatabaseType.Int64)], [], [], DatabaseObjectOwner.Adhoc, null);
+        var table = await catalog.ReserveTableAsync("dbo", "shared", [Column("id", DatabaseType.Int64)], [], [], null);
         var sequence = await catalog.CreateSequenceAsync("dbo", "shared", new());
         ulong generation = catalog.DdlGeneration;
 

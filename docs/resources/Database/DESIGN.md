@@ -220,9 +220,24 @@ govern these public types.
 | Blob | `BlobDatabase` | containers of streamed large objects (`BlobContainer`) + metadata catalog | [Container API](../../../resources/Database/Assimalign.Cohesion.Database.Blob/docs/DESIGN.md#sessions-concurrency-and-ownership) |
 | KeyValuePair | `KeyValueDatabase` | one ordered key space, point and range operations | [Typed requests and wire commands](../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#typed-execution-and-the-wire-command-grammar) |
 
-Each model project includes Catalog (schema/metadata and constraint enforcement), Storage (model-specific layouts over the shared kernel), and future model-specific authorization. Public types retain their existing Catalog/Storage namespaces in root feature folders; internal types declare the model RootNamespace plus `.Internal`, under `Internal/Catalog` and `Internal/Storage`. All Blob catalog types are internal. KeyValuePair keeps its index registrations and entry-space format marker in `src/Internal/Catalog/` and exposes only `KeyValueCatalogException` in `src/Catalog/`. The code dependency direction is engine → Catalog → Storage → shared kernel. Storage must use no Catalog or engine types, and Catalog must use no engine types; every model owns a Roslyn semantic architecture test over its actual compiler inputs. Generated resource accessors and assembly metadata are common infrastructure. `.Language` (where a language exists), `.Client`, SQL `.Schema` and optional `.Tcp` stay separate projects.
+Each model assembly includes a catalog for schema and metadata and a storage
+component for model-specific layouts over the shared kernel. Internal types under
+`src/Internal/Catalog/` and `src/Internal/Storage/` use the model namespace plus
+`.Internal`. Public storage types live in `src/Storage/`.
 
-**Layout verdict (owner-directed model consolidation, 2026-10-20):** Catalog and Storage are components inside their model assembly; the empty model Security projects and Cache Catalog/Storage placeholders are removed. Folder boundaries and semantic tests preserve the former assembly dependency direction. This is an assembly-identity API break for every formerly public satellite type, with no member, namespace, diagnostic, wire or disk-format change. `Database.Embedded` is the in-process consumption facade for the platform data layer (R10).
+SQL and KeyValuePair have internal catalogs. KeyValuePair keeps its index registrations
+and entry-space format marker in `src/Internal/Catalog/`. Each of these catalogs exposes
+only its exception, `SqlCatalogException` or `KeyValueCatalogException`, in the model
+namespace under `src/Exceptions/`. Documents and Graph also expose public catalog types
+in `src/Catalog/`. The Blob catalog is entirely internal.
+
+The dependency direction is engine → Catalog → Storage → shared kernel. Storage
+must use no catalog or engine types, and the catalog must use no engine types.
+Each model tests the resolved symbols of its actual compiler inputs with Roslyn,
+including the catalog exceptions in the catalog layer. Generated resource accessors
+and assembly metadata are common infrastructure. `.Language` (where implemented),
+`.Client`, SQL `.Schema` and optional `.Tcp` are separate projects.
+`Database.Embedded` is the in-process consumption facade for the platform data layer (R10).
 
 #### Database names and their files (#1392)
 
@@ -731,7 +746,7 @@ Everything under `resources/Database/` builds with `IsAotCompatible=true` (area 
 
 | Decision | Why |
 |---|---|
-| Consolidate each model's Catalog, Storage and empty Security satellites into its engine (2026-10-20) | Supersedes the original decision to retain the scaffold matrix. The consolidation preserved public Catalog/Storage namespaces and members. Roslyn architecture tests enforce the component direction and external-assembly limits. Language, Protocol, Client, SQL Schema and optional Tcp remain separate projects. |
+| Keep Catalog and Storage in each model assembly (2026-10-20) | Roslyn architecture tests enforce component direction and external-assembly limits. Language, Protocol, Client, SQL Schema and optional Tcp are separate projects. |
 | Transactions as its own kernel project (not inside Storage or Execution) | ACID is the platform's defining requirement (R1); the MVCC/lock/snapshot machinery has consumers in every engine and a different change cadence than page I/O. |
 | One shared wire protocol, model-agnostic server | Five per-model servers would quintuple the security surface. Model semantics live in message payloads (and per-model clients), not in transport framing. |
 | Protocol project split from the server runtime | The client core must speak the protocol without referencing server internals; value-object frames are testable without sockets. |

@@ -1,4 +1,3 @@
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 [global::System.Diagnostics.DebuggerDisplay("SqlDropIndexPlan")]
