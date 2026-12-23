@@ -56,8 +56,13 @@ internal sealed partial class SqlPlanner
         if (views.Length == 0 && functions.Length == 0) { return; }
         var current = catalog.CaptureSnapshot();
         var updated = views.ToDictionary(view => SqlObjectIdentity.View(view.Schema, view.Name), StringComparer.OrdinalIgnoreCase);
-        var snapshot = new SqlCatalogSnapshot(
-            current.Tables.Select(table => table.ObjectId == replacement.ObjectId ? replacement : table),
+        // Another table can take the new name while the rename prepares. Publication refuses that. In this
+        // image the name means the renamed table, so the rename does not fail earlier on a wrong binding.
+        var tables = current.Tables.Where(table => table.ObjectId == replacement.ObjectId ||
+                !table.Schema.Equals(replacement.Schema, StringComparison.OrdinalIgnoreCase) ||
+                !table.Name.Equals(replacement.Name, StringComparison.OrdinalIgnoreCase))
+            .Select(table => table.ObjectId == replacement.ObjectId ? replacement : table);
+        var snapshot = new SqlCatalogSnapshot(tables,
             [], current.DefaultCollation, current.Functions, current.Domains, current.Namespaces,
             current.Views.Select(view => updated.GetValueOrDefault(SqlObjectIdentity.View(view.Schema, view.Name), view)));
         var planner = new SqlPlanner(catalog, null, environment, token)

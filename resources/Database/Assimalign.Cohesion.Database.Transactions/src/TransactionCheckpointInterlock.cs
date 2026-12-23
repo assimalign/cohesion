@@ -719,7 +719,8 @@ public sealed class TransactionCheckpointInterlock
 
     // SQL order: model grants -> TruncateSnapshotGate when needed -> catalog
     // writer -> admission semaphore. The image monitor is a leaf, released before
-    // storage work (log -> transaction/header locks -> page/pool latches).
+    // storage work (log -> transaction/header locks -> page/pool latches), except
+    // that a failed publication takes its storage offline under it.
     // _state never spans storage work. A SQL waiter may retain model grants,
     // a snapshot pin, the DDL metadata lease and a script's apply lease. It holds
     // no admission semaphore, catalog writer or image monitor, TruncateSnapshotGate,
