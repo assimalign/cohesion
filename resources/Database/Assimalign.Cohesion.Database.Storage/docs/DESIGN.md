@@ -451,19 +451,16 @@ make an intact file appear short. Open reconstructs the map from the actual file
 creation checks verify a slot from page-zero bytes. Both require the slot magic, a valid
 CRC-32C, a positive generation, non-negative floors and a consistent anchor description.
 Storage also checks the identity, reads the referenced anchor chain and checks journal
-coverage after a read failure. SQL and KeyValuePair read the slot ranges individually and treat an
-unreadable slot as unverified. Storage decides which checkpoint is usable before the model
-checks creation state.
+coverage after a read failure. Storage decides which checkpoint is usable. SQL and
+KeyValuePair read the slot ranges individually to check creation and propagate a read
+failure unless the other slot proves that the creation checkpoint finished.
 
 Open reads page 0 in two independent 4 KiB halves (#1270), completing short reads within
 each half. An `IOException` or `StorageIOException` (including a premature zero-byte read)
-invalidates that whole half, including any partially read
-bytes; the other slot can supply the identity and checkpoint state. If no slot verifies,
-the open throws page-0 `StorageCorruptionException` (`CK06003`) when a completely read
-half has a damaged slot, attaching the other half's read error as its inner exception so
-`StorageCorruptionException.Find` and the engine corruption translation recognize it.
-If both halves are unreadable, no checksum damage is established and the original I/O
-failure is preserved. A recovered leading half uses the existing deferred identity
+invalidates that whole half, including any partially read bytes. If no slot verifies,
+open rethrows the first read failure because the unreadable half may hold the only
+valid slot. With both halves readable, two invalid slots in a recognized storage file
+mean page-0 corruption (`CK06003`). A recovered leading half uses deferred identity
 repair on the next slot-0 write. This extends the existing self-contained-header design
 from Voron (`src/Voron/Impl/FileHeaders/HeaderAccessor.cs:71-86`) to a sector read failure.
 
@@ -474,9 +471,8 @@ with the same complete anchor. A newer idle checkpoint with the same floor and a
 too; equal floors mean no journal records were discarded between the two generations, so only
 the newer generation's higher `SequenceFloor` (reservations that stamped nothing) is lost. Checkpoints truncate their entire prefix, so this record must be first. The proof
 runs before recovery writes any pages. An empty/torn prefix, or a newer checkpoint with a different floor or anchor,
-proves nothing; open rethrows the header read error without writing either file. This is an I/O
-refusal when the readable slot verifies, distinct from an unrecoverable page 0 with known
-checksum damage. Every accepted fallback emits Warning `HeaderReadFallback` (18), including
+proves nothing. Open then rethrows the header read error without writing either file.
+Every accepted fallback emits Warning `HeaderReadFallback` (18), including
 consecutive opens; a device degradation must not silently roll back the checkpoint anchor
 or sequence floor. `StorageHeaderReadTests` exercises both slot orders, journal truncation,
 empty journals, both coverage proofs, warning payloads, rows and sequence monotonicity.
@@ -531,9 +527,9 @@ Page 0 (8 KiB)
   open takes the identity from the newest valid slot, and the next write to slot 0 rewrites
   page 0's whole leading 4 KiB block (page header, identity block, slot 0) in one write. The
   repair waits for a slot-0 write because writing the identity block beside a slot-1 write
-  would put the newest slot, slot 0, at risk of the very loss the copy guards against. A
-  page 0 with neither a verified identity block nor a valid slot is refused: as not a
-  storage file when its magic is wrong, as corruption otherwise.
+  would put the newest slot, slot 0, at risk of the very loss the copy guards against. If
+  both halves were read and neither the identity block nor a slot verifies, open rejects
+  the file as unrecognized when its magic is wrong and reports corruption otherwise.
 - **Page 0 never enters the buffer pool**, and its page-level checksum is zero ("never
   stamped"): a slot write changes only the slot, so a page checksum would be stale after
   every header write. The identity block and the slots carry their own checksums instead.
@@ -653,7 +649,10 @@ throughput and verified engine reads.
 
 Storage file opening accepts an `IFileSystem`; omitting it selects the physical
 file system. Data, backup, and journal files are opened with `OpenHandle`, which
-returns the explicit `IFileSystemFileHandle` contract. The buffer pool and recovery
+returns the explicit `IFileSystemFileHandle` contract. To report a failure to create
+or open a file as I/O, `StorageFileSystem.OpenHandle` wraps a `FileSystemException`
+in an `IOException` with the same message and the original exception as its cause,
+and lets other exceptions pass through. The buffer pool and recovery
 pass page offsets to its positional reads and writes through `StorageStream`.
 Their I/O does not depend on a shared stream cursor; the pool's existing locking,
 page layout, and write-ahead ordering remain unchanged.

@@ -98,8 +98,12 @@ public sealed class SqlCatalogReclamationTests
             transaction.Commit();
         }
 
-        // Act / Assert
-        Should.Throw<InvalidDataException>(() => SqlTestCatalog.Open(storage));
+        // Act
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");
+        failure.Message.ShouldContain("pending reclamation", Case.Sensitive);
     }
 
     private static MemoryStream Copy(MemoryStream original)

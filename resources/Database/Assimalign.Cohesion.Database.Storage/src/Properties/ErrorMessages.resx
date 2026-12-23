@@ -9,7 +9,6 @@
   <data name="PageNotAllocated" xml:space="preserve"><value>Page {0} is not allocated.</value></data>
   <data name="PageOverflowOutOfBounds" xml:space="preserve"><value>Page {0} declares an overflow area of {1} bytes, which does not fit its {2}-byte buffer.</value></data>
   <data name="HeaderBlockIncomplete" xml:space="preserve"><value>Invalid storage file: the header block at offset {0} ended before 4096 bytes were read.</value></data>
-  <data name="HeaderSlotsUnreadableOrDamaged" xml:space="preserve"><value>Invalid storage file: neither header slot of page 0 validates; one half could not be read and the other is damaged.</value></data>
   <data name="TransactionStorageMismatch" xml:space="preserve"><value>Storage transaction {0} belongs to storage '{1}' and cannot be used by storage '{2}'.</value></data>
   <data name="RecordCorrupt" xml:space="preserve"><value>Corrupt record at page {0}, slot {1}: {2}</value></data>
   <data name="TempDirectoryEmpty" xml:space="preserve"><value>A dedicated temporary directory is required.</value></data>

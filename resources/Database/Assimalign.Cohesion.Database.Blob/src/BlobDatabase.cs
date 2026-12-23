@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -301,7 +300,7 @@ public sealed class BlobDatabase : DatabaseInstance
         TransactionDeadlockException => DatabaseTransactionDeadlockException.CreateEngineDeadlock(error),
         TransactionAbortedException => DatabaseTransactionAbortedException.CreateEngineAbort("CB04001", error),
         TransactionCommitUnconfirmedException unconfirmed => DatabaseTransactionCommitUnconfirmedException.Create(OfflineCode, Name, unconfirmed),
-        _ when DatabaseFailure.Find<IOException>(error) is not null || DatabaseFailure.Find<Assimalign.Cohesion.Database.Storage.StorageException>(error) is not null => CodedFailure("CB06005", error),
+        _ when DatabaseFailure.IsStorageOperationFailure(error) => CodedFailure("CB06005", error),
         BlobUploadException => CodedFailure(BlobUploadException.Code, error),
         BlobCatalogException catalog => CodedFailure("CB06006", catalog),
         _ => error,

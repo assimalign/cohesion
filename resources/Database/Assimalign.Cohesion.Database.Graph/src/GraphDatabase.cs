@@ -129,7 +129,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
             GraphStore.EnsureIndexFormat(storage);
             GraphCatalog.EnsureFormat(storage);
         }
-        catch (GraphCatalogException exception)
+        catch (GraphCatalogException exception) when (exception.Diagnostics.Count != 0)
         {
             if (exception.Diagnostics is [{ Code: "CG06019" }, ..])
             {

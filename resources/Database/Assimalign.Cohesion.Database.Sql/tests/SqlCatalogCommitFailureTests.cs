@@ -62,15 +62,14 @@ public sealed class SqlCatalogCommitFailureTests
         false, body, [], DatabaseObjectOwner.Adhoc, null);
 
     /// <summary>
-    /// Database creation and explicit transactions report a failed catalog publication
-    /// to the caller as an unconfirmed commit.
+    /// A publication failure reports a failed create or an unconfirmed statement commit.
     /// </summary>
     /// <param name="create">Whether to fail creation or a sequence reservation.</param>
     /// <returns>The asynchronous test.</returns>
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - A catalog publication failure reaches the caller as an unconfirmed commit")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - A failed catalog publication reports the affected operation")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Publish_CatalogFailure_ShouldReportUnconfirmedCommitAsync(bool create)
+    public async Task Publish_CatalogFailure_ShouldReportTheOperationAsync(bool create)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -85,11 +84,11 @@ public sealed class SqlCatalogCommitFailureTests
         var injected = new InvalidOperationException("Catalog publication failed.");
 
         // Act
-        DatabaseTransactionCommitUnconfirmedException error;
+        DatabaseException error;
         SqlCatalog.PublicationFault = injected;
         try
         {
-            error = await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () =>
+            error = await Should.ThrowAsync<DatabaseException>(async () =>
             {
                 if (session is null) { await engine.CreateDatabaseAsync("db", token); }
                 else { await session.ExecuteAsync("SELECT nextval('s')", cancellationToken: token); }
@@ -98,7 +97,9 @@ public sealed class SqlCatalogCommitFailureTests
         finally { SqlCatalog.PublicationFault = null; }
 
         // Assert
-        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
+        if (create) { error.ShouldBeOfType<DatabaseException>(); }
+        else { error.ShouldBeOfType<DatabaseTransactionCommitUnconfirmedException>(); }
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(create ? "CS06041" : "CS04004");
         var offline = error.InnerException.ShouldBeOfType<StorageOfflineException>();
         offline.CommitRecordWritten.ShouldBeTrue();
         offline.InnerException.ShouldBeSameAs(injected);

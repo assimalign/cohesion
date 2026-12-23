@@ -43,13 +43,13 @@ public partial class SqlCatalogTests
         long journalBefore = journal.Length;
         // Act
         SqlCatalog? restored = null;
-        Exception? failure = null;
-        if (liveCollision) { failure = Should.Throw<Exception>(() => SqlTestCatalog.Open(storage)); }
+        SqlCatalogException? failure = null;
+        if (liveCollision) { failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)); }
         else { restored = SqlTestCatalog.Open(storage); }
         // Assert: compare every kind/location/value, not only the visible catalog.
         ReadRecords(storage).ShouldBe(before);
         journal.Length.ShouldBe(journalBefore);
-        if (failure is not null) { failure.ShouldBeOfType<InvalidDataException>(); }
+        if (failure is not null) { failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059"); }
         if (restored is not null)
         {
             restored.Sequences.ShouldBeEmpty();

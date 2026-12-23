@@ -184,8 +184,9 @@ preserving declaration metadata and evaluation order when groups split during in
 ## Engine failure diagnostics (#1247, #1364)
 
 An engine error code always appears in `Diagnostics`. Embedded and wire messages both carry plain explanatory text.
-Classification searches inner exceptions and every aggregate branch. A wrapped `IOException`
-is still I/O. Corruption takes precedence over I/O, and existing coded failures are retained.
+Classification searches inner exceptions and every aggregate branch. Both `IOException` and
+`UnauthorizedAccessException` count as I/O, even when access denial has no inner exception.
+Corruption takes precedence over I/O, and existing coded failures are retained.
 `DatabaseCorruptionException.Create` also accepts the genuine index-corruption variant:
 it retains the `IndexCorruptionException` and page, leads with `CK06003`, and carries
 `CK06102` plus the engine's model code as additional diagnostics. This owning-root operation
@@ -201,6 +202,28 @@ The abort remains a base because the shipped deadlock exception derives from it.
 Under statement atomicity a hard deadlock refuses the statement; the explicit victim
 transaction stays active with earlier work and locks until its caller rolls it back.
 
+### Create and open failures
+
+The same rules apply to direct calls, databases declared on the builder and opens during
+enumeration. Each model calls the shared `DatabaseFailure` translator after releasing its
+registry lock and cleaning up the failed attempt. The model supplies the diagnostic codes
+and the mapping for catalog failures that do not carry a database diagnostic themselves.
+
+| Cause | `CreateDatabaseAsync` | `OpenDatabaseAsync` |
+|---|---|---|
+| Invalid argument, cancellation, disposed engine, occupied or absent name | Keep the operation's own exception | Keep the operation's own exception |
+| Coded refusal, including unfinished creation, busy files, unsafe directory, unsupported format or malformed catalog | Keep the refusal | Keep the refusal |
+| Damaged page, record or index | `DatabaseCorruptionException` with `CK06003` | `DatabaseCorruptionException` with `CK06003` |
+| Other I/O, `StorageException` or `IndexException`, direct or wrapped | `DatabaseException` with the model's storage code and advice to create again | `DatabaseException` with the model's storage code and advice to retry `OpenDatabaseAsync` |
+| Storage went offline, with or without a written commit record | Same storage failure as above | `DatabaseOfflineException` with the model's offline code |
+| Any other failure, including a programming error or memory exhaustion | Propagate unchanged | Propagate unchanged |
+
+An I/O failure inside a catalog or index-registration wrapper keeps the storage code.
+The storage diagnostic names the database and the failed operation. Its exception retains
+the cause. Once the condition is resolved, a fresh create can report an unfinished creation
+with its own remedy. Reopening lets recovery decide which commits survived. The distinction
+between a refused statement and an unconfirmed commit applies to work on a published database.
+
 ## Storage corruption (#1160)
 
 Storage corruption is `CK06003` (#1160). The engine translates a
@@ -215,7 +238,7 @@ reserves zero headers for entirely zero pages and identifies reclaimed pages sep
 Corruption translation searches coded inner exceptions and every aggregate branch with
 `StorageCorruptionException.Find`; an existing `DatabaseCorruptionException` is retained.
 This applies to read/statement and transaction failures as well as synchronous and deferred
-create/open failures. A refused open retains any existing model diagnostics in addition to the
+create/open failures. A failed create or open retains existing model diagnostics in addition to the
 outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
 (`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
 the inner cause, preserving its page context. Graph sends the cause diagnostics after
@@ -573,6 +596,16 @@ automatic restart and explicit drop. A conflict reports `CK06008`, names the
 database and asks the caller to close the other engine or process and retry.
 A complete database can coexist with unrelated files, subdirectories and file
 links. Its busy check covers only this model's files.
+
+Only `FileNotFoundException` and `DirectoryNotFoundException` mean an entry is absent.
+Create, open and drop report `CK06004` for a failed lookup, a non-directory at
+the database path or a link whose target cannot be inspected. Listing looks for
+the model's data file under each valid storage name. It skips entries without
+one, including ordinary files, links to files and dangling links, and reports
+`CK06004` if the lookup fails. All four operations leave the files in place for
+a retry on inspection failure. Drop closes an open database before inspecting
+its files, so a refused drop leaves the database closed.
+
 An ordinary open keeps the engine's normal `FileShare.Read` sharing. The first
 look runs only for a regular primary of at most two pages when both sidecars
 are absent or empty. It reads page 0 and, if needed, the body of page 1 using
@@ -1244,10 +1277,10 @@ consumers deserve to catch that kind precisely rather than parse messages; on
 the wire both remain `ExecutionFailure` with a precise message).
 `DatabaseTransactionCommitUnconfirmedException` is the non-retryable outcome of a
 commit whose record was written but whose fsync failed: the work may have committed,
-so retrying it could apply it twice. `DatabaseOfflineException` (#1243) is what every
-operation gets after such a failure, or after any failed fsync of a database's journal
-or data files: the storage stopped writing (the storage's `StorageOfflineException`,
-`CK06002`, is its inner exception), and the database refuses everything until
+so retrying it could apply it twice. On a published database, `DatabaseOfflineException`
+(#1243) is what every later operation gets after such a failure, or after any failed
+fsync of the journal or data file. The storage stops writing. Its `StorageOfflineException`
+(`CK06002`) is the inner exception. The database refuses further operations until
 `DatabaseEngine.OpenDatabaseAsync` reopens it and recovery decides the unconfirmed
 commit — PostgreSQL's `PANIC` on a failed WAL fsync, scoped to one database instead of
 the process. Its diagnostic carries the model code in `Diagnostics[0].Code`, one of `CS04004`,
@@ -1259,11 +1292,11 @@ message names what failed from the storage's typed `StorageOfflineException.Caus
 `JournalSizeLimit` when the engine gave up on the database, owner decision 25: "its
 checkpoints kept failing and its engine gave up on it (…)"; the root words each cause itself,
 so callers tell the causes apart by the enum, never by the text). An
-operation that committed by itself (a self-committing statement such as SQL DDL that committed a
-durable bracket of its own, or any storage bracket whose commit record was written before the
-flush failed, `StorageOfflineException.CommitRecordWritten`) is never reported as refused,
-because its work can survive the reopen; one that committed nothing is refused (#1272: SQL
-records each durable self-commit per statement, so the classification is exact).
+operation on a published database that committed by itself (a self-committing statement such as
+SQL DDL that committed a durable bracket of its own, or a storage bracket whose commit record
+was written before the flush failed, `StorageOfflineException.CommitRecordWritten`) is
+reported as unconfirmed because its work can survive the reopen. An operation that committed
+nothing is refused. SQL records each durable self-commit per statement (#1272).
 `DatabaseTransactionCommitUnconfirmedException` has two factories, and every unconfirmed commit
 in every model goes through one of them, so its Diagnostics always carry the model's code
 (owner decision 24 of 2026-10-06, #1272): `Create(code, database, StorageOfflineException)` for

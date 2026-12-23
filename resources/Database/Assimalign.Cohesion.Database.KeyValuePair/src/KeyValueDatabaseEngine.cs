@@ -378,6 +378,7 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     /// <exception cref="DatabaseException">
     /// The database already exists, a sidecar may hold durable state (CV06104), creation is
     /// incomplete (CV06106), or another engine holds the files (CK06008).
+    /// A storage operation failed or the storage went offline during creation with code <c>CV06105</c>.
     /// </exception>
     public new async ValueTask<KeyValueDatabase> CreateDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (KeyValueDatabase)await base.CreateDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
@@ -393,13 +394,16 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was opened.</exception>
-    /// <exception cref="DatabaseNotFoundException">The database does not exist.</exception>
-    /// <exception cref="DatabaseException">Creation is incomplete (<c>CV06106</c>), or a file set or the entry-space format of the database was refused.</exception>
+    /// <exception cref="DatabaseNotFoundException">The database does not exist, or it is declared and its creation did not finish.</exception>
+    /// <exception cref="DatabaseException">
+    /// Creation is incomplete (<c>CV06106</c>), or a file set or the entry-space format of the database was refused.
+    /// A storage operation failed (<c>CV06105</c>).
+    /// </exception>
+    /// <exception cref="DatabaseOfflineException">Storage went offline during open (<c>CV06102</c>). Reopen to run recovery.</exception>
     /// <remarks>
     /// A database a holder closed is forgotten once its close ends (owner decision 33, #1289), and
     /// this opens it again, with recovery over its files, in memory as on disk. An open that finds
-    /// the close still running waits for it to end first. Until that decision the engine returned
-    /// the closed instance, which refused every session.
+    /// the close still running waits for it to end first.
     /// </remarks>
     public new async ValueTask<KeyValueDatabase> OpenDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (KeyValueDatabase)await base.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
@@ -451,25 +455,12 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     protected override ValueTask<DatabaseInstance> CreateDatabaseCoreAsync(DatabaseName name, object? creationState, CancellationToken cancellationToken)
     {
         try { return CreateDatabaseFiles(name, cancellationToken); }
-        catch (Exception error) when (StorageCorruptionException.Find(error) is null
-            && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexCorruptionException>(error) is { } corruption)
+        catch (Exception error)
         {
-            throw DatabaseCorruptionException.Create(name, corruption, [new Types.Diagnostic
-            { Code = "CV06105", Message = error.Message, Severity = Types.DiagnosticSeverity.Error }]);
-        }
-        catch (Exception error) when (error is not (DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException)
-            && StorageCorruptionException.Find(error) is null && StorageOfflineException.Find(error) is { } offline)
-        {
-            throw offline.CommitRecordWritten
-                ? DatabaseTransactionCommitUnconfirmedException.Create(KeyValueDatabase.OfflineCode, name, offline)
-                : DatabaseOfflineException.Create(KeyValueDatabase.OfflineCode, name, offline);
-        }
-        catch (Exception error) when (StorageCorruptionException.Find(error) is null && DatabaseFailure.IsStorageFailure(error)
-            && error is not DatabaseException { Diagnostics.Count: > 0 })
-        {
-            string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseCreationFailed, name, error.Message);
-            throw new DatabaseException(message, [new Types.Diagnostic
-            { Code = "CV06105", Message = message, Severity = Types.DiagnosticSeverity.Error }], error);
+            var failure = DatabaseFailure.TranslateOpenFailure<KeyValueCatalogException>(
+                name, create: true, error, "CV06105", KeyValueDatabase.OfflineCode);
+            if (failure is null) { throw; }
+            throw failure;
         }
     }
 
@@ -505,28 +496,12 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     protected override ValueTask<DatabaseInstance> OpenDatabaseCoreAsync(DatabaseName name, CancellationToken cancellationToken)
     {
         try { return OpenDatabase(name, cancellationToken); }
-        catch (Exception exception) when (StorageCorruptionException.Find(exception) is null
-            && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexCorruptionException>(exception) is { } indexCorruption)
+        catch (Exception error)
         {
-            var refusal = DatabaseCorruptionException.Create(name, indexCorruption, [new Types.Diagnostic
-            { Code = "CV06105", Message = exception.Message, Severity = Types.DiagnosticSeverity.Error }]);
-            throw refusal;
-        }
-        catch (Exception exception) when (exception is not (DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException)
-            && StorageCorruptionException.Find(exception) is null && StorageOfflineException.Find(exception) is { } offline)
-        {
-            throw offline.CommitRecordWritten
-                ? DatabaseTransactionCommitUnconfirmedException.Create(KeyValueDatabase.OfflineCode, name, offline)
-                : DatabaseOfflineException.Create(KeyValueDatabase.OfflineCode, name, offline);
-        }
-        catch (Exception exception) when (StorageCorruptionException.Find(exception) is null
-            && DatabaseFailure.IsStorageFailure(exception)
-            && exception is not DatabaseException { Diagnostics.Count: > 0 })
-        {
-            string message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.DatabaseOpenFailed, name, exception.Message);
-            throw new DatabaseException(message, [new Types.Diagnostic
-            { Code = "CV06105", Message = message, Severity = Types.DiagnosticSeverity.Error }], exception);
+            var failure = DatabaseFailure.TranslateOpenFailure<KeyValueCatalogException>(
+                name, create: false, error, "CV06105", KeyValueDatabase.OfflineCode);
+            if (failure is null) { throw; }
+            throw failure;
         }
     }
 
@@ -580,18 +555,8 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
 
     private ValueTask<DatabaseInstance> OpenFiles(DatabaseName name, bool resume, CancellationToken cancellationToken)
     {
-        try
-        {
-            var storage = _strategy.OpenStorage(name, resume: resume);
-            return PublishDatabase(name, storage, recover: true, resume, cancellationToken);
-        }
-        catch (StorageFormatException exception)
-        {
-            string message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.EngineRefuseStorageFormatDatabase, name, exception.Message);
-            throw new DatabaseException(message, [new Types.Diagnostic
-            { Code = StorageFormatException.ErrorCode, Message = message, Severity = Types.DiagnosticSeverity.Error }], exception);
-        }
+        var storage = _strategy.OpenStorage(name, resume: resume);
+        return PublishDatabase(name, storage, recover: true, resume, cancellationToken);
     }
 
     private ValueTask<DatabaseInstance> PublishDatabase(DatabaseName name, KeyValueStorage storage,

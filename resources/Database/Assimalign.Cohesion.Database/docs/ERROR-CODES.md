@@ -126,8 +126,8 @@ clean Ready certification avoids a reset exchange. No new diagnostic identity is
 
 Identity integration corrections (#1717) preserve CS02002 for allocator exhaustion, including
 column-context wrapping, and CS04067 for an identity incarnation removed during planning.
-CS06061 remains a persisted sequence metadata failure; live/retired owner collisions retain
-their existing catalog refusal, and admission is read-only even on malformed images. OVERRIDING
+CS06061 reports malformed persisted sequence metadata. Catalog admission checks for live and
+retired owner collisions before writing even on malformed images. OVERRIDING
 USER performs binding and assignment checks before discarding an input, retaining their existing
 diagnostics. Unknown literals under CAST retain CS02022 (22P02) for invalid text; existing
 constant-fold failures also propagate before discard. Typed numeric casts and volatile inputs
@@ -348,7 +348,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS04001 | Transactions/locking |
 | CS04002 | Transactions/locking |
 | CS04003 | Transactions/locking |
-| CS04004 | Transactions/locking |
+| CS04004 | Transactions/locking — storage went offline during open or while the database was in use |
 | CS04005 | Transactions/locking |
 | CS04006 | Transactions/locking |
 | CS04021 | Transactions/locking |
@@ -426,7 +426,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
 | CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
-| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 51. The marker check precedes any file write |
+| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 51, checked before any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.
@@ -550,10 +550,10 @@ payload accepts rows plus a matching affected count without capability negotiati
 | CD04101 | Transactions/locking |
 | CD05001 | Execution/budgets |
 | CD05015 | Execution/budgets — constructor, SELECT projection or result formatter depth, including its row wrapper (#1731) |
-| CD06102 | Storage/durability |
+| CD06102 | Storage/durability — storage went offline during open or while the database was in use |
 | CD06103 | Storage/durability |
-| CD06104 | Storage/durability |
-| CD06105 | Storage/durability |
+| CD06104 | Storage/durability — storage operation failure, including denied access, ordinary index failure during create or open, or storage going offline during creation |
+| CD06105 | Storage/durability — malformed or unsupported catalog or index metadata, including a repeated index registration |
 
 ## Graph
 
@@ -645,8 +645,8 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05031 | Internal statement lookup unexpectedly lacks its key; original cause is retained |
 | CG05032 | EXCEPT or INTERSECT retained frames/rows/hash state exceeds the statement memory budget |
 | CG05033 | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
-| CG06006 | Storage/durability, including malformed catalog index records, invalid point extents and invalid vector dimensions or similarities |
-| CG06012 | Storage/durability |
+| CG06006 | Storage/durability — storage or index failure, including denied access and storage going offline during creation. Also reports malformed catalog index records, invalid point extents and invalid vector dimensions or similarities |
+| CG06012 | Storage/durability — storage went offline during open or while the database was in use |
 | CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
 | CG06018 | Storage/durability |
 | CG06019 | Format — the graph catalog record version differs from 9. Recreate the database. The engine has no legacy reader |
@@ -661,11 +661,11 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CB02007 | Values/types |
 | CB04001 | Transactions/locking |
 | CB05001 | An entry would exceed the transaction undo ledger limit of 64 MiB. Commit in smaller transactions |
-| CB06002 | Storage/durability |
+| CB06002 | Storage/durability — storage went offline during open or while the database was in use |
 | CB06003 | Storage/durability |
 | CB06004 | Storage/durability |
-| CB06005 | Storage/durability |
-| CB06006 | Storage/durability |
+| CB06005 | Storage/durability — storage operation failure, including denied access, ordinary index failure during create or open, or storage going offline during creation |
+| CB06006 | Storage/durability — malformed or unsupported catalog or index metadata |
 | CB09003 | The engine state prevents a Blob session from starting an exchange |
 
 | Code | Condition | Client behavior |
@@ -695,9 +695,9 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CV03002 | Schema/constraints |
 | CV04019 | Transactions/locking |
 | CV04101 | Transactions/locking |
-| CV06102 | Storage/durability |
+| CV06102 | Storage/durability — storage went offline during open or while the database was in use |
 | CV06104 | Storage/durability — unsafe creation state, missing sidecars or incomplete durable data |
-| CV06105 | Storage/durability — storage I/O, malformed catalog records or index corruption |
+| CV06105 | Storage/durability — storage or index failure, including denied access and storage going offline during creation, or malformed catalog records |
 | CV06106 | Storage/durability — interrupted creation, including an unfinished primary-index bootstrap |
 
 ## Rules-audit condition additions
@@ -741,13 +741,13 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04012 | Savepoint control requires an explicit transaction with an owned kernel binding (#1726) | — |
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
 | CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL metadata lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
-| CK06004 | Unsafe directory or unproven exclusion for automatic restart, or sidecar bytes or foreign entries without a data file in SQL or KeyValuePair (an empty directory or only empty sidecars gives CS03401 or CV06106 respectively) | — |
+| CK06004 | Database path lookup failed, directory unsafe, or exclusive access for automatic restart unproven. SQL and KeyValuePair also report this for sidecar bytes or foreign entries without a data file. An empty directory or only empty sidecars gives CS03401 or CV06106 respectively. | — |
 | CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
 | CK07003 | Session operations overlap | — |
 | CK07004 | Session is closed | — |
 | CK07005 | SQL export has invalid request parameters, response ordering, payload size or terminal counters | — |
-| CS06059 | Persisted SQL catalog metadata is malformed, including a missing, duplicate or invalid script receipt continuation | XX001 |
+| CS06059 | Malformed persisted SQL catalog metadata, including a duplicate table id or name, a live table id pending reclamation or a missing, duplicate or invalid script receipt continuation | XX001 |
 | CS06060 | SQL catalog metadata format/version is unsupported | 0A000 |
 | CS06062 | Recorded text analyzer or version is unavailable | 0A000 |
 | CS06061 | Sequence catalog definition, reservation or ownership is malformed | XX001 |

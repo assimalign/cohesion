@@ -2,6 +2,12 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Database.Sql.Language.Tests</RootNamespace>
 		<IsPackable>false</IsPackable>
+		<!-- Exact parse allocation budgets must use one JIT tier: optimized code keeps some
+		     temporary objects off the heap. -->
+		<TieredCompilation>false</TieredCompilation>
+		<!-- dotnet/runtime#134724: background GC can charge abandoned allocation-context bytes
+		     to a measured interval. SqlParseAllocationTests verifies this setting. -->
+		<ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />

@@ -268,14 +268,22 @@ connection rule. Aborted-transaction refusals carry `CB04001` in Diagnostics.
 The internal begin seam exercises both callers without a new
 coordinator API or visibility grant.
 
+## Create and open failures
+
+Under the [shared failure rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#create-and-open-failures),
+a failed file, storage or index operation raises `DatabaseException` with `CB06005`. The message
+names the operation to retry once the condition is resolved. If storage goes offline, create
+reports the same storage failure and open raises `DatabaseOfflineException` with `CB06002`.
+This holds whether or not a commit record was written.
+
+A malformed catalog carries `CB06006`. An I/O failure inside a catalog or index-registration
+wrapper carries `CB06005`. When construction fails, the engine takes any acquired storage
+offline before disposing it so cleanup cannot checkpoint an unfinished creation or partial
+recovery.
 
 ## Storage corruption (#1160)
 
-A StorageIOException or IOException while opening storage crosses the engine boundary as
-DatabaseException with structured CB06005 diagnostics (#1364). Open releases any acquired
-file set and publishes no database, so callers may resolve the I/O condition and retry.
-
-The process-crash harness retries that actual open only for an underlying sharing or lock
+The process-crash harness retries open only for an underlying sharing or lock
 violation (HRESULT 0x80070020/0x80070021, or the current platform's EWOULDBLOCK/EAGAIN errno:
 11 on Linux, 35 on macOS), including coded wrappers (#1713). .NET 10's Unix FileShare advisory
 lock path stores the raw errno in IOException.HResult (see .NET 10's
@@ -289,28 +297,13 @@ the thread pool and is raced against both guard and caller cancellation, includi
 that blocks synchronously or ignores its token. A detached observer consumes a late failure or
 disposes a late successful database/engine (asynchronously when supported). Mid-open regressions
 hold both synchronous and asynchronous opens past cancellation and verify late disposal. Other
-I/O, corruption, permission and mixed aggregate failures propagate immediately. Engine open
-behavior and CB06005 are unchanged; a held-file regression proves refusal before release and
+I/O, corruption, permission and mixed aggregate failures propagate immediately.
+A held-file regression proves refusal before release and
 successful retry after release, while a persistent-failure test pins timeout diagnostics.
 
-
-Storage corruption is `CK06003` (#1160). The engine translates a
-`StorageCorruptionException` into `DatabaseCorruptionException`, retaining the storage
-cause and page id, naming the database and page, and advising restoration from a verified
-backup. Its structured diagnostic crosses the existing wire execution-failure path; a
-failed read never becomes an absent row, document, node, key or blob. Legitimate slot
-reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 5
-reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
-
-Corruption translation searches coded inner exceptions and every aggregate branch with
-`StorageCorruptionException.Find`; an existing `DatabaseCorruptionException` is retained.
-This applies to read/statement and transaction failures as well as synchronous and deferred
-create/open failures. A refused open retains any existing model diagnostics in addition to the
-outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
-(`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph sends the cause diagnostics after
-the transaction diagnostic. Source offsets belong only to the original failed statement.
+The [root corruption rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#storage-corruption-1160)
+preserve the original cause and page context. A reclaimed slot reads as absent.
+On create or open, a storage corruption report also carries `CB06004` for unrecoverable files.
 
 ## Wire contract ownership
 
@@ -1195,8 +1188,8 @@ off, `src/backend/storage/file/fd.c:3966-3987`), scoped to the database.
   `DatabaseOfflineException`, code `CB06002`, carrying the storage's `StorageOfflineException`.
 - `BlobDatabaseServer` answers an operation on an existing session, and a handshake for the
   database, with `Unavailable` and the coded message.
-- A storage bracket whose commit record was written before its flush failed is reported as
-  unconfirmed, never refused (`StorageOfflineException.CommitRecordWritten`).
+- An operation on the published database whose bracket wrote a commit record before
+  its flush failed is reported as unconfirmed (`StorageOfflineException.CommitRecordWritten`).
 - The engine stays `Running`; `BlobDatabaseEngine.OfflineDatabases` names the database, and
   `Database.Hosting` reports the application unhealthy while it is listed.
 - The workers skip the database; closing its sessions, transactions and streams writes nothing.
@@ -1484,8 +1477,9 @@ transaction; after rollback the in-process session remains usable. Blob sends Di
 
 | Code | Meaning |
 | --- | --- |
-| `CB06004` | Missing or unrecoverable database files; preserve files and restore the complete file set from backup |
-| `CB06005` | Storage operation failure (including I/O); original cause retained |
+| `CB06002` | Storage went offline during open or while the database was in use |
+| `CB06004` | Unfinished creation or missing or unrecoverable database files. Follow the remedy in the diagnostic. |
+| `CB06005` | Storage operation failure, including denied access, an ordinary index failure during create or open, or storage going offline during creation |
 | `CB06006` | Malformed or unsupported catalog/index metadata |
 | `CB02007` | Upload stream is failed or its transaction is no longer active |
 

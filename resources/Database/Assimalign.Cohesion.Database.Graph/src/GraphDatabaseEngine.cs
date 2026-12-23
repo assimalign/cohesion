@@ -338,7 +338,10 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was created.</exception>
-    /// <exception cref="DatabaseException">A database with the same name already exists.</exception>
+    /// <exception cref="DatabaseException">
+    /// A database with the same name already exists.
+    /// A storage operation failed or the storage went offline during creation with code <c>CG06006</c>.
+    /// </exception>
     public new async ValueTask<GraphDatabase> CreateDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (GraphDatabase)await base.CreateDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
 
@@ -354,14 +357,16 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was opened.</exception>
     /// <exception cref="DatabaseNotFoundException">The database does not exist.</exception>
-    /// <exception cref="DatabaseException">The database's file set or index format was refused, or its graph record format is unsupported (<c>CG06017</c> in <see cref="DatabaseException.Diagnostics"/>; recreate the database).</exception>
+    /// <exception cref="DatabaseException">
+    /// The database's file set or index format was refused, or its graph record format is unsupported (<c>CG06017</c> in <see cref="DatabaseException.Diagnostics"/>; recreate the database).
+    /// A storage operation failed (<c>CG06006</c>).
+    /// </exception>
+    /// <exception cref="DatabaseOfflineException">Storage went offline during open (<c>CG06012</c>). Reopen to run recovery.</exception>
     /// <remarks>
     /// A database a holder closed is forgotten once its close ends (owner decision 33, #1289), and
     /// this opens it again, with recovery over its files, in memory as on disk. An open that finds
-    /// the close still running waits for it to end first. Until that decision the engine refused
-    /// the reopen with <see cref="ObjectDisposedException"/> until the database was dropped.
-    /// A missing journal or backup file is refused with a coded error and is never recreated. Incomplete data files receive a coded
-    /// refusal with recovery instructions; a directory without its data file remains not found.
+    /// the close still running waits for it to end first.
+    /// A missing journal or backup file is refused with a coded error and is never recreated. Incomplete file sets receive a coded refusal with recovery instructions.
     /// </remarks>
     public new async ValueTask<GraphDatabase> OpenDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (GraphDatabase)await base.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
@@ -572,6 +577,19 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
 
     private ValueTask<DatabaseInstance> GetDatabase(DatabaseName name, bool create)
     {
+        try { return GetDatabaseFiles(name, create); }
+        catch (Exception error)
+        {
+            var failure = DatabaseFailure.TranslateOpenFailure<Catalog.GraphCatalogException>(
+                name, create, error, "CG06006", GraphDatabase.OfflineCode,
+                "CG06006", RefuseInterruptedCreation);
+            if (failure is null) { throw; }
+            throw failure;
+        }
+    }
+
+    private ValueTask<DatabaseInstance> GetDatabaseFiles(DatabaseName name, bool create)
+    {
         ValidateName(name);
         lock (_sync)
         {
@@ -657,52 +675,15 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
                 _databases.Add(name, database);
                 return new ValueTask<DatabaseInstance>(database);
             }
-            catch (StorageOfflineException failure) when (create && storage is null)
+            catch (Exception failure)
             {
-                throw DatabaseOfflineException.Create(GraphDatabase.OfflineCode, name, failure);
-            }
-            catch (Exception exception) when (StorageCorruptionException.Find(exception) is { } corruption)
-            {
-                var diagnostics = RefuseInterruptedCreation(name, preserve: true).Diagnostics;
-                var existingDiagnostics = exception is AggregateException aggregate
-                    ? aggregate.Flatten().InnerExceptions.OfType<DatabaseException>().SelectMany(failure => failure.Diagnostics)
-                    : (exception as DatabaseException)?.Diagnostics ?? [];
-                var refusal = DatabaseCorruptionException.Create(name, corruption,
-                    [.. diagnostics, .. existingDiagnostics.Where(diagnostic => diagnostic.Code != StorageCorruptionException.ErrorCode
-                        && diagnostic.Code != interruptedCreationCode)]);
-                storage?.TakeOffline(StorageOfflineCause.RecoveryInterrupted, refusal.Message, exception);
-                storage?.Dispose();
-                throw refusal;
-            }
-            catch (Exception exception) when (StorageCorruptionException.Find(exception) is null
-                && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexCorruptionException>(exception) is { } indexCorruption)
-            {
-                var refusal = DatabaseCorruptionException.Create(name, indexCorruption, [new Types.Diagnostic
-                { Code = "CG06006", Message = exception.Message, Severity = Types.DiagnosticSeverity.Error }]);
-                storage?.TakeOffline(StorageOfflineCause.RecoveryInterrupted, refusal.Message, exception);
-                storage?.Dispose();
-                throw refusal;
-            }
-            catch (Exception exception) when (StorageCorruptionException.Find(exception) is null
-                && DatabaseFailure.IsStorageFailure(exception)
-                && DatabaseFailure.Find<StorageFormatException>(exception) is null
-                && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexFormatException>(exception) is null)
-            {
-                string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenFailed, name, exception.Message);
-                storage?.TakeOffline(StorageOfflineCause.RecoveryInterrupted, message, exception);
-                storage?.Dispose();
-                throw new DatabaseException(message, [new Types.Diagnostic
-                { Code = "CG06006", Message = message, Severity = Types.DiagnosticSeverity.Error }], exception);
-            }
-            catch (StorageFormatException exception)
-            {
-                // The storage refused the file set before recovery wrote anything; the refusal
-                // names the formats and the remedy, and this names the database.
-                storage?.Dispose();
-                throw DatabaseException.CreateEngineFailure(StorageFormatException.ErrorCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenRefused, name, exception.Message), exception);
-            }
-            catch
-            {
+                // Closing an online storage can checkpoint a partial initialization.
+                // If fencing fails, leave the storage undisposed.
+                if (storage is { IsOffline: false })
+                {
+                    storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted,
+                        string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseInitializationInterrupted, name), failure);
+                }
                 storage?.Dispose();
                 throw;
             }
@@ -763,16 +744,17 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
     // and key-value strategies do.
     private bool StorageExists(string name, string? directory)
         => _options.StorageStrategy?.StorageExists(name)
-            ?? (directory is not null ? Directory.Exists(directory) : _memory?.Exists(name, DataFileSet) ?? false);
+            ?? (directory is not null ? DatabaseFileLease.DirectoryExists(name, directory) : _memory?.Exists(name, DataFileSet) ?? false);
 
     // Whether a database is there to open: as StorageExists, except that its directory must hold
     // the data file, the test listing applies, so an open of a directory an interrupted create or
     // drop left is not found instead of failing on the missing file.
     private bool HasDatabase(string name, string? directory)
-        => _options.StorageStrategy is null && directory is not null ? HasDataFile(directory) : StorageExists(name, directory);
+        => _options.StorageStrategy is null && directory is not null ? HasDataFile(name, directory) : StorageExists(name, directory);
 
     // Whether a database's directory holds its data file.
-    private static bool HasDataFile(string directory) => File.Exists(DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
+    private static bool HasDataFile(string name, string directory)
+        => DatabaseFileLease.FileExists(name, DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
 
     // The databases as one typed sequence, which GetDatabasesAsync hands out without a per-item
     // cast: the sequence is covariant, so it is the base's sequence too. Each name found in
@@ -784,7 +766,9 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
         lock (_sync)
         {
             ThrowIfDisposed();
-            names = _databases.Keys.Concat(_options.StorageStrategy is { } strategy ? strategy.GetDatabaseNames().Select(name => name.ToString()) : _rootPath is null ? _memory?.Names ?? [] : FindStoredNames(_rootPath))
+            var stored = _options.StorageStrategy is { } strategy ? strategy.GetDatabaseNames().Select(name => name.ToString())
+                : _rootPath is null ? _memory?.Names ?? [] : DatabaseFileLease.FindDatabases(_rootPath, DataFileSet);
+            names = _databases.Keys.Concat(stored)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         }
         foreach (string name in names)
@@ -803,13 +787,6 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
             yield return database;
         }
     }
-
-    // The storage names of the databases under the root: each directory a database's name maps to
-    // (lower case, following the name rule) that holds a data file. Listing skips any other
-    // directory, a case-variant one made outside the engine included (#1392).
-    private static IEnumerable<string> FindStoredNames(string rootPath) => Directory.EnumerateDirectories(rootPath)
-        .Select(path => Path.GetFileName(path))
-        .Where(name => DatabaseFileNames.IsStorageName(name) && HasDataFile(Path.Combine(rootPath, name)));
 
     // A database's directory under the root, named for the lower case of its name, whatever
     // spelling the caller used (#1392); null for an engine whose databases are not in a directory.

@@ -5,15 +5,52 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Assimalign.Cohesion.Database.Storage.Units;
-using Assimalign.Cohesion.FileSystem;
+
 using Shouldly;
 using Xunit;
+
+using Assimalign.Cohesion.Database.Storage.Internal;
+using Assimalign.Cohesion.Database.Storage.Units;
+using Assimalign.Cohesion.FileSystem;
 
 namespace Assimalign.Cohesion.Database.Storage.Tests;
 
 public sealed class FileSystemDurabilityTests
 {
+    [Theory(DisplayName = "Cohesion Test [Database.Storage] - OpenHandle: provider refusals surface as file I/O failures")]
+    [InlineData(FileSystemErrorCode.AccessDenied, FileMode.OpenOrCreate)]
+    [InlineData(FileSystemErrorCode.Conflict, FileMode.CreateNew)]
+    public void OpenHandle_ProviderRefusesCreation_ShouldPreserveTheCause(FileSystemErrorCode code, FileMode mode)
+    {
+        // Arrange
+        var cause = new FileSystemException(code, "Creation refused.");
+        using var provider = new RecordingFileSystem(CreateInMemoryFileSystem()) { CreateFailure = cause };
+
+        // Act
+        var failure = Should.Throw<IOException>(() => StorageFileSystem.OpenHandle("data.dat", provider, FileShare.Read, mode));
+
+        // Assert
+        failure.InnerException.ShouldBeSameAs(cause);
+        failure.Message.ShouldBe(cause.Message);
+        provider.Opened.ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Storage] - OpenHandle: OpenOrCreate reuses a concurrently created file")]
+    public void OpenHandle_ConcurrentCreation_ShouldOpenTheExistingEntry()
+    {
+        // Arrange
+        using var provider = new RecordingFileSystem(CreateInMemoryFileSystem())
+        {
+            CreateFailure = new FileSystemException(FileSystemErrorCode.Conflict, "Concurrent create.")
+        };
+
+        // Act
+        using var handle = StorageFileSystem.OpenHandle("data.dat", provider, FileShare.Read);
+
+        // Assert
+        provider.Opened.ShouldHaveSingleItem().Handle.ShouldBeSameAs(handle);
+    }
+
     [Theory]
     [InlineData(StorageCommitDurability.Synchronous)]
     [InlineData(StorageCommitDurability.Grouped)]
@@ -333,7 +370,17 @@ public sealed class FileSystemDurabilityTests
         public IFileSystemFile GetFile(FileSystemPath path) => new RecordingFile(this, _inner.GetFile(path), path);
         public IFileSystemInfo GetInfo(FileSystemPath path) => _inner.GetInfo(path);
         public IFileSystemDirectory CreateDirectory(FileSystemPath path) => _inner.CreateDirectory(path);
-        public IFileSystemFile CreateFile(FileSystemPath path) => new RecordingFile(this, _inner.CreateFile(path), path);
+        internal FileSystemException? CreateFailure { get; init; }
+
+        public IFileSystemFile CreateFile(FileSystemPath path)
+        {
+            if (CreateFailure is { } failure)
+            {
+                if (failure.Code == FileSystemErrorCode.Conflict) { _inner.CreateFile(path); }
+                throw failure;
+            }
+            return new RecordingFile(this, _inner.CreateFile(path), path);
+        }
         public void DeleteDirectory(FileSystemPath path) => _inner.DeleteDirectory(path);
         public void DeleteFile(FileSystemPath path) => _inner.DeleteFile(path);
         public void CopyFile(FileSystemPath source, FileSystemPath destination) => _inner.CopyFile(source, destination);

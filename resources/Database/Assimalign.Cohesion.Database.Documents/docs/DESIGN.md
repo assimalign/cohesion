@@ -250,15 +250,28 @@ there is nothing to report (#1264). Failure frames retain their existing diagnos
 
 ## Child-root failure boundaries (#1247, #1364)
 
-Attached-index damage becomes `DatabaseCorruptionException` / `CK06003`, retaining the
+During statement execution, attached-index damage becomes `DatabaseCorruptionException` / `CK06003`, retaining the
 index cause, `CK06102`, and model diagnostic `CD06105`. Other index failures use
-`CD06105`. I/O inside catalog/index-registration wrappers remains `CD06104`, including
-open before publication. Explicit and automatic transaction begin use the same full translator.
+`CD06105`. I/O inside catalog or index-registration wrappers carries `CD06104`.
+Explicit and automatic transaction begin use the same full translator.
 Wire execution returns `ExecutionFailure` with diagnostics and preserves the session; a
 regression damages an actual non-root B-tree leaf and proves both embedded and wire behavior.
 Aborted-transaction refusals carry `CD04101` in Diagnostics; Error carries the plain message.
 The internal begin fault seam exercises both begin callers without widening the coordinator.
 
+## Create and open failures
+
+Under the [shared failure rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#create-and-open-failures),
+a failed file, storage or index operation raises `DatabaseException` with `CD06104`. The message
+names the operation to retry once the condition is resolved. If storage goes offline, create
+reports the same storage failure and open raises `DatabaseOfflineException` with `CD06102`.
+This holds whether or not a commit record was written.
+
+A malformed catalog carries `CD06105`. In particular, both the format check and catalog
+load identify the page and slot of a second registration for the same index owner. An I/O
+failure inside a catalog or index-registration wrapper carries `CD06104`. When construction
+fails, the engine takes any acquired storage offline before disposing it so cleanup cannot
+checkpoint an unfinished creation or partial recovery.
 
 ## Storage corruption (#1160)
 
@@ -267,30 +280,11 @@ open use Blob's linked test-only `CrashReopen` source (#1713). Only native shari
 (0x80070020/0x80070021, or EWOULDBLOCK/EAGAIN errno 11 on Linux and 35 on macOS), including
 coded storage wrappers, retry. Open success decides readiness;
 25 ms pacing avoids spinning and a 30-second hang guard names the file and last error.
-The engine still reports CD06104 immediately for a sharing violation; production behavior is unchanged.
+The engine reports CD06104 immediately for a sharing violation.
 
-A StorageIOException or IOException while opening storage crosses the engine boundary as
-DatabaseException with structured CD06104 diagnostics (#1364). Open releases any acquired
-file set and publishes no database, so callers may resolve the I/O condition and retry.
-
-
-Storage corruption is `CK06003` (#1160). The engine translates a
-`StorageCorruptionException` into `DatabaseCorruptionException`, retaining the storage
-cause and page id, naming the database and page, and advising restoration from a verified
-backup. Its structured diagnostic crosses the existing wire execution-failure path; a
-failed read never becomes an absent row, document, node, key or blob. Legitimate slot
-reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 5
-reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
-
-Corruption translation searches coded inner exceptions and every aggregate branch with
-`StorageCorruptionException.Find`; an existing `DatabaseCorruptionException` is retained.
-This applies to read/statement and transaction failures as well as synchronous and deferred
-create/open failures. A refused open retains any existing model diagnostics in addition to the
-outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
-(`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph sends the cause diagnostics after
-the transaction diagnostic. Source offsets belong only to the original failed statement.
+The [root corruption rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#storage-corruption-1160)
+preserve the original cause and page context. A reclaimed slot reads as absent.
+On create or open, a storage corruption report also carries `CD06103` for unrecoverable files.
 
 ## Wire contract ownership
 
@@ -671,8 +665,9 @@ CD00007 for the same count rule at parse and plan time:
 
 | Code | Meaning |
 | --- | --- |
-| `CD06103` | Missing or unrecoverable database files; preserve files and restore the complete file set from backup |
-| `CD06104` | Storage operation failure (including I/O); original cause retained |
+| `CD06102` | Storage went offline during open or while the database was in use |
+| `CD06103` | Unfinished creation or missing or unrecoverable database files. Follow the remedy in the diagnostic. |
+| `CD06104` | Storage operation failure, including denied access, an ordinary index failure during create or open, or storage going offline during creation |
 | `CD06105` | Malformed or unsupported catalog/index metadata |
 | `CD05001` | Invalid statement, index definition, expression or grouping context |
 | `CD01002` | Collection does not exist |
@@ -2916,9 +2911,9 @@ with `CD06102` (owner decision 24). Every later operation —
 a new session, an OQL statement or typed request, a collection call, BEGIN, and the COMMIT or
 ROLLBACK of a transaction open at the failure — is refused with `DatabaseOfflineException`, code
 `CD06102`, carrying the storage's `StorageOfflineException`. The wire server returns this refusal as an Unavailable failure with structured CD06102 diagnostics.
-The workers skip the database; closing its sessions and transactions writes nothing. A storage
-bracket whose commit record was written before its flush failed is reported as unconfirmed,
-never refused (`StorageOfflineException.CommitRecordWritten`). The engine stays `Running`;
+The workers skip the database. Closing its sessions and transactions writes nothing. A statement
+whose storage bracket wrote a commit record before its flush failed is reported as
+unconfirmed (`StorageOfflineException.CommitRecordWritten`). The engine stays `Running`;
 `DocumentDatabaseEngine.OfflineDatabases` names the database, and `Database.Hosting` reports the
 application unhealthy while it is listed. A header slot write that fails takes the database
 offline the same way (#1268): no header write may run again in that process, so no checkpoint

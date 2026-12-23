@@ -13,6 +13,37 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 [Collection(nameof(GraphConcurrencyCollection))]
 public sealed class GraphIndexOpenRecoveryTests
 {
+    [Fact(DisplayName = "Cohesion Test [Graph] - A catalog wrapper preserves a denied registration read on open")]
+    public async Task OpenDatabaseAsync_DeniedRegistration_ShouldReportStorageFailure()
+    {
+        // Arrange
+        var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
+        await using var engine = GraphDatabaseEngine.Create("open-denied", new() { StorageStrategy = strategy });
+        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using (var session = await database.CreateSessionAsync(CancellationToken.None))
+        {
+            await session.ExecuteAsync("CREATE INDEX kept FOR (n:N) ON (n.q)", cancellationToken: CancellationToken.None);
+        }
+        var registration = database.DataStorage.GetOwnerPages(1).ShouldHaveSingleItem();
+        await database.DisposeAsync();
+        var faults = strategy.Faults("test");
+        var denied = new UnauthorizedAccessException("Registration read denied.");
+        var wrapper = new Catalog.GraphCatalogException("Registration read failed.", denied);
+        faults.RottenPage = registration;
+        faults.WrapCorruption = _ => wrapper;
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("test", CancellationToken.None).AsTask());
+        faults.Clear();
+
+        // Assert
+        faults.RottenPageReads.ShouldBeGreaterThan(0);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
+        failure.InnerException.ShouldBeSameAs(wrapper);
+        engine.TryGetDatabase("test", out _).ShouldBeFalse();
+        await engine.OpenDatabaseAsync("test", CancellationToken.None);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Graph] - A crash inside open-time detach converges twice to exact surviving owners (#1808)")]
     public async Task OpenDatabaseAsync_DetachCommitImages_ShouldPreserveSurvivingSeek()
     {

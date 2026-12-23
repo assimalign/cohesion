@@ -46,7 +46,7 @@ internal abstract class SqlStorageStrategy
     internal static SqlStorage OpenExisting(string name, StorageStream data, StorageStream journal,
         StorageStream backup, StorageCommitDurability? durability, bool resume, CancellationToken cancellationToken = default)
     {
-        if (resume || DatabaseCreation.NeedsValidation(data) || StorageRecoveryJournal.RequiresRecovery(journal, data.Length, cancellationToken))
+        if (resume || !DatabaseCreation.IsComplete(data) || StorageRecoveryJournal.RequiresRecovery(journal, data.Length, cancellationToken))
         {
             using var view = SqlStorage.Open(DatabaseCreation.Borrow(data), DatabaseCreation.Borrow(journal),
                 DatabaseCreation.Borrow(backup), checkpointOnOpen: false, null, cancellationToken);

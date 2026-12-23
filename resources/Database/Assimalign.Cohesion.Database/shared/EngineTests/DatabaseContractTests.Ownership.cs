@@ -313,11 +313,11 @@ public sealed partial class DatabaseContractTests
             await using var engine = await builder.BuildAsync(CancellationToken.None);
 
             // Act
-            var failure = await Should.ThrowAsync<DatabaseOfflineException>(
+            var failure = await Should.ThrowAsync<DatabaseException>(
                 () => engine.CreateDatabaseAsync("Sales", CancellationToken.None).AsTask());
 
             // Assert
-            failure.Diagnostics.First().Code.ShouldBe(offlineCode);
+            AssertStorageFailure(failure, create: true).ShouldBeOfType<StorageOfflineException>();
             pause.Syncs.ShouldBe(sync);
             engine.TryGetDatabase("sales", out _).ShouldBeFalse();
             foreach (string file in StorageFiles())
@@ -383,7 +383,8 @@ public sealed partial class DatabaseContractTests
             first.Options.StorageStrategy = new PausedStrategy(pause);
             await using (var engine = await first.BuildAsync(CancellationToken.None))
             {
-                await Should.ThrowAsync<DatabaseOfflineException>(() => engine.CreateDatabaseAsync("Sales", CancellationToken.None).AsTask());
+                var failure = await Should.ThrowAsync<DatabaseException>(() => engine.CreateDatabaseAsync("Sales", CancellationToken.None).AsTask());
+                AssertStorageFailure(failure, create: true).ShouldBeOfType<StorageOfflineException>();
             }
             var original = InitialStorageId(directory);
             var before = Snapshot(directory);

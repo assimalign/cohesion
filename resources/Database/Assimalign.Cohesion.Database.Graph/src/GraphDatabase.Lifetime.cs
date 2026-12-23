@@ -130,7 +130,7 @@ public sealed partial class GraphDatabase
         // wrote nothing for it. It derives from StorageException, so it is matched first.
         GraphElementTooLargeException => new DatabaseException(error.Message, [new Types.Diagnostic
             { Code = "CG02009", Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error),
-        _ when DatabaseFailure.Find<StorageException>(error) is not null || DatabaseFailure.Find<System.IO.IOException>(error) is not null
+        _ when DatabaseFailure.IsStorageOperationFailure(error)
             || DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexException>(error) is not null
             || DatabaseFailure.Find<GraphCatalogException>(error) is { IsConflict: false, IsCallerError: false }
             => new DatabaseException(error.Message, [new Types.Diagnostic

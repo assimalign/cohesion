@@ -16,6 +16,7 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
+    private const string storageCode = "CB06005";
     private const string offlineCode = "CB06002";
     private static string DataSet => "blob";
     private static long UnfinishedGeneration => 0;
@@ -43,6 +44,28 @@ public sealed partial class DatabaseContractTests
         var container = await session.GetContainerAsync("items");
         await using var stream = await container.OpenReadAsync("seven");
         return stream.ReadByte();
+    }
+
+    private sealed partial class HeaderReadStrategy : BlobStorageStrategy
+    {
+        public override BlobStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
+            => throw new NotSupportedException();
+        public override BlobStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
+            => OpenFiles(readOnly, (data, journal, backup) => BlobStorage.Open(data, journal, backup, checkpointOnOpen: false, durability));
+        public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
+        public override bool StorageExists(DatabaseName databaseName) => true;
+        public override IEnumerable<DatabaseName> GetDatabaseNames() => ["Sales"];
+    }
+
+    private sealed partial class FailingStrategy : BlobStorageStrategy
+    {
+        public override BlobStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
+            => throw _failure;
+        public override BlobStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
+            => throw _failure;
+        public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
+        public override bool StorageExists(DatabaseName databaseName) => _exists;
+        public override IEnumerable<DatabaseName> GetDatabaseNames() => _exists ? ["Sales"] : [];
     }
 
     private sealed class PausedStrategy : BlobStorageStrategy

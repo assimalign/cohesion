@@ -787,7 +787,11 @@ internal sealed partial class SqlCatalog
                         break;
                     case tableRecordKind:
                         var table = DecodeTable(ref reader);
-                        _tables[(table.Schema, table.Name)] = new TableSlot(table, (unit.PageId, unit.SlotIndex));
+                        if (!_tables.TryAdd((table.Schema, table.Name), new TableSlot(table, (unit.PageId, unit.SlotIndex))))
+                        {
+                            throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                                ErrorMessages.TableNameDuplicate, table.Schema, table.Name));
+                        }
 
                         if (table.ObjectId >= _nextObjectId)
                         {
@@ -886,15 +890,23 @@ internal sealed partial class SqlCatalog
 
         // Kinds 1 and 11 may be scanned in either order. Bind the immutable
         // descriptor before publishing any table or decoding a physical row.
-        foreach (var slot in _tables.Values) { BindEnums(slot.Table); }
-        var tablesById = _tables.Values.ToDictionary(slot => slot.Table.ObjectId, slot => slot.Table);
-
-        if (_tables.Values.Any(slot => _pendingReclamations.ContainsKey(slot.Table.ObjectId)))
+        var tablesById = new Dictionary<ulong, SqlCatalogTable>(_tables.Count);
+        foreach (var slot in _tables.Values)
         {
-            throw new System.IO.InvalidDataException();
+            var table = slot.Table;
+            if (!tablesById.TryAdd(table.ObjectId, table))
+            {
+                throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    ErrorMessages.TableIdDuplicate, table.ObjectId));
+            }
+            if (_pendingReclamations.ContainsKey(table.ObjectId))
+            {
+                throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    ErrorMessages.TablePendingReclamation, table.Schema, table.Name, table.ObjectId));
+            }
+            BindEnums(table);
+            _tableNames.Add(table.ObjectId, (table.Schema, table.Name));
         }
-
-        foreach (var table in tablesById.Values) { _tableNames.Add(table.ObjectId, (table.Schema, table.Name)); }
         LoadIndexDirectory();
         ValidateSequenceDirectory(tablesById);
         ValidateViewDirectory(tablesById);

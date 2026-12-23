@@ -19,6 +19,7 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
+    private const string storageCode = "CG06006";
     private const string offlineCode = "CG06012";
     private static string DataSet => "graph";
     private static long UnfinishedGeneration => 0;
@@ -45,6 +46,28 @@ public sealed partial class DatabaseContractTests
         var values = new List<int>();
         await foreach (var row in result.GetRowsAsync()) { values.Add(Convert.ToInt32(row.GetValue(0))); }
         return values.ShouldHaveSingleItem();
+    }
+
+    private sealed partial class HeaderReadStrategy : GraphStorageStrategy
+    {
+        public override GraphStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
+            => throw new NotSupportedException();
+        public override GraphStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
+            => OpenFiles(readOnly, (data, journal, backup) => GraphStorage.Open(data, journal, backup, checkpointOnOpen: false, durability));
+        public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
+        public override bool StorageExists(DatabaseName databaseName) => true;
+        public override IEnumerable<DatabaseName> GetDatabaseNames() => ["Sales"];
+    }
+
+    private sealed partial class FailingStrategy : GraphStorageStrategy
+    {
+        public override GraphStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
+            => throw _failure;
+        public override GraphStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
+            => throw _failure;
+        public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
+        public override bool StorageExists(DatabaseName databaseName) => _exists;
+        public override IEnumerable<DatabaseName> GetDatabaseNames() => _exists ? ["Sales"] : [];
     }
 
     private sealed class PausedStrategy : GraphStorageStrategy

@@ -1155,16 +1155,15 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// verified frame of another frame format; there is no upgrade path (#1152).
     /// </exception>
     /// <exception cref="StorageCorruptionException">
-    /// The identity block of page 0 fails its checksum, neither header slot verifies, or the
-    /// newest slot's checkpoint anchor chain does not verify.
+    /// Both halves of page 0 were read and neither header slot verifies, or the newest
+    /// slot's identity copy or checkpoint anchor chain does not verify.
     /// </exception>
     /// <exception cref="StorageIOException">
     /// The file is not a Cohesion storage file, or a header half ended prematurely and no
     /// journal-covered fallback is available.
     /// </exception>
     /// <exception cref="IOException">
-    /// A header half could not be read and the journal cannot prove coverage of the other slot,
-    /// or neither half could be read. Checksum damage without a valid slot is corruption instead.
+    /// A header half could not be read and no verified slot with journal coverage is available.
     /// </exception>
     /// <remarks>With a read-only data stream, recovery is a lazy in-memory view; no original stream is written and no checkpoint runs.</remarks>
     /// <param name="cancellationToken">Cancels journal replay and page reconstruction between records.</param>
@@ -4010,11 +4009,9 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// that emulates 512-byte ones, power lost during a slot-0 write can leave that whole
     /// physical sector unreadable or garbage — magic and format version included — while slot
     /// 1 is intact. A page 0 whose magic or identity checksum fails is therefore opened from
-    /// the newest valid slot's copy of the identity block, and only a page 0 with neither a
-    /// verified identity block nor a valid slot is refused: as not a storage file when its
-    /// magic is wrong, as corruption otherwise. After a read error, an invalid slot in the
-    /// readable half is page-0 corruption with the read error attached; two unreadable halves
-    /// preserve the I/O failure. A valid fallback still requires journal coverage before replay.
+    /// the newest valid slot's copy of the identity block. If no slot verifies after a read
+    /// error, the unreadable half may contain the only valid slot, so open rethrows the
+    /// read failure. A valid fallback still requires journal coverage before replay.
     /// </remarks>
     private StorageHeaderSlot ReadHeader(out long[] anchor, out List<long> anchorChain, out Exception? readFailure)
     {
@@ -4026,7 +4023,6 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
         var page0 = new byte[Page.Size];
         readFailure = null;
-        int unreadableBlocks = 0;
         for (int offset = 0; offset < Page.Size; offset += StorageHeaderPage.LeadingBlockSize)
         {
             var block = page0.AsSpan(offset, StorageHeaderPage.LeadingBlockSize);
@@ -4049,7 +4045,6 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 // A failed read may have copied a prefix: invalidate the entire physical block.
                 // The other 4 KiB block has an independent slot and identity copy (#1270).
                 block.Clear();
-                unreadableBlocks |= 1 << (offset / StorageHeaderPage.LeadingBlockSize);
                 readFailure ??= exception;
             }
         }
@@ -4078,15 +4073,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         var identity = StorageHeaderPage.IdentityBlock(page0);
         if (newest is null && readFailure is not null)
         {
-            if (unreadableBlocks == 3)
-            {
-                // No readable bytes establish checksum damage: retain the device I/O failure.
-                ExceptionDispatchInfo.Capture(readFailure).Throw();
-            }
-
-            // At least one half was read completely and its slot did not validate. An I/O
-            // failure on the other half must not hide that page-0 corruption (#1270).
-            throw new StorageCorruptionException((PageId)0L, ErrorMessages.HeaderSlotsUnreadableOrDamaged, readFailure);
+            ExceptionDispatchInfo.Throw(readFailure);
         }
         if (magic != StorageFileHeader.ExpectedMagic || !StorageHeaderPage.VerifyIdentity(identity))
         {

@@ -44,7 +44,7 @@ public sealed class StorageCorruptionException : StorageException
     /// <summary>Initializes a page-scoped integrity failure with its underlying cause.</summary>
     /// <param name="pageId">The corrupted page.</param>
     /// <param name="message">A message describing the corruption.</param>
-    /// <param name="inner">The underlying failure, such as an unreadable part of the page.</param>
+    /// <param name="inner">The underlying failure, such as a name that is not valid UTF-8.</param>
     public StorageCorruptionException(PageId pageId, string message, Exception inner)
         : base(message, inner)
     {
