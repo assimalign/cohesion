@@ -1005,10 +1005,8 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         }
         catch (SqlCatalogException)
         {
-            // Older catalog shapes can fail decoding before Load reaches their
-            // format marker. Preserve the existing actionable format refusal,
-            // without decoding old objects or mistaking current-format damage
-            // for a database written by another engine.
+            // Load can encounter a malformed record before the format marker.
+            // Report a format mismatch only if the marker can be read reliably.
             if (ReadFormatVersionAfterCatalogFailure(catalogStorage) is { } version)
             {
                 SqlDatabase.ThrowIfFormatIsNotCurrent(name, version);
@@ -1057,17 +1055,17 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         try
         {
             int? version = null;
-            using var iterator = storage.GetUnitIterator();
+            using var iterator = storage.GetUnitIterator(SqlStorage.CatalogOwner);
             while (iterator.MoveNext())
             {
-                var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
+                var reader = new DatabaseKeyReader(SqlStorage.CatalogPayload(iterator.Current.Data).Span);
                 if (reader.ReadInt32() != SqlCatalog.RecordSpaceFormatKind) { continue; }
                 if (version is not null) { return null; }
                 version = SqlCatalog.ReadFormatVersion(ref reader);
             }
             return version;
         }
-        catch (Exception error) when (error is DatabaseTypeException or SqlCatalogException)
+        catch (Exception error) when (error is DatabaseTypeException or SqlCatalogException or InvalidDataException)
         {
             return null;
         }

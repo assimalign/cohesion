@@ -36,7 +36,7 @@ public partial class SqlCatalogTests
         else
         {
             using var transaction = storage.BeginTransaction();
-            SqlTestCatalog.Insert(storage, transaction, table.ObjectId, SqlReclamationRecord.Encode(table.ObjectId, "dbo", "t"));
+            SqlTestCatalog.Insert(storage, transaction, SqlReclamationRecord.Encode(table.ObjectId, "dbo", "t"));
             transaction.Commit();
         }
         var before = ReadRecords(storage);

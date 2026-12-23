@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 
@@ -8,6 +7,7 @@ using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
+using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
@@ -18,7 +18,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 /// </summary>
 internal static class SqlTestCatalog
 {
-    internal const int PrefixLength = 0;
+    internal const int PrefixLength = RecordVersionStamp.HeaderSize;
     internal const int PayloadLimit = SlottedPage.MaxRecordSize - PrefixLength;
 
     internal static SqlStorage Storage(SqlDatabase database) => database.CatalogStorage;
@@ -51,36 +51,62 @@ internal static class SqlTestCatalog
 
     internal static void Checkpoint(SqlDatabase database) => Storage(database).Checkpoint();
 
-    internal static IReadOnlyList<PageId> IntentPages(SqlStorage storage, ulong owner) => storage.GetOwnerPages(owner);
-    internal static IReadOnlyList<PageId> IntentPages(SqlDatabase database, ulong owner) => IntentPages(Storage(database), owner);
-    internal static bool HasIntentPages(SqlDatabase database, ulong owner) => Storage(database).HasOwnerPages(owner);
+    internal static int IntentCount(SqlStorage storage, ulong owner)
+    {
+        int count = 0;
+        using var intents = ScanIntents(storage, owner);
+        while (intents.MoveNext()) { count++; }
+        return count;
+    }
 
-    internal static Cursor Scan(SqlStorage storage) => new(storage, storage.GetUnitIterator());
+    internal static int IntentCount(SqlDatabase database, ulong owner) => IntentCount(Storage(database), owner);
+
+    internal static bool HasIntent(SqlDatabase database, ulong owner)
+    {
+        using var intents = ScanIntents(Storage(database), owner);
+        return intents.MoveNext();
+    }
+
+    internal static Cursor Scan(SqlStorage storage) => new(storage, storage.GetUnitIterator(SqlStorage.CatalogOwner));
     internal static Cursor Scan(SqlDatabase database) => Scan(Storage(database));
-    internal static Cursor ScanIntents(SqlStorage storage, ulong owner) => new(storage, storage.GetUnitIterator(owner));
+    internal static Cursor ScanIntents(SqlStorage storage, ulong owner)
+        => new(storage, storage.GetUnitIterator(SqlStorage.CatalogOwner), owner);
 
-    internal static ReadOnlyMemory<byte> Read(SqlStorage storage, PageId page, int slot) => storage.ReadRow(page, slot)[PrefixLength..];
-    internal static bool HasRecord(SqlStorage storage, PageId page, int slot) => storage.TryReadRecord(page, slot, out _);
+    // The placement test must also see records written under an unexpected owner.
+    internal static Cursor ScanAll(SqlDatabase database)
+    {
+        var storage = Storage(database);
+        return new(storage, storage.GetUnitIterator());
+    }
+
+    internal static bool HasRecord(SqlStorage storage, PageId page, int slot)
+        => storage.TryReadRecord(page, slot, SqlStorage.CatalogOwner, out _);
     internal static ulong Owner(SqlStorage storage, PageId page) => storage.PageManager.GetPageOwner(page);
 
     // Keep malformed payloads verbatim, including records too short to decode a kind.
     internal static (PageId PageId, int SlotIndex) Insert(SqlStorage storage, ReadOnlySpan<byte> bytes)
-        => storage.InsertRow(bytes);
+    {
+        using var transaction = storage.BeginTransaction();
+        var location = Insert(storage, transaction, bytes);
+        transaction.Commit();
+        return location;
+    }
 
     internal static (PageId PageId, int SlotIndex) Insert(SqlStorage storage, StorageTransaction transaction, ReadOnlySpan<byte> bytes)
-        => storage.InsertRow(transaction, bytes);
-
-    internal static (PageId PageId, int SlotIndex) Insert(SqlStorage storage, StorageTransaction transaction, ulong owner, ReadOnlySpan<byte> bytes)
-        => storage.InsertRow(transaction, owner, bytes);
+        => storage.WriteCatalogRecord(transaction, null, bytes);
 
     internal static void Update(SqlStorage storage, PageId page, int slot, ReadOnlySpan<byte> bytes)
-        => storage.UpdateRow(page, slot, bytes);
+    {
+        using var transaction = storage.BeginTransaction();
+        Update(storage, transaction, page, slot, bytes);
+        transaction.Commit();
+    }
 
     internal static void Update(SqlStorage storage, StorageTransaction transaction, PageId page, int slot, ReadOnlySpan<byte> bytes)
-        => storage.UpdateRow(transaction, page, slot, bytes);
+        => storage.WriteCatalogRecord(transaction, (page, slot), bytes);
 
     internal static void Delete(SqlStorage storage, StorageTransaction transaction, PageId page, int slot)
-        => storage.DeleteRow(transaction, page, slot);
+        => storage.DeleteCatalogRecord(transaction, page, slot);
 
     /// <summary>
     /// Borrows the iterator's current pin until the caller advances or disposes it.
@@ -89,14 +115,26 @@ internal static class SqlTestCatalog
     {
         private readonly SqlStorage _storage;
         private readonly StorageUnitIterator _iterator;
+        private readonly ulong? _intentOwner;
 
-        internal Cursor(SqlStorage storage, StorageUnitIterator iterator)
+        internal Cursor(SqlStorage storage, StorageUnitIterator iterator, ulong? intentOwner = null)
         {
             _storage = storage;
             _iterator = iterator;
+            _intentOwner = intentOwner;
         }
 
-        internal bool MoveNext() => _iterator.MoveNext();
+        internal bool MoveNext()
+        {
+            if (_intentOwner is not { } owner) { return _iterator.MoveNext(); }
+            while (_iterator.MoveNext())
+            {
+                var reader = new DatabaseKeyReader(Current.Data.Span);
+                if (reader.ReadInt32() == SqlReclamationRecord.Kind && (ulong)reader.ReadInt64() == owner) { return true; }
+            }
+            return false;
+        }
+
         internal Record Current => new(_storage, _iterator.Current);
         public void Dispose() => _iterator.Dispose();
     }
@@ -118,7 +156,7 @@ internal static class SqlTestCatalog
         internal PageId PageId => _unit.PageId;
         internal int SlotIndex => _unit.SlotIndex;
         internal ReadOnlyMemory<byte> Bytes => _unit.Data;
-        internal ReadOnlyMemory<byte> Data => Bytes[PrefixLength..];
+        internal ReadOnlyMemory<byte> Data => SqlStorage.CatalogPayload(Bytes);
         internal int Kind => new DatabaseKeyReader(Data.Span).ReadInt32();
         internal ulong Owner => SqlTestCatalog.Owner(_storage, PageId);
     }

@@ -30,7 +30,7 @@ public sealed class SqlCatalogReclamationTests
         using var recoveredStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream());
         var recovered = SqlTestCatalog.Open(recoveredStorage);
 
-        // Assert: the intent has its own owner page; the name may immediately acquire a new identity.
+        // Assert: the intent names the retired identity even when the table name is reused.
         recovered.TryGetTable("dbo", "t", out _).ShouldBeFalse();
         recovered.GetPendingTableReclamations().ShouldBe([table.ObjectId]);
         using var iterator = SqlTestCatalog.ScanIntents(recoveredStorage, table.ObjectId);
@@ -80,7 +80,7 @@ public sealed class SqlCatalogReclamationTests
         recovered.TryGetTable("dbo", "t", out var live).ShouldBeTrue();
         live.ObjectId.ShouldBe(replacement.ObjectId);
         recovered.DdlGeneration.ShouldBe(generation);
-        SqlTestCatalog.IntentPages(recoveredStorage, table.ObjectId).ShouldBeEmpty();
+        SqlTestCatalog.IntentCount(recoveredStorage, table.ObjectId).ShouldBe(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - A live table cannot also be a pending reclamation identity")]
@@ -92,7 +92,7 @@ public sealed class SqlCatalogReclamationTests
         var table = await catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32))]);
         using (var transaction = storage.BeginTransaction())
         {
-            SqlTestCatalog.Insert(storage, transaction, table.ObjectId, SqlReclamationRecord.Encode(table.ObjectId, "dbo", "t"));
+            SqlTestCatalog.Insert(storage, transaction, SqlReclamationRecord.Encode(table.ObjectId, "dbo", "t"));
             transaction.Commit();
         }
 

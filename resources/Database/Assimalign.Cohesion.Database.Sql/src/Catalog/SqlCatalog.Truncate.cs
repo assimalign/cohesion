@@ -155,7 +155,7 @@ public sealed partial class SqlCatalog
                 // Reuse kind 14 for unreachable prepared owners too. A failed build or crash
                 // leaves durable reclamation work. The active statement pins these owners until
                 // publication/cleanup has finished; successful publication removes these intents.
-                var locations = replacements.Select(table => _storage.Insert(transaction, table.ObjectId,
+                var locations = replacements.Select(table => _storage.WriteCatalogRecord(transaction, null,
                     SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name))).ToArray();
                 Action[] owned = describe is null ? [] : replacements.Select((table, index) =>
                 {
@@ -264,15 +264,15 @@ public sealed partial class SqlCatalog
             Write(0, cancellationToken, transaction =>
             {
                 var tableSlots = replacements.Select((table, index) => new TableSlot(table,
-                    _storage.Upsert(transaction, metadataOwner, _tables.TryGetValue((table.Schema, table.Name), out var existing) ? existing.Location : null, tableRecords[index]))).ToArray();
+                    _storage.WriteCatalogRecord(transaction, _tables.TryGetValue((table.Schema, table.Name), out var existing) ? existing.Location : null, tableRecords[index]))).ToArray();
                 var indexSlots = indexes.Select((index, ordinal) => new IndexSlot(index,
-                    _storage.Insert(transaction, metadataOwner, indexRecords[ordinal]))).ToArray();
+                    _storage.WriteCatalogRecord(transaction, null, indexRecords[ordinal]))).ToArray();
                 var viewSlots = views.Select(view => (view.Key, Slot: new DefinitionSlot<SqlCatalogView>(view.View,
-                    _storage.Upsert(transaction, metadataOwner, view.Old.Location, view.Record)))).ToArray();
+                    _storage.WriteCatalogRecord(transaction, view.Old.Location, view.Record)))).ToArray();
                 var oldIndexes = ids.SelectMany(IndexSlots).ToArray();
                 var publishRegistrations = StageRegistrations(transaction, oldIndexes, published, expected.Count, marker);
-                foreach (var slot in oldIndexes) { _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex); }
-                var retired = expected.Select(table => (table.ObjectId, Location: _storage.Insert(transaction, table.ObjectId,
+                foreach (var slot in oldIndexes) { _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex); }
+                var retired = expected.Select(table => (table.ObjectId, Location: _storage.WriteCatalogRecord(transaction, null,
                     SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)))).ToArray();
                 ulong next = _nextObjectId;
                 Action[] owned = _sequences.Count == 0 ? [] : expected.Select(table =>
@@ -280,12 +280,12 @@ public sealed partial class SqlCatalog
                 foreach (var table in replacements)
                 {
                     var location = _pendingReclamations[table.ObjectId];
-                    _storage.Delete(transaction, table.ObjectId, location.PageId, location.SlotIndex);
+                    _storage.DeleteCatalogRecord(transaction, location.PageId, location.SlotIndex);
                 }
                 foreach (ulong owner in treeOwners)
                 {
                     var location = _pendingReclamations[owner];
-                    _storage.Delete(transaction, owner, location.PageId, location.SlotIndex);
+                    _storage.DeleteCatalogRecord(transaction, location.PageId, location.SlotIndex);
                 }
                 // Allocate every publication directory/vector before the irrevocable commit.
                 // Reserve capacity under the image lock. Publication only installs

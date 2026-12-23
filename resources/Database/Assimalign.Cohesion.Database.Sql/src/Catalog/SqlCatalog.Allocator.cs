@@ -56,7 +56,7 @@ public sealed partial class SqlCatalog
         var record = EncodeAllocation(kind, id, last, isCalled: true);
         Write(unchecked((long)id), cancellationToken, transaction =>
         {
-            var location = _storage.Upsert(transaction, metadataOwner, counter.Location, record);
+            var location = _storage.WriteCatalogRecord(transaction, counter.Location, record);
             ReservationCommitting?.Invoke();
             return () =>
             {

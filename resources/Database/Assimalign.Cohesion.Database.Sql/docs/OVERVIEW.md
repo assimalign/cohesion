@@ -397,13 +397,15 @@ The Storage component is part of `Assimalign.Cohesion.Database.Sql`, with public
 
 The SQL model's storage facade: `SqlStorage` is the concrete `Storage` implementation
 (model `StorageModel.Sql`) the SQL engine composes per database file set. It exposes
-row-grain operations — insert/read/update/delete by `(PageId, SlotIndex)` — over the
-shared page/WAL substrate from `Assimalign.Cohesion.Database.Storage`, plus the
-factory methods (`Create`/`Open`) the engine's storage strategies call.
+row operations for nonzero table owners and internal operations for catalog records.
+An insert takes a table id and returns a `(PageId, SlotIndex)` location for reads,
+updates and deletes. Each row mutation takes a storage transaction. The engine's
+strategies use the `Create` and `Open` factories.
 
 - **Consumed by:** the engine and Catalog components in `Assimalign.Cohesion.Database.Sql`:
   one data file set for rows and one catalog file set for metadata records.
-- **Depends on:** `Assimalign.Cohesion.Database.Storage` only.
+- **Depends on:** the Storage kernel for pages and journaling and the Transactions
+  kernel for record stamps.
 - **Docs:** design record in [DESIGN.md](DESIGN.md); the substrate's invariants
   (WAL ordering, recovery, buffer pool, per-owner record chains) are documented in
   the Storage project's `docs/DESIGN.md`.

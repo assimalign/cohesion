@@ -11,6 +11,7 @@ using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
@@ -51,15 +52,32 @@ public sealed class SqlCreateRecoveryTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Interrupted create: a record in the initial data page is never adopted (#1158)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OpenDatabaseAsync_OrphanedDataRecord_ShouldRefuseWithoutStamping(bool catalogExists)
+    /// <summary>
+    /// An occupied initial page or a row under a table owner excludes an interrupted creation.
+    /// </summary>
+    /// <param name="catalogExists">Whether a catalog storage exists.</param>
+    /// <param name="initialPage">Whether to damage the initial page directly.</param>
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Interrupted create: a data record is never adopted (#1158)")]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task OpenDatabaseAsync_OrphanedDataRecord_ShouldRefuseWithoutStamping(bool catalogExists, bool initialPage)
     {
         // Arrange: page count alone cannot prove the initial shared data page empty.
         var strategy = new CrashCaptureSqlStorageStrategy();
         using var data = strategy.CreateStorage("sales", catalog: false);
-        data.InsertRow([1, 2, 3]);
+        using (var bracket = data.BeginTransaction())
+        {
+            if (initialPage)
+            {
+                using var page = data.OpenPageForWrite(bracket, (PageId)1L);
+                new SlottedPage(page.Page).InsertSlot([1, 2, 3]);
+                page.MarkDirty();
+            }
+            else { data.InsertRow(bracket, 1, [1, 2, 3]); }
+            bracket.Commit();
+        }
         if (catalogExists)
         {
             using var catalog = strategy.CreateStorage("sales", catalog: true);

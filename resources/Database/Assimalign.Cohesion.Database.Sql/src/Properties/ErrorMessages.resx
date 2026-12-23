@@ -653,6 +653,8 @@
   <data name="ReplacementTableLayoutMismatch" xml:space="preserve"><value>Replacement table '{0}.{1}' must preserve existing physical column names, ordinals and dropped ordinals; this replacement does not keep the physical column layout.</value></data>
   <data name="CatalogAddConstraintAsyncSqlCatalog" xml:space="preserve"><value>Constraint or index '{0}' already exists on '{1}.{2}'.</value></data>
   <data name="DropConstraintCoreAsyncSqlCatalog" xml:space="preserve"><value>Constraint '{0}' does not exist on '{1}.{2}'.</value></data>
+  <data name="CatalogOwnerReserved" xml:space="preserve"><value>The page owner {0} is reserved for SQL catalog records.</value></data>
+  <data name="CatalogRecordStampInvalid" xml:space="preserve"><value>A SQL catalog record must begin with 16 zero bytes.</value></data>
   <data name="CatalogOwnerMismatch" xml:space="preserve"><value>The catalog record requires owner {0}, but its page belongs to owner {1}.</value></data>
   <data name="SqlCatalogReadOwnershipSqlCatalog" xml:space="preserve"><value>The persisted object ownership metadata is invalid.</value></data>
   <data name="SqlCatalogDropFunctionAsyncArgument" xml:space="preserve"><value>A requested function parameter type cannot be blank.</value></data>

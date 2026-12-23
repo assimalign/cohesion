@@ -75,7 +75,7 @@ public sealed partial class SqlTableReclamationTests
 
             // Assert
             database.DataStorage.GetOwnerPages(owner).ShouldBeEmpty();
-            SqlTestCatalog.IntentPages(database, owner).ShouldBeEmpty();
+            SqlTestCatalog.IntentCount(database, owner).ShouldBe(0);
             duringVisit.IsCompleted.ShouldBeFalse("The purge lane is still finishing the visit");
             release.Set();
             await duringPublication.ShouldNotBeNull();
@@ -174,7 +174,7 @@ public sealed partial class SqlTableReclamationTests
             await ReclamationWait.WaitDoneAsync(held, [owner], timeout.Token);
             reclamation.ReclaimedPages.ShouldBe(control.TableReclamation.ReclaimedPages);
             held.DataStorage.GetOwnerPages(owner).ShouldBeEmpty();
-            SqlTestCatalog.IntentPages(held, owner).ShouldBeEmpty();
+            SqlTestCatalog.IntentCount(held, owner).ShouldBe(0);
             held.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(control.DataStorage.FreeSpaceMap.FreePageCount);
             SqlTestCatalog.Storage(held).FreeSpaceMap.FreePageCount.ShouldBe(SqlTestCatalog.Storage(control).FreeSpaceMap.FreePageCount);
         }
@@ -210,8 +210,19 @@ public sealed partial class SqlTableReclamationTests
             await using var engine = SqlDatabaseEngine.Create("catalog-discovery-race", options);
             var database = await engine.CreateDatabaseAsync("db", timeout.Token);
             var worker = engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
-            var observed = new ConcurrentQueue<DatabaseWorkerPass>();
-            worker.PassCompleted = observed.Enqueue;
+            // The pump makes up to 180,000 passes a second while a lane works. Keep the failed passes only:
+            // on a slow device the work floor takes minutes, and a record of every pass fills the memory.
+            var failed = new ConcurrentQueue<DatabaseWorkerPass>();
+            int observed = 0;
+            worker.PassCompleted = pass =>
+            {
+                Interlocked.Increment(ref observed);
+                if (pass.PassThrew || pass.Visits.Any(visit => visit.Reason == DatabaseWorkerPass.VisitReason.Failed
+                    || visit.Offline || visit.GiveUpRequested))
+                {
+                    failed.Enqueue(pass);
+                }
+            };
             int pumpBackoffs = 0;
             using var pump = WorkerPumpObservation.Create(worker,
                 _ => Interlocked.Increment(ref pumpBackoffs), _ => { });
@@ -252,17 +263,15 @@ public sealed partial class SqlTableReclamationTests
             foreach (ulong id in retired)
             {
                 database.DataStorage.GetOwnerPages(id).ShouldBeEmpty();
-                SqlTestCatalog.IntentPages(database, id).ShouldBeEmpty();
+                SqlTestCatalog.IntentCount(database, id).ShouldBe(0);
             }
             database.Catalog.Tables.ShouldBeEmpty();
             database.TableReclamation.ReclaimedPages.ShouldBe(retired.Count);
             AssertSpaceMap(database.DataStorage);
             AssertSpaceMap(SqlTestCatalog.Storage(database));
             _output.WriteLine($"DDL cycles={retired.Count}; full passes={passes}; completed batches={batches}; failures={worker.FailureCount}");
-            observed.ShouldNotBeEmpty();
-            observed.Where(pass => pass.PassThrew || pass.Visits.Any(visit =>
-                visit.Reason == DatabaseWorkerPass.VisitReason.Failed || visit.Offline || visit.GiveUpRequested))
-                .Select(pass => $"pass {pass.Number}: {string.Join(", ", pass.Visits.Select(visit => visit.Reason))}")
+            Volatile.Read(ref observed).ShouldBeGreaterThan(0);
+            failed.Select(pass => $"pass {pass.Number}: {string.Join(", ", pass.Visits.Select(visit => visit.Reason))}")
                 .ShouldBeEmpty();
             Volatile.Read(ref pumpBackoffs).ShouldBe(0);
             pump.Failure.ShouldBeNull();
@@ -312,7 +321,7 @@ public sealed partial class SqlTableReclamationTests
             database.Catalog.TryGetTable("dbo", "t", out _).ShouldBeFalse();
             database.TableReclamation.ReclaimedPages.ShouldBe(0);
             database.DataStorage.GetOwnerPages(id).Count.ShouldBe(rowsPages);
-            SqlTestCatalog.IntentPages(database, id).Count.ShouldBe(1);
+            SqlTestCatalog.IntentCount(database, id).ShouldBe(1);
             await session.ExecuteAsync("INSERT INTO other VALUES (7)", cancellationToken: timeout.Token);
             await session.ExecuteAsync("CREATE TABLE t (id INT PRIMARY KEY, payload VARCHAR(2000))", cancellationToken: timeout.Token);
             TableId(database, "t").ShouldNotBe(id);
@@ -322,7 +331,7 @@ public sealed partial class SqlTableReclamationTests
             // Assert: index pages as well as rows return to the FSM, with the replacement intact.
             database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(rowsPages);
             database.DataStorage.GetOwnerPages(id).ShouldBeEmpty();
-            SqlTestCatalog.IntentPages(database, id).ShouldBeEmpty();
+            SqlTestCatalog.IntentCount(database, id).ShouldBe(0);
             database.DataStorage.FreeSpaceMap.FreePageCount.ShouldBeGreaterThan(freeBefore);
             batches.ShouldBeGreaterThan(1);
             await FillAsync(session, "t", 300, timeout.Token);
@@ -414,7 +423,7 @@ public sealed partial class SqlTableReclamationTests
                     if (count < SqlTableReclamation.BatchSize)
                     {
                         database.DataStorage.GetOwnerPages(oldId).ShouldBeEmpty();
-                        SqlTestCatalog.IntentPages(database, oldId).Count.ShouldBe(1);
+                        SqlTestCatalog.IntentCount(database, oldId).ShouldBe(1);
                         finalPoint = recorder.Count - 1;
                         Interlocked.Increment(ref finalBatches);
                     }
@@ -479,23 +488,23 @@ public sealed partial class SqlTableReclamationTests
             if (point == finalPoint)
             {
                 recovered.DataStorage.GetOwnerPages(oldId).ShouldBeEmpty();
-                SqlTestCatalog.IntentPages(recovered, oldId).Count.ShouldBe(1);
+                SqlTestCatalog.IntentCount(recovered, oldId).ShouldBe(1);
             }
             if (retirementWriteStarts.Contains(point))
             {
                 // Retirement has begun but its journal write has not reached the backing store.
-                SqlTestCatalog.IntentPages(recovered, oldId).Count.ShouldBe(1);
+                SqlTestCatalog.IntentCount(recovered, oldId).ShouldBe(1);
             }
             AssertSpaceMap(recovered.DataStorage);
             AssertSpaceMap(SqlTestCatalog.Storage(recovered));
             resume.Set();
             await ReclamationWait.WaitDoneAsync(recovered, retiredOwners, timeout.Token);
             recovered.DataStorage.GetOwnerPages(oldId).ShouldBeEmpty();
-            SqlTestCatalog.IntentPages(recovered, oldId).ShouldBeEmpty();
+            SqlTestCatalog.IntentCount(recovered, oldId).ShouldBe(0);
             foreach (ulong owner in oldIndexOwners)
             {
                 recovered.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
-                SqlTestCatalog.IntentPages(recovered, owner).ShouldBeEmpty();
+                SqlTestCatalog.IntentCount(recovered, owner).ShouldBe(0);
             }
             AssertSpaceMap(recovered.DataStorage, oldId);
             AssertSpaceMap(SqlTestCatalog.Storage(recovered), oldId);

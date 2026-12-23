@@ -578,7 +578,7 @@ DROP INDEX and DROP TABLE retire the owner. TRUNCATE leaves
 an empty index. RENAME COLUMN updates names. DROP COLUMN requires dropping
 a dependent index first (CS03056). A type rewrite rebuilds postings and
 rejects a change to a non-character key (CS05103) after ordinary conversion checks. Script ownership applies
-to indexes (CS03066). A catalog record exceeding 8,092 encoded bytes reports CS05042.
+to indexes (CS03066). A catalog record exceeding 8,076 encoded bytes reports CS05042.
 An unavailable stored analyzer version prevents open (CS06062).
 
 ### Expressions
@@ -2303,7 +2303,7 @@ VIEWS returns canonical VIEW_DEFINITION, CHECK_OPTION `NONE` and IS_UPDATABLE `N
 Session-created views are Adhoc; declared scripts use Schema ownership and atomic
 `V:` publication/absence receipts. View DDL requires auto-commit (CS04003 inside
 an explicit transaction). The SQL catalog stores views in kind 6. The complete encoded record,
-including text, columns and dependencies, is limited to **8,092 bytes**; CREATE
+including text, columns and dependencies, is limited to **8,076 bytes**; CREATE
 refuses a larger record before publishing anything.
 
 MATERIALIZED, RECURSIVE, TEMP/TEMPORARY, IF NOT EXISTS, WITH (options), and
@@ -2645,10 +2645,10 @@ function volatility when executing that statement.
 
 **Size.** A table's whole definition, including canonical CHECK/DEFAULT text and the
 resolved function identities (consecutive repeats are compacted), is one catalog record
-of at most 8,092 bytes. A CHECK can reach that limit in a few hundred comparisons
+of at most 8,076 bytes. A CHECK can reach that limit in a few hundred comparisons
 regardless of the nesting limit. In auto-commit mode, `CREATE TABLE` or `ALTER TABLE`
 rejects an oversized definition with `CS05042` (SQLSTATE `54000`) and the message
-`The definition of table '<schema>.<name>' encodes to <n> bytes, more than the 8092
+`The definition of table '<schema>.<name>' encodes to <n> bytes, more than the 8076
 bytes a catalog record can hold.` The statement stores nothing and the session
 can run the next statement. Inside an explicit transaction, the engine rejects
 table DDL with `CS04003` (SQLSTATE `25001`) before checking the size. The transaction
@@ -3650,19 +3650,19 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 
 ## Catalog size limits
 
-A single catalog record can hold **8,092 encoded bytes**. The following limits
+A single catalog payload can hold **8,076 encoded bytes**. The following limits
 apply in SQL storage format 51. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
 |---|---|---|
-| Index registrations | One record per index, including primary and unique keys | No database-wide count limit. In format 45, tables `q1`, `q2`, … with one generated primary key each filled the old record at 148 indexes. |
-| Tables and index descriptions | One definition per table and one description per index | 8,092 bytes per definition or description (CS05042). A table's columns and constraints share its definition. |
-| Schemas, SQL functions, domains and enum types | One record per schema, overload or type | 8,092 bytes each (CS05042). All labels of a single enum share its type record. |
-| Views | One record per view including dependencies | 8,092 bytes each (CS03033). |
-| Sequences and identity columns | One definition and one reservation per sequence | 8,092 bytes per definition (CS03072). |
+| Index registrations | One record per index, including primary and unique keys | No database-wide count limit. |
+| Tables and index descriptions | One definition per table and one description per index | 8,076 bytes per definition or description (CS05042). A table's columns and constraints share its definition. |
+| Schemas, SQL functions, domains and enum types | One record per schema, overload or type | 8,076 bytes each (CS05042). All labels of a single enum share its type record. |
+| Views | One record per view including dependencies | 8,076 bytes each (CS03033). |
+| Sequences and identity columns | One definition and one reservation per sequence | 8,076 bytes per definition (CS03072). |
 | Ownership and reclamation | Ownership is part of each owned definition. Each retired owner has a separate intent. | No separate list of owners or retired objects. |
-| Declared scripts | One receipt per script, containing its object claims, statement targets and parameter types | One header plus ordered continuations, each at most 8,092 bytes. The script-set marker stores only a digest and generation. |
+| Declared scripts | One receipt per script, containing its object claims, statement targets and parameter types | One header plus ordered continuations, each at most 8,076 bytes. The script-set marker stores only a digest and generation. |
 
 A script can create 200 tables under one name. As each statement commits,
 its receipt records the new table and target. SQL adds continuation records
@@ -6586,7 +6586,7 @@ declared text result raises CS02055 and names the expression.
   enum is unusable until commit. CASCADE is unsupported (CK00001).
 - Only ADD VALUE and RENAME VALUE are supported. PostgreSQL can renumber
   labels. Here keys never change and a full 32-byte gap raises CS02111.
-  The complete definition must fit one 8,092-byte catalog record (CS05042), which
+  The complete definition must fit one 8,076-byte catalog record (CS05042), which
   can limit repeated additions sooner.
 - PostgreSQL stores resolved enum constants by identity. Here a DEFAULT,
   frozen ADD COLUMN value, CHECK, generated expression, partial-index

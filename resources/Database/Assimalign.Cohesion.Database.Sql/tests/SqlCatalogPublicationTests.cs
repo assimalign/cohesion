@@ -63,7 +63,7 @@ public sealed class SqlCatalogPublicationTests
         foreach (ulong id in retired)
         {
             database.DataStorage.GetOwnerPages(id).ShouldBeEmpty();
-            SqlTestCatalog.IntentPages(database, id).ShouldBeEmpty();
+            SqlTestCatalog.IntentCount(database, id).ShouldBe(0);
         }
         database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(0);
         foreach (var index in indexes) { database.IndexManager.TryGetIndex(index.TableObjectId, index.Name, out _).ShouldBeFalse(); }

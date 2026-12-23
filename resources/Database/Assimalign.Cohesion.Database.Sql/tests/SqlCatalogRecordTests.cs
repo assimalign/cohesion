@@ -109,8 +109,10 @@ public sealed class SqlCatalogRecordTests
 
     private void AssertRecordKinds(SqlDatabase database)
     {
+        SqlTestCatalog.PrefixLength.ShouldBe(16);
         var kinds = new HashSet<int>();
-        using var iterator = SqlTestCatalog.Scan(database);
+        var intents = new List<ulong>();
+        using var iterator = SqlTestCatalog.ScanAll(database);
         while (iterator.MoveNext())
         {
             var bytes = iterator.Current.Bytes.Span;
@@ -118,10 +120,12 @@ public sealed class SqlCatalogRecordTests
             var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
             int kind = reader.ReadInt32();
             kinds.Add(kind);
+            if (kind == SqlReclamationRecord.Kind) { intents.Add(SqlReclamationRecord.Decode(ref reader).ObjectId); }
             ulong owner = iterator.Current.Owner;
-            owner.ShouldBe(kind == SqlReclamationRecord.Kind ? (ulong)reader.ReadInt64() : 0UL);
+            owner.ShouldBe(0UL);
             _output.WriteLine($"Kind {kind} at {iterator.Current.PageId}/{iterator.Current.SlotIndex}, owner {owner}, bytes {bytes.Length}.");
         }
         kinds.Order().ShouldBe(Enumerable.Range(1, 15));
+        intents.Order().ShouldBe(database.Catalog.GetPendingTableReclamations().Order());
     }
 }

@@ -161,16 +161,16 @@ public sealed partial class SqlCatalog
                 foreach (var slot in objects)
                 {
                     var table = slot.Table;
-                    pending.Add(table.ObjectId, _storage.Insert(transaction, table.ObjectId, SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)));
-                    _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
+                    pending.Add(table.ObjectId, _storage.WriteCatalogRecord(transaction, null, SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)));
+                    _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex);
                 }
-                foreach (var slot in indexes) { _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex); }
-                var tableSlots = replacements.Select(item => new TableSlot(item.Table, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
-                foreach (var view in droppedViews.Values) { _storage.Delete(transaction, metadataOwner, view.Location.PageId, view.Location.SlotIndex); }
+                foreach (var slot in indexes) { _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex); }
+                var tableSlots = replacements.Select(item => new TableSlot(item.Table, _storage.WriteCatalogRecord(transaction, item.Old.Location, item.Record))).ToArray();
+                foreach (var view in droppedViews.Values) { _storage.DeleteCatalogRecord(transaction, view.Location.PageId, view.Location.SlotIndex); }
                 var defaults = StageSequenceDefaults(transaction, sequences.Select(slot => slot.Value).ToArray(), cascade, identities,
                     replacements.ToDictionary(item => item.Table.ObjectId, item => item.Table));
                 foreach (var sequence in sequences) { DeleteSequence(transaction, sequence); }
-                _storage.Delete(transaction, metadataOwner, schema.Location.PageId, schema.Location.SlotIndex);
+                _storage.DeleteCatalogRecord(transaction, schema.Location.PageId, schema.Location.SlotIndex);
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Schema(schema.Value.Name));
                 return () =>
                 {

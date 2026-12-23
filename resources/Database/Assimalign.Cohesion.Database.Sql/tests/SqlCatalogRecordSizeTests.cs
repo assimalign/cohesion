@@ -64,7 +64,9 @@ public sealed class SqlCatalogRecordSizeTests
         Task PublishOverAsync() => PublishAsync(over, kind, new string('x', padding + 1), CancellationToken.None);
 
         // Assert
+        limit.ShouldBe(8_076);
         record.Data.Length.ShouldBe(limit);
+        record.Bytes.Length.ShouldBe(limit + SqlTestCatalog.PrefixLength);
         var failure = await Should.ThrowAsync<SqlCatalogException>(PublishOverAsync);
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(refusal);
         string format = kind is 6 or 9 ? "N0" : "D";
@@ -120,6 +122,7 @@ public sealed class SqlCatalogRecordSizeTests
 
         // Assert
         var intent = Record(storage, SqlReclamationRecord.Kind);
+        intent.Owner.ShouldBe(0UL);
         intent.Data.Length.ShouldBe(tableSize - suffix);
         var reader = new DatabaseKeyReader(intent.Data.Span);
         reader.ReadInt32().ShouldBe(SqlReclamationRecord.Kind);
@@ -129,7 +132,7 @@ public sealed class SqlCatalogRecordSizeTests
         reopened.Tables.Count.ShouldBe(reserveTree ? 1 : 0);
         reopened.GetPendingTableReclamations().ShouldHaveSingleItem().ShouldBe(owner);
         await reopened.CompleteTableReclamationAsync(owner, CancellationToken.None);
-        SqlTestCatalog.IntentPages(storage, owner).ShouldBeEmpty();
+        SqlTestCatalog.IntentCount(storage, owner).ShouldBe(0);
         SqlTestCatalog.Open(storage).GetPendingTableReclamations().ShouldBeEmpty();
     }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,10 +14,12 @@ public sealed partial class SqlCatalog
     // test code under the image monitor.
     internal static Exception? PublicationFault { get; set; }
 
+    private TransactionCheckpointInterlock Interlock => TransactionCheckpointInterlock.ForStorage(_storage);
+
     // Check before even a cached allocation or a reentrant writer acquisition.
     private object Writer(bool allocating = false)
     {
-        _storage.Interlock.ThrowIfWriteNested();
+        Interlock.ThrowIfWriteNested();
         if (allocating) { AllocationEntering?.Invoke(); }
         return _writer;
     }
@@ -24,7 +27,7 @@ public sealed partial class SqlCatalog
     // A statement checks before taking its first grant. A retry already reported
     // the refused admission, so it passes no bracket class to the wait.
     internal ValueTask WaitForAdmissionAsync(CancellationToken cancellationToken, string? bracketClass = "SqlCatalog")
-        => _storage.Interlock.WaitForAdmissionAsync(bracketClass, cancellationToken: cancellationToken);
+        => Interlock.WaitForAdmissionAsync(bracketClass, cancellationToken: cancellationToken);
 
     // Only the outer entry retries. Each attempt revalidates under _writer and
     // reaches at most one physical write. Keep initial argument failures synchronous.
@@ -74,15 +77,25 @@ public sealed partial class SqlCatalog
             StorageTransaction written;
             Action publish;
             long lsn;
-            using (_storage.Interlock.EnterIndependent("SqlCatalog", owner, cancellationToken, waitForAdmission: false))
+            using (Interlock.EnterIndependent("SqlCatalog", owner, cancellationToken, waitForAdmission: false))
             using (var transaction = _storage.BeginTransaction("SqlCatalog", owner))
             {
                 publish = stage(transaction);
                 if (keepVersions is not null) { added = PrepareKeptReadVersions(keepVersions); }
-                if (awaitDurability) { _storage.EnsureConfirmable(transaction); }
+                // Commit(false) alone permits a volatile journal. Check support
+                // before appending a record that needs durable confirmation.
+                if (awaitDurability)
+                {
+                    var policy = _storage.CommitDurability;
+                    if (policy != StorageCommitDurability.None && !_storage.Journal.SupportsDurableFlush)
+                    {
+                        throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture,
+                            ErrorMessages.CatalogCommitNotSupported, transaction.Sequence, policy));
+                    }
+                }
                 transaction.Commit(awaitDurability: false);
                 appended = true;
-                lsn = _storage.LastLsn;
+                lsn = _storage.WriteAheadJournal.LastLsn;
                 written = transaction;
             }
             if (awaitDurability) { written.ConfirmCommit(); }

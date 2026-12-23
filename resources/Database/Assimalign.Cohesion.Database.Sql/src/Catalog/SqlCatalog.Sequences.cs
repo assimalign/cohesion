@@ -70,7 +70,7 @@ public sealed partial class SqlCatalog
             Write(unchecked((long)sequence.ObjectId), cancellationToken, transaction =>
             {
                 var orphan = StageOrphanSequenceName(transaction, schema, name);
-                var location = _storage.Insert(transaction, metadataOwner, record);
+                var location = _storage.WriteCatalogRecord(transaction, null, record);
                 var publishChange = StageCatalogChange(transaction, checked(_nextObjectId + 1));
                 return () =>
                 {
@@ -139,9 +139,9 @@ public sealed partial class SqlCatalog
             byte[] record = EncodeSequence(updated);
             Write(unchecked((long)expected.ObjectId), cancellationToken, transaction =>
             {
-                var location = _storage.Upsert(transaction, metadataOwner, previous.Location, record);
+                var location = _storage.WriteCatalogRecord(transaction, previous.Location, record);
                 var counterLocation = oldCounter?.Location;
-                if (!ownershipOnly) { counterLocation = _storage.Upsert(transaction, metadataOwner, oldCounter?.Location,
+                if (!ownershipOnly) { counterLocation = _storage.WriteCatalogRecord(transaction, oldCounter?.Location,
                     EncodeAllocation(sequenceCounterRecordKind, expected.ObjectId, reserved, called)); }
                 var publishChange = StageCatalogChange(transaction);
                 return () =>
@@ -286,7 +286,7 @@ public sealed partial class SqlCatalog
                     _sequenceCounters.TryGetValue(sequence.ObjectId, out var counter);
                     Write(unchecked((long)sequence.ObjectId), cancellationToken, transaction =>
                     {
-                        var location = _storage.Upsert(transaction, metadataOwner, counter?.Location,
+                        var location = _storage.WriteCatalogRecord(transaction, counter?.Location,
                             EncodeAllocation(sequenceCounterRecordKind, sequence.ObjectId, value, isCalled));
                         ReservationCommitting?.Invoke();
                         return () =>
@@ -327,7 +327,7 @@ public sealed partial class SqlCatalog
                     [], column.Identity, column.MissingValueLiteral) : column).ToArray();
             var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, table.PrimaryKeyColumns,
                 table.Owner, table.OwningSchema, table.Constraints, table.DroppedColumnOrdinals);
-            changed.Add(new TableSlot(replacement, _storage.Upsert(transaction, metadataOwner, tableSlot.Location, EncodeTable(replacement))));
+            changed.Add(new TableSlot(replacement, _storage.WriteCatalogRecord(transaction, tableSlot.Location, EncodeTable(replacement))));
         }
         return changed.ToArray();
     }
@@ -381,9 +381,9 @@ public sealed partial class SqlCatalog
 
     private void DeleteSequence(StorageTransaction transaction, DefinitionSlot<SqlCatalogSequence> slot)
     {
-        _storage.Delete(transaction, metadataOwner, slot.Location.PageId, slot.Location.SlotIndex);
+        _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex);
         if (_sequenceCounters.TryGetValue(slot.Value.ObjectId, out var counter) && counter.Location is { } location)
-        { _storage.Delete(transaction, metadataOwner, location.PageId, location.SlotIndex); }
+        { _storage.DeleteCatalogRecord(transaction, location.PageId, location.SlotIndex); }
     }
 
     private static byte[] EncodeSequence(SqlCatalogSequence sequence)
