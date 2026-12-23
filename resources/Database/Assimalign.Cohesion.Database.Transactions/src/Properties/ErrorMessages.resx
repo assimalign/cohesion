@@ -23,6 +23,7 @@
   <data name="JournalAdmissionCanceled" xml:space="preserve">
     <value>The statement stopped waiting for a pending journal checkpoint to reopen write admission.</value>
   </data>
+  <data name="CheckpointInterlockNestedWrite" xml:space="preserve"><value>An independent write cannot start inside another operation on this storage. Complete the outer operation first.</value></data>
   <data name="CheckpointInterlockRecursiveWait" xml:space="preserve"><value>An operation cannot wait for the checkpoint interlock held by its own scope. Complete the outer operation first.</value></data>
   <data name="CommitAbortedByDisposal" xml:space="preserve"><value>Transaction {0} aborted: manager disposal began while commit drained a failed statement compensation.</value></data>
   <data name="TransactionManagerCommitAsyncFailure" xml:space="preserve"><value>Transaction {0} aborted: the commit record could not be written.</value></data>

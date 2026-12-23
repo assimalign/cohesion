@@ -12,6 +12,7 @@ public sealed partial class SqlCatalog
         IReadOnlyList<SqlCatalogColumn> columns, string? owningSchema, SqlCatalogScriptPublication? publication,
         bool ifNotExists, CancellationToken cancellationToken)
     {
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
@@ -43,6 +44,7 @@ public sealed partial class SqlCatalog
     internal ValueTask<bool> PublishTableAsAsync(SqlCatalogTable table, bool ifNotExists,
         SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();

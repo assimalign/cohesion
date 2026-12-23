@@ -1475,7 +1475,7 @@ B+Tree entries retain their own physical layout and existing stamp implementatio
 
 **Raw bracket admission (#1283, EN-C1).** TransactionCheckpointInterlock is one sealed concrete
 coordination primitive per storage, shared by the coordinator and synchronous catalog or
-reclamation scopes. SQL's ReserveJointTreeOwner uses the catalog monitor, catalog interlock and
+reclamation scopes. SQL's ReserveIndexTreeOwner uses the catalog monitor, catalog interlock and
 attributed SqlCatalog bracket, just like publication and intent discard. The weak-key registry
 does not retain closed storages. SQL's catalog has an independent interlock with a plain
 storage checkpoint. Data storage binds the coordinator's writer-anchor checkpoint.
@@ -1484,6 +1484,39 @@ Synchronous nested scopes share their entering thread's acquisition; the outermo
 runs any deferred checkpoint after its brackets and page latches ended. Canceled acquisition
 owns nothing, and a scope cannot checkpoint its own gate. Disposal is inert when its entering
 thread does not hold admission at disposal.
+
+Each coordinator sets `TransactionCoordinator.GuardIndependentWrites` at construction.
+It defaults to false. SQL sets it to true. KeyValuePair index reclamation and the
+Documents and Graph posting builds also open raw scopes with their own brackets on
+coordinated storage. They use `Enter` and leave the flag false, so recursive gate
+waits are refused only inside an apply (including partial undo) or on the raw
+holder's own thread. Blob has no raw scope.
+
+A flow already working on a storage never waits for its gate or acquires it again.
+A participating helper uses `Enter`. Inside statement apply or partial undo this
+returns an inert lease on any thread. On the raw holder's own thread it returns a
+nested lease. Any other entry from a flow with an active marker throws
+`StorageTransactionException`. A separate writer uses `EnterIndependent`, which
+always marks its flow and refuses both kinds of nesting. A writer that can change
+cached state calls `ThrowIfWriteNested` before taking its monitor.
+
+With the flag set, the interlock carries a revocable ownership marker in the
+execution context. Apply, undo, version and index pruning and independent raw scopes
+retain their marker through any checkpoint handed to the releasing holder. The
+apply flag remains set during its handoff. A raw release clears the thread identity
+before the checkpoint, so the marker alone prevents reentry. A direct checkpoint
+installs its own marker. Logical commit and abort mark the writer append under the
+lifecycle monitor. Recovery marks analysis and scrub, and the completion checkpoint,
+under exclusive open. A checkpoint without a coordinator installs no marker.
+
+An asynchronous holder installs the marker after awaiting admission in the method
+that runs the work. Work that captures the execution context inherits the restriction
+until the operation exits, including on failure or cancellation. Exit revokes the
+marker permanently. Logical end leaves the slot for the awaiting manager frame to
+drop. A holder starting independent work it will not await suppresses context flow
+with `ExecutionContext.SuppressFlow()`, as `DatabaseWorkerLanes` does when starting
+a lane.
+
 The value-type lease records its entering thread. While that thread holds admission, cross-thread
 disposal emits event 22, asserts in Debug and throws; a refused disposal leaves admission unchanged.
 Inert coordinated leases and disposals whose entering thread does not hold admission at disposal
@@ -1505,8 +1538,10 @@ acquiring the data gate. SQL reclamation takes its run monitor, the data interlo
 monitor, then storage/page latches, releasing the interlock before catalog
 retirement. No raw body waits for a model lock inside the gate. The uncontended synchronous and asynchronous internal gate
 paths allocate zero bytes in the minimum of three warmed rounds, as does its SemaphoreSlim
-control. Public synchronous scopes allocate no bytes after warming the nesting-identity set;
-identities make copies and repeated disposal on the entering thread idempotent without a heap object per call.
+control. Ordinary `Enter` allocates no bytes after warming the nesting-identity set.
+Lease identities make repeated disposal of copies on the entering thread idempotent.
+`EnterIndependent` also allocates a marker and changes the execution context on
+entry and exit.
 
 Every release also pulls the storage's size-only due predicate (TimeSpan.MaxValue), arming the
 existing deferral before a possibly starved worker gets its first attempt. A releasing holder
@@ -1900,6 +1935,7 @@ only through this package's `InternalsVisibleTo` grant to its own tests:
 | `BeforeCheckpoint(long[] writers)` | under the lifecycle append gate, just before `storage.Checkpoint(writers)`, inside the same `try` | the writers a checkpoint lists, a checkpoint held open against a concurrent lifecycle append, a failed checkpoint |
 | `SequenceReserved()` | in the manager's sequence allocator, after the storage reserved the sequence and before the context returns | a begin that reached the coordinator while a checkpoint holds the append gate (the reader may now finish; its first apply waits) |
 | `BeforeContextTrackedAsync(TransactionContext context)` | after manager registration, before coordinator tracking, with neither lock held | pause begin while disposal aborts its context and clears the coordinator table (#1351) |
+| `BeforeCommitRecord(long sequence)` | under the lifecycle monitor just before the commit append | refusal of independent writes and recursive apply during commit |
 | `BeforeAbortRecord(long sequence)` | inside the `try` of the abort record's append, before the journal append; a throw rejects the record | a lost abort record on a storage that stays online |
 | `UndoMarkerValidated()` | after optimistic rollback-to validation, before control admission | release on another flow invalidates the marker before the admitted recheck |
 | `UndoControlAdmitted()` | after create/release admission, before its marker mutation | a concurrent statement waits; a second control is refused |

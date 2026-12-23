@@ -183,9 +183,10 @@ public sealed class SqlIndexPublicationTests
             database.TableReclamation.RunBatch(timeout.Token);
             database.DataStorage.GetOwnerIndexPageCount(retiredOwner).ShouldBeGreaterThan(0);
             var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, timeout.Token);
+            ulong owner = database.Catalog.ReserveIndexTreeOwner(table.ObjectId, timeout.Token);
             await database.Coordinator.ApplyStatementAsync(transaction, async bracket =>
             {
-                var tree = await database.IndexManager.CreateIndexAsync(transaction, table.ObjectId,
+                var tree = await database.IndexManager.CreateIndexAsync(transaction, table.ObjectId, owner,
                     new IndexDefinition("W", IndexKind.BTree, IsUnique: true), timeout.Token);
                 using var rows = database.DataStorage.GetUnitIterator(table.ObjectId);
                 rows.MoveNext().ShouldBeTrue();
@@ -384,8 +385,9 @@ public sealed class SqlIndexPublicationTests
     private static async Task BuildTreeAsync(SqlDatabase database, SqlCatalogIndex index, CancellationToken cancellationToken)
     {
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        ulong owner = database.Catalog.ReserveIndexTreeOwner(index.TableObjectId, cancellationToken);
         await database.Coordinator.ApplyStatementAsync(transaction, async _ =>
-            await database.IndexManager.CreateIndexAsync(transaction, index.TableObjectId,
+            await database.IndexManager.CreateIndexAsync(transaction, index.TableObjectId, owner,
                 new IndexDefinition(index.Name, IndexKind.BTree, index.IsUnique), cancellationToken),
             durable: true, cancellationToken);
         await database.Coordinator.CommitAsync(transaction, cancellationToken);

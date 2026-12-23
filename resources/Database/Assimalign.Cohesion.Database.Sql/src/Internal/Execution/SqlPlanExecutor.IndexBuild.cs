@@ -28,7 +28,7 @@ internal sealed partial class SqlPlanExecutor
     {
         ulong eventOwner = await WithCatalogCheckpointAdmissionAsync(
             () => _catalog.ReserveIndexTreeOwner(table.ObjectId, cancellationToken), statement, cancellationToken).ConfigureAwait(false);
-        bool buildSucceeded = false;
+        bool registered = false;
         try
         {
             _catalog.BeginIndexBuild(eventOwner);
@@ -55,9 +55,10 @@ internal sealed partial class SqlPlanExecutor
                             definition, cancellationToken).ConfigureAwait(false);
                     }
                     var createdIndex = posting is not null ? null
-                        : await _indexManager.CreateIndexAsync(statement.Transaction, table.ObjectId, definition, cancellationToken, eventOwner).ConfigureAwait(false);
+                        : await _indexManager.CreateIndexAsync(statement.Transaction, table.ObjectId, eventOwner, definition, cancellationToken).ConfigureAwait(false);
                     // Track registration before the bracket's commit can fail.
                     created();
+                    registered = true;
                     IndexBuildBoundary?.Invoke("root-before-commit", 0, _storage.JournalLength);
                     return createdIndex;
                 },
@@ -68,7 +69,6 @@ internal sealed partial class SqlPlanExecutor
             if (posting is not null)
             {
                 await BuildPostingsAsync(table, metadata!, posting, ordinals, statement, cancellationToken).ConfigureAwait(false);
-                buildSucceeded = true;
                 return;
             }
             long processed = 0;
@@ -120,12 +120,12 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
             statement.ProvisioningProgress?.Invoke(processed, processed);
-            buildSucceeded = true;
         }
         finally
         {
-            if (!buildSucceeded) { _catalog.EndIndexBuild(eventOwner, false); }
-            if (!buildSucceeded) { _catalog.AbandonTableAs(eventOwner); }
+            // After registration the caller detaches and abandons on failure.
+            // Before it, even a refused apply leaves a durable intent to reclaim.
+            if (!registered) { _catalog.AbandonTableAs(eventOwner); }
         }
     }
 

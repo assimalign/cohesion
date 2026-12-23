@@ -45,7 +45,7 @@ public sealed partial class SqlCatalog
             int count = (int)Int128.Min(allocationReservationSize, distance / step + 1);
             long last = (long)(next + (Int128)(count - 1) * increment);
             var record = EncodeAllocation(kind, id, last, isCalled: true);
-            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)id), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)id), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)id));
             var location = _storage.Upsert(transaction, metadataOwner, counter.Location, record);
             ReservationCommitting?.Invoke();

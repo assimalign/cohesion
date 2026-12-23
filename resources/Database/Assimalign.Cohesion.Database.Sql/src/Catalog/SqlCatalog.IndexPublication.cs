@@ -75,6 +75,7 @@ public sealed partial class SqlCatalog
 
     internal ulong ReserveIndexTreeOwner(ulong tableId, CancellationToken token)
     {
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             var table = FindTableByObjectId(tableId);
@@ -90,7 +91,7 @@ public sealed partial class SqlCatalog
             token.ThrowIfCancellationRequested();
             ulong owner = _nextObjectId;
             using var admission = _storage.Interlock
-                .Enter("SqlCatalog", unchecked((long)owner), token, waitForAdmission: false);
+                .EnterIndependent("SqlCatalog", unchecked((long)owner), token, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)owner));
             var location = _storage.Insert(transaction, owner, SqlReclamationRecord.Encode(owner, schema, name));
             var counter = PersistCounter(transaction, checked(owner + 1), _ddlGeneration);

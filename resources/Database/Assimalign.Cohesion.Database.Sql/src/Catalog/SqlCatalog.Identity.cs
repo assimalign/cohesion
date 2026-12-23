@@ -43,7 +43,9 @@ public sealed partial class SqlCatalog
             }
         }
     }
-    /// <summary>Allocates through the column's owned sequence.</summary>
+    /// <summary>
+    /// Allocates through the column's owned sequence.
+    /// </summary>
     /// <param name="table">The current table description.</param>
     /// <param name="cancellationToken">Cancels a reservation before it enters storage admission.</param>
     /// <returns>The next generated value.</returns>
@@ -53,10 +55,12 @@ public sealed partial class SqlCatalog
     /// <exception cref="ObjectDisposedException">Allocation has closed.</exception>
     /// <exception cref="TransactionAdmissionCanceledException">A checkpoint prevents immediate reservation admission.</exception>
     /// <exception cref="OperationCanceledException">Reservation was canceled.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public long AllocateIdentity(SqlCatalogTable table, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(table);
         cancellationToken.ThrowIfCancellationRequested();
+        _storage.Interlock.ThrowIfWriteNested();
         AllocationEntering?.Invoke();
         lock (_sync)
         {
@@ -245,13 +249,14 @@ public sealed partial class SqlCatalog
     internal System.Threading.Tasks.ValueTask ChangeIdentityAsync(SqlCatalogTable expected, SqlCatalogTable updated,
         SqlSequenceOptions? options, long? restart, SqlCatalogScriptPublication? publication, System.Threading.CancellationToken cancellationToken)
     {
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline(); cancellationToken.ThrowIfCancellationRequested();
             var slot = GetSlot(expected.Schema, expected.Name);
             if (!ReferenceEquals(slot.Table, expected)) { throw new SqlCatalogException("CS04064", ErrorMessages.SequenceChanged); }
             ValidateColumns(updated.Schema, updated.Name, updated.Columns, updated.PrimaryKeyColumns);
-            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)expected.ObjectId));
             ulong next = _nextObjectId;
             var owned = StageOwnedSequences(transaction, expected, updated, ref next);

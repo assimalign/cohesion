@@ -13,7 +13,9 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
 {
-    /// <summary>Renames a table within its schema and its dependent foreign-key metadata in one catalog transaction.</summary>
+    /// <summary>
+    /// Renames a table within its schema and its dependent foreign-key metadata in one catalog transaction.
+    /// </summary>
     /// <param name="expected">The current immutable table definition; a stale definition is refused.</param>
     /// <param name="newName">The unqualified new name.</param>
     /// <param name="checkExpressions">Canonical rewritten CHECK and partial-index predicates, keyed by their unique names, for the renamed table.</param>
@@ -25,6 +27,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="DatabaseTypeException">Metadata text contains invalid UTF-16.</exception>
     /// <exception cref="StorageException">The catalog cannot persist the change.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested before publication.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogTable> RenameTableAsync(
         SqlCatalogTable expected,
         string newName,
@@ -34,7 +37,9 @@ public sealed partial class SqlCatalog
         return RenameCoreAsync(expected, null, newName, checkExpressions, null, cancellationToken);
     }
 
-    /// <summary>Renames a table within its schema and its dependent foreign-key metadata in one catalog transaction.</summary>
+    /// <summary>
+    /// Renames a table within its schema and its dependent foreign-key metadata in one catalog transaction.
+    /// </summary>
     /// <param name="expected">The current immutable table definition; a stale definition is refused.</param>
     /// <param name="newName">The unqualified new name.</param>
     /// <param name="checkExpressions">Canonical rewritten CHECK and partial-index predicates, keyed by their unique names, for the renamed table.</param>
@@ -47,6 +52,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="DatabaseTypeException">Metadata text contains invalid UTF-16.</exception>
     /// <exception cref="StorageException">The catalog cannot persist the change.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested before publication.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogTable> RenameTableAsync(
         SqlCatalogTable expected,
         string newName,
@@ -58,7 +64,9 @@ public sealed partial class SqlCatalog
         return RenameCoreAsync(expected, null, newName, checkExpressions, publication, cancellationToken);
     }
 
-    /// <summary>Renames a column and its dependent foreign-key and index metadata in one catalog transaction.</summary>
+    /// <summary>
+    /// Renames a column and its dependent foreign-key and index metadata in one catalog transaction.
+    /// </summary>
     /// <param name="expected">The current immutable table definition; a stale definition is refused.</param>
     /// <param name="columnName">The existing column name.</param>
     /// <param name="newName">The unqualified new name.</param>
@@ -71,6 +79,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="DatabaseTypeException">Metadata text contains invalid UTF-16.</exception>
     /// <exception cref="StorageException">The catalog cannot persist the change.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested before publication.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogTable> RenameColumnAsync(
         SqlCatalogTable expected,
         string columnName,
@@ -82,7 +91,9 @@ public sealed partial class SqlCatalog
         return RenameCoreAsync(expected, columnName, newName, checkExpressions, null, cancellationToken);
     }
 
-    /// <summary>Renames a column and its dependent foreign-key and index metadata in one catalog transaction.</summary>
+    /// <summary>
+    /// Renames a column and its dependent foreign-key and index metadata in one catalog transaction.
+    /// </summary>
     /// <param name="expected">The current immutable table definition; a stale definition is refused.</param>
     /// <param name="columnName">The existing column name.</param>
     /// <param name="newName">The unqualified new name.</param>
@@ -96,6 +107,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="DatabaseTypeException">Metadata text contains invalid UTF-16.</exception>
     /// <exception cref="StorageException">The catalog cannot persist the change.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested before publication.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogTable> RenameColumnAsync(
         SqlCatalogTable expected,
         string columnName,
@@ -118,6 +130,7 @@ public sealed partial class SqlCatalog
         ArgumentNullException.ThrowIfNull(checkExpressions);
         ArgumentException.ThrowIfNullOrWhiteSpace(newName);
         cancellationToken.ThrowIfCancellationRequested();
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
@@ -220,7 +233,7 @@ public sealed partial class SqlCatalog
                 }
                 return (Key: function.Signature, Function: function, Record: record);
             }).ToArray();
-            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", owner: unchecked((long)expected.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)expected.ObjectId));
             var tableSlots = tables.Select(item => new TableSlot(item.Table, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();
             var indexSlots = indexes.Select(item => new IndexSlot(item.Index, _storage.Upsert(transaction, metadataOwner, item.Old.Location, item.Record))).ToArray();

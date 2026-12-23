@@ -25,7 +25,9 @@ public sealed partial class SqlCatalog
         get { lock (_sync) { ThrowIfOffline(); return _namespaceCapture ??= Array.AsReadOnly(_namespaces.Values.Select(slot => slot.Value).ToArray()); } }
     }
 
-    /// <summary>Creates a SQL namespace in one durable catalog transaction.</summary>
+    /// <summary>
+    /// Creates a SQL namespace in one durable catalog transaction.
+    /// </summary>
     /// <param name="schema">The namespace metadata.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>A completed operation after the durable commit.</returns>
@@ -33,10 +35,13 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The name exists or its record is too large.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageException">Storage is offline or cannot persist the change.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask CreateSchemaAsync(SqlCatalogNamespace schema, CancellationToken cancellationToken = default)
         => CreateSchemaCoreAsync(schema, null, cancellationToken);
 
-    /// <summary>Creates a SQL namespace and its declared-script receipt atomically.</summary>
+    /// <summary>
+    /// Creates a SQL namespace and its declared-script receipt atomically.
+    /// </summary>
     /// <param name="schema">The namespace metadata.</param>
     /// <param name="publication">The expected target, preceding receipt and catalog generation.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
@@ -45,6 +50,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The name exists, the record is too large or the publication is stale.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageException">Storage is offline or cannot persist the change.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask CreateSchemaAsync(SqlCatalogNamespace schema, SqlCatalogScriptPublication publication, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(publication);
@@ -58,7 +64,9 @@ public sealed partial class SqlCatalog
             SqlCatalogJsonContext.Default.SqlCatalogNamespace, cancellationToken, publication, SqlObjectIdentity.Schema(schema.Name));
     }
 
-    /// <summary>Drops a SQL namespace and, with CASCADE, its tables, indexes, views, external dependent views and incoming foreign keys in one transaction.</summary>
+    /// <summary>
+    /// Drops a SQL namespace and, with CASCADE, its tables, indexes, views, external dependent views and incoming foreign keys in one transaction.
+    /// </summary>
     /// <param name="name">The SQL namespace name.</param>
     /// <param name="cascade">Whether dependent tables, views and incoming constraints are removed; false means RESTRICT.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
@@ -68,10 +76,13 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The namespace is absent or RESTRICT finds contained objects.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageException">Storage is offline or cannot persist the change.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask DropSchemaAsync(string name, bool cascade = false, CancellationToken cancellationToken = default)
         => DropSchemaCoreAsync(name, cascade, null, cancellationToken);
 
-    /// <summary>Drops a SQL namespace and records its declared-script statement atomically.</summary>
+    /// <summary>
+    /// Drops a SQL namespace and records its declared-script statement atomically.
+    /// </summary>
     /// <param name="name">The SQL namespace name.</param>
     /// <param name="cascade">Whether dependent tables, views and incoming constraints are removed.</param>
     /// <param name="publication">The expected target, preceding receipt and catalog generation. An absent target records an absence receipt.</param>
@@ -83,6 +94,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">RESTRICT finds contained objects or the publication is stale.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <exception cref="StorageException">Storage is offline or cannot persist the change.</exception>
+    /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask DropSchemaAsync(string name, bool cascade, SqlCatalogScriptPublication publication, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(publication);
@@ -98,6 +110,7 @@ public sealed partial class SqlCatalog
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         cancellationToken.ThrowIfCancellationRequested();
+        _storage.Interlock.ThrowIfWriteNested();
         lock (_sync)
         {
             ThrowIfOffline();
@@ -139,7 +152,7 @@ public sealed partial class SqlCatalog
                 replacements.Add((slot, replacement, EncodeTable(replacement)));
             }
             var indexes = identities.SelectMany(IndexSlots).ToArray();
-            using var checkpointAdmission1 = _storage.Interlock.Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
+            using var checkpointAdmission1 = _storage.Interlock.EnterIndependent("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
             var pending = new Dictionary<ulong, (PageId PageId, int SlotIndex)>();
             var publishRegistrations = StageRegistrations(transaction, indexes, [], objects.Length);

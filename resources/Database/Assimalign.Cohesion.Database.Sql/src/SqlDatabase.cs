@@ -130,6 +130,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, new SqlTransactionRecordSpace(storage),
             PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit)
         {
+            GuardIndependentWrites = true,
             // A deferred undo is retried on its own backoff, from about 100 ms up to the
             // maintenance interval, and the purge worker wakes for it (#1226).
             DeferredUndoRetryLimit = engine.EngineOptions.MaintenanceInterval,
@@ -173,7 +174,8 @@ public sealed partial class SqlDatabase : DatabaseInstance
                 LockManager = _coordinator.LockManager,
                 ExistingIndexes = _catalog.GetIndexRegistrations(),
             }, _catalog.Tables.Select(table => table.ObjectId).Concat(_catalog.Sequences.Select(sequence => sequence.ObjectId))
-                .Concat(_catalog.GetPendingTableReclamations()).ToHashSet(), _catalog.NextReservedIdentity, _catalog.ReserveIndexTreeOwner, _catalog.AbandonTableAs, _catalog.PhysicalIndexOwner, _catalog.IsOwnerRetiring);
+                .Concat(_catalog.GetPendingTableReclamations()).ToHashSet(), _catalog.NextReservedIdentity,
+                _catalog.AbandonTableAs, _catalog.PhysicalIndexOwner, _catalog.IsOwnerRetiring);
         }
         catch (IndexFormatException exception)
         {
@@ -216,6 +218,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
                 var plan = _coordinator.AnalyzeAndScrub(cancellationToken);
                 if (plan.Aborted.Count > 0)
                 {
+                    TransactionCheckpointInterlock.ForStorage(_storage).ThrowIfWriteNested();
                     using var scrub = _storage.BeginTransaction();
                     _indexManager.PurgeWritersAsync(scrub, plan.Aborted, cancellationToken)
                         .AsTask().GetAwaiter().GetResult();
