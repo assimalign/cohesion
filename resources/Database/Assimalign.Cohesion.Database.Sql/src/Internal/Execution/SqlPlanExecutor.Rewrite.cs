@@ -62,7 +62,7 @@ internal sealed partial class SqlPlanExecutor
         {
             SqlCatalog.CheckScriptReceipt(receipt, actualObject, generationAdvance: definitionChange ? 1UL : 0UL);
         }
-        var replacements = _catalog.ReserveStorageReplacement(previous, named, describe, cancellationToken);
+        var replacements = await _catalog.ReserveStorageReplacementAsync(previous, named, describe, cancellationToken).ConfigureAwait(false);
         var mapping = previous.Select((table, index) => (table.ObjectId, Replacement: replacements[index]))
             .ToDictionary(pair => pair.ObjectId, pair => pair.Replacement);
         var indexes = oldIndexes.Select(index => index.WithTableObjectId(mapping[index.TableObjectId].ObjectId)).ToArray();
@@ -95,11 +95,10 @@ internal sealed partial class SqlPlanExecutor
             {
                 foreach (var index in indexes)
                 {
-                    treeOwners.Add(index, await WithCatalogCheckpointAdmissionAsync(() =>
-                        _catalog.ReserveIndexTreeOwner(index.TableObjectId, cancellationToken), statement, cancellationToken).ConfigureAwait(false));
+                    treeOwners.Add(index, await _catalog.ReserveIndexTreeOwnerAsync(index.TableObjectId, cancellationToken).ConfigureAwait(false));
                 }
                 foreach (ulong owner in treeOwners.Values) { _catalog.BeginIndexBuild(owner); }
-                await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async _ =>
+                await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async _ =>
                 {
                     foreach (var index in indexes)
                     {
@@ -117,7 +116,7 @@ internal sealed partial class SqlPlanExecutor
                         created.Add(index);
                     }
                     return true;
-                }, durable: true, cancellationToken, waitForAdmission: false), false, statement, cancellationToken).ConfigureAwait(false);
+                }, durable: true, cancellationToken).ConfigureAwait(false);
             }
             if (copyRows)
             {
@@ -126,33 +125,43 @@ internal sealed partial class SqlPlanExecutor
                 RewriteStage?.Invoke("Prepared", 0);
             }
             else { TruncatePrepared?.Invoke(); }
-            await _catalog.TruncateSnapshotGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            TransactionContext? marker = null;
-            try
+            while (true)
             {
-                marker = await statement.Coordinator.BeginSnapshotPinAsync(cancellationToken).ConfigureAwait(false);
-                await _catalog.PublishStorageReplacementAsync(previous, named, replacements, indexes, PublishedRegistrations(indexes),
-                    retiredIndexes, restartIdentity, marker.Sequence,
-                    actualObject,
-                    statement.ScriptReceipt, cancellationToken, definitionChange).ConfigureAwait(false);
-                // Set before any observer can throw: publication is irrevocable, and cleanup
-                // must remove old handles even when cancellation or a test observer intervenes.
-                published = true;
-                statement.Metrics.RecordSelfCommit();
-                if (copyRows) { RewriteStage?.Invoke("Published", 0); }
-                else { TruncatePublished?.Invoke(); }
-            }
-            finally
-            {
+                await _catalog.TruncateSnapshotGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                TransactionContext? marker = null;
                 try
                 {
-                    if (marker is not null)
-                    {
-                        await statement.Coordinator.RollbackAsync(marker, CancellationToken.None).ConfigureAwait(false);
-                        if (published) { _catalog.ReleaseTruncatePublication(previous, marker.Sequence); }
-                    }
+                    marker = await statement.Coordinator.BeginSnapshotPinAsync(cancellationToken).ConfigureAwait(false);
+                    await _catalog.PublishStorageReplacementAsync(previous, named, replacements, indexes, PublishedRegistrations(indexes),
+                        retiredIndexes, restartIdentity, marker.Sequence,
+                        actualObject,
+                        statement.ScriptReceipt, cancellationToken, definitionChange).ConfigureAwait(false);
+                    // Set before any observer can throw: publication is irrevocable, and cleanup
+                    // must remove old handles even when cancellation or a test observer intervenes.
+                    published = true;
+                    statement.Metrics.RecordSelfCommit();
+                    if (copyRows) { RewriteStage?.Invoke("Published", 0); }
+                    else { TruncatePublished?.Invoke(); }
+                    break;
                 }
-                finally { _catalog.TruncateSnapshotGate.Release(); }
+                catch (TransactionAdmissionCanceledException) when (!published && !cancellationToken.IsCancellationRequested)
+                {
+                    // The publication bracket did not start. Release the marker and snapshot
+                    // gate before waiting, then retry only publication with a fresh marker.
+                }
+                finally
+                {
+                    try
+                    {
+                        if (marker is not null)
+                        {
+                            await statement.Coordinator.RollbackAsync(marker, CancellationToken.None).ConfigureAwait(false);
+                            if (published) { _catalog.ReleaseTruncatePublication(previous, marker.Sequence); }
+                        }
+                    }
+                    finally { _catalog.TruncateSnapshotGate.Release(); }
+                }
+                await _catalog.WaitForAdmissionAsync(cancellationToken, bracketClass: null).ConfigureAwait(false);
             }
             AfterSelfCommit?.Invoke();
         }
@@ -233,7 +242,7 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var index in indexes) { MatchesIndex(replacement, index.Metadata, converted[i], cancellationToken: cancellationToken); }
             }
             long journalStart = 0;
-            await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
+            await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
                 journalStart = _storage.JournalLength - 38; // Include this bracket's already appended Begin frame.
                 for (int i = 0; i < batch.Count; i++)
@@ -258,7 +267,7 @@ internal sealed partial class SqlPlanExecutor
                     finally { memory.Release(recordBytes); }
                 }
                 return true;
-            }, durable: true, cancellationToken, waitForAdmission: false), false, statement, cancellationToken).ConfigureAwait(false);
+            }, durable: true, cancellationToken).ConfigureAwait(false);
             await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
             ForgetIndexRows(converted);
             processed += batch.Count;

@@ -219,10 +219,10 @@ public sealed class SqlCatalogBindingTests
                     catalogGate.ObserveAdmissionPause().ShouldBeTrue();
                     reserving = DedicatedTestTask.Run(() => JournalAdmissionPauseTests.ReadRowsAsync(writer,
                         "SELECT CAST(nextval('s') AS INT)", 1, token), token);
-                    // The guarded refusal and the retry outside the monitor each emit event 25.
+                    // The refusal reports the wait. Retrying outside the monitor is silent.
                     await WaitForEventAsync(events, reserving, item => item.EventId == 25 &&
                         item.Payload is { Count: 3 } payload && Equals(payload[0], SqlTestCatalog.Storage(database).Name.ToString()) &&
-                        Equals(payload[1], "SqlCatalog") && Equals(payload[2], (long)sequence.ObjectId), token, count: 2);
+                        Equals(payload[1], "SqlCatalog") && Equals(payload[2], (long)sequence.ObjectId), token);
                 }
                 else
                 {

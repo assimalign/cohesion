@@ -982,18 +982,30 @@ waits with the switch on and the peak stays at or below J; without the switch th
 Writers' wait counts and total pause duration per episode are diagnostics; no duration decides
 a test. Transactions DESIGN records the lock order, events and exact counters. No format change.
 
-SQL catalog writes use non-waiting admission under `_writer`. Ordinary sequence and identity
-reservations release `_writer`, wait with the statement token, then retry and revalidate the
-incarnation. Session catalog mutations retain validated metadata and refuse immediately with
-CK04014. Physical index-owner reservations release `_writer` and wait, per refusal, up to the
-caller's LockTimeout (no limit at 0) and report CK04014 on expiry.
-Ordinary physical semaphore acquisition remains cancellable and a new pause interrupts
-it immediately, so no guarded caller waits on the pause task. Publication never parks under TruncateSnapshotGate, and reclamation yields rather
-than parking under its run monitor.
+A self-committing statement checks catalog admission before taking its first grant or
+lease. A later pause can still catch a reservation, a root, a copy chunk, publication,
+or a script progress record. An ordinary data bracket waits before entering the gate.
+Catalog attempts instead leave `_writer` on refusal, wait, then revalidate under
+`_writer`. Cached sequence and identity values remain available. A refusal precedes
+the physical bracket, so waiting repeats neither a committed bracket nor source
+evaluation. A caller reporting a guarded refusal has already counted that wait.
+
+A waiter may keep object grants, a snapshot pin, a metadata lease or a script apply
+lease. It holds no storage gate, catalog monitor, snapshot gate, reclamation run lock,
+index directory lock, open physical bracket or page latch. A table replacement rolls
+back its marker and releases `TruncateSnapshotGate` before waiting. It takes a new
+marker for the same prepared replacement on retry. Reclamation yields to another pass.
+A conflicting metadata request remains subject to its own lease rules.
+
+`LockTimeout` bounds an individual lock wait. Checkpoint waits use the statement
+deadline and caller cancellation. Staged function replacement waits before validation
+with the caller's token and checks the generation again. Once committing, it waits
+without cancellation. An offline fence wakes waiters with the storage failure and
+shutdown disables admission limits so accepted work can drain.
 
 | Code | Condition | SQLSTATE |
 | --- | --- | --- |
-| CK04014 | Checkpoint admission deadline or non-waiting refusal while retaining metadata/gates | 57014 |
+| CK04014 | Statement deadline during a checkpoint admission wait | 57014 |
 | CK06006 | Admission paused for a pending checkpoint (Degraded health) | — |
 ## Temporary space options and lifetime (#1789, EN-X1)
 
@@ -11110,8 +11122,9 @@ catalog. A writer waiting for a gate must therefore leave the catalog image avai
 publication. `_sync` protects the image in memory. When scopes overlap, the order is
 object grants, `TruncateSnapshotGate` where needed, `_writer`, storage gate, `_sync`.
 `Writer()` checks `ThrowIfWriteNested` before any attempt to take `_writer`, even
-for cached allocation. A writer can wait for gate admission, a checkpoint handed to
-the releasing lease, or confirmation. `_sync` is a leaf. Code holding it does no I/O,
+for cached allocation. A writer can wait for a busy gate, a checkpoint handed to
+the releasing lease, or confirmation. A journal pause follows the
+[journal admission backstop](#journal-admission-backstop-1283-en-c2). `_sync` is a leaf. Code holding it does no I/O,
 takes no other lock and invokes no external callbacks.
 
 | State in a live catalog | Change | Read |
@@ -11550,8 +11563,8 @@ The database owns a `SqlTableMaintenance` instance for admission, lock preparati
 rollback and shutdown. Schema jobs use the same admission gate. When a job releases
 the semaphore to wait for a checkpoint, its reservation still excludes new work.
 The catalog manages index publication and retirement in `SqlCatalog.IndexPublication.cs`.
-Ordinary index builds retry the refused checkpoint admission boundary after releasing
-the page and publication gates. An operation with its own wait policy supplies a callback.
+Index builds and rewrites use the [journal admission backstop](#journal-admission-backstop-1283-en-c2)
+for roots and copy chunks.
 Script-owned tables are supported because the operation preserves the logical definition and
 DDL generation. It always replaces the physical owner, even when
 there are no dropped columns. The internal description-based entry refuses stale bindings
@@ -13384,7 +13397,8 @@ abandonment, without taking `_sync` under the data apply gate. Open-time writer 
 visits registered live owners. Existing context and statement fences protect detached
 undo and read handles.
 
-Ordinary index builds retain the initial data-allocation admission refusal (CK04014). Later roots in the same constraint statement and all chunk retries wait outside the apply gate; an unrelated constrained CREATE TABLE therefore still refuses while a CTAS checkpoint is parked, without trapping its caller behind that pause.
+Index builds, including the first root of a constraint, follow the
+[journal admission backstop](#journal-admission-backstop-1283-en-c2).
 
 ## Service registration verb (2026-11-23)
 

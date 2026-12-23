@@ -134,7 +134,11 @@ public sealed partial class SqlCatalog
 
     // Hold the table X grants in identity order before taking the writer monitor.
     // Publication also holds TruncateSnapshotGate. Stage without a data bracket or page latch.
-    internal SqlCatalogTable[] ReserveStorageReplacement(IReadOnlyList<SqlCatalogTable> expected,
+    internal ValueTask<SqlCatalogTable[]> ReserveStorageReplacementAsync(IReadOnlyList<SqlCatalogTable> expected,
+        IReadOnlyList<SqlCatalogTable>? named, Func<SqlCatalogTable, ulong, SqlCatalogTable>? describe, CancellationToken cancellationToken)
+        => WriteAsync(() => ReserveStorageReplacementAttempt(expected, named, describe, cancellationToken), cancellationToken);
+
+    private SqlCatalogTable[] ReserveStorageReplacementAttempt(IReadOnlyList<SqlCatalogTable> expected,
         IReadOnlyList<SqlCatalogTable>? named, Func<SqlCatalogTable, ulong, SqlCatalogTable>? describe, CancellationToken cancellationToken)
     {
         lock (Writer())
@@ -255,6 +259,8 @@ public sealed partial class SqlCatalog
                 { Sequences = _sequences.Count == 0 ? [] : Array.AsReadOnly(_sequencesById.Values.Where(sequence => ids.Contains(sequence.OwnerTableId)).ToArray()) };
             var tableRecords = replacements.Select(EncodeTable).ToArray();
             var indexRecords = indexes.Select(EncodeIndex).ToArray();
+            // Refuse here. Only the caller can roll back the marker and release
+            // TruncateSnapshotGate before waiting and retrying publication.
             Write(0, cancellationToken, transaction =>
             {
                 var tableSlots = replacements.Select((table, index) => new TableSlot(table,

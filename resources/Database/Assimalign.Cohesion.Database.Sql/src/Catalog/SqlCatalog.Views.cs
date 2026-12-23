@@ -70,6 +70,9 @@ public sealed partial class SqlCatalog
     { ArgumentNullException.ThrowIfNull(publication); return CreateViewCoreAsync(view, orReplace, publication, cancellationToken); }
 
     private ValueTask CreateViewCoreAsync(SqlCatalogView view, bool orReplace, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+        => WriteAsync(() => CreateViewCoreAttempt(view, orReplace, publication, cancellationToken), cancellationToken);
+
+    private void CreateViewCoreAttempt(SqlCatalogView view, bool orReplace, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(view);
         cancellationToken.ThrowIfCancellationRequested();
@@ -113,7 +116,6 @@ public sealed partial class SqlCatalog
                     _views[key] = new(view, location);
                 };
             });
-            return default;
         }
     }
 
@@ -179,6 +181,9 @@ public sealed partial class SqlCatalog
     { ArgumentNullException.ThrowIfNull(publication); return DropViewCoreAsync(schema, name, cascade, publication, cancellationToken); }
 
     private ValueTask DropViewCoreAsync(string schema, string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+        => WriteAsync(() => DropViewCoreAttempt(schema, name, cascade, publication, cancellationToken), cancellationToken);
+
+    private void DropViewCoreAttempt(string schema, string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (Writer())
@@ -188,7 +193,7 @@ public sealed partial class SqlCatalog
             if (_tables.ContainsKey((schema, name))) { throw new SqlCatalogException("CS03033", ErrorMessages.ViewTargetIsTable); }
             if (!_views.TryGetValue(key, out var slot))
             {
-                if (publication is not null) { CommitScriptAbsence(publication, key, cancellationToken); return default; }
+                if (publication is not null) { CommitScriptAbsence(publication, key, cancellationToken); return; }
                 throw new SqlCatalogException("CS03033", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ViewMissing, schema, name));
             }
             EnsureNoFunctionReads(slot.Value);
@@ -208,7 +213,6 @@ public sealed partial class SqlCatalog
                     foreach (var pair in dropped) { _views.Remove(pair.Key); }
                 };
             });
-            return default;
         }
     }
 

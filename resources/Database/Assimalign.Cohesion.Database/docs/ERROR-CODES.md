@@ -740,7 +740,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04011 | A transaction has reached the supported limit of 65,535 open write streams (#1726) | — |
 | CK04012 | Savepoint control requires an explicit transaction with an owned kernel binding (#1726) | — |
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
-| CK04014 | Journal checkpoint admission wait canceled by a statement deadline, or refused while retaining metadata/gates (#1283) | 57014 |
+| CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL metadata lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
 | CK06004 | Interrupted creation/drop left an orphan directory | — |
 | CK06005 | Physical storage is absent, including SQL's catalog | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |

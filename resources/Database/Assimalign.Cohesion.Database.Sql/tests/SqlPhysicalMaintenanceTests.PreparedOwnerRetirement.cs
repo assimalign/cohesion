@@ -29,11 +29,11 @@ public sealed partial class SqlPhysicalMaintenanceTests
         await writer.ExecuteAsync("CREATE TABLE t(v INT)", cancellationToken: guard.Token);
         var table = database.Catalog.CaptureSnapshot().Tables.Single();
         var runLock = typeof(SqlTableReclamation).GetField("_runLock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(database.TableReclamation)!;
-        // Keep the background worker outside this deterministic sequence of passes.
-        ulong owner;
+        // The prepared owner is hidden from reclamation. Take the run lock only
+        // after reservation so admission cannot park the test inside it.
+        ulong owner = await database.Catalog.ReserveIndexTreeOwnerAsync(table.ObjectId, guard.Token);
         lock (runLock)
         {
-            owner = database.Catalog.ReserveIndexTreeOwner(table.ObjectId, guard.Token);
             var old = database.Catalog.CaptureTableReclamations().Single(item => item.ObjectId == owner).Intent;
             using (var admission = TransactionCheckpointInterlock.ForStorage(database.DataStorage).Enter("SeedAbandonedTree", cancellationToken: guard.Token))
             using (var bracket = database.DataStorage.BeginTransaction())

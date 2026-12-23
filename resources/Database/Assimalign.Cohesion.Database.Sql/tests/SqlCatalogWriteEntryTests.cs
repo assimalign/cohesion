@@ -68,7 +68,7 @@ public sealed class SqlCatalogWriteEntryTests
             Should.Throw<StorageTransactionException>(() => catalog.AllocateSequence(cached.ObjectId, token));
             Should.Throw<StorageTransactionException>(() => catalog.AllocateSequence(fresh, token));
             Should.Throw<StorageTransactionException>(() => catalog.SetSequence(cached, 10, true, token));
-            Should.Throw<StorageTransactionException>(() => catalog.ReserveIndexTreeOwner(table.ObjectId, token));
+            Should.Throw<StorageTransactionException>(() => catalog.ReserveIndexTreeOwnerAsync(table.ObjectId, token).GetAwaiter().GetResult());
             Should.Throw<StorageTransactionException>(() => catalog.CreateSequenceIfAbsentAsync("dbo", "supplied",
                 () => { suppliers++; return new(); }, false, token, () => { suppliers++; return default; }).GetAwaiter().GetResult());
             Should.Throw<StorageTransactionException>(() =>
@@ -83,7 +83,7 @@ public sealed class SqlCatalogWriteEntryTests
                 catalog.RenameTableAsync(table, "renamed", new Dictionary<string, string>(), token).GetAwaiter().GetResult());
             Should.Throw<StorageTransactionException>(() =>
                 catalog.BeginScriptAsync("seed", new string('a', 64), 1, token).GetAwaiter().GetResult());
-            Should.Throw<StorageTransactionException>(() => catalog.ReserveStorageReplacement([table], null, null, token));
+            Should.Throw<StorageTransactionException>(() => catalog.ReserveStorageReplacementAsync([table], null, null, token).GetAwaiter().GetResult());
             Should.Throw<StorageTransactionException>(() =>
                 catalog.ReserveTableAsAsync("dbo", "copy", table.Columns, null, null, false, token).GetAwaiter().GetResult());
             storage.JournalLength.ShouldBe(length);

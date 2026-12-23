@@ -124,7 +124,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             await ExecuteOwnedDdlAsync(database, guard.Token,
                 "CREATE TABLE rewrite (v INT NOT NULL)", "CREATE TABLE items (v INT, w INT)");
             database.Catalog.TryGetTable("dbo", "rewrite", out var old).ShouldBeTrue();
-            var replacements = database.Catalog.ReserveStorageReplacement([old], null, null, guard.Token);
+            var replacements = await database.Catalog.ReserveStorageReplacementAsync([old], null, null, guard.Token);
             await using var writer = await database.CreateSessionAsync(guard.Token);
             await writer.ExecuteAsync("INSERT INTO items VALUES(7,8)", cancellationToken: guard.Token);
             var injected = new InvalidOperationException("injected after publication commit");

@@ -11,16 +11,21 @@ public sealed partial class SqlCatalog
     internal ValueTask<SqlCatalogTable?> ReserveTableAsAsync(string schema, string name,
         IReadOnlyList<SqlCatalogColumn> columns, string? owningSchema, SqlCatalogScriptPublication? publication,
         bool ifNotExists, CancellationToken cancellationToken)
+        => WriteAsync<SqlCatalogTable?>(() => ReserveTableAsAttempt(schema, name, columns, owningSchema, publication, ifNotExists, cancellationToken), cancellationToken);
+
+    private SqlCatalogTable? ReserveTableAsAttempt(string schema, string name,
+        IReadOnlyList<SqlCatalogColumn> columns, string? owningSchema, SqlCatalogScriptPublication? publication,
+        bool ifNotExists, CancellationToken cancellationToken)
     {
         lock (Writer())
         {
             ThrowIfOffline();
             cancellationToken.ThrowIfCancellationRequested();
-            if (ifNotExists && _tables.ContainsKey((schema, name))) { return ValueTask.FromResult<SqlCatalogTable?>(null); }
+            if (ifNotExists && _tables.ContainsKey((schema, name))) { return null; }
             // The reentrant writer monitor keeps the existence check and reservation together.
-            return ValueTask.FromResult<SqlCatalogTable?>(ReserveTableCoreAsync(schema, name, columns, [], [],
+            return ReserveTableCoreAttempt(schema, name, columns, [], [],
                 owningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, owningSchema,
-                cancellationToken, publication, prepareOwner: true).GetAwaiter().GetResult());
+                cancellationToken, publication, prepareOwner: true);
         }
     }
 
@@ -42,14 +47,18 @@ public sealed partial class SqlCatalog
 
     internal ValueTask<bool> PublishTableAsAsync(SqlCatalogTable table, bool ifNotExists,
         SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+        => WriteAsync(() => PublishTableAsAttempt(table, ifNotExists, publication, cancellationToken), cancellationToken);
+
+    private bool PublishTableAsAttempt(SqlCatalogTable table, bool ifNotExists,
+        SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         lock (Writer())
         {
             ThrowIfOffline();
             cancellationToken.ThrowIfCancellationRequested();
-            if (ifNotExists && _tables.ContainsKey((table.Schema, table.Name))) { return ValueTask.FromResult(false); }
-            PublishTableCoreAsync(table, [], [], false, cancellationToken, publication).GetAwaiter().GetResult();
-            return ValueTask.FromResult(true);
+            if (ifNotExists && _tables.ContainsKey((table.Schema, table.Name))) { return false; }
+            PublishTableCoreAttempt(table, [], [], false, cancellationToken, publication);
+            return true;
         }
     }
 }

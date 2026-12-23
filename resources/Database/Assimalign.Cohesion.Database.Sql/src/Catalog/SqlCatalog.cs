@@ -232,6 +232,7 @@ public sealed partial class SqlCatalog
             if (!_pendingReclamations.TryGetValue(objectId, out var location)) { return default; }
             if (_truncateRetirementsPublishing.Contains(objectId) ||
                 (intent is null ? _preparedTruncateOwners.Contains(objectId) : !ReferenceEquals(intent, location))) { return default; }
+            // Refuse here so maintenance can yield its run lock until the next pass.
             Write(unchecked((long)objectId), cancellationToken, transaction =>
             {
                 _storage.Delete(transaction, objectId, location.PageId, location.SlotIndex);
@@ -286,7 +287,14 @@ public sealed partial class SqlCatalog
     private void InitializeDefaultCollation(Collation collation)
     {
         ArgumentNullException.ThrowIfNull(collation);
-        // Open has not exposed this image. Only adoption needs write admission.
+        // The engine opens the catalog before configuring admission. A standalone
+        // caller can supply a storage that already has a pending checkpoint.
+        WriteAsync(() => InitializeDefaultCollationAttempt(collation), CancellationToken.None)
+            .AsTask().GetAwaiter().GetResult();
+    }
+
+    private void InitializeDefaultCollationAttempt(Collation collation)
+    {
         ThrowIfOffline();
         if (collation.Id == _defaultCollation.Id) { return; }
         lock (Writer())
@@ -463,6 +471,19 @@ public sealed partial class SqlCatalog
         IReadOnlyList<SqlCatalogConstraint>? constraints,
         SqlCatalogScriptPublication? publication,
         CancellationToken cancellationToken)
+        => WriteAsync(() => CreateTableOwnedCoreAttempt(schema, name, columns, primaryKeyColumns, owner, owningSchema, constraints, publication,
+            cancellationToken), cancellationToken);
+
+    private SqlCatalogTable CreateTableOwnedCoreAttempt(
+        string schema,
+        string name,
+        IReadOnlyList<SqlCatalogColumn> columns,
+        IReadOnlyList<string>? primaryKeyColumns,
+        DatabaseObjectOwner owner,
+        string? owningSchema,
+        IReadOnlyList<SqlCatalogConstraint>? constraints,
+        SqlCatalogScriptPublication? publication,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -496,7 +517,7 @@ public sealed partial class SqlCatalog
                 };
             });
 
-            return new ValueTask<SqlCatalogTable>(table);
+            return table;
         }
     }
 
@@ -546,6 +567,13 @@ public sealed partial class SqlCatalog
         string name,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => DropTableCoreAttempt(schema, name, cancellationToken, publication), cancellationToken);
+
+    private void DropTableCoreAttempt(
+        string schema,
+        string name,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -557,7 +585,7 @@ public sealed partial class SqlCatalog
                 if (publication is not null)
                 {
                     CommitScriptAbsence(publication, SqlObjectIdentity.Table(schema, name), cancellationToken);
-                    return default;
+                    return;
                 }
                 throw new SqlCatalogException("CS01051", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.TableMissing, schema, name));
             }
@@ -609,7 +637,6 @@ public sealed partial class SqlCatalog
             });
         }
         IndexReclamationRequested?.Invoke();
-        return default;
     }
 
     /// <summary>
@@ -675,6 +702,14 @@ public sealed partial class SqlCatalog
         SqlCatalogColumn column,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => AddColumnCoreAttempt(schema, name, column, cancellationToken, publication), cancellationToken);
+
+    private SqlCatalogTable AddColumnCoreAttempt(
+        string schema,
+        string name,
+        SqlCatalogColumn column,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
     {
         ArgumentNullException.ThrowIfNull(column);
         cancellationToken.ThrowIfCancellationRequested();
@@ -699,7 +734,7 @@ public sealed partial class SqlCatalog
             ReplaceTable(slot, updated, publication, cancellationToken: cancellationToken);
         }
         IndexReclamationRequested?.Invoke();
-        return new ValueTask<SqlCatalogTable>(updated);
+        return updated;
     }
 
     /// <summary>
@@ -762,6 +797,14 @@ public sealed partial class SqlCatalog
     }
 
     private ValueTask<SqlCatalogTable> DropColumnCoreAsync(
+        string schema,
+        string name,
+        string columnName,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => DropColumnCoreAttempt(schema, name, columnName, cancellationToken, publication), cancellationToken);
+
+    private SqlCatalogTable DropColumnCoreAttempt(
         string schema,
         string name,
         string columnName,
@@ -848,7 +891,7 @@ public sealed partial class SqlCatalog
             ReplaceTable(slot, updated, publication, droppedIndexes, cancellationToken);
         }
         IndexReclamationRequested?.Invoke();
-        return new ValueTask<SqlCatalogTable>(updated);
+        return updated;
     }
 
     /// <summary>
@@ -954,6 +997,13 @@ public sealed partial class SqlCatalog
         IReadOnlyList<BTreeIndexRegistration> registrations,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => CreateIndexCoreAttempt(index, registrations, cancellationToken, publication), cancellationToken);
+
+    private SqlCatalogIndex CreateIndexCoreAttempt(
+        SqlCatalogIndex index,
+        IReadOnlyList<BTreeIndexRegistration> registrations,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
     {
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(registrations);
@@ -1011,7 +1061,7 @@ public sealed partial class SqlCatalog
             });
         }
         foreach (ulong owner in completedOwners) { EndIndexBuild(owner, true); }
-        return new ValueTask<SqlCatalogIndex>(index);
+        return index;
     }
 
     /// <summary>
@@ -1075,6 +1125,15 @@ public sealed partial class SqlCatalog
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication,
         bool sessionDrop = false)
+        => WriteAsync(() => DropIndexCoreAttempt(tableObjectId, name, registrations, cancellationToken, publication, sessionDrop), cancellationToken);
+
+    private void DropIndexCoreAttempt(
+        ulong tableObjectId,
+        string name,
+        IReadOnlyList<BTreeIndexRegistration> registrations,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication,
+        bool sessionDrop = false)
     {
         ArgumentNullException.ThrowIfNull(registrations);
         cancellationToken.ThrowIfCancellationRequested();
@@ -1087,7 +1146,7 @@ public sealed partial class SqlCatalog
                 if (publication is not null && FindTableByObjectId(tableObjectId) is { } existingTable)
                 {
                     CommitScriptAbsence(publication, SqlObjectIdentity.Index(existingTable.Schema, existingTable.Name, name), cancellationToken);
-                    return default;
+                    return;
                 }
                 throw new SqlCatalogException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogDropIndexCoreAsyncSqlCatalog, name, tableObjectId));
             }
@@ -1112,7 +1171,6 @@ public sealed partial class SqlCatalog
             if (!sessionDrop) { DetachIndex?.Invoke(registration); }
         }
         IndexReclamationRequested?.Invoke();
-        return default;
     }
 
     /// <summary>
@@ -1162,6 +1220,9 @@ public sealed partial class SqlCatalog
     /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask SetRecordSpaceFormatVersionAsync(int version, CancellationToken cancellationToken = default)
+        => WriteAsync(() => SetRecordSpaceFormatVersionAttempt(version, cancellationToken), cancellationToken);
+
+    private void SetRecordSpaceFormatVersionAttempt(int version, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
         cancellationToken.ThrowIfCancellationRequested();
@@ -1171,7 +1232,7 @@ public sealed partial class SqlCatalog
             ThrowIfOffline();
             if (_formatLocation is not null && version == _recordSpaceFormatVersion)
             {
-                return default;
+                return;
             }
 
             var writer = new DatabaseKeyWriter();
@@ -1189,7 +1250,6 @@ public sealed partial class SqlCatalog
                     _recordSpaceFormatVersion = version;
                 };
             });
-            return default;
         }
     }
 
@@ -2251,6 +2311,21 @@ public sealed partial class SqlCatalog
         SqlCatalogScriptPublication? publication,
         bool prepareOwner = false,
         bool awaitDurability = true)
+        => WriteAsync(() => ReserveTableCoreAttempt(schema, name, columns, primaryKeyColumns, constraints, owner, owningSchema, cancellationToken,
+            publication, prepareOwner, awaitDurability), cancellationToken);
+
+    private SqlCatalogTable ReserveTableCoreAttempt(
+        string schema,
+        string name,
+        IReadOnlyList<SqlCatalogColumn> columns,
+        IReadOnlyList<string>? primaryKeyColumns,
+        IReadOnlyList<SqlCatalogConstraint> constraints,
+        DatabaseObjectOwner owner,
+        string? owningSchema,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication,
+        bool prepareOwner = false,
+        bool awaitDurability = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -2286,7 +2361,7 @@ public sealed partial class SqlCatalog
                     }
                 };
             }, awaitDurability);
-            return new ValueTask<SqlCatalogTable>(table);
+            return table;
         }
     }
 
@@ -2374,6 +2449,15 @@ public sealed partial class SqlCatalog
     }
 
     private ValueTask PublishTableCoreAsync(
+        SqlCatalogTable table,
+        IReadOnlyList<SqlCatalogIndex> indexes,
+        IReadOnlyList<BTreeIndexRegistration> registrations,
+        bool replaceExisting,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => PublishTableCoreAttempt(table, indexes, registrations, replaceExisting, cancellationToken, publication), cancellationToken);
+
+    private void PublishTableCoreAttempt(
         SqlCatalogTable table,
         IReadOnlyList<SqlCatalogIndex> indexes,
         IReadOnlyList<BTreeIndexRegistration> registrations,
@@ -2475,7 +2559,6 @@ public sealed partial class SqlCatalog
             });
         }
         foreach (ulong owner in completedOwners) { EndIndexBuild(owner, true); }
-        return default;
     }
 
     /// <summary>
@@ -2528,6 +2611,10 @@ public sealed partial class SqlCatalog
     /// </summary>
     internal ValueTask<SqlCatalogTable> AddConstraintAsync(
         string schema, string name, SqlCatalogConstraint constraint, CancellationToken cancellationToken)
+        => WriteAsync(() => AddConstraintAttempt(schema, name, constraint, cancellationToken), cancellationToken);
+
+    private SqlCatalogTable AddConstraintAttempt(
+        string schema, string name, SqlCatalogConstraint constraint, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(constraint);
         cancellationToken.ThrowIfCancellationRequested();
@@ -2547,7 +2634,7 @@ public sealed partial class SqlCatalog
             ReplaceTable(slot, updated, publication: null, cancellationToken: cancellationToken);
         }
         IndexReclamationRequested?.Invoke();
-        return new ValueTask<SqlCatalogTable>(updated);
+        return updated;
     }
 
     /// <summary>
@@ -2607,6 +2694,14 @@ public sealed partial class SqlCatalog
         string constraintName,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication)
+        => WriteAsync(() => DropConstraintCoreAttempt(schema, name, constraintName, cancellationToken, publication), cancellationToken);
+
+    private SqlCatalogTable DropConstraintCoreAttempt(
+        string schema,
+        string name,
+        string constraintName,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -2628,7 +2723,7 @@ public sealed partial class SqlCatalog
             ReplaceTable(slot, updated, publication, cancellationToken: cancellationToken);
         }
         IndexReclamationRequested?.Invoke();
-        return new ValueTask<SqlCatalogTable>(updated);
+        return updated;
     }
 
     private static void AppendOwnership(ref DatabaseKeyWriter writer, DatabaseObjectOwner owner, string? owningSchema)

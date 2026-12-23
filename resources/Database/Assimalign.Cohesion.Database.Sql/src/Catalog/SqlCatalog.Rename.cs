@@ -125,6 +125,13 @@ public sealed partial class SqlCatalog
         IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken,
         IReadOnlyList<SqlCatalogColumn>? rewrittenColumns = null, ulong? expectedGeneration = null,
         SqlCatalogView[]? rewrittenViews = null, SqlCatalogFunction[]? rewrittenFunctions = null)
+        => WriteAsync(() => RenameCoreAttempt(expected, columnName, newName, checkExpressions, publication, cancellationToken,
+            rewrittenColumns, expectedGeneration, rewrittenViews, rewrittenFunctions), cancellationToken);
+
+    private SqlCatalogTable RenameCoreAttempt(SqlCatalogTable expected, string? columnName, string newName,
+        IReadOnlyDictionary<string, string> checkExpressions, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken,
+        IReadOnlyList<SqlCatalogColumn>? rewrittenColumns = null, ulong? expectedGeneration = null,
+        SqlCatalogView[]? rewrittenViews = null, SqlCatalogFunction[]? rewrittenFunctions = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(checkExpressions);
@@ -259,7 +266,7 @@ public sealed partial class SqlCatalog
                     foreach (var slot in functionSlots) { _functions[slot.Key] = slot.Slot; }
                 };
             });
-            return new ValueTask<SqlCatalogTable>(tables.Single(item => item.Table.ObjectId == expected.ObjectId).Table);
+            return tables.Single(item => item.Table.ObjectId == expected.ObjectId).Table;
         }
     }
 }

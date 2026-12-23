@@ -107,6 +107,9 @@ public sealed partial class SqlCatalog
         => _tables.Values.Where(slot => slot.Table.Schema.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
 
     private ValueTask DropSchemaCoreAsync(string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+        => WriteAsync(() => DropSchemaCoreAttempt(name, cascade, publication, cancellationToken), cancellationToken);
+
+    private void DropSchemaCoreAttempt(string name, bool cascade, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         cancellationToken.ThrowIfCancellationRequested();
@@ -115,7 +118,7 @@ public sealed partial class SqlCatalog
             ThrowIfOffline();
             if (!_namespaces.TryGetValue(name, out var schema))
             {
-                if (publication is not null) { CommitScriptAbsence(publication, SqlObjectIdentity.Schema(name), cancellationToken); return default; }
+                if (publication is not null) { CommitScriptAbsence(publication, SqlObjectIdentity.Schema(name), cancellationToken); return; }
                 throw new SqlCatalogException("CS01028", string.Format(CultureInfo.CurrentCulture, ErrorMessages.EngineNamespaceMissing, name));
             }
             var sequences = _sequences.Values.Where(slot => slot.Value.Schema.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -194,7 +197,6 @@ public sealed partial class SqlCatalog
             });
         }
         IndexReclamationRequested?.Invoke();
-        return default;
     }
 
     private void LoadNamespace(string json, (PageId PageId, int SlotIndex) location)

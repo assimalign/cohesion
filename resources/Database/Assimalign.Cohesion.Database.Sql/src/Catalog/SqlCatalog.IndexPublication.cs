@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Indexing;
@@ -40,11 +41,6 @@ public sealed partial class SqlCatalog
     internal bool IsOwnerRetiring(ulong owner)
         => Volatile.Read(ref _retiringIndexOwners).Contains(owner);
 
-    internal void WaitForIndexAdmission(CancellationToken token)
-    {
-        using var admission = _storage.Interlock
-            .Enter("SqlIndexBuild", cancellationToken: token);
-    }
     // Old snapshot descriptions can still read the same physical layout. Weak
     // keys avoid retaining one description per owner-keeping publication forever.
     private readonly ConditionalWeakTable<SqlCatalogTable, object> _keptReadVersions = new();
@@ -73,7 +69,10 @@ public sealed partial class SqlCatalog
             (_tables.TryGetValue((table.Schema, table.Name), out var live) && live.Table.ObjectId == table.ObjectId ||
                 _pendingReclamations.ContainsKey(table.ObjectId));
 
-    internal ulong ReserveIndexTreeOwner(ulong tableId, CancellationToken token)
+    internal ValueTask<ulong> ReserveIndexTreeOwnerAsync(ulong tableId, CancellationToken token)
+        => WriteAsync(() => ReserveIndexTreeOwnerAttempt(tableId, token), token);
+
+    private ulong ReserveIndexTreeOwnerAttempt(ulong tableId, CancellationToken token)
     {
         lock (Writer())
         {

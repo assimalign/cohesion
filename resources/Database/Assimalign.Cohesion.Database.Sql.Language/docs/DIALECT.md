@@ -7533,7 +7533,7 @@ and an update to any existing refusal test for that spelling.
 | `CS06041` | Error | Storage/index operation failed (I/O SQLSTATE 58030); ExecutionFailure preserves the connection and aborts an explicit transaction (#1364) |
 | `CS05042` | Error | An encoded row, index key, included-column payload or catalog definition exceeds its size limit, or catalog DDL generation is exhausted (SQLSTATE 54000, program_limit_exceeded); the statement writes nothing and an explicit transaction remains active (#1266, #1653) |
 | `CS05043` | Error | Server-side statement timeout (SQLSTATE 57014, query_canceled); failed statement changes and new lock resources are rolled back/released, and the session and explicit transaction remain usable (#1231) |
-| `CK04014` | Error | Statement deadline at journal checkpoint admission, or immediate admission refusal while metadata/gates must be retained (SQLSTATE 57014, query_canceled); the statement remains atomic. Persistent worker failures retain the offline window (#1283) |
+| `CK04014` | Error | The statement deadline expired while waiting for a journal checkpoint (SQLSTATE 57014, query_canceled). The statement remains atomic (#1283) |
 | `CS05097` | Error | Syntactic or expanded target list exceeds 1,664 entries; names the limit and attempted count (SQLSTATE 54011, too_many_columns; #1792) |
 | `CS05114` | Error | Estimated parse memory exceeds the configured [parse memory limit](#parse-memory-limit) |
 | `CS04044` | Error | Individual lock-wait timeout, including unique-key waits (SQLSTATE 55P03, lock_not_available); same statement-atomic failure contract as CS05043 (#1231) |
@@ -7589,14 +7589,20 @@ both timeouts to zero; their caller/lifecycle cancellation still applies, includ
 index builds. CREATE/DROP FUNCTION and DOMAIN finish binding after self-commit without observing
 cancellation again. SqlTimeoutConformanceTests and SqlTimeoutRegressionTests are the executable conformance corpus for
 these engine-visible limits; no grammar/profile clause count changes.
-JournalAdmissionPauseTests and SqlJournalAdmissionWireTests cover CK04014 / SQLSTATE 57014
-(#1283): a pending checkpoint near the journal limit delays new write brackets; expiry at
-that admission point releases failed-statement work and new grants, while caller cancellation
-keeps its cancellation meaning. Metadata operations that cannot release their gates refuse
-admission immediately with CK04014. An explicit transaction and TCP session remain usable.
-Reads retain ordinary snapshot and locking behavior.
-Paused engines report Degraded health with CK06006; a pending pause alone leaves the database online.
-Session catalog mutations keep the immediate CK04014 refusal. Index-owner reservations (CREATE INDEX and index-backed constraints) release the catalog monitor and wait, per refusal, up to the session or engine LockTimeout (no limit at 0), then report CK04014. An ordinary build's first data-allocation refusal stays immediate. Later roots and chunk retries wait outside the apply gate, bounded only by StatementTimeout and cancellation.
+
+Catalog mutations, index-owner reservations, roots and copy chunks all wait for a pending
+journal checkpoint. LockTimeout applies only to lock waits. If StatementTimeout expires
+during checkpoint admission, SQL reports CK04014 / SQLSTATE 57014. The failed statement
+releases its work and new grants. Caller cancellation remains cancellation. An explicit
+transaction and TCP session remain usable (JournalAdmissionPauseTests and
+SqlJournalAdmissionWireTests, #1283).
+
+Self-committing statements check catalog admission before taking locks. A pause that starts
+later can leave the statement holding model grants, a snapshot pin, the DDL metadata lease
+and a script's apply lease. It holds neither the apply gate nor catalog locks while waiting.
+Completed chunks stay in place. Reads retain ordinary snapshot and locking behavior.
+Paused engines report Degraded health with CK06006. A pending pause alone leaves the database online.
+
 A refusal carries CS05042 / SQLSTATE 54000, naming the table, actual byte size and limit.
 The failure leaves the session usable and an explicit transaction active, with earlier statements
 intact. Failed upsert preparation releases its new key and row grants, including a row retained

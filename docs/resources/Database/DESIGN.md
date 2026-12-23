@@ -88,9 +88,10 @@ Provisioning.Detail retains full detail. Hosting event and health detail are cap
 4,096 UTF-16 code units including ellipsis, without splitting surrogate pairs.
 
 A schema supplier returns at most one script. Statements commit independently. Reopening
-with the same declaration resumes at the first uncommitted statement. Ordinary session catalog
-mutations refuse at once with CK04014; physical index-owner reservations release the catalog
-monitor, wait up to LockTimeout per refusal (zero is unlimited), and report CK04014 on expiry. `StorageOfflineCause.ProvisioningFailure` identifies a post-commit
+with the same declaration resumes at the first uncommitted statement. The checkpoint worker
+visits the registered database while the script runs.
+
+`StorageOfflineCause.ProvisioningFailure` identifies a post-commit
 in-memory publication fault; `RecoveryInterrupted` fences a canceled recovery from shutdown writes.
 Storage-safety failures still take the database offline: a journal write or flush whose
 outcome is unknown, an unconfirmed commit wait, a durable data-flush failure, and the
@@ -475,6 +476,13 @@ checkpoint and write-back failures keep the default offline window of 100 second
 three failed passes, and two failed checkpoints past J can fence sooner. Blob refuses a failing
 database, and going offline wakes parked writers. One admitted bracket, mandatory undo and
 lifecycle records can overshoot J.
+
+SQL statements wait for the checkpoint, including catalog writes, index builds, table copies
+and startup scripts. Self-committing statements check catalog admission before taking locks.
+A pause that starts later can leave a writer holding model grants, a snapshot pin, the DDL
+metadata lease and a script's apply lease. It releases catalog locks and the publication gate
+before waiting. A statement deadline during this wait reports `CK04014` (SQLSTATE 57014).
+`LockTimeout` bounds individual lock waits only. Caller cancellation remains cancellation.
 
 **The three transaction layers.** The area deliberately has three transaction contracts, one per layer — they are not redundant names for one thing:
 

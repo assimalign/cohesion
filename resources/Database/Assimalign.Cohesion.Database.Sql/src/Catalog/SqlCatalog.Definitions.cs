@@ -21,6 +21,11 @@ public sealed partial class SqlCatalog
     internal ValueTask ReplaceFunctionAsync(SqlCatalogFunction previous, SqlCatalogFunction replacement,
         SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken,
         ulong? expectedGeneration = null)
+        => WriteAsync(() => ReplaceFunctionAttempt(previous, replacement, publication, publish, cancellationToken, expectedGeneration), cancellationToken);
+
+    private void ReplaceFunctionAttempt(SqlCatalogFunction previous, SqlCatalogFunction replacement,
+        SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken,
+        ulong? expectedGeneration = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string key = replacement.Signature;
@@ -46,7 +51,6 @@ public sealed partial class SqlCatalog
             });
         }
         FunctionInvalidated?.Invoke(key);
-        return default;
     }
 
     private const int functionRecordKind = 10;
@@ -279,6 +283,10 @@ public sealed partial class SqlCatalog
 
     internal ValueTask AlterEnumAsync(SqlCatalogDomain previous, SqlCatalogDomain replacement, EnumBinding binding, ulong generation,
         SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken)
+        => WriteAsync(() => AlterEnumAttempt(previous, replacement, binding, generation, publication, publish, cancellationToken), cancellationToken);
+
+    private void AlterEnumAttempt(SqlCatalogDomain previous, SqlCatalogDomain replacement, EnumBinding binding, ulong generation,
+        SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string name = previous.Name;
@@ -325,10 +333,13 @@ public sealed partial class SqlCatalog
                 };
             }, keepVersions: tables.Select(entry => entry.Table).ToArray());
         }
-        return default;
     }
 
     internal ValueTask DropEnumsAsync(IReadOnlyList<string> names, string target,
+        SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+        => WriteAsync(() => DropEnumsAttempt(names, target, publication, cancellationToken), cancellationToken);
+
+    private void DropEnumsAttempt(IReadOnlyList<string> names, string target,
         SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -354,7 +365,6 @@ public sealed partial class SqlCatalog
                 };
             });
         }
-        return default;
     }
 
     private static byte[] EncodeDefinition<T>(string key, T value, int kind, JsonTypeInfo<T> typeInfo)
@@ -368,6 +378,10 @@ public sealed partial class SqlCatalog
     }
 
     private ValueTask CreateDefinitionAsync<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, T value,
+        int kind, JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken, SqlCatalogScriptPublication? publication, string actualObject)
+        => WriteAsync(() => CreateDefinitionAttempt(directory, key, value, kind, typeInfo, cancellationToken, publication, actualObject), cancellationToken);
+
+    private void CreateDefinitionAttempt<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, T value,
         int kind, JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken, SqlCatalogScriptPublication? publication, string actualObject)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -394,10 +408,13 @@ public sealed partial class SqlCatalog
                 };
             });
         }
-        return default;
     }
 
     private ValueTask DropDefinitionAsync<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication, string actualObject, IReadOnlyList<string>? requestedParameterTypes = null)
+        => WriteAsync(() => DropDefinitionAttempt(directory, key, cancellationToken, publication, actualObject, requestedParameterTypes), cancellationToken);
+
+    private void DropDefinitionAttempt<T>(Dictionary<string, DefinitionSlot<T>> directory, string key, CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication, string actualObject, IReadOnlyList<string>? requestedParameterTypes = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -432,7 +449,6 @@ public sealed partial class SqlCatalog
             });
         }
         if (typeof(T) == typeof(SqlCatalogFunction)) { FunctionInvalidated?.Invoke(key); }
-        return default;
     }
 
     private void LoadDefinition(int kind, string json, (PageId PageId, int SlotIndex) location)

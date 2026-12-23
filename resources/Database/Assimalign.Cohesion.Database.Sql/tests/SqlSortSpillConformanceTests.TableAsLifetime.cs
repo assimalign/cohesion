@@ -201,15 +201,22 @@ public sealed partial class SqlSortSpillConformanceTests
                 _output.WriteLine($"CTAS_PARKED|spill={spill}|viewRefusal={failure.Operation}|diagnostics={string.Join(',', failure.Diagnostics.Select(d => d.Code))}");
                 (await other.ExecuteAsync("CREATE TABLE unrelated(id INT)", cancellationToken: guard.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
                 database.Catalog.TryGetTable("dbo", "unrelated", out _).ShouldBeTrue();
-                var tableFailure = await Should.ThrowAsync<DatabaseException>(async () =>
-                    await other.ExecuteAsync("CREATE TABLE needs_data(id INT PRIMARY KEY)", cancellationToken: guard.Token));
-                tableFailure.Diagnostics[0].Code.ShouldBe("CK04014");
-                _output.WriteLine($"CTAS_PARKED|spill={spill}|unrelatedTable=Success|indexBuildRefusal={tableFailure.Diagnostics[0].Code}");
+                var creating = other.ExecuteAsync("CREATE TABLE needs_data(id INT PRIMARY KEY)", cancellationToken: guard.Token).AsTask();
+                while (recorder.Events.Count(e => e.EventId == 25 && Equals(e.Payload![0], database.DataStorage.Name.ToString())) < 2)
+                {
+                    if (creating.IsCompleted) { await creating; break; }
+                    await Task.Delay(1, guard.Token);
+                }
+                creating.IsCompleted.ShouldBeFalse();
+                executing.IsCompleted.ShouldBeFalse();
+                gate.JournalSizeLimit = long.MaxValue; // retain this pause; prevent a second episode
+                outside.ShouldNotBeNull().Rollback(); outside = null;
+                database.Coordinator.Checkpoint(guard.Token);
+                (await creating.WaitAsync(guard.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
+                database.Catalog.TryGetTable("dbo", "needs_data", out _).ShouldBeTrue();
+                _output.WriteLine($"CTAS_PARKED|spill={spill}|unrelatedTable=Success|indexBuild=Success");
             }
-            gate.JournalSizeLimit = long.MaxValue; // retain this pause; prevent a second episode
-            outside.ShouldNotBeNull().Rollback(); outside = null;
-            database.Coordinator.Checkpoint(guard.Token);
-            (await executing).AffectedCount.ShouldBe(4000);
+            (await executing.WaitAsync(guard.Token)).AffectedCount.ShouldBe(4000);
             // Assert
             copied.ShouldBe(63); gate.IsAdmissionPaused.ShouldBeFalse();
             (await TableAsPhysicalRowsAsync(session, "archive")).Select(row => row.Cells[0]).ShouldBe(Enumerable.Range(0, 4000).Reverse().Cast<object?>());
