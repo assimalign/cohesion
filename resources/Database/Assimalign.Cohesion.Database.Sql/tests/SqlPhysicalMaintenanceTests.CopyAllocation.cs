@@ -34,6 +34,8 @@ public sealed partial class SqlPhysicalMaintenanceTests
             await session.ExecuteAsync("CREATE TABLE retired(payload TEXT)", cancellationToken: guard.Token);
             database.Catalog.TryGetTable("dbo", "retired", out var table).ShouldBeTrue();
             SeedOwner(database, table, [new string('x', 7000)], 96);
+            // The raw seed brackets can pause admission. The checkpoint pump is parked.
+            database.Coordinator.Checkpoint(guard.Token);
             await session.ExecuteAsync("DROP TABLE retired", cancellationToken: guard.Token);
             long reclaimed = database.TableReclamation.ReclaimedPages;
             database.TableReclamation.Request();
@@ -42,7 +44,6 @@ public sealed partial class SqlPhysicalMaintenanceTests
             for (int cycle = 0; cycle < 8 && database.Catalog.CaptureTableReclamations().Length != 0; cycle++)
             {
                 database.Coordinator.Checkpoint(guard.Token);
-                SqlTestCatalog.Checkpoint(database);
                 engine.CheckpointNeededSignal.Reset();
                 database.TableReclamation.RunBatch(guard.Token);
             }
@@ -76,7 +77,6 @@ public sealed partial class SqlPhysicalMaintenanceTests
             SeedOwner(database, table, [new string('x', 7000)], 128);
             await session.ExecuteAsync("DROP TABLE retired", cancellationToken: guard.Token);
             database.Coordinator.Checkpoint(guard.Token);
-            SqlTestCatalog.Checkpoint(database);
             database.DataStorage.CheckpointJournalSize = 64 * 1024;
             var worker = engine.Workers.OfType<SqlCheckpointWorker>().Single();
             int deferrals = 0, commits = 0;

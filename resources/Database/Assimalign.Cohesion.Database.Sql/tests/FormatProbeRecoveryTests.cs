@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
@@ -29,25 +30,24 @@ public sealed class FormatProbeRecoveryTests
         try
         {
             // Act.
-            await FormatProbeCrash.SeedAsync("Sql", root, legacy: false);
+            await SqlFormatProbe.SeedAsync(root);
 
             // Assert.
+            Directory.GetFiles(root, "*.page", SearchOption.AllDirectories).ShouldHaveSingleItem();
             FormatProbeCrash.AssertUncommittedImages(root);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Open: a crash restart emits one physical recovery per set (#1744)")]
-    public async Task Open_CrashRestart_ShouldEmitOneRecoveryPerSet()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Open: a crash restart emits one physical recovery (#1744)")]
+    public async Task Open_CrashRestart_ShouldEmitOneRecovery()
     {
         // Arrange.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-Sql-telemetry-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("Sql", root, legacy: false);
+            await SqlFormatProbe.SeedAsync(root);
             await using var engine = SqlDatabaseEngine.Create("probe", new() { RootPath = root });
-            // Bootstrap the parent process's source; the seeder is a separate process.
-            using (var warm = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "telemetry-bootstrap")) { }
             var eventSource = EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Storage");
             using var recorder = new EventSourceRecorder(eventSource, EventLevel.Verbose);
             EmitUnrelatedStorageEvents();
@@ -56,8 +56,8 @@ public sealed class FormatProbeRecoveryTests
             await engine.OpenDatabaseAsync("probe", CancellationToken.None);
 
             // Assert.
-            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe(2);
-            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe(2);
+            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe(1);
+            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe(1);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
@@ -71,40 +71,42 @@ public sealed class FormatProbeRecoveryTests
         string root = Path.Combine(Path.GetTempPath(), "cohesion-Sql-clean-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("Sql", root, legacy: true, mode);
+            await SqlFormatProbe.SeedAsync(root, mode);
             var before = FormatProbeCrash.Snapshot(root);
             await using var engine = SqlDatabaseEngine.Create("probe", new() { RootPath = root });
-            // Bootstrap the parent process's source; the seeder is a separate process.
-            using (var warm = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "telemetry-bootstrap")) { }
             var eventSource = EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Storage");
             using var recorder = new EventSourceRecorder(eventSource, EventLevel.Verbose);
             EmitUnrelatedStorageEvents();
 
             // Act.
-            await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("probe", CancellationToken.None));
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("probe", CancellationToken.None));
             await engine.DisposeAsync();
 
             // Assert: a real recovery pair proves the writable open ran before refusal.
-            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe((mode == "clean-index" ? 2 : 1));
-            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe((mode == "clean-index" ? 2 : 1));
-            ForDatabase(recorder).Count(e => e.EventName == "StorageClosed").ShouldBe((mode == "clean-index" ? 2 : 1));
+            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe(1);
+            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe(1);
+            ForDatabase(recorder).Count(e => e.EventName == "StorageClosed").ShouldBe(1);
+            if (mode == "clean-index") { failure.Message.ShouldContain("CK06101", Case.Sensitive); }
+            else { failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06041"); }
+            ForDatabase(recorder).Where(e => e.EventId is 10 or 12).ShouldBeEmpty();
             FormatProbeCrash.AssertUnchanged(root, before);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Open: a strategy ignoring probe mode fails the invariant (#1744)")]
-    public async Task Open_StrategyIgnoresReadOnly_ShouldFailInvariant()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Validate: a writable recovery view fails the invariant (#1744)")]
+    public async Task Validate_WritableStorage_ShouldFailInvariant()
     {
         // Arrange.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-Sql-invariant-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("Sql", root, legacy: false);
-            await using var engine = SqlDatabaseEngine.Create("probe", new() { RootPath = root, StorageStrategy = new IgnoringProbeStrategy(root) });
+            await SqlFormatProbe.SeedAsync(root);
+            var strategy = new FileSystemSqlStorageStrategy(root);
+            using var writable = strategy.OpenStorage("probe");
 
             // Act.
-            var failure = await Should.ThrowAsync<InvalidOperationException>(async () => await engine.OpenDatabaseAsync("probe", CancellationToken.None));
+            var failure = Should.Throw<InvalidOperationException>(() => SqlCreation.Validate("probe", writable, writable.Data, false));
 
             // Assert.
             failure.Message.ShouldBe("The storage strategy did not return a recovered read-only probe.");
@@ -115,7 +117,7 @@ public sealed class FormatProbeRecoveryTests
     private static IEnumerable<EventWrittenEventArgs> ForDatabase(EventSourceRecorder recorder)
         => recorder.Events.Where(e => e.PayloadNames?.IndexOf("database") is >= 0
             && e.Payload![e.PayloadNames.IndexOf("database")] is string database
-            && (database == "probe" || database == "probe/catalog"));
+            && database == "probe");
 
     private static void EmitUnrelatedStorageEvents()
     {
@@ -124,19 +126,5 @@ public sealed class FormatProbeRecoveryTests
         using var backup = new MemoryStream();
         using (var seed = SqlStorage.Create(data, journal, backup, "telemetry-unrelated")) { }
         using var unrelated = SqlStorage.Open(new MemoryStream(data.ToArray()), new MemoryStream(journal.ToArray()), new MemoryStream(backup.ToArray()));
-    }
-
-    private sealed class IgnoringProbeStrategy : SqlTestStorageStrategy
-    {
-        private readonly string _root;
-        internal IgnoringProbeStrategy(string root) => _root = root;
-        protected override SqlStorage CreateStorageCore(Target target) => throw new NotSupportedException();
-        protected override SqlStorage OpenStorageCore(Target target, CancellationToken cancellationToken, bool readOnly)
-            => SqlStorage.Open(Open(target, "dat"), Open(target, "log"), Open(target, "bak"), checkpointOnOpen: false);
-        private StorageStream Open(Target target, string extension)
-            => StorageStream.FromFile(Path.Combine(_root, "probe", target.FileSet + "." + extension), FileMode.Open, FileShare.Read);
-        public override void DropStorage(string databaseName) => throw new NotSupportedException();
-        protected override bool StorageExistsCore(Target target) => true;
-        internal override IEnumerable<DatabaseName> GetDatabaseNames() => ["probe"];
     }
 }

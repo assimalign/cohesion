@@ -28,16 +28,16 @@ using Assimalign.Cohesion.FileSystem;
 /// durable flush confirmed, as an operating system that dropped the writes a failed fsync covered
 /// would leave it (#1243).
 /// </remarks>
-internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlTestStorageStrategy
+internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrategy
 {
     private static readonly AsyncLocal<Budget?> _failures = new();
     private static readonly AsyncLocal<Budget?> _flushFailures = new();
     private static readonly AsyncLocal<Budget?> _recordFailures = new();
     private static readonly AsyncLocal<Action?> _beforeCommitFlush = new();
 
-    internal JournalCounters JournalCounters(string databaseName, bool catalog = false)
+    internal JournalCounters JournalCounters(string databaseName)
     {
-        lock (_sync) { return _storages[Key(databaseName, catalog)].Journal.Counters; }
+        lock (_sync) { return _storages[DatabaseFileNames.GetStorageName(databaseName)].Journal.Counters; }
     }
 
     /// <summary>
@@ -71,10 +71,6 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlTestStorageSt
 
     // A page write on the statement's flow, including a dirty-page eviction during apply.
     internal Action<long>? BeforeDataWrite { get; set; }
-
-    internal Action? BeforeCreationComplete { get; set; }
-
-    internal override void CompleteCreation(string databaseName) => BeforeCreationComplete?.Invoke();
 
     /// <summary>
     /// Gets or sets whether every read of this strategy's data files fails, on every flow: the
@@ -141,12 +137,11 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlTestStorageSt
     /// <param name="databaseName">
     /// Only a journal of this database fails and counts; null for every journal.
     /// </param>
-    /// <param name="catalog">With <paramref name="databaseName"/>: true for its catalog file set's journal, false for its data set's.</param>
     /// <returns>The scope that disarms the failure and reports how many failures remain unspent.</returns>
-    internal static FailureScope FailJournalFlushes(int flushes, int skip = 0, string? databaseName = null, bool catalog = false)
+    internal static FailureScope FailJournalFlushes(int flushes, int skip = 0, string? databaseName = null)
     {
         var previous = _flushFailures.Value;
-        var budget = new Budget { Skip = skip, Fail = flushes, StorageName = databaseName is null ? null : Key(databaseName, catalog) };
+        var budget = new Budget { Skip = skip, Fail = flushes, StorageName = databaseName is null ? null : DatabaseFileNames.GetStorageName(databaseName) };
         _flushFailures.Value = budget;
         return new FailureScope(_flushFailures, previous, budget);
     }
@@ -156,12 +151,9 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlTestStorageSt
     {
         lock (_sync)
         {
-            foreach (bool catalog in new[] { false, true })
-            {
-                var files = _storages[Key(source, catalog)];
-                _storages[Key(target, catalog)] = new Files(Copy(files.Data, new FaultInjectingDataStream(this)),
-                    Copy(files.Journal, new FaultInjectingStream()), Copy(files.Backup, new MemoryStream()));
-            }
+            var files = _storages[DatabaseFileNames.GetStorageName(source)];
+            _storages[DatabaseFileNames.GetStorageName(target)] = new Files(Copy(files.Data, new FaultInjectingDataStream(this)),
+                Copy(files.Journal, new FaultInjectingStream()), Copy(files.Backup, new MemoryStream()));
         }
     }
 
@@ -169,29 +161,21 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlTestStorageSt
     /// Gets the bytes a file set's data and journal streams hold right now.
     /// </summary>
     /// <param name="databaseName">The database name.</param>
-    /// <param name="catalog">True for the database's catalog file set; false for its data set.</param>
-    internal (byte[] Data, byte[] Journal) Capture(string databaseName, bool catalog = false)
+    internal (byte[] Data, byte[] Journal) Capture(string databaseName)
     {
         lock (_sync)
         {
-            var files = _storages[Key(databaseName, catalog)];
+            var files = _storages[DatabaseFileNames.GetStorageName(databaseName)];
             return (files.Data.ToArray(), files.Journal.ToArray());
         }
     }
 
-    internal (byte[] Data, byte[] Journal) CaptureCatalog(string databaseName) => Capture(databaseName, catalog: true);
+    internal Exception? CreateFailure { get; set; }
 
-    internal DeviceFaults CatalogFaults(string databaseName) => Faults(databaseName, catalog: true);
-
-    internal static FailureScope FailCatalogJournalFlushes(int flushes, string databaseName)
-        => FailJournalFlushes(flushes, databaseName: databaseName, catalog: true);
-
-    internal Func<bool, Exception?>? CreateFailure { get; set; }
-
-    protected override SqlStorage CreateStorageCore(Target target)
+    public override SqlStorage CreateStorage(string databaseName)
     {
-        if (CreateFailure?.Invoke(target.IsCatalog) is { } failure) { throw failure; }
-        string key = target.StorageKey;
+        if (CreateFailure is { } failure) { throw failure; }
+        string key = DatabaseFileNames.GetStorageName(databaseName);
         var files = new Files(new FaultInjectingDataStream(this), new FaultInjectingStream(), new MemoryStream());
         lock (_sync)
         {
@@ -201,33 +185,26 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlTestStorageSt
             }
         }
 
-        return SqlStorage.Create(DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), target.Label);
+        return SqlStorage.Create(DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), databaseName);
     }
 
-    internal Func<bool, Exception?>? OpenFailure { get; set; }
+    internal Exception? OpenFailure { get; set; }
 
     /// <summary>
     /// Reopens a file set from the bytes its last storage left behind. A memory stream keeps its
     /// bytes after disposal, so this works for a storage the engine closed.
     /// </summary>
     /// <inheritdoc />
-    protected override SqlStorage OpenStorageCore(Target target, CancellationToken cancellationToken, bool readOnly)
+    public override SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
     {
-        if (OpenFailure?.Invoke(target.IsCatalog) is { } failure) { throw failure; }
-        string key = target.StorageKey;
+        if (OpenFailure is { } failure) { throw failure; }
+        string key = DatabaseFileNames.GetStorageName(databaseName);
         Files files;
         lock (_sync)
         {
             if (!_storages.TryGetValue(key, out var closed))
             {
-                throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", $"Database '{target.Name}' does not exist.");
-            }
-
-            if (readOnly)
-            {
-                return SqlStorage.Open(DatabaseMemoryFiles.ReadOnly(closed.Data),
-                    DatabaseMemoryFiles.ReadOnly(closed.Journal, LoseUnconfirmedJournalOnReopen ? closed.Journal.ConfirmedLength : null),
-                    DatabaseMemoryFiles.ReadOnly(closed.Backup), checkpointOnOpen: false);
+                throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", $"Database '{databaseName}' does not exist.");
             }
 
             var journal = Copy(closed.Journal, new FaultInjectingStream());
@@ -241,7 +218,7 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlTestStorageSt
             _storages[key] = files;
         }
 
-        return SqlStorage.Open(DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), checkpointOnOpen: false, durability: null, cancellationToken);
+        return OpenExisting(databaseName, DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), durability: null, resume, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -249,28 +226,24 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlTestStorageSt
     {
         lock (_sync)
         {
-            _storages.Remove(Key(databaseName, catalog: false));
-            _storages.Remove(Key(databaseName, catalog: true));
+            _storages.Remove(DatabaseFileNames.GetStorageName(databaseName));
         }
     }
 
     /// <inheritdoc />
-    protected override bool StorageExistsCore(Target target)
+    public override bool StorageExists(string databaseName)
     {
         lock (_sync)
         {
-            return _storages.ContainsKey(target.StorageKey);
+            return _storages.ContainsKey(DatabaseFileNames.GetStorageName(databaseName));
         }
     }
 
     internal override IEnumerable<DatabaseName> GetDatabaseNames()
     {
-        const string suffix = "/" + DataFileSet;
         lock (_sync)
         {
-            return _storages.Keys
-                .Where(key => key.EndsWith(suffix, StringComparison.Ordinal))
-                .Select(key => new DatabaseName(key[..^suffix.Length])).ToArray();
+            return _storages.Keys.Select(key => new DatabaseName(key)).ToArray();
         }
     }
 
@@ -280,8 +253,7 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlTestStorageSt
     /// reopen of the file set.
     /// </summary>
     /// <param name="databaseName">The database name.</param>
-    /// <param name="catalog">True for the database's catalog file set; false for its data set.</param>
-    internal DeviceFaults Faults(string databaseName, bool catalog = false) => FaultsOf(Key(databaseName, catalog));
+    internal DeviceFaults Faults(string databaseName) => FaultsOf(DatabaseFileNames.GetStorageName(databaseName));
 
     private DeviceFaults FaultsOf(string key)
     {

@@ -1928,8 +1928,8 @@ internal sealed partial class SqlPlanExecutor
 
     /// <summary>
     /// Builds a secondary index in bounded brackets under the table's Exclusive
-    /// lock. The data journal must cover the complete tree before the independent
-    /// catalog commit publishes the description and registration together. The
+    /// lock. The catalog commit confirms all the preceding build brackets when
+    /// it publishes the description and registration together. The
     /// build walks every stored version — visible or not — and inserts entries
     /// carrying the version's original stamps, so snapshots older than the index
     /// read exactly what the equivalent row scan shows them. Uniqueness is

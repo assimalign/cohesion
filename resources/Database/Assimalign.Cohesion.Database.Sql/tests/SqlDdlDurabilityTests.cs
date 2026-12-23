@@ -23,17 +23,17 @@ public sealed class SqlDdlDurabilityTests
     private const string Primary = "CREATE TABLE items(v INT PRIMARY KEY)";
     private const string Index = "CREATE INDEX ix ON items(v)";
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - DDL waits once per required catalog or data journal boundary")]
-    [InlineData(Heap, 0, 1, 0)]
-    [InlineData(Primary, 0, 2, 2)]
-    [InlineData(Index, 0, 2, 2)]
-    [InlineData(Index, 3, 2, 2)]
-    [InlineData(Index, 130, 2, 2)]
-    [InlineData("DROP TABLE items", 0, 1, 0)]
-    [InlineData("DROP INDEX ix ON items", 0, 1, 0)]
-    [InlineData("ALTER TABLE items ADD COLUMN w INT", 0, 1, 0)]
-    [InlineData(Primary, 0, 2, 2, StorageCommitDurability.Grouped)]
-    public async Task ExecuteAsync_Ddl_ShouldFlushEachJournalAtItsBoundaries(string sql, int rows, int catalog, int data,
+    [Theory(DisplayName = "Cohesion Test [Sql] - DDL waits at each required journal boundary")]
+    [InlineData(Heap, 0, 1)]
+    [InlineData(Primary, 0, 3)]
+    [InlineData(Index, 0, 3)]
+    [InlineData(Index, 3, 3)]
+    [InlineData(Index, 130, 3)]
+    [InlineData("DROP TABLE items", 0, 1)]
+    [InlineData("DROP INDEX ix ON items", 0, 1)]
+    [InlineData("ALTER TABLE items ADD COLUMN w INT", 0, 1)]
+    [InlineData(Primary, 0, 3, StorageCommitDurability.Grouped)]
+    public async Task ExecuteAsync_Ddl_ShouldFlushAtItsBoundaries(string sql, int rows, int flushes,
         StorageCommitDurability durability = StorageCommitDurability.Synchronous)
     {
         // Arrange
@@ -52,19 +52,17 @@ public sealed class SqlDdlDurabilityTests
             }
         }
 
-        // Keep retired owners behind a reader's fence until both counters have been sampled.
+        // Keep retired owners behind a reader's fence until the flush count has been sampled.
         long epoch = database.TableReclamation.EnterStatement();
         try
         {
-            int catalogStart = storage.CatalogJournalFlushes("db");
             int dataStart = storage.JournalFlushes("db");
 
             // Act
             (await session.ExecuteAsync(sql, cancellationToken: token)).Diagnostics.ShouldBeEmpty();
 
             // Assert
-            (storage.CatalogJournalFlushes("db") - catalogStart).ShouldBe(catalog);
-            (storage.JournalFlushes("db") - dataStart).ShouldBe(data);
+            (storage.JournalFlushes("db") - dataStart).ShouldBe(flushes);
         }
         finally { database.TableReclamation.ExitStatement(epoch); }
     }
@@ -87,9 +85,8 @@ public sealed class SqlDdlDurabilityTests
         var database = await engine.CreateDatabaseAsync("db", token);
         await using var session = await database.CreateSessionAsync(token);
         if (sql == Index) { await CreateHeapAsync(session, rows, token); }
-        var catalog = SqlTestCatalog.Storage(database).WriteAheadJournal;
         var data = database.DataStorage.WriteAheadJournal;
-        long catalogStart = catalog.DurableLsn, dataStart = data.DurableLsn;
+        long dataStart = data.DurableLsn;
         var initial = storage.CaptureDurableImages();
         var unpublished = new List<CrashCaptureSqlStorageStrategy>();
         CrashCaptureSqlStorageStrategy? publication = null;
@@ -128,9 +125,7 @@ public sealed class SqlDdlDurabilityTests
         // directly to distinguish process persistence from power-loss durability.
         if (durability == StorageCommitDurability.None)
         {
-            catalog.WrittenLsn.ShouldBe(catalog.LastLsn);
             data.WrittenLsn.ShouldBe(data.LastLsn);
-            catalog.DurableLsn.ShouldBe(catalogStart);
             data.DurableLsn.ShouldBe(dataStart);
         }
         unpublished.Count.ShouldBe(rows == 0 ? 2 : 5);
@@ -257,8 +252,10 @@ public sealed class SqlDdlDurabilityTests
         current.Catalog.Tables.ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - A failed grouped build wait fences both file sets before publication")]
-    public async Task ExecuteAsync_GroupedBuildWaitFails_ShouldFenceDatabase()
+    [Theory(DisplayName = "Cohesion Test [Sql] - A failed grouped reservation or publication wait fences the database")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_GroupedBuildWaitFails_ShouldFenceDatabase(bool afterRoot)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -267,19 +264,42 @@ public sealed class SqlDdlDurabilityTests
         await using var engine = CreateEngine(storage);
         var database = await engine.CreateDatabaseAsync("db", token);
         await using var session = await database.CreateSessionAsync(token);
-        database.DataStorage.OnCommitPending = () => throw new InvalidOperationException("Injected build wait failure");
+        bool committedRoot = false;
+        void FailConfirmation()
+        {
+            // Keep the publication record to prove that recovery also sees the root.
+            if (afterRoot) { database.DataStorage.FlushPendingCommits(); }
+            throw new InvalidOperationException("Injected build wait failure");
+        }
+        if (!afterRoot) { database.DataStorage.OnCommitPending = FailConfirmation; }
+        SqlPlanExecutor.IndexBuildBoundary = (stage, _, _) =>
+        {
+            if (stage != "root-committed") { return; }
+            committedRoot = true;
+            database.DataStorage.OnCommitPending = FailConfirmation;
+        };
 
         // Act
-        await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () =>
-            await session.ExecuteAsync(Primary, cancellationToken: token));
+        try
+        {
+            await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () =>
+                await session.ExecuteAsync(Primary, cancellationToken: token));
+        }
+        finally { SqlPlanExecutor.IndexBuildBoundary = null; }
 
         // Assert
+        committedRoot.ShouldBe(afterRoot);
         database.DataStorage.IsOffline.ShouldBeTrue();
-        database.CatalogStorage.IsOffline.ShouldBeTrue();
         await using var recovered = CreateEngine(storage.CaptureDurableImages());
         var current = await recovered.OpenDatabaseAsync("db", token);
         await ReclamationWait.WaitDoneAsync(current, [], token);
-        current.Catalog.Tables.ShouldBeEmpty();
+        if (afterRoot)
+        {
+            current.Catalog.Tables.ShouldHaveSingleItem().Name.ShouldBe("items");
+            await ReclamationWait.ReadSurvivingTreeAsync(current,
+                current.Catalog.GetIndexRegistrations().ShouldHaveSingleItem(), 0, token);
+        }
+        else { current.Catalog.Tables.ShouldBeEmpty(); }
         SqlTableReclamationTests.AssertPageAccounting(current);
     }
 

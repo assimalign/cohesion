@@ -397,7 +397,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// (owner decision 42 of 2026-10-07), as the constructor set it from the engine's options.
     /// </summary>
     /// <remarks>
-    /// Several failures of one database that one pass reports (one per file set) count once, as a
+    /// Several failures of one database that one pass reports count once, as a
     /// failed pass.
     /// </remarks>
     public int WorkerFailureMinimumPasses => _workerFailureMinimumPasses;

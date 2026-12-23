@@ -199,19 +199,25 @@ public sealed partial class SqlSortSpillConformanceTests
                     await other.ExecuteAsync("CREATE VIEW parked_view AS SELECT 1 AS id", cancellationToken: guard.Token));
                 failure.Operation.ShouldBe("SQL definition DDL");
                 _output.WriteLine($"CTAS_PARKED|spill={spill}|viewRefusal={failure.Operation}|diagnostics={string.Join(',', failure.Diagnostics.Select(d => d.Code))}");
-                (await other.ExecuteAsync("CREATE TABLE unrelated(id INT)", cancellationToken: guard.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
-                database.Catalog.TryGetTable("dbo", "unrelated", out _).ShouldBeTrue();
-                var creating = other.ExecuteAsync("CREATE TABLE needs_data(id INT PRIMARY KEY)", cancellationToken: guard.Token).AsTask();
-                while (recorder.Events.Count(e => e.EventId == 25 && Equals(e.Payload![0], database.DataStorage.Name.ToString())) < 2)
+                // Both heap publication and tree creation share the copy's admission pause.
+                await using var indexed = await database.CreateSessionAsync(guard.Token);
+                var heap = other.ExecuteAsync("CREATE TABLE unrelated(id INT)", cancellationToken: guard.Token).AsTask();
+                var creating = indexed.ExecuteAsync("CREATE TABLE needs_data(id INT PRIMARY KEY)", cancellationToken: guard.Token).AsTask();
+                while (recorder.Events.Count(e => e.EventId == 25 && Equals(e.Payload![0], database.DataStorage.Name.ToString())) < 3)
                 {
+                    if (heap.IsCompleted) { await heap; break; }
                     if (creating.IsCompleted) { await creating; break; }
                     await Task.Delay(1, guard.Token);
                 }
+                heap.IsCompleted.ShouldBeFalse();
+                database.Catalog.TryGetTable("dbo", "unrelated", out _).ShouldBeFalse();
                 creating.IsCompleted.ShouldBeFalse();
                 executing.IsCompleted.ShouldBeFalse();
                 gate.JournalSizeLimit = long.MaxValue; // retain this pause; prevent a second episode
                 outside.ShouldNotBeNull().Rollback(); outside = null;
                 database.Coordinator.Checkpoint(guard.Token);
+                (await heap.WaitAsync(guard.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
+                database.Catalog.TryGetTable("dbo", "unrelated", out _).ShouldBeTrue();
                 (await creating.WaitAsync(guard.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
                 database.Catalog.TryGetTable("dbo", "needs_data", out _).ShouldBeTrue();
                 _output.WriteLine($"CTAS_PARKED|spill={spill}|unrelatedTable=Success|indexBuild=Success");
@@ -260,7 +266,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 owner = id;
                 if (phase != "Copied") { return; }
                 credited |= admittedBytes > 0 && creditMetrics!.HashMemoryBytes < admittedBytes;
-                copied++; database.Coordinator.Checkpoint(guard.Token); SqlTestCatalog.Checkpoint(database);
+                copied++; database.Coordinator.Checkpoint(guard.Token);
             };
             try
             {

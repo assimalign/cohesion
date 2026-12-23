@@ -18,15 +18,12 @@ public sealed class SqlHeldDataFileTests
     /// Compare the listing and all file contents before and after the child exits.
     /// </summary>
     /// <param name="declared">Whether the application declares the database at startup.</param>
-    /// <param name="missingCatalog">Whether the directory has lost its catalog set.</param>
-    /// <param name="code">The diagnostic for this entry point and layout.</param>
+    /// <param name="code">The diagnostic for this entry point.</param>
     /// <returns>The asynchronous test.</returns>
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - Ordinary and declared opens preserve every file when another process holds the data file")]
-    [InlineData(false, false, "CS06041")]
-    [InlineData(false, true, "CS06041")]
-    [InlineData(true, false, "CK06008")]
-    [InlineData(true, true, "CK06008")]
-    public async Task OpenDatabaseAsync_DataFileHeldByAnotherProcess_ShouldRefuseWithoutChangesAsync(bool declared, bool missingCatalog, string code)
+    [InlineData(false, "CS06041")]
+    [InlineData(true, "CK06008")]
+    public async Task OpenDatabaseAsync_DataFileHeldByAnotherProcess_ShouldRefuseWithoutChangesAsync(bool declared, string code)
     {
         // Arrange
         string root = Directory.CreateTempSubdirectory().FullName;
@@ -35,10 +32,6 @@ public sealed class SqlHeldDataFileTests
             await using (var engine = SqlDatabaseEngine.Create("seed", new() { RootPath = root }))
             {
                 await engine.CreateDatabaseAsync("sales", CancellationToken.None);
-            }
-            if (missingCatalog)
-            {
-                foreach (string path in Directory.GetFiles(Path.Combine(root, "sales"), "catalog.*")) { File.Delete(path); }
             }
             var before = FormatProbeCrash.Snapshot(root);
 

@@ -68,13 +68,12 @@ internal sealed class DocumentCheckpointWorker : DatabaseCheckpointWorker<Docume
     {
         bool closed = database.IsClosed;
         bool dataDue = !closed && (database.DataStorage.IsCheckpointDue(interval) || Transactions.TransactionCheckpointInterlock.ForStorage(database.DataStorage).ObserveAdmissionPause());
-        bool catalogDue = false;
         if (visit is not null)
         {
-            visit.Due = new DatabaseWorkerPass.DueState(closed, dataDue, catalogDue,
+            visit.Due = new DatabaseWorkerPass.DueState(closed, dataDue,
                 database.DataStorage.JournalLength, database.DataStorage.CheckpointJournalSize);
         }
-        return dataDue || catalogDue;
+        return dataDue;
     }
 
     /// <inheritdoc />

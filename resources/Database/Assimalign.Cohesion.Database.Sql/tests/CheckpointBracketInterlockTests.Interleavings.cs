@@ -9,15 +9,15 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
-using Assimalign.Cohesion.Testing;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class CheckpointBracketInterlockTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - Pending catalog checkpoint runs from a catalog write inside data apply (#1283)")]
-    public async Task ApplyStatement_CatalogCheckpointPending_ShouldDisposeBothGatesInOrder()
+    [Fact(DisplayName = "Cohesion Test [Sql] - A pending checkpoint does not admit an independent catalog bracket inside apply")]
+    public async Task ApplyStatement_CheckpointPending_ShouldRefuseNestedCatalogWrite()
     {
         // Arrange
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -27,36 +27,32 @@ public sealed partial class CheckpointBracketInterlockTests
         { CheckpointJournalSize = 0, CheckpointInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("nested", guard.Token);
         var context = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, guard.Token);
-        var catalogGate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
-        var source = EventSource.GetSources().Single(s => s.Name == "Assimalign.Cohesion.Database.Transactions");
-        using var recorder = new Assimalign.Cohesion.Testing.EventSourceRecorder(source, EventLevel.Verbose);
-        database.CatalogStorage.CheckpointJournalSize = 1;
-        Action? original = database.CatalogStorage.OnCheckpointNeeded;
-        database.CatalogStorage.OnCheckpointNeeded = () => { entered.Set(); release.Wait(guard.Token); };
         var applying = Task.Factory.StartNew(() => database.Coordinator.ApplyStatementAsync(context, _ =>
         {
-            database.Catalog.CreateSchemaAsync(new SqlCatalogNamespace("inside_apply"), guard.Token).GetAwaiter().GetResult();
+            entered.Set();
+            release.Wait(guard.Token);
+            long before = database.DataStorage.WriteAheadJournal.LastLsn;
+            Should.Throw<StorageTransactionException>(() => database.Catalog.CreateSchemaAsync(
+                new SqlCatalogNamespace("inside_apply"), guard.Token).GetAwaiter().GetResult());
+            database.DataStorage.WriteAheadJournal.LastLsn.ShouldBe(before);
             return 0;
         }, guard.Token).AsTask().GetAwaiter().GetResult(), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
+            // Act
             entered.Wait(guard.Token);
-            // Act: the data holder is inside _writer and its independent gate.
-            catalogGate.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeFalse();
-            release.Set();
-            await applying.WaitAsync(guard.Token);
-            // Assert: disposal flushed the catalog before unwinding data admission.
-            database.CatalogStorage.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeFalse();
-            recorder.Events.ShouldContain(e => e.EventId == 21 && Equals(e.Payload![1], "SqlCatalog"));
-            database.Coordinator.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeTrue();
-            await database.Coordinator.CommitAsync(context, guard.Token);
+            database.Coordinator.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeFalse();
         }
         finally
         {
             release.Set();
             await applying.WaitAsync(guard.Token);
-            database.CatalogStorage.OnCheckpointNeeded = original;
         }
+
+        // Assert
+        database.DataStorage.JournalBytesSinceCheckpoint.ShouldBe(0);
+        database.Coordinator.TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeTrue();
+        await database.Coordinator.CommitAsync(context, guard.Token);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Free-running catalog, statement, reclamation and checkpoint contention (#1283)")]
@@ -74,13 +70,12 @@ public sealed partial class CheckpointBracketInterlockTests
         await setup.ExecuteAsync("CREATE TABLE live(v INT)", cancellationToken: guard.Token);
         var source = EventSource.GetSources().Single(s => s.Name == "Assimalign.Cohesion.Database.Transactions");
         using var recorder = new Assimalign.Cohesion.Testing.EventSourceRecorder(source, EventLevel.Verbose);
-        var catalogGate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
         await using var firstWriter = await database.CreateSessionAsync(guard.Token);
         await using var secondWriter = await database.CreateSessionAsync(guard.Token);
         await using var retiringSession = await database.CreateSessionAsync(guard.Token);
         var sessions = new[] { firstWriter, secondWriter };
         long[] writes = new long[2];
-        int schemas = 0, retired = 0, dataDeferrals = 0, catalogDeferrals = 0, stop = 0;
+        int schemas = 0, retired = 0, deferrals = 0, stop = 0;
         Task Actor(Action work) => Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var writers = Enumerable.Range(0, 2).Select(index => Actor(() =>
         {
@@ -116,8 +111,7 @@ public sealed partial class CheckpointBracketInterlockTests
         {
             while (Volatile.Read(ref stop) == 0)
             {
-                if (!database.Coordinator.TryCheckpoint(TimeSpan.Zero, guard.Token)) { Interlocked.Increment(ref dataDeferrals); }
-                if (!catalogGate.TryCheckpoint(TimeSpan.Zero, guard.Token)) { Interlocked.Increment(ref catalogDeferrals); }
+                if (!database.Coordinator.TryCheckpoint(TimeSpan.Zero, guard.Token)) { Interlocked.Increment(ref deferrals); }
                 Thread.Yield();
             }
         });
@@ -128,7 +122,7 @@ public sealed partial class CheckpointBracketInterlockTests
             // Act
             while (watch.Elapsed < TimeSpan.FromSeconds(1) || Enumerable.Range(0, writes.Length).Any(i => Interlocked.Read(ref writes[i]) < 32) ||
                 Volatile.Read(ref schemas) < 8 || database.TableReclamation.ReclaimedPages < 8 ||
-                Volatile.Read(ref dataDeferrals) == 0 || Volatile.Read(ref catalogDeferrals) == 0)
+                Volatile.Read(ref deferrals) == 0)
             {
                 if (all.IsCompleted) { await all; }
                 await Task.Delay(10, guard.Token);
@@ -154,11 +148,10 @@ public sealed partial class CheckpointBracketInterlockTests
         writes.ShouldAllBe(count => count >= 32);
         schemas.ShouldBeGreaterThanOrEqualTo(8);
         database.TableReclamation.ReclaimedPages.ShouldBeGreaterThanOrEqualTo(8);
-        dataDeferrals.ShouldBeGreaterThan(0); catalogDeferrals.ShouldBeGreaterThan(0);
+        deferrals.ShouldBeGreaterThan(0);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
         recorder.Events.ShouldContain(e => e.EventId == 21 && Equals(e.Payload![1], "SqlCatalog"));
         database.Coordinator.TryCheckpoint(TimeSpan.FromSeconds(30), CancellationToken.None).ShouldBeTrue();
-        catalogGate.TryCheckpoint(TimeSpan.FromSeconds(30), CancellationToken.None).ShouldBeTrue();
-        _output.WriteLine($"free-running writes={string.Join(',', writes)}; schemas={schemas}; retired={retired}; reclaimed={database.TableReclamation.ReclaimedPages}; deferrals={dataDeferrals}/{catalogDeferrals}");
+        _output.WriteLine($"free-running writes={string.Join(',', writes)}; schemas={schemas}; retired={retired}; reclaimed={database.TableReclamation.ReclaimedPages}; deferrals={deferrals}");
     }
 }

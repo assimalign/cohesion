@@ -1,15 +1,11 @@
-using System;
-using System.Collections.Generic;
 using System.Threading;
-
-using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
 /// The engine-owned dirty-page writer: paced write-back of buffered pages between
 /// checkpoints so a checkpoint's flush does not spike. Each pass writes a bounded
-/// batch per open storage file set; the buffer pool's write-ahead gate guarantees
+/// batch per open database. The buffer pool's write-ahead gate guarantees
 /// the journal is durable past a page's LSN before the page reaches the data file.
 /// </summary>
 /// <remarks>
@@ -20,7 +16,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// failed dirty for a later write (<c>AbortBufferIO</c>,
 /// <c>src/backend/storage/buffer/bufmgr.c:7469-7502</c>), and its background writer sleeps a
 /// second after the error before it writes again (<c>src/backend/postmaster/bgwriter.c:154-205</c>).
-/// An offline database is skipped.
+/// The worker skips offline and closed databases.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlPageWriteBackWorker {Name,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlPageWriteBackWorker.DebugView))]
@@ -41,7 +37,7 @@ internal sealed class SqlPageWriteBackWorker : DatabaseWriteWorker<SqlDatabase>
     protected override string GetName(SqlDatabase database) => database.Name;
     protected override bool IsClosed(SqlDatabase database) => database.IsClosed;
     protected override bool IsOffline(SqlDatabase database) => database.IsOffline;
-    protected override bool IsDue(SqlDatabase database) => database.DataStorage.DirtyPageCount > 0 || database.CatalogStorage.DirtyPageCount > 0;
+    protected override bool IsDue(SqlDatabase database) => database.DataStorage.DirtyPageCount > 0;
     protected override bool IsOpen(SqlDatabase database) => _engine.IsOpen(database);
 
     protected override DatabaseWriteResult RunDatabase(SqlDatabase database, CancellationToken cancellationToken)
@@ -49,7 +45,6 @@ internal sealed class SqlPageWriteBackWorker : DatabaseWriteWorker<SqlDatabase>
         DatabaseWriteResult failures = default;
         int batch = _engine.EngineOptions.PageWriteBackBatchSize;
         TryWrite(() => database.DataStorage.WriteBackDirtyPages(batch), ref failures);
-        TryWrite(() => database.CatalogStorage.WriteBackDirtyPages(batch), ref failures);
         return failures;
     }
 
@@ -62,7 +57,6 @@ internal sealed class SqlPageWriteBackWorker : DatabaseWriteWorker<SqlDatabase>
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.DatabaseWorkerLanes<global::Assimalign.Cohesion.Database.DatabaseWriteResult> Lanes => _target.Lanes;
         public bool CompletionOnly => _target.CompletionOnly;
         public string Name => _target.Name;
         public global::Assimalign.Cohesion.Database.DatabaseEngineWorkerKind Kind => _target.Kind;

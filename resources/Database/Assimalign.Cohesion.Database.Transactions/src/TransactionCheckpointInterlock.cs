@@ -16,7 +16,6 @@ namespace Assimalign.Cohesion.Database.Transactions;
 /// <remarks>
 /// Coordinated statements, catalog writes and reclamation share the same per-storage gate.
 /// Acquire model locks before entering; no operation inside the gate may wait for model locks.
-/// Catalog storages have independent gates and no logical writer anchor.
 /// An owner disables the pause before draining shutdown cleanup, and closes admission when storage is fenced offline.
 /// </remarks>
 [System.Diagnostics.DebuggerDisplay("TransactionCheckpointInterlock")]

@@ -176,11 +176,8 @@ public sealed class SavepointMatrixTests
 
         void Capture()
         {
-            foreach (var storage in SqlTestCatalog.Storages(database))
-            {
-                storage.WriteBackDirtyPages(int.MaxValue);
-                storage.WriteAheadJournal.Flush(forceDurable: false);
-            }
+            database.DataStorage.WriteBackDirtyPages(int.MaxValue);
+            database.DataStorage.WriteAheadJournal.Flush(forceDurable: false);
             strategy.CopyDatabase("source", "image");
             captured++;
         }

@@ -114,7 +114,7 @@ public sealed class FormatProbeFixTests
     private static IEnumerable<EventWrittenEventArgs> ForDatabase(EventSourceRecorder recorder)
         => recorder.Events.Where(e => e.PayloadNames?.IndexOf("database") is >= 0
             && e.Payload![e.PayloadNames.IndexOf("database")] is string database
-            && (database == "probe" || database == "probe/catalog"));
+            && database == "probe");
 
     private static void EmitUnrelatedStorageEvents()
     {

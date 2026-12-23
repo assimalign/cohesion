@@ -81,7 +81,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
         _storage = storage;
         _catalog = KeyValueCatalog.Open(storage);
         ThrowIfFormatIsNotCurrent(name, _catalog);
-        if (recover) { KeyValueCreation.CheckState(name, storage, _catalog, resume); }
+        if (recover) { KeyValueCreation.CheckState(name, storage, storage.Data, _catalog, resume); }
         EnsureIndexFormats(name, storage, _catalog);
 
         var records = new KeyValueTransactionRecordSpace(storage, (bracket, page, slot, record, direction) =>

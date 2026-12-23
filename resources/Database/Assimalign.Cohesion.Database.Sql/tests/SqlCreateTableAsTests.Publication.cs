@@ -320,7 +320,12 @@ public sealed partial class SqlCreateTableAsTests
         int copied = 0, committed = 0;
         SqlPlanExecutor.TableAsStage = (stage, owner) =>
         {
-            // Observe actual data-journal flush calls, independent of the executor's arguments.
+            // The reservation is durable before the first copy.
+            if (stage == "Reserved")
+            {
+                (strategy.JournalFlushes("db") - flushes).ShouldBe(1);
+                flushes++;
+            }
             if (stage == "Copied")
             {
                 copied++;

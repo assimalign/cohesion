@@ -110,8 +110,8 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    // Empty CREATE trees and ALTER backfills are durable before the single catalog
-    // publish. Until then the owner intents cover every unpublished tree page.
+    // The publication commit covers the preceding tree builds and backfills.
+    // Until then the owner intents cover every unpublished tree page.
     private async Task<bool> PublishConstrainedTableAsync(SqlCatalogTable table, IReadOnlyList<SqlConstraintDefinition> definitions,
         SqlStatementContext statement, CancellationToken cancellationToken, bool replaceExisting,
         SqlCatalogScriptPublication? publication = null, bool ifNotExists = false)

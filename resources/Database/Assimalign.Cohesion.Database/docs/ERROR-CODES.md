@@ -344,7 +344,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03306 | Replacement changes an input type within the same storage signature |
 | CS03307 | An IMMUTABLE function has a scalar query body or reads a table, view or system relation in a set-returning body |
 | CS03308 | Replacing a function would change partial-index membership for a live row |
-| CS03401 | Schema/constraints |
+| CS03401 | Schema/constraints — SQL creation did not finish, a sidecar is missing or the creation evidence is inconsistent. For an unfinished creation declare the database or drop and create it again. For missing or inconsistent state preserve all files and restore from backup |
 | CS04001 | Transactions/locking |
 | CS04002 | Transactions/locking |
 | CS04003 | Transactions/locking |
@@ -742,7 +742,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
 | CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL metadata lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
 | CK06004 | Interrupted creation/drop left an orphan directory | — |
-| CK06005 | Physical storage is absent, including SQL's catalog | — |
+| CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
 | CK07003 | Session operations overlap | — |
 | CK07004 | Session is closed | — |

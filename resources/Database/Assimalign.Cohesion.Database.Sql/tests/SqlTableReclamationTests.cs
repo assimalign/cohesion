@@ -176,7 +176,6 @@ public sealed partial class SqlTableReclamationTests
             held.DataStorage.GetOwnerPages(owner).ShouldBeEmpty();
             SqlTestCatalog.IntentCount(held, owner).ShouldBe(0);
             held.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(control.DataStorage.FreeSpaceMap.FreePageCount);
-            SqlTestCatalog.Storage(held).FreeSpaceMap.FreePageCount.ShouldBe(SqlTestCatalog.Storage(control).FreeSpaceMap.FreePageCount);
         }
         finally
         {
@@ -268,7 +267,6 @@ public sealed partial class SqlTableReclamationTests
             database.Catalog.Tables.ShouldBeEmpty();
             database.TableReclamation.ReclaimedPages.ShouldBe(retired.Count);
             AssertSpaceMap(database.DataStorage);
-            AssertSpaceMap(SqlTestCatalog.Storage(database));
             _output.WriteLine($"DDL cycles={retired.Count}; full passes={passes}; completed batches={batches}; failures={worker.FailureCount}");
             Volatile.Read(ref observed).ShouldBeGreaterThan(0);
             failed.Select(pass => $"pass {pass.Number}: {string.Join(", ", pass.Visits.Select(visit => visit.Reason))}")
@@ -400,7 +398,6 @@ public sealed partial class SqlTableReclamationTests
             replacementId = TableId(database, "t");
             replacementId.ShouldBeGreaterThan(oldId);
             database.DataStorage.Checkpoint();
-            SqlTestCatalog.Checkpoint(database);
 
             // Act: retain every durable change through rollback, all data commits, and retirement.
             using (recorder = strategy.RecordCrashPoints())
@@ -428,7 +425,7 @@ public sealed partial class SqlTableReclamationTests
                         Interlocked.Increment(ref finalBatches);
                     }
                 };
-                strategy.CatalogDurableChanged = () =>
+                strategy.DurableChanged = () =>
                 {
                     if (Volatile.Read(ref finalBatches) > 0 && Volatile.Read(ref executingOwner) == oldId)
                     {
@@ -436,7 +433,7 @@ public sealed partial class SqlTableReclamationTests
                         retirementPoints.Add(recorder.Count - 1);
                     }
                 };
-                strategy.CatalogWriteStarting = () =>
+                strategy.WriteStarting = () =>
                 {
                     if (Volatile.Read(ref finalBatches) > 0 && Volatile.Read(ref executingOwner) == oldId)
                     {
@@ -445,8 +442,8 @@ public sealed partial class SqlTableReclamationTests
                 };
                 release.Set();
                 await ReclamationWait.WaitDoneAsync(database, retiredOwners, timeout.Token);
-                strategy.CatalogDurableChanged = null;
-                strategy.CatalogWriteStarting = null;
+                strategy.DurableChanged = null;
+                strategy.WriteStarting = null;
             }
 
             // Assert the corpus covers the required boundaries, not merely pauses between batches.
@@ -496,7 +493,6 @@ public sealed partial class SqlTableReclamationTests
                 SqlTestCatalog.IntentCount(recovered, oldId).ShouldBe(1);
             }
             AssertSpaceMap(recovered.DataStorage);
-            AssertSpaceMap(SqlTestCatalog.Storage(recovered));
             resume.Set();
             await ReclamationWait.WaitDoneAsync(recovered, retiredOwners, timeout.Token);
             recovered.DataStorage.GetOwnerPages(oldId).ShouldBeEmpty();
@@ -507,9 +503,8 @@ public sealed partial class SqlTableReclamationTests
                 SqlTestCatalog.IntentCount(recovered, owner).ShouldBe(0);
             }
             AssertSpaceMap(recovered.DataStorage, oldId);
-            AssertSpaceMap(SqlTestCatalog.Storage(recovered), oldId);
             long free = recovered.DataStorage.FreeSpaceMap.FreePageCount;
-            free.ShouldBe(recovered.DataStorage.PageManager.PageCount - 4); // headers, replacement row and PK root
+            free.ShouldBe(recovered.DataStorage.PageManager.PageCount - 4); // header, catalog, replacement row and PK root
             recovered.TableReclamation.Request();
             recovered.TableReclamation.RunBatch(timeout.Token);
             recovered.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(free);
@@ -787,7 +782,6 @@ public sealed partial class SqlTableReclamationTests
     internal static void AssertPageAccounting(SqlDatabase database, ulong? retired = null)
     {
         AssertSpaceMap(database.DataStorage, retired);
-        AssertSpaceMap(SqlTestCatalog.Storage(database), retired);
         database.DataStorage.GetIndexOwners(0, int.MaxValue).Select(item => item.OwnerId).ShouldBe(
             database.Catalog.GetIndexRegistrations().Select(database.IndexManager.PageOwner).Order());
     }

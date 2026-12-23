@@ -26,7 +26,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// flushing the engine's other databases. Any other failure of one file set is reported for its
 /// database and the pass goes on to the next (#1268); the database is flushed again after
 /// <see cref="DatabaseEngineWorker.FailureBackoff"/>, and its committers self-help within their
-/// window meanwhile, as they do whenever the worker is late.
+/// window meanwhile, as they do whenever the worker is late. An offline database is skipped, and
+/// so is a database its holder closed.
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlWriteAheadFlushWorker {Name,nq}")]
@@ -48,10 +49,9 @@ internal sealed class SqlWriteAheadFlushWorker : DatabaseWriteWorker<SqlDatabase
 
     protected override ManualResetEventSlim LaneSignal => _commitPending;
     protected override bool RepeatAfterCollection => true;
-    // Publication cannot change a data file set's lane identity. A provisional catalog
-    // flush is collected before the published database may flush that catalog as well.
+    // Use the same lane for provisional and published flushes. Publication can race
+    // the completion of the flush that released the constructor.
     protected override object GetLaneKey(SqlDatabase database) => database.DataStorage;
-    protected override bool HasConcurrentWork(SqlDatabase database) => Lanes.IsRunning(database.CatalogStorage);
 
     protected override SqlDatabase[] GetDatabases()
     {
@@ -62,26 +62,20 @@ internal sealed class SqlWriteAheadFlushWorker : DatabaseWriteWorker<SqlDatabase
     protected override string GetName(SqlDatabase database) => database.Name;
     protected override bool IsClosed(SqlDatabase database) => database.IsClosed;
     protected override bool IsOffline(SqlDatabase database) => database.IsOffline;
-    protected override bool IsDue(SqlDatabase database) => database.DataStorage.HasPendingCommits || database.CatalogStorage.HasPendingCommits;
+    protected override bool IsDue(SqlDatabase database) => database.DataStorage.HasPendingCommits;
     protected override bool IsOpen(SqlDatabase database) => _engine.IsOpen(database);
 
     protected override DatabaseWriteResult RunDatabase(SqlDatabase database, CancellationToken cancellationToken)
     {
         DatabaseWriteResult failures = default;
         TryWrite(() => database.DataStorage.FlushPendingCommits() ? 1 : 0, ref failures);
-        TryWrite(() => database.CatalogStorage.FlushPendingCommits() ? 1 : 0, ref failures);
         return failures;
     }
 
     protected override void PreparePass(SqlDatabase[] databases)
     {
         _published.Clear();
-        foreach (var database in databases)
-        {
-            Lanes.Collect(database.CatalogStorage, out _);
-            _published.Add(database.DataStorage);
-            _published.Add(database.CatalogStorage);
-        }
+        foreach (var database in databases) { _published.Add(database.DataStorage); }
     }
 
     protected override void FinishPass(CancellationToken cancellationToken, DatabaseWorkerPass? pass)
@@ -136,7 +130,6 @@ internal sealed class SqlWriteAheadFlushWorker : DatabaseWriteWorker<SqlDatabase
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.DatabaseWorkerLanes<global::Assimalign.Cohesion.Database.DatabaseWriteResult> Lanes => _target.Lanes;
         public bool CompletionOnly => _target.CompletionOnly;
         public string Name => _target.Name;
         public global::Assimalign.Cohesion.Database.DatabaseEngineWorkerKind Kind => _target.Kind;

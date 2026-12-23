@@ -8,7 +8,7 @@ namespace Assimalign.Cohesion.Database;
 /// <summary>
 /// The one database-name rule and the one mapping from a database's name to its files, shared by
 /// every model (#1392): which names a model stores, the directory each name maps to under an
-/// engine's root path, the file sets inside that directory, and the name an opened database reports.
+/// engine's root path, the file set inside that directory, and the name an opened database reports.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -16,10 +16,8 @@ namespace Assimalign.Cohesion.Database;
 /// digit, underscore, hyphen or dot. It neither starts nor ends with a dot and holds no two dots in
 /// a row, and the part before its first dot is not a Windows device name (CON, PRN, AUX, NUL, COM0
 /// to COM9, LPT0 to LPT9; Windows resolves <c>NUL.txt</c> to <c>NUL</c> too). The allowed
-/// characters are a fixed set, not the platform's invalid file-name characters: on Linux and macOS
-/// <see cref="Path.GetInvalidFileNameChars"/> holds only NUL and <c>/</c>, so a name such as
-/// <c>a:b</c> was accepted there and refused on Windows. Now a name valid on one operating system is
-/// valid on every one, and every valid name is a legal directory name on each. The extra characters
+/// characters are a fixed set, so a name valid on one operating system is valid on every one,
+/// and every valid name is a legal directory name on each. The extra characters
 /// and the length follow RavenDB (<c>src/Raven.Client/Util/ResourceNameValidator.cs:12-14</c> and
 /// <c>:55</c>, <c>MaxDatabaseNameLength</c> at <c>src/Raven.Client/Constants.cs:443</c>), and so
 /// does the dot placement (<c>ResourceNameValidator.cs:25</c>). The letters and digits narrow
@@ -48,11 +46,10 @@ namespace Assimalign.Cohesion.Database;
 /// <c>src/common/relpath.c:110-121</c>).
 /// </para>
 /// <para>
-/// <b>File sets.</b> A database's file sets live in its directory, each as <c>{set}.dat</c>,
-/// <c>{set}.log</c> and <c>{set}.bak</c> (<see cref="GetFiles"/>): the model's data set, named for
-/// the model, and for SQL the <see cref="CatalogFileSet"/> set. No file set is named
-/// from the database name, so a file set of one database is never the directory of another.
-/// In memory, an engine keys each file set by storage name and set name
+/// <b>File set.</b> A database's directory holds <c>{set}.dat</c>, <c>{set}.log</c>
+/// and <c>{set}.bak</c> (<see cref="GetFiles"/>), named for the model. The database's
+/// name identifies the directory, so no file can be another database's directory.
+/// In memory, an engine keys the files by storage name and set name
 /// (<see cref="DatabaseMemoryFiles"/>).
 /// </para>
 /// <para>
@@ -73,13 +70,8 @@ namespace Assimalign.Cohesion.Database;
 internal static partial class DatabaseFileNames
 {
     /// <summary>
-    /// The file set that holds a SQL database's catalog, in the database's directory.
-    /// </summary>
-    internal const string CatalogFileSet = "catalog";
-
-    /// <summary>
     /// Gets a database's storage name: the invariant lower case of its name, which names its
-    /// directory under an engine's root path and keys its in-memory file sets.
+    /// directory under an engine's root path and keys its in-memory file set.
     /// </summary>
     /// <param name="name">The database name.</param>
     /// <returns>The storage name; equal for two names exactly when <see cref="DatabaseName"/> calls them equal.</returns>
@@ -131,7 +123,7 @@ internal static partial class DatabaseFileNames
     /// Gets the files of one file set in a database's directory.
     /// </summary>
     /// <param name="directory">The database's directory (<see cref="GetDirectory"/>).</param>
-    /// <param name="fileSet">The file set: the model's data set, or <see cref="CatalogFileSet"/>.</param>
+    /// <param name="fileSet">The model's file set name.</param>
     /// <returns>The data, journal and backup files' paths.</returns>
     internal static FileSetPaths GetFiles(string directory, string fileSet)
         => new(Path.Combine(directory, fileSet + ".dat"), Path.Combine(directory, fileSet + ".log"), Path.Combine(directory, fileSet + ".bak"));
@@ -147,15 +139,6 @@ internal static partial class DatabaseFileNames
     /// <returns>The message.</returns>
     internal static string GetLeftoverRefusal(string name, string directory)
         => string.Format(System.Globalization.CultureInfo.CurrentCulture, EngineErrorMessages.FileNamesOrphanDirectory, name, directory);
-
-    /// <summary>
-    /// Gets how a SQL database's catalog file set is named in messages and in its
-    /// storage header: <c>{name}/catalog</c>. No database name holds a slash, so the label never
-    /// reads as a database's name.
-    /// </summary>
-    /// <param name="name">The database name.</param>
-    /// <returns>The label.</returns>
-    internal static string GetCatalogLabel(string name) => name + "/" + CatalogFileSet;
 
     /// <summary>
     /// Gets the name a database an engine opened reports: the spelling its data file set's storage

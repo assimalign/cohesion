@@ -41,7 +41,12 @@ public sealed partial class SqlPhysicalMaintenanceTests
             var statement = new SqlStatementContext(transaction, database.Coordinator, provisioningSchema: "typed",
                 provisioningProgress: (_, _) => { }, checkpointCopy: true);
             var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
-            long start = database.DataStorage.JournalLength;
+            long start = -1;
+            // The owner reservation precedes the measured copy brackets.
+            SqlPlanExecutor.IndexBuildBoundary = (stage, _, length) =>
+            {
+                if (stage == "owner-reserved") { start = length; }
+            };
             var samples = new List<(long Counter, long Growth)>();
             int observed = 0;
             SqlPlanExecutor.RewriteStage = (stage, length) =>
@@ -62,6 +67,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             }
             finally
             {
+                SqlPlanExecutor.IndexBuildBoundary = null;
                 SqlPlanExecutor.RewriteStage = null;
                 await database.Coordinator.RollbackAsync(transaction, CancellationToken.None);
             }

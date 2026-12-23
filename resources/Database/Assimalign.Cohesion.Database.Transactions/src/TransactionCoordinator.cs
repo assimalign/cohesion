@@ -847,11 +847,9 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <param name="context">The transaction the statement belongs to.</param>
     /// <param name="apply">The physical mutations, given the statement bracket.</param>
     /// <param name="durable">
-    /// When true the bracket commits durably — the self-committing DDL posture
-    /// (an index build must not be provable-after-crash only through a user
-    /// transaction's later commit record, because its registration in the
-    /// catalog file set commits independently). When false the transaction's
-    /// commit record owns durability (the DML statement posture).
+    /// When true the bracket commits durably before the apply returns. When false
+    /// the logical transaction's commit record or a later durable bracket in the
+    /// same journal confirms the changes.
     /// </param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>The apply result.</returns>

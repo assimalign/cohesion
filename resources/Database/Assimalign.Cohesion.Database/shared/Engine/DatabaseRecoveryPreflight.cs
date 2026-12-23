@@ -13,8 +13,7 @@ internal static class DatabaseRecoveryPreflight
     internal static bool Required(string? directory, DatabaseMemoryFiles? memory, string name, string set,
         CancellationToken cancellationToken = default)
     {
-        // This is only an optimization. Let the normal ordered gates diagnose unreadable
-        // sources; a data-journal precheck must never mask an earlier catalog refusal.
+        // This is only an optimization. Leave unreadable files to the storage open.
         try
         {
             if (directory is not null)

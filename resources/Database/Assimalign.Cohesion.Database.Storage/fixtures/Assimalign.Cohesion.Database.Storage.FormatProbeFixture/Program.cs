@@ -16,7 +16,6 @@ using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Sql;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -271,12 +270,6 @@ internal static class Program
                 { await engine.CreateDatabaseAsync("probe", CancellationToken.None); }
                 break;
             case "Sql":
-                await using (var engine = SqlDatabaseEngine.Create("seed", new() { RootPath = root }))
-                { var database = await engine.CreateDatabaseAsync("probe", CancellationToken.None);
-                  await using var session = await database.CreateSessionAsync(CancellationToken.None);
-                  await session.ExecuteAsync("CREATE TABLE items(id INT PRIMARY KEY, value INT)", cancellationToken: CancellationToken.None);
-                  await session.ExecuteAsync("INSERT INTO items VALUES (1, 7)", cancellationToken: CancellationToken.None); }
-                break;
             case "KeyValuePair":
                 // The model tests supply a checkpointed sentinel, marker and registered root.
                 preparedRoot = long.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture);
@@ -287,8 +280,7 @@ internal static class Program
         StorageStream Open(string set, string extension) => StorageStream.FromFile(Path.Combine(directory, set + extension), FileMode.Open, FileShare.Read);
         string[] sets = model switch
         {
-            "Sql" => ["catalog", "sql"],
-            "KeyValuePair" => [],
+            "Sql" or "KeyValuePair" => [],
             "Documents" => ["document"],
             _ => [model.ToLowerInvariant()],
         };
@@ -303,7 +295,6 @@ internal static class Program
             "Graph" => GraphStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
             "Documents" => DocumentStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
             "Blob" => BlobStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
-            "Sql" => SqlStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
             _ => throw new ArgumentOutOfRangeException(nameof(model)),
         };
 
@@ -311,17 +302,12 @@ internal static class Program
         string dataSet;
         if (model == "Sql")
         {
-            var catalog = SqlStorage.Open(Open("catalog", ".dat"), Open("catalog", ".log"), Open("catalog", ".bak"), checkpointOnOpen: false);
-            if (legacy || mode is "format34-owner" or "format35" or "format36" or "format37-index2" or "format38-index2")
-            { await SqlCatalog.Open(catalog).SetRecordSpaceFormatVersionAsync(mode == "format34-owner" ? 34 : mode == "format35" ? 35 : mode == "format36" ? 36 : mode == "format37-index2" ? 37 : mode == "format38-index2" ? 38 : 33, CancellationToken.None); }
-            LeaveUncommitted(catalog, "catalog");
             dataSet = "sql";
             storage = SqlStorage.Open(Open(dataSet, ".dat"), Open(dataSet, ".log"), Open(dataSet, ".bak"), checkpointOnOpen: false);
             if (mode == "format34-owner")
             {
-                var registration = SqlCatalog.Open(catalog).GetIndexRegistrations()[0];
                 using var bracket = storage.BeginTransaction();
-                using (var page = storage.OpenPageForWrite(bracket, (PageId)registration.RootPageId))
+                using (var page = storage.OpenPageForWrite(bracket, (PageId)preparedRoot!.Value))
                 { var rootPage = page.Page; rootPage.OwnerId = ulong.MaxValue - 1; page.MarkDirty(); }
                 bracket.Commit();
             }

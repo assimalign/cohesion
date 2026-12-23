@@ -39,7 +39,7 @@ internal sealed partial class SqlPlanExecutor
             }
             statement.ProvisioningProgress?.Invoke(0, total);
             long journalStart = 0;
-            // B-tree brackets share a data durability wait before catalog publication.
+            // The publication commit also covers every preceding B-tree bracket.
             bool waitPerBracket = definition.Kind == IndexKind.Posting;
             PostingIndex? posting = null;
             var index = await statement.Coordinator.ApplyStatementAsync(statement.Transaction,
@@ -105,16 +105,6 @@ internal sealed partial class SqlPlanExecutor
             await ValidateBuiltUniqueIndexAsync(table, index!, statement, cancellationToken,
                 metadata is not null && (metadata.Predicate is not null || statement.ProvisioningProgress is null) ? ordinals : null,
                 metadata?.Predicate is not null).ConfigureAwait(false);
-            if (!waitPerBracket)
-            {
-                // The catalog has a separate journal. Cover the root (even for an
-                // empty table) and every chunk before publication can be appended.
-                try { _storage.ConfirmDdlCommit(_storage.WriteAheadJournal.LastLsn); }
-                catch (StorageOfflineException offline)
-                {
-                    throw DatabaseTransactionCommitUnconfirmedException.Create(SqlDatabase.OfflineCode, statement.DatabaseName, offline);
-                }
-            }
             statement.ProvisioningProgress?.Invoke(processed, processed);
         }
         finally

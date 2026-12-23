@@ -16,17 +16,28 @@ namespace Assimalign.Cohesion.Database.Tests;
 public sealed partial class DatabaseContractTests
 {
     private static string DataSet => "document";
+    private static int PagesAtFirstCommit => 0;
+    private static string CreationRefusalCode(bool absent, bool restartable)
+        => "CD06103";
+
     private static ProtocolMessageFamily Family => DocumentProtocol.Family;
     private static DocumentDatabaseEngineBuilder CreateBuilder() => DocumentDatabaseEngine.CreateBuilder("contracts");
 
     private static DatabaseServer CreateServer(DocumentDatabaseEngine engine, InMemoryConnectionListener listener)
         => DocumentDatabaseServer.Create(engine, new() { Listener = listener });
 
-    private sealed class PausedStrategy(CreatePause pause) : DocumentStorageStrategy
+    private sealed class PausedStrategy : DocumentStorageStrategy
     {
+        private readonly CreatePause _pause;
+
+        internal PausedStrategy(CreatePause pause)
+        {
+            _pause = pause;
+        }
+
         public override DocumentStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
         {
-            var files = pause.OpenFiles(false);
+            var files = _pause.OpenFiles();
             return DocumentStorage.Create(files.Data, files.Journal, files.Backup, databaseName, StorageCommitDurability.None);
         }
 

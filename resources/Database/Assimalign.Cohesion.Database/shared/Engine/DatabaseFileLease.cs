@@ -148,12 +148,10 @@ internal sealed class DatabaseFileLease
         {
             // Remove identity before any sidecars so a partial drop cannot reopen.
             string primary = DatabaseFileNames.GetFiles(string.Empty, set).Data;
-            string catalog = DatabaseFileNames.GetFiles(string.Empty, DatabaseFileNames.CatalogFileSet).Data;
             if (lease._files.TryGetValue(primary, out var data)) { File.Delete(data.FullName); }
-            if (lease._files.TryGetValue(catalog, out var other)) { File.Delete(other.FullName); }
             foreach (var (key, file) in lease._files)
             {
-                if (key != primary && key != catalog) { File.Delete(file.FullName); }
+                if (key != primary) { File.Delete(file.FullName); }
             }
         });
         RemoveDirectory(name, directory);

@@ -177,12 +177,8 @@ public sealed class SqlEngineContractTests
     /// A database a holder closed outside the engine is forgotten once its close ends, so the next
     /// open opens it again, a new instance with every row it held, in memory as on disk (owner
     /// decision 33, #1289; #1272's in-memory reopen): the engine's in-memory strategy keeps a
-    /// database's two file sets for the engine's lifetime, and the open runs recovery over them as
-    /// it does over files. A row of a transaction the close ended is not there. The reopened
-    /// database takes writes, and a second close and open keeps them too. Until decision 33 the
-    /// engine kept the closed instance registered until it was dropped, and an open handed it back,
-    /// whose use threw <see cref="ObjectDisposedException"/>; before #1272 an in-memory reopen got
-    /// empty storage and silently lost every row.
+    /// database's files for the engine's lifetime and runs recovery on open. A row of a transaction the close ended is not there. The reopened
+    /// database takes writes, and a second close and open keeps them too.
     /// </summary>
     /// <param name="onDisk">True for a file-backed engine; false for an in-memory one.</param>
     /// <param name="throughSession">Whether the database is closed through a session's database rather than directly.</param>
@@ -254,7 +250,7 @@ public sealed class SqlEngineContractTests
     /// While a holder's close of a database runs, the engine still tracks the closing instance and
     /// nothing races the close for its files (owner decision 33, #1289): the lookup does not report
     /// it, a create of its name is refused as existing, every worker's pass skips it (a checkpoint
-    /// of both file sets is due, and none runs: the closed-database guards hold for the window
+    /// of the database is due, and none runs: the closed-database guards hold for the window
     /// between the close and the engine forgetting it), and an open waits for the close to end.
     /// Then the engine forgets it, and the open opens it again with its rows. The close is held in
     /// its shutdown checkpoint by a data fsync that does not answer.
@@ -267,7 +263,6 @@ public sealed class SqlEngineContractTests
         await using var engine = SqlDatabaseEngine.Create("closing", QuietOptions(strategy));
         var database = await CreateWithRowsAsync(engine);
         database.DataStorage.CheckpointJournalSize = 1;
-        SqlTestCatalog.Storage(database).CheckpointJournalSize = 1;
         var faults = strategy.Faults("held");
         faults.StallDataFlushes();
         using var released = new Release(faults.ReleaseDataFlushes);
@@ -324,7 +319,7 @@ public sealed class SqlEngineContractTests
         bool stalled = await Eventually(() => faults.StalledDataFlushes == 1);
         var drop = DedicatedTestTask.Run(async () => await engine.DropDatabaseAsync("held", TestTimeout.Token(30)));
         bool dropWaited = !await CompletesWithin(drop, TimeSpan.FromMilliseconds(200));
-        bool filesWhileClosing = SqlTestCatalog.DataExists(strategy, "held");
+        bool filesWhileClosing = SqlTestCatalog.Exists(strategy, "held");
         faults.ReleaseDataFlushes();
         await close.WaitAsync(TestTimeout.Token(30));
         await drop.WaitAsync(TestTimeout.Token(30));
@@ -333,7 +328,6 @@ public sealed class SqlEngineContractTests
         stalled.ShouldBeTrue();
         dropWaited.ShouldBeTrue();
         filesWhileClosing.ShouldBeTrue();
-        SqlTestCatalog.DataExists(strategy, "held").ShouldBeFalse();
         SqlTestCatalog.Exists(strategy, "held").ShouldBeFalse();
         await Should.ThrowAsync<DatabaseNotFoundException>(async () => await engine.OpenDatabaseAsync("held", TestTimeout.Token()));
         var recreated = await engine.CreateDatabaseAsync("held", TestTimeout.Token());

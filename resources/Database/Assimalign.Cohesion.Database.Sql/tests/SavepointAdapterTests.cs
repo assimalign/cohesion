@@ -134,8 +134,6 @@ public sealed class SavepointAdapterTests
         if (commit) { await transaction.CommitAsync(); }
         database.DataStorage.WriteBackDirtyPages(int.MaxValue);
         database.DataStorage.WriteAheadJournal.Flush(forceDurable: false);
-        SqlTestCatalog.Storage(database).WriteBackDirtyPages(int.MaxValue);
-        SqlTestCatalog.Storage(database).WriteAheadJournal.Flush(forceDurable: false);
         strategy.CopyDatabase("source", "image");
         var image = await engine.OpenDatabaseAsync("image");
         await using var reader = await image.CreateSessionAsync();

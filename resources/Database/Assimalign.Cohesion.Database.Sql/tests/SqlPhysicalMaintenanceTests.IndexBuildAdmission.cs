@@ -184,7 +184,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         var commits = new List<long>(); var deltas = new List<long>();
         // Most chunks only append. A size checkpoint may flush and truncate at gate
         // release, so also sample the journal during that flush before it shrinks.
-        strategy.DataDurableChanged = () =>
+        strategy.DurableChanged = () =>
         { if (inChunk) { committedLength = Math.Max(committedLength, database.DataStorage.JournalLength); } };
         SqlPlanExecutor.IndexBuildBoundary = (stage, _, length) =>
         {
@@ -200,11 +200,10 @@ public sealed partial class SqlPhysicalMaintenanceTests
 
         // Act.
         try { await writer.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: guard.Token); }
-        finally { SqlPlanExecutor.IndexBuildBoundary = null; strategy.DataDurableChanged = null; }
+        finally { SqlPlanExecutor.IndexBuildBoundary = null; strategy.DurableChanged = null; }
         database.Coordinator.Checkpoint(guard.Token);
 
-        // Assert: all data-file checkpoint starts, including creator lifecycle records.
-        // Catalog publication has its own file and journal.
+        // Assert: every checkpoint start, including reservation and index publication.
         commits.Count.ShouldBe(128);
         var peaks = events.Events.Where(item => item.EventId == 5 && Equals(item.Payload![0], database.DataStorage.Name.ToString()))
             .Select(item => (long)item.Payload![2]!).ToArray();

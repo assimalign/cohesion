@@ -124,7 +124,7 @@ public sealed class SqlEngineLifecycleTests : IDisposable
 
         // Assert: a fresh engine over the same root recovers both rows — and the
         // fact that it can open the files at all proves the disposed engine's
-        // workers quiesced and its storages closed (file handles released).
+        // workers quiesced and its storage closed (file handles released).
         await using var reopenedEngine = CreateEngine();
         var reopened = await reopenedEngine.OpenDatabaseAsync("durable-dispose");
         await using var verify = await reopened.CreateSessionAsync();

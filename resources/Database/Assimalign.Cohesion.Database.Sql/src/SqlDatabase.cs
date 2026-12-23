@@ -22,8 +22,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A database composes the data storage, the dedicated catalog storage, the catalog opened over
-/// it (<see cref="SqlCatalog"/>), and the transaction coordinator: the per-database MVCC
+/// A database composes the storage, its catalog (<see cref="SqlCatalog"/>), and the transaction coordinator: the per-database MVCC
 /// composition (transaction manager, lock manager, version store) every session binds to.
 /// </para>
 /// <para>
@@ -54,9 +53,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     private ValueTask<long> PruneIndexesAsync(TransactionSequence bound, CancellationToken cancellationToken)
         => _indexManager.PruneAsync(bound, cancellationToken);
 
-
     private readonly SqlStorage _storage;
-    private readonly SqlStorage _catalogStorage;
     private readonly SqlCatalog _catalog;
     private readonly TransactionCoordinator _coordinator;
     private readonly SqlIndexManager _indexManager;
@@ -67,52 +64,21 @@ public sealed partial class SqlDatabase : DatabaseInstance
     private readonly SqlBoundTableCache _definitions;
     private readonly SqlDatabaseEngine _engine;
 
-    /// <summary>
-    /// Composes a database over its two file sets and the catalog the engine opened
-    /// on the catalog file set.
-    /// </summary>
-    /// <param name="name">The database name.</param>
-    /// <param name="engine">The owning engine.</param>
-    /// <param name="storage">The data file set.</param>
-    /// <param name="catalogStorage">The catalog file set.</param>
-    /// <param name="catalog">The catalog opened over <paramref name="catalogStorage"/>.</param>
-    /// <param name="recover">
-    /// <see langword="true"/> for an existing database, which must already have passed
-    /// <see cref="ThrowIfFormatIsNotCurrent"/> before its data file set was opened;
-    /// <see langword="false"/> for a new one, which is born on this engine's format.
-    /// </param>
-    internal SqlDatabase(DatabaseName name, SqlDatabaseEngine engine, SqlStorage storage, SqlStorage catalogStorage,
-        SqlCatalog catalog, bool recover, CancellationToken cancellationToken = default)
+    // PublishDatabase must be able to release the coordinator on any failure and
+    // retry the offline fence if the constructor could not latch it.
+    internal ref struct ConstructionState
+    {
+        public TransactionCoordinator? Coordinator;
+        public string? InterruptionReason;
+    }
+
+    internal SqlDatabase(DatabaseName name, SqlDatabaseEngine engine, SqlStorage storage,
+        bool recover, bool resume, Collation collation, ref ConstructionState construction, CancellationToken cancellationToken)
         : base(name, engine)
     {
         _engine = engine;
         _storage = storage;
-        _catalogStorage = catalogStorage;
-        _catalog = catalog;
-
-        // The two file sets go offline together, the moment either does (#1243): a worker that
-        // writes back the other set's pages or flushes its journal would otherwise change a
-        // file of the database after the failure, until something next read the offline state.
-        _storage.OnOffline = _catalogStorage.TakeOffline;
-        _catalogStorage.OnOffline = _storage.TakeOffline;
-        if ((_storage.OfflineError ?? _catalogStorage.OfflineError) is { } alreadyOffline)
-        {
-            _storage.TakeOffline(alreadyOffline);
-            _catalogStorage.TakeOffline(alreadyOffline);
-        }
-
-        if (recover)
-        {
-            // The engine gates the catalog before it opens the data file set; the
-            // re-check keeps the invariant local to the instance, because
-            // recovery's scrub, index purge and checkpoint below would otherwise
-            // run with the wrong key encoding.
-            ThrowIfFormatIsNotCurrent(Name, _catalog.RecordSpaceFormatVersion);
-        }
-        else
-        {
-            StampNewCatalog();
-        }
+        _catalog = recover ? SqlCreation.Load(name, storage, storage.Data, resume) : SqlCatalog.Open(storage);
 
         // Bind canonical CHECK and DEFAULT definitions once at open so a broken
         // definition fails here with the table name. Writes reuse these bindings.
@@ -130,30 +96,18 @@ public sealed partial class SqlDatabase : DatabaseInstance
         _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, new SqlTransactionRecordSpace(storage),
             PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit)
         {
-            GuardIndependentWrites = true,
-            // A deferred undo is retried on its own backoff, from about 100 ms up to the
-            // maintenance interval, and the purge worker wakes for it (#1226).
-            DeferredUndoRetryLimit = engine.EngineOptions.MaintenanceInterval,
-            DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay,
-            OnUndoDeferred = engine.UndoDeferredSignal.Set,
+            GuardIndependentWrites = true
         };
+        construction.Coordinator = _coordinator;
 
-        // A wait for a lock of the database ends when it goes offline (#1268 review): an offline
-        // database undoes nothing, so a writer that holds a lock keeps it until the reopen, and a
-        // writer queued behind it would otherwise wait that long. The catalog file set's hook takes
-        // the data set offline, whose hook ends the waits, so both paths end them.
-        _storage.OnOffline = error =>
-        {
-            // SQ-A3's metadata space admission cannot undo unsafe-storage failures.
-            // Journal append/drain/flush (including ENOSPC and zero-byte failures),
-            // unconfirmed commit, durable data flush, issued checkpoint header write,
-            // engine failure windows (write-back/checkpoint/WAL flush/version purge),
-            // failed-checkpoint journal limit, post-commit publication faults and interrupted recovery
-            // retain the kernel latch. Reads and unpublished prepared-page write refusals
-            // stay online unless an independent kernel/worker latch was raised.
-            _catalogStorage.TakeOffline(error);
-            _coordinator.AbandonLockWaits(error);
-        };
+        // A deferred undo is retried on its own backoff, from about 100 ms up to the
+        // maintenance interval, and the purge worker wakes for it (#1226).
+        _coordinator.DeferredUndoRetryLimit = engine.EngineOptions.MaintenanceInterval;
+        _coordinator.DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay;
+        _coordinator.OnUndoDeferred = engine.UndoDeferredSignal.Set;
+
+        // Offline transactions retain locks until reopen. End their waiters now.
+        _storage.OnOffline = error => _coordinator.AbandonLockWaits(error);
         if (OfflineError is { } offlineAtOpen)
         {
             _coordinator.AbandonLockWaits(offlineAtOpen);
@@ -161,9 +115,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
 
         // Re-attach the persisted secondary indexes before recovery: the
         // open-time scrub must be able to purge unproven writers' entries out of
-        // every tree. Index pages live in the SAME data file set as rows (the
-        // transactional page surface), so storage recovery has already replayed
-        // them by the time the manager attaches.
+        // every tree. Storage recovery has already replayed the tree pages.
         try
         {
             _indexManager = SqlIndexManager.Create(new BTreeIndexManagerOptions
@@ -184,15 +136,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
             // format as it attaches it, and a tree the marker does not describe —
             // a damaged root, or pages written by another engine build — fails the
             // open before recovery writes anything, never a read later.
-            _coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult();
             throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDatabaseFailure, name, _catalog.RecordSpaceFormatVersion, exception.Message), IndexFormatException.ErrorCode, exception);
-        }
-        catch
-        {
-            // Physical-owner validation and root reads can fail before attachment
-            // completes too; no recovery context may outlive the refused open.
-            _coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            throw;
         }
         _catalog.IndexPageOwner = _indexManager.PageOwner;
         _catalog.DetachIndex = _indexManager.DetachIndex;
@@ -206,14 +150,11 @@ public sealed partial class SqlDatabase : DatabaseInstance
         Maintenance = new SqlTableMaintenance(this);
         engine.BeforeProvisioning?.Invoke(this);
 
-        if (recover)
+        construction.InterruptionReason = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+            !recover || resume ? ErrorMessages.CreationInterrupted : ErrorMessages.RecoveryInterrupted, name);
+        try
         {
-            // Reopened storage: classify the recovered journal, purge unproven
-            // writers from the record space AND the secondary indexes, then
-            // checkpoint (the open-time checkpoint the storage strategy
-            // deferred — it must come last, because truncation destroys the
-            // lifecycle records classification reads).
-            try
+            if (recover)
             {
                 var plan = _coordinator.AnalyzeAndScrub(cancellationToken);
                 if (plan.Aborted.Count > 0)
@@ -224,17 +165,26 @@ public sealed partial class SqlDatabase : DatabaseInstance
                         .AsTask().GetAwaiter().GetResult();
                     scrub.Commit();
                 }
-                _coordinator.CompleteRecovery(cancellationToken);
+
+                // A clean checkpoint already describes an idle database. A resume
+                // must not advance the generation until its marker is committed.
+                if (!resume && (storage.CheckpointActiveTransactions.Count != 0 ||
+                    storage.WriteAheadJournal.ReadSequential().Any(record => record.Type != JournalRecordType.Checkpoint)))
+                {
+                    _coordinator.CompleteRecovery(cancellationToken);
+                }
             }
-            catch (Exception failure) when (failure is not OutOfMemoryException)
+            if (!recover || resume)
             {
-                // Partial scrub brackets may have committed. Closing must preserve the
-                // classification journal, never checkpoint away the unprocessed writers.
-                _storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted,
-                    $"Database '{Name}' closed before transaction recovery completed; its journal is retained for the next open.", failure);
-                _coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                throw;
+                StampNewCatalog(collation, resume, cancellationToken);
+                _coordinator.Checkpoint(cancellationToken);
             }
+        }
+        // Even an OutOfMemoryException must not let disposal checkpoint partial recovery or creation.
+        catch (Exception failure)
+        {
+            _storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, construction.InterruptionReason, failure);
+            throw;
         }
     }
 
@@ -270,14 +220,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     }
 
     /// <summary>
-    /// Refuses an existing database on any data-storage format but this engine's
-    /// own. The engine has no upgrade path (owner decision of 2026-10-01; upgrades
-    /// are #1152): an older database must be dropped and recreated, and a newer one
-    /// belongs to the engine that wrote it. The engine calls this on the catalog
-    /// alone, before it opens the data file set, so a refused open never touches
-    /// the data files. When replay is needed, the catalog reads Storage's recovered read-only view (#1744),
-    /// leaving every original file byte-identical for clean and crashed databases,
-    /// so the engine that wrote the database can still recover and open it.
+    /// Checks the format marker before recovery can write any pages.
     /// </summary>
     /// <param name="name">The database name, for the message.</param>
     /// <param name="version">The format version recorded in the database's catalog.</param>
@@ -291,58 +234,29 @@ public sealed partial class SqlDatabase : DatabaseInstance
             return;
         }
 
-        if (version == 0)
-        {
-            throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.MissingFormatMarker, name, current), "CS06041");
-        }
-
         string remedy = version < current ? ErrorMessages.ThrowIfFormatIsNotCurrentFailure3 : ErrorMessages.ThrowIfFormatIsNotCurrentFailure4;
         throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ThrowIfFormatIsNotCurrentFailure, name, version, current, remedy), "CS06041");
     }
 
-    /// <summary>
-    /// Writes this engine's format marker into a new database's catalog. The
-    /// storage strategy contract makes a created catalog empty
-    /// (<see cref="SqlStorageStrategy.CreateStorage"/> throws when storage
-    /// already exists); the check enforces it here too, because stamping an
-    /// existing catalog would declare its older index keys current — the silent
-    /// corruption the format gate exists to prevent.
-    /// </summary>
-    /// <exception cref="DatabaseException">The catalog already holds a format marker or tables.</exception>
-    private void StampNewCatalog()
+    // Never stamp a database with tables. Only a verified resume can
+    // already have a marker when it reaches this point.
+    private void StampNewCatalog(Collation collation, bool resume, CancellationToken cancellationToken)
     {
-        if (_catalog.RecordSpaceFormatVersion != 0 || _catalog.Tables.Count != 0)
+        if ((!resume && _catalog.RecordSpaceFormatVersion != 0) || _catalog.Tables.Count != 0)
         {
             throw DatabaseException.CreateEngineFailure("CS06041",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDatabaseStampNewCatalogDatabase, Name, _catalog.RecordSpaceFormatVersion, _catalog.Tables.Count));
         }
 
-        // Synchronous over the ValueTask by design: catalog writes complete
-        // synchronously and instance construction is a synchronous path.
-        // The marker is the final creation commit: every current-format database must
-        // already contain dbo. The creation claim covers a crash before this commit.
-        CompleteCreation(_catalog);
-    }
-
-    internal static void CompleteCreation(SqlCatalog catalog)
-    {
-        if (catalog.Namespaces.Count == 0)
+        cancellationToken.ThrowIfCancellationRequested();
+        _catalog.InitializeDefaultCollation(collation);
+        if (_catalog.Namespaces.Count == 0)
         {
-            catalog.CreateSchemaAsync(new SqlCatalogNamespace(SqlNamespaces.DefaultName))
+            _catalog.CreateSchemaAsync(new SqlCatalogNamespace(SqlNamespaces.DefaultName), cancellationToken)
                 .AsTask().GetAwaiter().GetResult();
         }
-        catalog.SetRecordSpaceFormatVersionAsync(SqlRowCodec.RecordSpaceFormatVersion)
+        _catalog.SetRecordSpaceFormatVersionAsync(SqlRowCodec.RecordSpaceFormatVersion, cancellationToken)
             .AsTask().GetAwaiter().GetResult();
-    }
-
-    internal static bool IsEmptyDataStorage(SqlStorage storage)
-    {
-        // A crash can retain the header before the initial empty data page was written.
-        // More pages, or even one record in the shared initial page, are not a new data set.
-        if (storage.PageManager.PageCount > 2) { return false; }
-        using var iterator = storage.GetUnitIterator();
-        return !iterator.MoveNext();
     }
 
     /// <summary>
@@ -354,11 +268,6 @@ public sealed partial class SqlDatabase : DatabaseInstance
     /// Gets the data storage file set, for the engine's background workers.
     /// </summary>
     internal SqlStorage DataStorage => _storage;
-
-    /// <summary>
-    /// Gets the dedicated catalog storage file set, for the engine's background workers.
-    /// </summary>
-    internal SqlStorage CatalogStorage => _catalogStorage;
 
     /// <summary>
     /// Gets the database's catalog (schema authority), for the engine's background
@@ -389,8 +298,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     /// <summary>
     /// Checkpoints the data storage through the coordinator, so the truncating
     /// checkpoint record carries the sequences of in-flight logical transactions
-    /// (recovery classification stays sound). The catalog storage has no logical
-    /// transactions above it and checkpoints directly.
+    /// (recovery classification stays sound).
     /// </summary>
     /// <param name="cancellationToken">Cancels the wait for the coordinator's apply gate.</param>
     internal void CheckpointDataStorage(CancellationToken cancellationToken = default) => _coordinator.Checkpoint(cancellationToken);
@@ -412,30 +320,14 @@ public sealed partial class SqlDatabase : DatabaseInstance
     internal const string OfflineCode = "CS04004";
 
     /// <summary>
-    /// Gets whether a failed durable flush of either file set took the database offline.
+    /// Gets whether a failed durable flush of the storage took the database offline.
     /// </summary>
     internal bool IsOffline => OfflineError is not null;
 
     /// <summary>
-    /// Gets the storage error that took the database offline, or null while it is online. Each
-    /// file set's <see cref="Assimalign.Cohesion.Database.Storage.Storage.OnOffline"/> takes the other offline the moment it goes
-    /// offline; reading the state takes both offline too, a backstop that costs nothing once
-    /// they are.
+    /// Gets the error latched by the database's storage, or null while online.
     /// </summary>
-    internal StorageOfflineException? OfflineError
-    {
-        get
-        {
-            var error = _storage.OfflineError ?? _catalogStorage.OfflineError;
-            if (error is not null)
-            {
-                _storage.TakeOffline(error);
-                _catalogStorage.TakeOffline(error);
-            }
-
-            return error;
-        }
-    }
+    internal StorageOfflineException? OfflineError => _storage.OfflineError;
 
     /// <summary>
     /// Refuses an operation on an offline database with <see cref="DatabaseOfflineException"/>
@@ -596,33 +488,9 @@ public sealed partial class SqlDatabase : DatabaseInstance
         _catalog.CloseAllocation();
         TableReclamation.Stop();
         Maintenance.StopRewriteAsync().AsTask().GetAwaiter().GetResult();
-        // An offline database closes without writing anything (#1243): both file sets are
-        // taken offline, so the coordinator's aborts undo nothing and neither storage
-        // flushes at its close.
-
-        // The coordinator first: the manager aborts every still-active logical
-        // transaction (rolling its paired bracket back) while the storage is
-        // still open. Synchronous over the ValueTask by design — the in-process
-        // implementations complete synchronously. Index registrations were committed
-        // with their descriptions during DDL. The storages close even when the
-        // coordinator reports a writer whose undo still failed: it kept that
-        // writer in flight in the data storage, so the close does not truncate
-        // the journal recovery classifies the writer from (#1226).
-        try
-        {
-            _coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        }
-        finally
-        {
-            try
-            {
-                _storage.Dispose();
-            }
-            finally
-            {
-                _catalogStorage.Dispose();
-            }
-        }
+        // Undo needs the storage. Even a failed abort must release the handles.
+        try { _coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+        finally { _storage.Dispose(); }
     }
 
     /// <inheritdoc />
@@ -631,22 +499,8 @@ public sealed partial class SqlDatabase : DatabaseInstance
         _catalog.CloseAllocation();
         TableReclamation.Stop();
         await Maintenance.StopRewriteAsync().ConfigureAwait(false);
-        // See DisposeCore: an offline database closes without writing anything (#1243).
-        try
-        {
-            await _coordinator.DisposeAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            try
-            {
-                await _storage.DisposeAsync().ConfigureAwait(false);
-            }
-            finally
-            {
-                await _catalogStorage.DisposeAsync().ConfigureAwait(false);
-            }
-        }
+        try { await _coordinator.DisposeAsync().ConfigureAwait(false); }
+        finally { await _storage.DisposeAsync().ConfigureAwait(false); }
     }
 
     /// <summary>

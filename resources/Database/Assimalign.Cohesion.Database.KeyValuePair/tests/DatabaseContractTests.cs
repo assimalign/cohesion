@@ -16,6 +16,10 @@ namespace Assimalign.Cohesion.Database.Tests;
 public sealed partial class DatabaseContractTests
 {
     private static string DataSet => "keyvalue";
+    private static int PagesAtFirstCommit => 3;
+    private static string CreationRefusalCode(bool absent, bool restartable)
+        => absent ? "CK06004" : restartable ? "CV06106" : "CV06104";
+
     private static ProtocolMessageFamily Family => KeyValueProtocol.Family;
     private static KeyValueDatabaseEngineBuilder CreateBuilder() => KeyValueDatabaseEngine.CreateBuilder("contracts");
 
@@ -33,7 +37,7 @@ public sealed partial class DatabaseContractTests
 
         public override KeyValueStorage CreateStorage(string databaseName)
         {
-            var files = _pause.OpenFiles(false);
+            var files = _pause.OpenFiles();
             return KeyValueStorage.Create(files.Data, files.Journal, files.Backup, databaseName, StorageCommitDurability.None);
         }
 

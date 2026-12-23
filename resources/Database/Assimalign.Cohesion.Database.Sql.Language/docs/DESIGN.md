@@ -165,7 +165,7 @@ of this parser assembly. Earlier catalog formats are refused without conversion.
 and before the optional predicate. INCLUDE is contextual. The parser shares the strict
 parenthesized column-name grammar used by INSERT. The renderer quotes each identifier
 and writes the clause in the same position. The key and key-order lists continue to
-describe only comparison keys. SQL format 41 introduced catalog storage for the included names.
+describe only comparison keys. The index definition persists the included names in the SQL catalog.
 Compiled-schema v13 has no INCLUDE field. The profile measures CREATE INDEX INCLUDE separately.
 
 ## Partial index grammar (#1630, SQ-P1/SQ-P2)

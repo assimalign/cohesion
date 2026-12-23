@@ -430,7 +430,7 @@ public sealed class SqlSequenceTests
             catalog.AllocateSequence(sequence).ShouldBe(34);
             using (var recorder = strategy.RecordCrashPoints())
             {
-                SqlTestCatalog.Checkpoint(database);
+                database.Coordinator.Checkpoint(CancellationToken.None);
                 phases.Add((recorder, 34, "partly issued checkpoint"));
             }
             using (var recorder = strategy.RecordCrashPoints())

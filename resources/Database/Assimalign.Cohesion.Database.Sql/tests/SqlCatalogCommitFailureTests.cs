@@ -278,7 +278,7 @@ public sealed class SqlCatalogCommitFailureTests
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_TransactionCommitting")]
     private static extern void SetCommitting(global::Assimalign.Cohesion.Database.Storage.Storage storage, Action<StorageTransaction>? callback);
 
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Unconfirmed catalog commit: both database file sets stay offline until recovery")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Unconfirmed catalog commit: the database stays offline until recovery")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Commit_CatalogDurabilityWaitFails_ShouldFenceDatabaseAndRecover(bool scriptState)
@@ -296,9 +296,9 @@ public sealed class SqlCatalogCommitFailureTests
         ulong generation = database.Catalog.DdlGeneration;
         var target = new SqlCatalogScriptState(new string('b', 64), generation);
         int pending = 0;
-        database.CatalogStorage.OnCommitPending = () =>
+        database.DataStorage.OnCommitPending = () =>
         {
-            database.CatalogStorage.FlushPendingCommits();
+            database.DataStorage.FlushPendingCommits();
             pending++;
             throw new NotSupportedException("Injected grouped durability wait failure after the commit record.");
         };
@@ -316,11 +316,10 @@ public sealed class SqlCatalogCommitFailureTests
                 await session.ExecuteAsync("CREATE TABLE t_first (id INT NOT NULL)", cancellationToken: CancellationToken.None));
         }
 
-        // Assert: every session and both file sets are fenced; a retry cannot reuse cached state.
+        // Assert: every session and the storage are fenced; a retry cannot reuse cached state.
         pending.ShouldBe(1);
         database.IsOffline.ShouldBeTrue();
         database.DataStorage.IsOffline.ShouldBeTrue();
-        database.CatalogStorage.IsOffline.ShouldBeTrue();
         engine.OfflineDatabases.ShouldContain(database.Name);
         await Should.ThrowAsync<DatabaseOfflineException>(async () =>
             await session.ExecuteAsync("CREATE TABLE retry (id INT)", cancellationToken: CancellationToken.None));
@@ -333,7 +332,7 @@ public sealed class SqlCatalogCommitFailureTests
         {
             reopened.Catalog.ScriptState.ShouldNotBeNull().ContentHash.ShouldBe(target.ContentHash);
             await reopened.Catalog.SaveScriptStateAsync(new SqlCatalogScriptState(new string('c', 64), generation), CancellationToken.None);
-            SqlCatalog.Open(reopened.CatalogStorage).ScriptState.ShouldNotBeNull().ContentHash.ShouldBe(new string('c', 64));
+            SqlTestCatalog.Open(reopened).ScriptState.ShouldNotBeNull().ContentHash.ShouldBe(new string('c', 64));
         }
         else
         {

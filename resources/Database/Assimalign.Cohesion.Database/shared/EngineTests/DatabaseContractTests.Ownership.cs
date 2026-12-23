@@ -76,8 +76,7 @@ public sealed partial class DatabaseContractTests
     public static IEnumerable<object[]> CreationStops()
     {
         yield return ["data"];
-        if (HasCatalog) { yield return ["catalog"]; }
-        if (DataSet == "keyvalue") { yield return ["journal"]; }
+        if (PagesAtFirstCommit > 0) { yield return ["journal"]; }
         yield return ["open"];
     }
 
@@ -109,18 +108,16 @@ public sealed partial class DatabaseContractTests
                 var before = Snapshot(pause.DirectoryPath);
                 if (stop == "journal")
                 {
-                    // Header, statistics and the primary root. Registration has not started.
-                    before[Path.Combine(pause.DirectoryPath, DataSet + ".dat")].Length.ShouldBe(3 * Page.Size);
+                    before[Path.Combine(pause.DirectoryPath, DataSet + ".dat")].Length.ShouldBe(PagesAtFirstCommit * Page.Size);
                     var journal = before[Path.Combine(pause.DirectoryPath, DataSet + ".log")];
                     JournalFrames.Carries(journal, JournalRecordType.CommitTransaction).ShouldBeTrue();
                     before[Path.Combine(pause.DirectoryPath, DataSet + ".bak")].ShouldBeEmpty();
                 }
                 else if (stop != "open")
                 {
-                    string set = stop == "catalog" ? "catalog" : DataSet;
-                    before[Path.Combine(pause.DirectoryPath, set + ".dat")].Length.ShouldBe(Page.Size);
-                    before[Path.Combine(pause.DirectoryPath, set + ".log")].ShouldBeEmpty();
-                    before[Path.Combine(pause.DirectoryPath, set + ".bak")].ShouldBeEmpty();
+                    before[Path.Combine(pause.DirectoryPath, DataSet + ".dat")].Length.ShouldBe(Page.Size);
+                    before[Path.Combine(pause.DirectoryPath, DataSet + ".log")].ShouldBeEmpty();
+                    before[Path.Combine(pause.DirectoryPath, DataSet + ".bak")].ShouldBeEmpty();
                 }
 
                 // Act
@@ -140,7 +137,7 @@ public sealed partial class DatabaseContractTests
                 await using var engine = await dropper.BuildAsync(token);
                 AssertBusy(await Should.ThrowAsync<DatabaseException>(() => engine.DropDatabaseAsync("sales", token).AsTask()));
                 AssertSnapshot(pause.DirectoryPath, before);
-                foreach (var path in before.Keys.Where(path => !path.EndsWith(".create", StringComparison.Ordinal)))
+                foreach (var path in before.Keys)
                 {
                     // A replacement with identical bytes would no longer have the creator's open handle.
                     Should.Throw<IOException>(() => { using var probe = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); });
@@ -240,19 +237,18 @@ public sealed partial class DatabaseContractTests
         internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        internal (StorageStream Data, StorageStream Journal, StorageStream Backup) OpenFiles(bool catalog)
+        internal (StorageStream Data, StorageStream Journal, StorageStream Backup) OpenFiles()
         {
             Directory.CreateDirectory(_directory);
-            string path = Path.Combine(_directory, catalog ? "catalog" : DataSet);
+            string path = Path.Combine(_directory, DataSet);
             var data = new PauseStream(path + ".dat", () =>
             {
-                if (_stop != "journal" && catalog == (_stop == "catalog")) { Pause(); }
+                if (_stop == "data") { Pause(); }
             });
             var journal = _stop == "journal"
                 ? new StorageStream(new PauseStream(path + ".log", Pause))
                 : StorageStream.FromFile(path + ".log", FileMode.CreateNew, FileShare.Read);
             var backup = StorageStream.FromFile(path + ".bak", FileMode.CreateNew, FileShare.Read);
-            if (DataSet == "sql" && !catalog) { File.WriteAllText(Path.Combine(_directory, "sql.create"), "COHSQLCREATE1\n"); }
             return (new StorageStream(data), journal, backup);
         }
 

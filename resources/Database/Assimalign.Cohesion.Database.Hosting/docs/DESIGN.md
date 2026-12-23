@@ -388,9 +388,9 @@ module controls resolution order, so neither holds.
 
 ## Provisioning (B1 of the engine extensibility design)
 
-SQL completes an interrupted empty creation during its engine build (#1158). The model validates
-the empty data/catalog state and finishes dbo and the format marker before publication. A catalog
-with user data and no marker is refused.
+For a declared database the engine can finish an interrupted
+[SQL creation](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#sql-creation)
+before provisioning begins.
 
 The SQL engine runs static and supplied scripts before Hosting starts servers.
 `Database.Sql.Schema.Migrations` supplies one script for each changed declaration.

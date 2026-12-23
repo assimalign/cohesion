@@ -52,7 +52,7 @@ public sealed class SqlVersionPurgeTests
     private static int CountPhysicalRecords(SqlDatabase database)
     {
         int count = 0;
-        using var iterator = database.DataStorage.GetUnitIterator();
+        using var iterator = database.DataStorage.GetUnitIterator(database.Catalog.Tables.ShouldHaveSingleItem().ObjectId);
 
         while (iterator.MoveNext())
         {

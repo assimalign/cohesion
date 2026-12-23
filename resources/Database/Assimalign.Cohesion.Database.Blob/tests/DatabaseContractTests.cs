@@ -16,17 +16,28 @@ namespace Assimalign.Cohesion.Database.Tests;
 public sealed partial class DatabaseContractTests
 {
     private static string DataSet => "blob";
+    private static int PagesAtFirstCommit => 0;
+    private static string CreationRefusalCode(bool absent, bool restartable)
+        => "CB06004";
+
     private static ProtocolMessageFamily Family => BlobProtocol.Family;
     private static BlobDatabaseEngineBuilder CreateBuilder() => BlobDatabaseEngine.CreateBuilder("contracts");
 
     private static DatabaseServer CreateServer(BlobDatabaseEngine engine, InMemoryConnectionListener listener)
         => BlobDatabaseServer.Create(engine, new() { Listener = listener });
 
-    private sealed class PausedStrategy(CreatePause pause) : BlobStorageStrategy
+    private sealed class PausedStrategy : BlobStorageStrategy
     {
+        private readonly CreatePause _pause;
+
+        internal PausedStrategy(CreatePause pause)
+        {
+            _pause = pause;
+        }
+
         public override BlobStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
         {
-            var files = pause.OpenFiles(false);
+            var files = _pause.OpenFiles();
             return BlobStorage.Create(files.Data, files.Journal, files.Backup, databaseName, StorageCommitDurability.None);
         }
 

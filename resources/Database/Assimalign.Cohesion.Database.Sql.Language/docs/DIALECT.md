@@ -3784,18 +3784,13 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 50 with an error that names
-the database, the format it found and the format it supports. The check reads
-only the database's catalog and runs before the engine opens the data files, so
-a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
-recovered read-only view before either original file set opens for writing (#1744).
-Clean and crashed databases are left byte-identical, including their journals. Separately,
-B-tree page format 3 (#1809) is required; format-2 trees are refused with CK06101
-through that same preflight, without changing the model marker. To move an older database to the current engine, export
-its data with the engine that wrote it (which can still open it), drop the
-database (`DropDatabaseAsync`), create it again and reload the data. An existing
-database requires its format marker. Only a proven interrupted creation may finish
-initializing its catalog.
+open a database on any format except 51 with an error that names
+the database, the format it found and the format it supports. When the journal
+needs replay, the engine checks the catalog marker and index roots in Storage's
+read-only recovered view before writing to the database. A format refusal leaves
+all three files byte-identical. B-tree page format 3 (#1809) is required. An
+unsupported tree format is refused with CK06101. An established database
+requires its format marker. Only a declaration can finish an interrupted creation.
 Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 51, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 

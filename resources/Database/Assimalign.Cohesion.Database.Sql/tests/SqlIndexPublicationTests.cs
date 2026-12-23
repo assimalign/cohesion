@@ -89,7 +89,7 @@ public sealed class SqlIndexPublicationTests
         await VerifyRegistrationCrashPointsAsync("DROP TABLE a", 2);
         await VerifyRegistrationCrashPointsAsync("rewrite", 4);
 
-        // Arrange: both trees publish before checkpointing their file sets.
+        // Arrange: both trees publish before checkpointing the database.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var storage = new CrashCaptureSqlStorageStrategy();
         await using var engine = await Builder(storage).BuildAsync(timeout.Token);
@@ -103,7 +103,6 @@ public sealed class SqlIndexPublicationTests
 
         // Act: checkpointing cannot republish the in-memory index directory.
         database.Coordinator.Checkpoint();
-        SqlTestCatalog.Checkpoint(database);
         var crash = storage.CaptureDurableImages();
 
         // Assert
@@ -263,7 +262,6 @@ public sealed class SqlIndexPublicationTests
         database.TableReclamation.RunBatch(cancellationToken);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.Coordinator.Checkpoint();
-        SqlTestCatalog.Checkpoint(database);
     }
 
     private static async Task VerifyRegistrationCrashPointsAsync(string operation, int expectedCount)
@@ -281,7 +279,6 @@ public sealed class SqlIndexPublicationTests
             await session.ExecuteAsync($"INSERT INTO {table} VALUES (1, 2)", cancellationToken: token);
         }
         database.Coordinator.Checkpoint(token);
-        SqlTestCatalog.Checkpoint(database);
         var before = database.Catalog.GetIndexRegistrations();
         before.Count.ShouldBe(4);
         database.Catalog.TryGetTable("dbo", "a", out var original).ShouldBeTrue();

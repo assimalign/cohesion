@@ -12,7 +12,7 @@ public sealed partial class SqlCatalog
     private bool _allocationClosed;
 
     // Disposal and allocation share the writer monitor, including cached values.
-    // Closing waits for an in-flight reservation before either storage can close.
+    // Closing waits for an in-flight reservation before the storage can close.
     internal void CloseAllocation()
     {
         lock (Writer()) { _allocationClosed = true; }

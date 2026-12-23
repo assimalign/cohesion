@@ -62,7 +62,7 @@ namespace Assimalign.Cohesion.Database;
 /// 2026-10-06), on whichever comes first. Once its checkpoints have kept failing for the engine's
 /// worker failure window across its minimum of failed passes (owner decision 42 of 2026-10-07),
 /// the worker base takes it offline with <see cref="StorageOfflineCause.CheckpointFailures"/>. A
-/// checkpoint that fails for the second pass or more in a row while one of the database's journals
+/// checkpoint that fails for the second pass or more in a row while the database's journal
 /// has reached the engine's journal size limit takes it offline with
 /// <see cref="StorageOfflineCause.JournalSizeLimit"/> (owner decision 41): the journal is no longer
 /// truncated, and under load it would fill the device long before the window passes. One failure
@@ -107,7 +107,7 @@ internal abstract class DatabaseCheckpointWorker<TDatabase> : DatabaseLaneWorker
     /// <param name="interval">The engine's checkpoint interval: the time backstop between checkpoints.</param>
     /// <param name="journalSizeLimit">
     /// The engine's journal size limit, in bytes, as <see cref="DatabaseWorkerLimits.GetJournalSizeLimit"/>
-    /// resolved it: the second failed checkpoint in a row of a database one of whose journals holds
+    /// resolved it: the second failed checkpoint in a row of a database whose journal holds
     /// this much takes the database offline.
     /// </param>
     protected DatabaseCheckpointWorker(string engineName, TimeSpan interval, long journalSizeLimit)
@@ -150,14 +150,16 @@ internal abstract class DatabaseCheckpointWorker<TDatabase> : DatabaseLaneWorker
     protected abstract bool IsOpen(TDatabase database);
 
     /// <summary>
-    /// Gets the length, in bytes, of a database's longest journal: what the engine's journal size
+    /// Gets the length, in bytes, of a database's journal: what the engine's journal size
     /// limit is compared with when a checkpoint of the database fails.
     /// </summary>
     /// <param name="database">The database.</param>
-    /// <returns>The longest of its storages' <c>JournalLength</c>.</returns>
+    /// <returns>The storage's <c>JournalLength</c>.</returns>
     protected abstract long GetJournalLength(TDatabase database);
 
-    /// <summary>Gets whether one of a database's storages is due for a checkpoint.</summary>
+    /// <summary>
+    /// Gets whether a database is due for a checkpoint.
+    /// </summary>
     /// <param name="database">The database.</param>
     /// <param name="interval">The time backstop.</param>
     /// <param name="visit">Optional observation receiving the due predicate's inputs.</param>
@@ -165,7 +167,7 @@ internal abstract class DatabaseCheckpointWorker<TDatabase> : DatabaseLaneWorker
     protected abstract bool IsCheckpointDue(TDatabase database, TimeSpan interval, DatabaseWorkerPass.Visit? visit);
 
     /// <summary>
-    /// Checkpoints a database's due storages, on a lane thread.
+    /// Checkpoints a due database on a lane thread.
     /// </summary>
     /// <param name="database">The database.</param>
     /// <param name="interval">The time backstop.</param>
@@ -353,7 +355,7 @@ internal abstract class DatabaseCheckpointWorker<TDatabase> : DatabaseLaneWorker
 
     /// <summary>
     /// Takes a database whose checkpoints just failed for the second pass or more in a row offline
-    /// when one of its journals has reached the engine's journal size limit (owner decision 25): its
+    /// when its journal has reached the engine's journal size limit (owner decision 25): its
     /// checkpoints keep failing, so nothing truncates the journal.
     /// </summary>
     private void GiveUpOnJournal(TDatabase database, string name, int failures, Exception failure, DatabaseWorkerPass.Visit? visit)
