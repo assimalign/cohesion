@@ -119,8 +119,8 @@ public sealed partial class SqlCatalog
         long root = reader.ReadInt64();
         ulong owner = (ulong)reader.ReadInt64();
         var tree = new BTreeIndexRegistration(table, new IndexDefinition(name, kind, unique), root);
-        if (!reader.IsAtEnd || order == 0 || table == 0 || kind is not (IndexKind.BTree or IndexKind.Posting) || root <= 0 ||
-            owner == 0 || owner == table || !_registrations.TryAdd((table, name), new RegistrationSlot(tree, owner, order, location)))
+        if (!reader.IsAtEnd || order == 0 || table is 0 or ulong.MaxValue || kind is not (IndexKind.BTree or IndexKind.Posting) || root <= 0 ||
+            owner is 0 or ulong.MaxValue || owner == table || !_registrations.TryAdd((table, name), new RegistrationSlot(tree, owner, order, location)))
         {
             throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid);
         }

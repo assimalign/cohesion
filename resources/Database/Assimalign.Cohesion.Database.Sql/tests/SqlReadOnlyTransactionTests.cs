@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -39,8 +38,8 @@ public sealed class SqlReadOnlyTransactionTests
         await session.ExecuteAsync("INSERT INTO items VALUES (1, 42)", cancellationToken: token);
         flushes.Attempts.ShouldBeGreaterThan(0); // Prove that the flush counter observes writers.
         int beforeFlushes = flushes.Attempts;
-        var storages = SqlTestCatalog.Storages(database);
-        var before = storages.Select(storage => (storage.JournalLength, storage.WriteAheadJournal.LastLsn)).ToArray();
+        var storage = database.DataStorage;
+        var before = (storage.JournalLength, storage.WriteAheadJournal.LastLsn);
 
         using var failures = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1);
 
@@ -80,10 +79,10 @@ public sealed class SqlReadOnlyTransactionTests
         }
 
         // Assert: no lifecycle, physical bracket or durable flush work grows with read count.
-        storages.Select(storage => (storage.JournalLength, storage.WriteAheadJournal.LastLsn)).ToArray().ShouldBe(before);
+        (storage.JournalLength, storage.WriteAheadJournal.LastLsn).ShouldBe(before);
         flushes.Attempts.ShouldBe(beforeFlushes);
         failures.Attempts.ShouldBe(0);
         failures.Remaining.ShouldBe(1);
-        storages.ShouldAllBe(storage => !storage.IsOffline);
+        storage.IsOffline.ShouldBeFalse();
     }
 }

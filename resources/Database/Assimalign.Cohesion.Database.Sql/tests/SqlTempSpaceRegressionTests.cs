@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
@@ -135,10 +136,17 @@ public sealed class SqlTempSpaceRegressionTests : IDisposable
 
         // Act
         long memoryFloor = Floor(memory), fileFloor = Floor(file);
+        await file.CreateDatabaseAsync("first");
+        await file.CreateDatabaseAsync("second");
+        long publishedFloor = Floor(file);
 
         // Assert
         memoryFloor.ShouldBe(1024 * 1024);
-        fileFloor.ShouldBeGreaterThan(254L * 1024 * 1024 * 1024 / 100);
+        long reserve = 1024 * 1024 + file.EngineOptions.BufferPoolCapacity + file.JournalSizeLimit +
+            SqlCopyBudget.BracketBytes(SqlTableReclamation.BatchSize, 0);
+        fileFloor.ShouldBe(reserve + (reserve + 3) / 4);
+        long twoDatabases = 2 * reserve - 1024 * 1024;
+        publishedFloor.ShouldBe(twoDatabases + (twoDatabases + 3) / 4);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Temp lease: disabled Unix locking warns, opens databases and codes the later spill refusal")]

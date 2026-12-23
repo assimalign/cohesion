@@ -5,7 +5,7 @@ using System.Threading;
 // Deviates from namespace-matches-assembly: model-local linked source.
 namespace Assimalign.Cohesion.Database;
 
-// A database may have two file sets. Try both and settle every failure in the collecting pass.
+// The collecting pass settles the work and every failure recorded by a lane.
 internal abstract class DatabaseWriteWorker<TDatabase> : DatabaseMaintenanceWorker<TDatabase, DatabaseWriteResult>
     where TDatabase : class
 {

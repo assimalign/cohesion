@@ -11,6 +11,8 @@ using Xunit;
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
@@ -19,8 +21,6 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
-    private static bool HasCatalog => DataSet == "sql";
-
     [Fact(DisplayName = "Cohesion Test [Database] - A default database name receives the same refusal as an empty string")]
     public async Task DatabaseOperations_DefaultName_ShouldReportEmptyName()
     {
@@ -146,26 +146,23 @@ public sealed partial class DatabaseContractTests
             yield return [operation, "header"];
             yield return [operation, "initial-header"];
             yield return [operation, "initial-sidecars"];
+            yield return [operation, "first-slot-only"];
+            yield return [operation, "second-slot-only"];
+            foreach (string cut in new[] { "zero-pages", "page-one", "torn-slot", "partial-page" })
+            {
+                yield return [operation, cut];
+                yield return [operation, cut + "-sidecars"];
+            }
+            yield return [operation, "foreign-beside-primary"];
+            yield return [operation, "identity-no-slots"];
+            yield return [operation, "record"];
+            yield return [operation, "journal"];
+            yield return [operation, "backup"];
+            yield return [operation, "record-missing-journal"];
+            yield return [operation, "journal-missing-backup"];
             yield return [operation, "empty-sidecars"];
             yield return [operation, "orphan-journal"];
             yield return [operation, "orphan-backup"];
-            if (DataSet == "sql")
-            {
-                yield return [operation, "claimed-header"];
-                yield return [operation, "claimed-sets"];
-                yield return [operation, "claimed-checkpoint"];
-            }
-            if (HasCatalog)
-            {
-                yield return [operation, "catalog-data-only"];
-                yield return [operation, "catalog-sidecars-only"];
-                yield return [operation, "catalog-no-journal"];
-                yield return [operation, "catalog-no-backup"];
-                yield return [operation, "catalog-header"];
-                yield return [operation, "no-catalog-set"];
-                yield return [operation, "no-data-set"];
-                yield return [operation, "header-only"];
-            }
         }
     }
 
@@ -177,7 +174,7 @@ public sealed partial class DatabaseContractTests
         string root = Directory.CreateTempSubdirectory().FullName;
         try
         {
-            string directory = await CreateFilesAsync(root);
+            string directory = await CreateFilesAsync(root, capturePageOne: state is "page-one" or "page-one-sidecars");
             Interrupt(directory, state);
             var before = Snapshot(directory);
             var builder = CreateBuilder();
@@ -203,38 +200,48 @@ public sealed partial class DatabaseContractTests
                 (await reopened.OpenDatabaseAsync("sales", CancellationToken.None)).Name.ToString().ShouldBe("Sales");
                 return;
             }
-            AssertRemedy(failure.ShouldBeAssignableTo<DatabaseException>(), state);
+            var refusal = failure.ShouldBeAssignableTo<DatabaseException>();
+            if (operation == "create" && state is "record" or "journal" or "backup" or "identity-no-slots")
+            {
+                var diagnostic = refusal.Diagnostics.ShouldHaveSingleItem();
+                diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
+                diagnostic.Code.ShouldBe("CK03001");
+            }
+            else if (state is "record" or "journal" or "backup")
+            {
+                var diagnostic = refusal.Diagnostics.ShouldHaveSingleItem();
+                diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
+                refusal.Message.ShouldContain("header magic number mismatch, and no header slot verifies", Case.Sensitive);
+            }
+            else if (state == "identity-no-slots")
+            {
+                StorageCorruptionException.Find(refusal).ShouldNotBeNull().PageId.ShouldBe((PageId)0L);
+                refusal.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CK06003");
+            }
+            else { AssertRemedy(refusal, state); }
             AssertSnapshot(directory, before);
         }
         finally { Directory.Delete(root, recursive: true); }
     }
 
     private static bool Restartable(string state)
-        => state is "directory" or "initial-header" or "initial-sidecars" or "empty-sidecars" or "claimed-header" or "claimed-sets";
+        => state is "directory" or "empty-sidecars" or "zero-pages" or "zero-pages-sidecars"
+            or "page-one" or "page-one-sidecars" or "torn-slot" or "torn-slot-sidecars"
+            or "partial-page" or "partial-page-sidecars";
 
     private static void AssertRemedy(DatabaseException refusal, string state)
     {
         bool absent = state is "directory" or "empty-sidecars" or "orphan-backup" or "orphan-journal"
-            or "sidecars-only" or "no-data-set" or "foreign";
-        string code = DataSet switch
-        {
-            "graph" => "CG06018",
-            "document" => "CD06103",
-            "blob" => "CB06004",
-            _ when absent => "CK06004",
-            "sql" => "CS03401",
-            "keyvalue" when Restartable(state) => "CV06106",
-            "keyvalue" => "CV06104",
-            _ => throw new InvalidOperationException()
-        };
+            or "sidecars-only" or "foreign";
+        string code = CreationRefusalCode(absent, Restartable(state));
         var diagnostic = refusal.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
         diagnostic.Code.ShouldBe(code);
         refusal.Message.ShouldContain("Sales", Case.Sensitive);
         if (Restartable(state))
         {
-            refusal.Message.ShouldContain(DataSet == "sql" || DataSet == "keyvalue" && absent
-                ? "DropDatabaseAsync, then CreateDatabaseAsync" : "DropDatabaseAsync, then call CreateDatabaseAsync again", Case.Sensitive);
+            refusal.Message.ShouldBe("Creation of database 'Sales' did not finish. Declare it on the engine builder with AddDatabase " +
+                "so the engine finishes creation at startup, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.");
         }
         else if (absent)
         {
@@ -243,20 +250,13 @@ public sealed partial class DatabaseContractTests
         else
         {
             refusal.Message.ShouldNotContain("DropDatabaseAsync", Case.Sensitive);
-            string remedy = (DataSet, state) switch
-            {
-                ("sql", "no-catalog-set") => "Preserve all files and restore the complete database from backup",
-                ("sql", "header" or "header-only" or "catalog-header" or "catalog-sidecars-only" or "claimed-checkpoint" or "nonempty") => "Preserve all files for investigation",
-                _ => "Preserve all files and restore the complete file set from backup",
-            };
-            refusal.Message.ShouldContain(remedy, Case.Sensitive);
+            refusal.Message.ShouldContain("Preserve all files and restore the complete file set from backup", Case.Sensitive);
         }
     }
 
     public static IEnumerable<object[]> RemainingFiles()
     {
-        // Every subset includes every prefix of both the old and new delete orders,
-        // including the point where only sidecars or the creation claim survive.
+        // Include every interruption of deletion, even when only a sidecar survives.
         string[] files = StorageFiles().ToArray();
         for (int mask = 0; mask < (1 << files.Length); mask++)
         {
@@ -266,13 +266,9 @@ public sealed partial class DatabaseContractTests
 
     private static IEnumerable<string> StorageFiles()
     {
-        foreach (string set in HasCatalog ? new[] { DataSet, "catalog" } : new[] { DataSet })
-        {
-            yield return set + ".dat";
-            yield return set + ".log";
-            yield return set + ".bak";
-        }
-        if (DataSet == "sql") { yield return "sql.create"; }
+        yield return DataSet + ".dat";
+        yield return DataSet + ".log";
+        yield return DataSet + ".bak";
     }
 
     [Theory(DisplayName = "Cohesion Test [Database] - A declaration can restart after any subset of the empty files was removed")]
@@ -287,8 +283,7 @@ public sealed partial class DatabaseContractTests
             foreach (string file in remaining.Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
                 string path = Path.Combine(directory, file);
-                if (file == "sql.create") { File.WriteAllText(path, "COHSQLCREATE1\n"); }
-                else { File.WriteAllBytes(path, file.EndsWith(".dat", StringComparison.Ordinal) ? new byte[Page.Size] : []); }
+                File.WriteAllBytes(path, file.EndsWith(".dat", StringComparison.Ordinal) ? new byte[Page.Size] : []);
             }
             var builder = CreateBuilder();
             builder.Options.RootPath = root;
@@ -299,7 +294,7 @@ public sealed partial class DatabaseContractTests
 
             // Assert
             engine.TryGetDatabase("sales", out _).ShouldBeTrue();
-            Directory.GetFiles(directory).Select(Path.GetFileName).ShouldBe(StorageFiles().Where(file => file != "sql.create"), ignoreOrder: true);
+            Directory.GetFiles(directory).Select(Path.GetFileName).ShouldBe(StorageFiles(), ignoreOrder: true);
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -346,29 +341,63 @@ public sealed partial class DatabaseContractTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    private static async Task<string> CreateFilesAsync(string root)
+    private static async Task<string> CreateFilesAsync(string root, bool capturePageOne = false)
     {
         var builder = CreateBuilder();
         builder.Options.RootPath = root;
-        await using var engine = await builder.BuildAsync(CancellationToken.None);
-        await engine.CreateDatabaseAsync("Sales", CancellationToken.None);
-        return Path.Combine(root, "sales");
+        string directory = Path.Combine(root, "sales");
+        var capture = capturePageOne ? new CreatePause(directory, "capture", CancellationToken.None) : null;
+        if (capture is not null) { builder.Options.StorageStrategy = new PausedStrategy(capture); }
+        await using (var engine = await builder.BuildAsync(CancellationToken.None))
+        {
+            await engine.CreateDatabaseAsync("Sales", CancellationToken.None);
+        }
+        if (capture is not null)
+        {
+            File.WriteAllBytes(Path.Combine(directory, DataSet + ".dat"), capture.InitialPages.ShouldNotBeNull());
+        }
+        return directory;
+    }
+
+    private static void WriteStoppedCreation(string directory, string path, string state)
+    {
+        byte[] bytes = new byte[state.StartsWith("partial-page", StringComparison.Ordinal) ? 2 * Page.Size - 1 : 2 * Page.Size];
+        if (state is "page-one" or "page-one-sidecars")
+        {
+            bytes = File.ReadAllBytes(path + ".dat");
+            bytes.Length.ShouldBe(2 * Page.Size);
+            bytes.AsSpan(0, Page.Size).ContainsAnyExcept((byte)0).ShouldBeFalse();
+            bytes.AsSpan(Page.Size, Page.HeaderSize).ContainsAnyExcept((byte)0).ShouldBeTrue();
+            bytes.AsSpan(Page.Size + Page.HeaderSize).ContainsAnyExcept((byte)0).ShouldBeFalse();
+        }
+        if (state is "torn-slot" or "torn-slot-sidecars")
+        {
+            // Keep the magic and fields at the start of a real slot but cut the write through its identity.
+            int cut = StorageHeaderSlotFormat.Slot0Offset + StorageHeaderSlotFormat.IdentityOffset;
+            File.ReadAllBytes(path + ".dat").AsSpan(0, cut).CopyTo(bytes);
+            StorageHeaderSlotFormat.TryReadSlot(bytes, 0, out _).ShouldBeFalse();
+        }
+        if (state == "foreign-beside-primary") { File.WriteAllText(Path.Combine(directory, "keep.txt"), "unrelated"); }
+        if (state == "record") { bytes[Page.Size + Page.HeaderSize] = 1; }
+        if (state == "record-missing-journal") { bytes[^1] = 1; }
+        File.WriteAllBytes(path + ".dat", bytes);
+        if (state is "zero-pages" or "page-one" or "torn-slot" or "partial-page") { Interrupt(directory, "data-only"); return; }
+
+        File.WriteAllBytes(path + ".log", state is "journal" or "journal-missing-backup" ? [1] : []);
+        File.WriteAllBytes(path + ".bak", state == "backup" ? [2] : []);
+        if (state == "journal-missing-backup") { File.Delete(path + ".bak"); }
+        if (state == "record-missing-journal") { File.Delete(path + ".log"); }
     }
 
     private static void Interrupt(string directory, string state)
     {
-        string set = state.StartsWith("catalog-", StringComparison.Ordinal) ? "catalog" : DataSet;
-        string path = Path.Combine(directory, set);
+        string path = Path.Combine(directory, DataSet);
         switch (state)
         {
             case "directory":
-            case "no-data-set":
-            case "no-catalog-set":
-                string pattern = state == "directory" ? "*" : state == "no-data-set" ? DataSet + ".*" : "catalog.*";
-                foreach (var file in Directory.GetFiles(directory, pattern)) { File.Delete(file); }
+                foreach (var file in Directory.GetFiles(directory)) { File.Delete(file); }
                 break;
             case "sidecars-only":
-            case "catalog-sidecars-only":
                 File.Delete(path + ".dat");
                 break;
             case "foreign":
@@ -382,17 +411,45 @@ public sealed partial class DatabaseContractTests
                 File.WriteAllBytes(path + ".log", state == "orphan-journal" ? [1] : []);
                 File.WriteAllBytes(path + ".bak", state == "orphan-backup" ? [2] : []);
                 break;
-            case "claimed-header":
-            case "claimed-sets":
-            case "claimed-checkpoint":
-                Interrupt(directory, state == "claimed-checkpoint" ? "header" : "initial-sidecars");
-                if (state == "claimed-sets")
+            case "identity-no-slots":
+                byte[] occupied = new byte[2 * Page.Size];
+                File.ReadAllBytes(path + ".dat").AsSpan(0, StorageHeaderSlotFormat.Slot0Offset).CopyTo(occupied);
+                occupied[^1] = 1;
+                File.WriteAllBytes(path + ".dat", occupied);
+                File.WriteAllBytes(path + ".log", []);
+                File.WriteAllBytes(path + ".bak", []);
+                break;
+            case "first-slot-only":
+            case "second-slot-only":
+                Interrupt(directory, "initial-sidecars");
+                byte[] header = File.ReadAllBytes(path + ".dat");
+                const int offset = StorageHeaderSlotFormat.Slot0Offset;
+                const int size = StorageHeaderSlotFormat.SlotSize;
+                StorageHeaderSlotFormat.TryReadSlot(header, 0, out _).ShouldBeTrue();
+                if (state == "first-slot-only") { Array.Resize(ref header, offset + size); }
+                else
                 {
-                    File.WriteAllBytes(Path.Combine(directory, "catalog.dat"), new byte[Page.Size]);
-                    File.WriteAllBytes(Path.Combine(directory, "catalog.log"), []);
-                    File.WriteAllBytes(Path.Combine(directory, "catalog.bak"), []);
+                    header.AsSpan(offset, size).CopyTo(header.AsSpan(StorageHeaderSlotFormat.Slot1Offset));
+                    header.AsSpan(offset, size).Clear();
+                    StorageHeaderSlotFormat.TryReadSlot(header, 1, out _).ShouldBeTrue();
                 }
-                File.WriteAllText(Path.Combine(directory, "sql.create"), "COHSQLCREATE1\n");
+                File.WriteAllBytes(path + ".dat", header);
+                break;
+            case "zero-pages":
+            case "zero-pages-sidecars":
+            case "partial-page":
+            case "partial-page-sidecars":
+            case "page-one":
+            case "page-one-sidecars":
+            case "torn-slot":
+            case "torn-slot-sidecars":
+            case "foreign-beside-primary":
+            case "record":
+            case "journal":
+            case "backup":
+            case "record-missing-journal":
+            case "journal-missing-backup":
+                WriteStoppedCreation(directory, path, state);
                 break;
             case "initial-sidecars":
                 Interrupt(directory, "initial-header");
@@ -401,26 +458,18 @@ public sealed partial class DatabaseContractTests
                 break;
             case "initial-header":
                 Interrupt(directory, "data-only");
-                if (HasCatalog) { Interrupt(directory, "no-catalog-set"); }
-                goto case "header";
-            case "header-only":
-                Interrupt(directory, "no-catalog-set");
                 goto case "header";
             case "header":
-            case "catalog-header":
                 using (var data = File.OpenWrite(path + ".dat")) { data.SetLength(Page.Size); }
                 break;
             case "data-only":
-            case "catalog-data-only":
                 File.Delete(path + ".log");
                 File.Delete(path + ".bak");
                 break;
             case "no-journal":
-            case "catalog-no-journal":
                 File.Delete(path + ".log");
                 break;
             case "no-backup":
-            case "catalog-no-backup":
                 File.Delete(path + ".bak");
                 break;
             default:

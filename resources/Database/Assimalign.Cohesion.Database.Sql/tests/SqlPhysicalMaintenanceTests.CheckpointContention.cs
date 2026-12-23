@@ -41,7 +41,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             int batchThread = 0, observations = 0, admissions = 0;
             database.TableReclamation.BeforeBatchCommit = (_, _) => batchThread = Environment.CurrentManagedThreadId;
             database.TableReclamation.AfterBatch = (_, _) => batchThread = 0;
-            storage.DataDurableChanged = () =>
+            storage.DurableChanged = () =>
             {
                 if (batchThread != Environment.CurrentManagedThreadId) { return; }
                 Interlocked.Increment(ref observations);
@@ -60,7 +60,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             }
             finally
             {
-                storage.DataDurableChanged = null;
+                storage.DurableChanged = null;
                 database.TableReclamation.BeforeBatchCommit = null;
                 database.TableReclamation.AfterBatch = null;
             }

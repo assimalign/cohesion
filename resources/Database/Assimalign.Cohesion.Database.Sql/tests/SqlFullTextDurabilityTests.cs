@@ -176,11 +176,10 @@ public sealed class SqlFullTextDurabilityTests
         await using var probe = SqlDatabaseEngine.Create("probe", new() { StorageStrategy = image });
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await probe.OpenDatabaseAsync("db", CancellationToken.None));
         failure.Diagnostics.ShouldContain(d => d.Code == "CS06062");
-        foreach (var (before, after) in changed.CompareDurableImages("db", image))
-        {
-            after.Data.ShouldBe(before.Data);
-            after.Journal.ShouldBe(before.Journal);
-            after.Backup.ShouldBe(before.Backup);
-        }
+        var before = changed.GetDurableImage("db");
+        var after = image.GetDurableImage("db");
+        after.Data.ShouldBe(before.Data);
+        after.Journal.ShouldBe(before.Journal);
+        after.Backup.ShouldBe(before.Backup);
     }
 }

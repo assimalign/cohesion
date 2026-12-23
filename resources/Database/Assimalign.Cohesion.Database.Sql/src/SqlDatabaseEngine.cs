@@ -10,13 +10,11 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Internal;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql;
@@ -32,7 +30,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// and the index-maintenance stub) are already pumping on dedicated threads the engine
 /// spawned — and disposal is its one lifecycle transition: quiesce the workers, flush each
 /// database according to its backing's durability policy and close it. Each database is
-/// backed by a storage strategy managing two file sets (data and catalog); the
+/// backed by a storage strategy managing its three files. The
 /// strategy is file-based when <see cref="SqlDatabaseEngineOptions.RootPath"/> is set and
 /// in-memory otherwise. The journal is owned per-database through the storage layer, so
 /// there is no engine-level write-ahead log.
@@ -41,7 +39,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// <b>Names and files (#1392).</b> Database names compare ignoring case, and every spelling of a
 /// name reaches the same files on every operating system: a database is one directory under
 /// <see cref="SqlDatabaseEngineOptions.RootPath"/>, named for the lower case of its name, holding
-/// <c>sql.*</c> and <c>catalog.*</c>. A name follows one rule everywhere (1 to 128 ASCII letters,
+/// <c>sql.dat</c>, <c>sql.log</c> and <c>sql.bak</c>. A name follows one rule everywhere (1 to 128 ASCII letters,
 /// digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device
 /// name). A database reports the spelling it was created with, which its data file set's storage
 /// header keeps, whatever spelling opens it.
@@ -102,13 +100,6 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
 
     // The databases the builder declared (owner decision 56): set once, before they are provisioned.
     private SqlDeclaredDatabase[] _declaredDatabases = Array.Empty<SqlDeclaredDatabase>();
-
-    /// <summary>
-    /// The buffer pool of a catalog file set, in pages (1 MiB): a catalog holds table and index
-    /// definitions, a handful of pages, so <see cref="SqlDatabaseEngineOptions.BufferPoolCapacity"/>
-    /// sizes the data file set alone.
-    /// </summary>
-    internal const int CatalogBufferPoolPages = 128;
 
     // How the model's messages start: "SQL engine '{name}' …".
     internal const string ModelName = "SQL";
@@ -209,7 +200,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     {
         if (_strategy is InMemorySqlStorageStrategy) { return 1024 * 1024; }
         // Lock-free snapshot: the temp-space monitor must never enter the engine registry or a
-        // storage latch. Conservatively reserve both file sets' journal caps, dirty pools, one
+        // storage latch. Conservatively reserve the journal cap, dirty pool, one
         // reclamation bracket and JointEngineReserve's 25% (at least 1 MiB) headroom. Count at
         // least one database, including before the first database publishes.
         try
@@ -217,8 +208,8 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
             checked
             {
                 long databases = Math.Max(1, GetInstanceSnapshot().Length);
-                long perDatabase = _options.BufferPoolCapacity + CatalogBufferPoolPages * (long)Page.Size +
-                    2 * (JournalSizeLimit + SqlCopyBudget.BracketBytes(SqlTableReclamation.BatchSize, 0));
+                long perDatabase = _options.BufferPoolCapacity + JournalSizeLimit +
+                    SqlCopyBudget.BracketBytes(SqlTableReclamation.BatchSize, 0);
                 long components = 1024 * 1024 + databases * perDatabase;
                 return components + Math.Max(1024 * 1024, components / 4 + (components % 4 == 0 ? 0 : 1));
             }
@@ -241,8 +232,8 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     internal SqlQueryParserOptions ParserOptions => _parserOptions;
 
     /// <summary>
-    /// Gets a point-in-time snapshot of every open storage file set (the data and
-    /// catalog sets of every open database), for the engine's background workers.
+    /// Gets a point-in-time snapshot of the storages including those under
+    /// construction, for the engine's background workers.
     /// The snapshot is rebuilt when databases open or close; a worker pass may
     /// therefore race a drop, which workers tolerate.
     /// </summary>
@@ -568,8 +559,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// Both overloads go through the base's creation lifecycle, including its diagnostics.
     /// This overload checks the name and null collation first, then disposal and cancellation,
     /// in the same order as the overload without a collation.
-    /// An interrupted empty creation is completed with <paramref name="defaultCollation"/>,
-    /// including a retry after the initial namespace was committed.
+    /// A declared creation uses its declaration's collation when resuming.
     /// </remarks>
     public async ValueTask<SqlDatabase> CreateDatabaseAsync(DatabaseName name, Collation defaultCollation, CancellationToken cancellationToken = default)
     {
@@ -595,15 +585,13 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was opened.</exception>
-    /// <exception cref="DatabaseNotFoundException">The database does not exist, or a pre-header creation must be retried through <c>CreateDatabaseAsync</c>.</exception>
-    /// <exception cref="SqlDataStorageFormatException">A file set of the database, or its data-storage format, was refused.</exception>
+    /// <exception cref="DatabaseNotFoundException">The database does not exist, or it is declared and its creation did not finish.</exception>
+    /// <exception cref="SqlDataStorageFormatException">The database's files or format were refused, or its creation did not finish and it is undeclared.</exception>
     /// <remarks>
     /// A database a holder closed is forgotten once its close ends (owner decision 33, #1289), and
     /// this opens it again, with recovery over its files, in memory as on disk. An open that finds
     /// the close still running waits for it to end first.
-    /// An interrupted creation with its durable claim, initial empty data and only creation
-    /// metadata is completed before publication. Pre-header files require a create retry.
-    /// Unmarked catalogs containing user metadata retain the format refusal.
+    /// The builder can complete a declared database through the create path.
     /// </remarks>
     public new async ValueTask<SqlDatabase> OpenDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (SqlDatabase)await base.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
@@ -655,7 +643,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     protected override ValueTask<DatabaseInstance> CreateDatabaseCoreAsync(DatabaseName name, object? creationState, CancellationToken cancellationToken)
     {
         Collation collation = (Collation?)creationState ?? Collation.Binary;
-        try { return CreateDatabaseWithCollationAsync(name, collation, cancellationToken); }
+        try { return CreateDatabaseFiles(name, collation, cancellationToken); }
         catch (Exception error) when (StorageCorruptionException.Find(error) is null
             && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexCorruptionException>(error) is { } corruption)
         {
@@ -678,7 +666,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         }
     }
 
-    private ValueTask<DatabaseInstance> CreateDatabaseWithCollationAsync(DatabaseName name, Collation defaultCollation, CancellationToken cancellationToken)
+    private ValueTask<DatabaseInstance> CreateDatabaseFiles(DatabaseName name, Collation collation, CancellationToken cancellationToken)
     {
         ValidateName(name);
         lock (_syncRoot)
@@ -696,67 +684,20 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
                 files.CheckCreation(name, create: true, FindDeclaration(name) is not null);
             }
 
-            if (_strategy.StorageExists(name, catalog: false))
+            // A declared create may resume a verified bootstrap prefix. Ordinary
+            // creates still use CreateNew and cannot adopt existing files.
+            if (FindDeclaration(name) is { } declaration && _strategy.StorageExists(name))
             {
-                return OpenDatabaseInternal(name, cancellationToken, creating: true, defaultCollation);
+                return OpenFiles(name, resume: true, declaration.Collation, cancellationToken);
             }
-
-            // The data set claims the database: the strategy refuses it when the database exists in
-            // any spelling, open or not (#1392).
-            var storage = _strategy.CreateStorage(name, catalog: false);
-            SqlStorage? catalogStorage = null;
-
-            // Publish the storages to the worker snapshot BEFORE constructing the
-            // instance: instance construction itself commits (recovery checkpoint,
-            // record-space format marker), and under grouped durability those
-            // commits need the flush worker to see the storages or they wait out
-            // the whole self-help window.
-            try
-            {
-                ConfigureStorage(storage, name, catalog: false);
-                catalogStorage = _strategy.CreateStorage(name, catalog: true);
-                ConfigureStorage(catalogStorage, SqlStorageStrategy.GetLabel(name, catalog: true), catalog: true);
-                PublishStorageSnapshotLocked(storage, catalogStorage);
-                var catalog = SqlCatalog.Open(catalogStorage, defaultCollation);
-                var database = new SqlDatabase(name, this, storage, catalogStorage, catalog, recover: false);
-                ConfigureJournalAdmission(database, JournalSizeLimit, storage, catalogStorage);
-                // Finish the claim before publication. A durable data checkpoint also fences
-                // a stale directory entry if the claim deletion itself is interrupted.
-                storage.Checkpoint();
-                _strategy.CompleteCreation(name);
-                _databases[name] = database;
-                return new ValueTask<DatabaseInstance>(database);
-            }
-            catch (Exception failure)
-            {
-                // An unpublished create must not checkpoint itself during failure cleanup.
-                storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, ErrorMessages.CreationInterrupted, failure);
-                catalogStorage?.TakeOffline(StorageOfflineCause.RecoveryInterrupted, ErrorMessages.CreationInterrupted, failure);
-                try
-                {
-                    storage.Dispose();
-                }
-                finally
-                {
-                    catalogStorage?.Dispose();
-                }
-                throw;
-            }
-            finally
-            {
-                RebuildStorageSnapshotLocked();
-            }
+            return PublishDatabase(name, _strategy.CreateStorage(name), recover: false, resume: false, collation, CancellationToken.None);
         }
     }
 
     /// <inheritdoc />
     protected override ValueTask<DatabaseInstance> OpenDatabaseCoreAsync(DatabaseName name, CancellationToken cancellationToken)
-        => OpenDatabaseInternal(name, cancellationToken);
-
-    private ValueTask<DatabaseInstance> OpenDatabaseInternal(DatabaseName name, CancellationToken cancellationToken,
-        bool creating = false, Collation? defaultCollation = null)
     {
-        try { return OpenDatabaseFiles(name, cancellationToken, creating, defaultCollation); }
+        try { return OpenDatabase(name, cancellationToken); }
         catch (Exception exception) when (StorageCorruptionException.Find(exception) is null
             && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexCorruptionException>(exception) is { } indexCorruption)
         {
@@ -782,12 +723,13 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         }
     }
 
-    private ValueTask<DatabaseInstance> OpenDatabaseFiles(DatabaseName name, CancellationToken cancellationToken,
-        bool creating, Collation? defaultCollation)
+    private ValueTask<DatabaseInstance> OpenDatabase(DatabaseName name, CancellationToken cancellationToken)
     {
         ValidateName(name);
         lock (_syncRoot)
         {
+            // An open that raced the engine's disposal cannot add a database after
+            // DisposeAsyncCore closed them.
             ThrowIfDisposed();
             if (_databases.TryGetValue(name, out var existing))
             {
@@ -808,281 +750,101 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
                 existing.Dispose();
             }
 
-            if (!creating && _strategy is FileSystemSqlStorageStrategy files)
+            if (_strategy is FileSystemSqlStorageStrategy files)
             {
                 files.CheckCreation(name, create: false, FindDeclaration(name) is not null);
             }
-            if (!_strategy.StorageExists(name, catalog: false))
+
+            if (!_strategy.StorageExists(name))
             {
                 throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineOpenDatabaseFilesFailure, name));
             }
 
-            string catalogLabel = SqlStorageStrategy.GetLabel(name, catalog: true);
-            bool missingCatalog = !_strategy.StorageExists(name, catalog: true);
-            SqlStorage? catalogStorage = null;
-            SqlStorage? storage = null;
-
-            // See CreateDatabaseWithCollationAsync: instance construction commits (recovery
-            // scrub and checkpoint), so the flush worker must see the storages first under
-            // grouped durability. Loading the catalog commits nothing, so it may run before
-            // the snapshot is published.
-            try
+            try { return OpenFiles(name, resume: false, Collation.Binary, cancellationToken); }
+            catch (SqlDataStorageFormatException failure) when (failure.CanResume && FindDeclaration(name) is not null)
             {
-                bool creationPending = _strategy.IsCreationPending(name);
-                var catalogProbe = _strategy.ProbeStorage(name, catalog: true);
-                var dataProbe = _strategy.ProbeStorage(name, catalog: false);
-                if (dataProbe is { Length: >= Page.Size, HasSidecars: false } || catalogProbe is { Length: >= Page.Size, HasSidecars: false })
-                {
-                    throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                        ErrorMessages.CreationSidecarMissing, name), "CS03401");
-                }
-                // A truncated database also has a header. Only the durable creation claim and
-                // the initial, empty data image allow a one-page set through normal recovery.
-                if ((dataProbe is { Length: Page.Size } || catalogProbe is { Length: Page.Size })
-                    && (!creationPending || !IsEmptyDataProbe(name, dataProbe)))
-                {
-                    throw RefuseIncompleteState(name);
-                }
-                bool shortData = dataProbe is { Length: < Page.Size };
-                bool shortCatalog = catalogProbe is { Length: < Page.Size };
-                bool restartData = shortData && dataProbe!.IsPreHeader && missingCatalog
-                    && (catalogProbe is null || catalogProbe.IsPreHeader);
-                if (shortData && !restartData)
-                {
-                    throw RefuseIncompleteState(name);
-                }
-                if (shortCatalog && !catalogProbe!.IsPreHeader) { throw RefuseIncompleteState(name); }
-                if (restartData || shortCatalog)
-                {
-                    if (!restartData && (!creationPending || !IsEmptyDataProbe(name, dataProbe)))
-                    {
-                        throw RefuseIncompleteState(name);
-                    }
-                    if (!creating)
-                    {
-                        // Build's ordinary open-or-create handles the same precise absence signal.
-                        var refusal = RefuseIncompleteCreation(name);
-                        throw new DatabaseNotFoundException(refusal.Message, refusal.Diagnostics, refusal);
-                    }
-                    if (restartData) { storage = _strategy.RestartStorage(name, catalog: false); }
-                    catalogStorage = shortCatalog
-                        ? _strategy.RestartStorage(name, catalog: true)
-                        : _strategy.CreateStorage(name, catalog: true);
-                }
-                else if (missingCatalog)
-                {
-                    if (!creationPending || !IsEmptyDataProbe(name, dataProbe))
-                    {
-                        throw RefuseMissingCatalog(name);
-                    }
-                    catalogStorage = _strategy.CreateStorage(name, catalog: true);
-                }
-                else
-                {
-                    try
-                    {
-                        // When replay is needed, gate both sets through recovered read-only views
-                        // and close their read handles before acquiring any writable handle.
-                        if (creationPending || _strategy.RequiresRecovery(name, catalog: true, cancellationToken) || _strategy.RequiresRecovery(name, catalog: false, cancellationToken))
-                        {
-                            using var probeStorage = catalogProbe?.Open() ?? _strategy.OpenStorage(name, catalog: true, cancellationToken, readOnly: true);
-                            DatabaseRecoveryPreflight.AssertRecovered(probeStorage);
-                            var probeCatalog = OpenCatalog(name, probeStorage);
-                            if (SqlCatalogCreation.IsCreationOnly(probeStorage, probeCatalog, SqlNamespaceNames.Default)
-                                && (!creationPending || !IsEmptyDataProbe(name, dataProbe)))
-                            {
-                                throw RefuseMissingCatalog(name);
-                            }
-                            if (!SqlCatalogCreation.IsCreationOnly(probeStorage, probeCatalog, SqlNamespaceNames.Default))
-                            {
-                                SqlDatabase.ThrowIfFormatIsNotCurrent(name, probeCatalog.RecordSpaceFormatVersion);
-                                if (creating) { throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseAlreadyExists, name)); }
-                                try
-                                {
-                                    using var probeData = _strategy.OpenStorage(name, catalog: false, cancellationToken, readOnly: true);
-                                    DatabaseRecoveryPreflight.AssertRecovered(probeData);
-                                    SqlDatabase.EnsureIndexFormats(name, probeData, probeCatalog);
-                                }
-                                catch (StorageFormatException exception)
-                                {
-                                    throw RefuseStorageFormat(name, "data", name, exception);
-                                }
-                            }
-                        }
-                        catalogStorage = _strategy.OpenStorage(name, catalog: true, cancellationToken);
-                    }
-                    catch (StorageFormatException exception)
-                    {
-                        throw RefuseStorageFormat(name, "catalog", catalogLabel, exception);
-                    }
-                }
-                ConfigureStorage(catalogStorage, catalogLabel, catalog: true);
-                SqlCatalog catalog = OpenCatalog(name, catalogStorage);
-                bool interrupted = SqlCatalogCreation.IsCreationOnly(catalogStorage, catalog, SqlNamespaceNames.Default);
-                if (!interrupted)
-                {
-                    SqlDatabase.ThrowIfFormatIsNotCurrent(name, catalog.RecordSpaceFormatVersion);
-                    if (creating)
-                    {
-                        throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseAlreadyExists, name));
-                    }
-                }
-
-                if (interrupted && storage is null && (!creationPending || !IsEmptyDataProbe(name, dataProbe)))
-                {
-                    throw RefuseMissingCatalog(name);
-                }
-
-                try
-                {
-                    storage ??= _strategy.OpenStorage(name, catalog: false, cancellationToken);
-                }
-                catch (StorageFormatException exception)
-                {
-                    throw RefuseStorageFormat(name, "data", name, exception);
-                }
-
-                ConfigureStorage(storage, name, catalog: false);
-                PublishStorageSnapshotLocked(storage, catalogStorage);
-
-                if (interrupted)
-                {
-                    if (!SqlDatabase.IsEmptyDataStorage(storage))
-                    {
-                        throw RefuseMissingCatalog(name);
-                    }
-                    if (creating || missingCatalog || catalog.DdlGeneration == 0 || FindDeclaration(name) is not null)
-                    {
-                        catalog = SqlCatalog.Open(catalogStorage, defaultCollation ?? FindDeclaration(name)?.Collation ?? Collation.Binary);
-                    }
-                    SqlDatabase.CompleteCreation(catalog);
-                }
-
-                // The spelling the database was created with, which its data set's header kept,
-                // whatever spelling opened it (#1392).
-                var database = new SqlDatabase(DatabaseFileNames.GetOpenedName(name, storage.Name), this, storage, catalogStorage, catalog, recover: true, cancellationToken);
-                try
-                {
-                    ConfigureJournalAdmission(database, JournalSizeLimit, storage, catalogStorage);
-                }
-                catch
-                {
-                    database.Dispose();
-                    throw;
-                }
-                if (_strategy.IsCreationPending(name))
-                {
-                    storage.Checkpoint();
-                    _strategy.CompleteCreation(name);
-                }
-                _databases[name] = database;
-                return new ValueTask<DatabaseInstance>(database);
-            }
-            catch
-            {
-                try
-                {
-                    storage?.Dispose();
-                }
-                finally
-                {
-                    catalogStorage?.Dispose();
-                }
-                throw;
-            }
-            finally
-            {
-                RebuildStorageSnapshotLocked();
+                // The builder retries only through CreateDatabaseAsync. That call
+                // acquires fresh handles and verifies the entire prefix again.
+                throw new DatabaseNotFoundException(failure.Message, failure.Diagnostics, failure);
             }
         }
     }
 
-    private static SqlCatalog OpenCatalog(string name, SqlStorage catalogStorage)
+    private ValueTask<DatabaseInstance> OpenFiles(DatabaseName name, bool resume, Collation collation, CancellationToken cancellationToken)
     {
         try
         {
-            return SqlCatalog.Open(catalogStorage);
-        }
-        catch (SqlCatalogException)
-        {
-            // Load can encounter a malformed record before the format marker.
-            // Report a format mismatch only if the marker can be read reliably.
-            if (ReadFormatVersionAfterCatalogFailure(catalogStorage) is { } version)
-            {
-                SqlDatabase.ThrowIfFormatIsNotCurrent(name, version);
-            }
-            throw;
-        }
-    }
-
-    internal static bool IsEmptyDataProbe(string name, SqlStorageProbe? probe)
-    {
-        if (probe is null || !probe.HasSidecars || !probe.IsSmall || probe.IsPreHeader
-            || probe.JournalLength != 0 || probe.BackupLength != 0) { return false; }
-        try
-        {
-            using var storage = probe.Open();
-            return probe.HasInitialHeader && SqlDatabase.IsEmptyDataStorage(storage);
+            var storage = _strategy.OpenStorage(name, resume, cancellationToken);
+            return PublishDatabase(name, storage, recover: true, resume, collation, cancellationToken);
         }
         catch (StorageFormatException exception)
         {
-            throw RefuseStorageFormat(name, "data", name, exception);
-        }
-        catch (Exception exception) when (StorageCorruptionException.Find(exception) is not null)
-        {
-            return false;
-        }
-        catch (Exception exception) when (exception is StorageIOException or IOException)
-        {
-            throw DatabaseException.CreateEngineFailure("CS06041", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.CreationProbeFailed, name, exception.Message), exception);
+            throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.EngineRefuseStorageFormatFailure, name, exception.Message), StorageFormatException.ErrorCode, exception);
         }
     }
 
-    private static SqlDataStorageFormatException RefuseIncompleteCreation(string name)
-        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreationHeaderMissing, name), "CS03401");
-
-    private static SqlDataStorageFormatException RefuseIncompleteState(string name)
-        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreationStateIncomplete, name), "CS03401");
-
-    private static SqlDataStorageFormatException RefuseMissingCatalog(string name)
-        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreationCatalogMissing, name), "CS03401");
-
-    // Catalog decoding can fail before reaching the marker. Read only the marker on
-    // that path so a format mismatch takes precedence over an incompatible payload.
-    private static int? ReadFormatVersionAfterCatalogFailure(SqlStorage storage)
+    private ValueTask<DatabaseInstance> PublishDatabase(DatabaseName name, SqlStorage storage,
+        bool recover, bool resume, Collation collation, CancellationToken cancellationToken)
     {
+        SqlDatabase.ConstructionState construction = default;
+        SqlDatabase? database = null;
+        var active = _storageSnapshot;
+        SqlStorage[]? provisional = null;
         try
         {
-            int? version = null;
-            using var iterator = storage.GetUnitIterator(SqlStorage.CatalogOwner);
-            while (iterator.MoveNext())
-            {
-                var reader = new DatabaseKeyReader(SqlStorage.CatalogPayload(iterator.Current.Data).Span);
-                if (reader.ReadInt32() != SqlCatalog.RecordSpaceFormatKind) { continue; }
-                if (version is not null) { return null; }
-                version = SqlCatalog.ReadFormatVersion(ref reader);
-            }
-            return version;
+            // Only the flusher sees a provisional storage. A grouped bootstrap
+            // commit needs its worker even before any session may be admitted.
+            ConfigureStorage(storage, name);
+            provisional = PublishStorageSnapshotLocked(storage);
+            var openedName = DatabaseFileNames.GetOpenedName(name, storage.Name);
+            database = new SqlDatabase(openedName, this, storage, recover, resume, collation, ref construction, cancellationToken);
+            storage.OnCheckpointNeeded = _checkpointNeededSignal.Set;
+            storage.CheckpointJournalSize = _options.CheckpointJournalSize;
+            ConfigureJournalAdmission(database, JournalSizeLimit, storage);
+            _databases[name] = database;
+            RebuildStorageSnapshotLocked();
+            return new ValueTask<DatabaseInstance>(database);
         }
-        catch (Exception error) when (error is DatabaseTypeException or SqlCatalogException or InvalidDataException)
+        // Every exception must release the unpublished instance or its partially built resources.
+        catch (Exception failure)
         {
-            return null;
+            if (database is not null)
+            {
+                // Wiring or snapshot allocation failed after bootstrap. Undo any
+                // registration under the registry lock, then close normally.
+                if (_databases.TryGetValue(name, out var registered) && ReferenceEquals(registered, database))
+                {
+                    _databases.Remove(name);
+                }
+                database.Dispose();
+                throw;
+            }
+
+            // A fresh storage checkpoints on close even before bootstrap. An opened
+            // storage needs this fallback only if the constructor entered recovery
+            // and its own TakeOffline failed before latching. Never dispose online
+            // if the fallback itself throws.
+            if ((!recover || construction.InterruptionReason is not null) && !storage.IsOffline)
+            {
+                storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, construction.InterruptionReason ??
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreationInterrupted, name), failure);
+            }
+            if (construction.Coordinator is { } coordinator)
+            {
+                try { coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+                catch { /* Preserve the construction failure and still close storage. */ }
+            }
+            storage.Dispose();
+            throw;
+        }
+        finally
+        {
+            // Rebuild allocates both snapshots before publishing either one. If
+            // ours is still provisional, withdraw it without another allocation.
+            if (ReferenceEquals(_storageSnapshot, provisional)) { Volatile.Write(ref _storageSnapshot, active); }
         }
     }
-
-    /// <summary>
-    /// Names the database and the file set behind a storage format refusal. The refusal is
-    /// engine-authored and actionable (the formats found and supported, and the remedy), so it
-    /// travels as a <see cref="SqlDataStorageFormatException"/>, which the wire-protocol server
-    /// forwards to the client.
-    /// </summary>
-    /// <param name="name">The database.</param>
-    /// <param name="role">Which of the database's file sets was refused: <c>catalog</c> or <c>data</c>.</param>
-    /// <param name="storageName">The file set's storage name.</param>
-    /// <param name="exception">The storage's refusal.</param>
-    private static SqlDataStorageFormatException RefuseStorageFormat(string name, string role, string storageName, StorageFormatException exception)
-        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineRefuseStorageFormatFailure, name, role, storageName, exception.Message), StorageFormatException.ErrorCode, exception);
 
     // The area's one name rule, in the create, open and drop cores, after the base's checks of an
     // empty name, disposal and the token: a database's files live in a directory named for it under
@@ -1119,7 +881,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
                 database.Dispose();
             }
 
-            // Both file sets, whatever spelling the drop used: on disk, the database's directory.
+            // The directory uses the canonical spelling.
             _strategy.DropStorage(name);
         }
 
@@ -1155,8 +917,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
 
     /// <inheritdoc />
     /// <remarks>
-    /// The data file set goes offline with the cause, and its hook takes the catalog file set
-    /// offline and ends the database's lock waits, as after a failed durable flush (#1243).
+    /// Taking the storage offline also ends lock waits.
     /// </remarks>
     protected override bool TakeDatabaseOfflineCore(DatabaseName name, StorageOfflineCause cause, string reason, Exception failure)
         => FindOpen(name) is { IsOffline: false } database && database.DataStorage.TakeOffline(cause, reason, failure);
@@ -1239,38 +1000,37 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     }
 
     /// <summary>
-    /// Configures a freshly created or opened storage file set with the engine's
-    /// durability policy, its buffer pool capacity and checkpoint size (#1254), and wires
-    /// its commit-pending and checkpoint-needed hooks to the engine's worker signals.
+    /// Sets the durability policy, buffer pool capacity and flush signal.
+    /// Checkpoint requests and admission are enabled only after construction.
     /// </summary>
     /// <remarks>
     /// The engine sets the pool on whatever storage its strategy returns, so a storage
     /// strategy needs no knowledge of the option.
     /// </remarks>
-    private void ConfigureStorage(SqlStorage storage, string storageName, bool catalog)
+    private void ConfigureStorage(SqlStorage storage, string storageName)
     {
         storage.ConfigureCommitDurability(_options.Durability, $"{_strategy.GetType().Name} ({storageName})");
         storage.GroupCommitWindow = _options.GroupCommitWindow;
         storage.OnCommitPending = _signalCommitPending;
-        storage.BufferPoolCapacity = catalog ? CatalogBufferPoolPages : _bufferPoolPages;
-        storage.CheckpointJournalSize = _options.CheckpointJournalSize;
-        storage.OnCheckpointNeeded = _checkpointNeededSignal.Set;
+        storage.BufferPoolCapacity = _bufferPoolPages;
     }
 
     /// <summary>
     /// Publishes a provisional storage snapshot containing the open databases'
-    /// storages plus the given not-yet-registered ones — called before instance
+    /// storages plus the provisional one — called before instance
     /// construction so the flush worker can serve commits the
     /// construction itself performs.
     /// </summary>
-    private void PublishStorageSnapshotLocked(SqlStorage storage, SqlStorage catalogStorage)
+    /// <param name="storage">The storage under construction.</param>
+    /// <returns>The provisional snapshot to withdraw if publication fails.</returns>
+    private SqlStorage[] PublishStorageSnapshotLocked(SqlStorage storage)
     {
         var current = _storageSnapshot;
-        var storages = new SqlStorage[current.Length + 2];
+        var storages = new SqlStorage[current.Length + 1];
         current.CopyTo(storages, 0);
-        storages[^2] = storage;
-        storages[^1] = catalogStorage;
+        storages[^1] = storage;
         Volatile.Write(ref _storageSnapshot, storages);
+        return storages;
     }
 
     // Under the engine lock: removes a database whose close ended, when the registry still holds
@@ -1290,21 +1050,19 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// </summary>
     private void RebuildStorageSnapshotLocked()
     {
-        var storages = new SqlStorage[_databases.Count * 2];
+        var storages = new SqlStorage[_databases.Count];
         var instances = new SqlDatabase[_databases.Count];
         int index = 0;
-        int instanceIndex = 0;
 
         foreach (var database in _databases.Values)
         {
-            storages[index++] = database.DataStorage;
-            storages[index++] = database.CatalogStorage;
-            instances[instanceIndex++] = database;
+            storages[index] = database.DataStorage;
+            instances[index++] = database;
         }
 
         Volatile.Write(ref _storageSnapshot, storages);
         Volatile.Write(ref _instanceSnapshot, instances);
-        // An open can publish durable DROP intents after the worker began its idle wait.
+        // A reopened database may have reclamation work ready.
         _undoDeferredSignal.Set();
     }
 
@@ -1330,7 +1088,8 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
             }
             catch (DatabaseNotFoundException)
             {
-                // The name may have been dropped or its creation may never have finished.
+                // Skip a dropped name or an unfinished declared database.
+                // An undeclared unfinished database ends enumeration with the model's refusal.
                 continue;
             }
 

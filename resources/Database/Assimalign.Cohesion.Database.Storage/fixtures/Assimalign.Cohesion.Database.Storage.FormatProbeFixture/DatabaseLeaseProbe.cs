@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Blob;
@@ -9,18 +8,13 @@ using Assimalign.Cohesion.Database.Documents;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.KeyValuePair;
 using Assimalign.Cohesion.Database.Sql;
-using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 
 namespace Assimalign.Cohesion.Database.Storage.FormatProbeFixture;
 
 internal static class DatabaseLeaseProbe
 {
-    private const string signature = "COHSQLCREATE1\n";
     private const string noLocks = "Database 'sales' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync, then create the database again with CreateDatabaseAsync.";
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_BeforeProvisioning")]
-    private static extern void BeforeProvisioning(SqlDatabaseEngine engine, Action<SqlDatabase> observe);
 
     // The parent holds the data file exclusively throughout this process.
     internal static async Task OpenAsync(string root, string model, bool declare)
@@ -45,19 +39,9 @@ internal static class DatabaseLeaseProbe
     internal static async Task RunAsync(string root, string model)
     {
         string directory = Path.Combine(root, "sales");
-        string claim = Path.Combine(directory, "sql.create");
         await using (var seed = await BuildAsync(root, model))
         {
-            bool observed = false;
-            if (seed is SqlDatabaseEngine sql)
-            {
-                BeforeProvisioning(sql, _ => observed = File.ReadAllText(claim) == signature);
-            }
             await seed.CreateDatabaseAsync("Sales");
-            if (model == "sql" && (!observed || File.Exists(claim)))
-            {
-                throw new InvalidOperationException("SQL must issue the claim before provisioning and remove it before returning.");
-            }
         }
 
         await using (var fresh = await BuildAsync(root, model))
@@ -74,13 +58,6 @@ internal static class DatabaseLeaseProbe
                 throw new InvalidOperationException("The declaration failed to open the existing database.");
             }
         }
-        if (model == "sql")
-        {
-            File.WriteAllText(claim, signature);
-            await using var reopen = await BuildAsync(root, model);
-            await reopen.OpenDatabaseAsync("sales");
-            if (File.Exists(claim)) { throw new InvalidOperationException("Open did not finish the SQL claim."); }
-        }
         await DropAsync(root, directory, model);
 
         Directory.CreateDirectory(directory);
@@ -90,25 +67,6 @@ internal static class DatabaseLeaseProbe
         await CheckRestartAsync(root, directory, model);
         await DropAsync(root, directory, model);
 
-        if (model == "sql")
-        {
-            // Copy the initial two pages before close writes a checkpoint. Only the
-            // catalog header is short, so this reaches SQL's separate catalog restart.
-            Directory.CreateDirectory(directory);
-            var data = new MemoryStream();
-            var journal = new MemoryStream();
-            var backup = new MemoryStream();
-            using (SqlStorage.Create(data, journal, backup, "sales"))
-            {
-                if (data.Length != 2 * Page.Size) { throw new InvalidOperationException("Expected the two-page initial image."); }
-                File.WriteAllBytes(Path.Combine(directory, "sql.dat"), data.ToArray());
-                File.WriteAllBytes(Path.Combine(directory, "sql.log"), journal.ToArray());
-                File.WriteAllBytes(Path.Combine(directory, "sql.bak"), backup.ToArray());
-            }
-            File.WriteAllText(claim, signature);
-            File.WriteAllBytes(Path.Combine(directory, "catalog.dat"), [1]);
-            await CheckRestartAsync(root, directory, model);
-        }
         Console.WriteLine($"DATABASE_LEASE_OK {model}");
     }
 
@@ -118,8 +76,7 @@ internal static class DatabaseLeaseProbe
         try
         {
             await using var engine = await BuildAsync(root, model, declare: true);
-            if (!OperatingSystem.IsWindows() || !engine.TryGetDatabase("sales", out _)
-                || File.Exists(Path.Combine(directory, "sql.create")))
+            if (!OperatingSystem.IsWindows() || !engine.TryGetDatabase("sales", out _))
             {
                 throw new InvalidOperationException("Unexpected declared restart outcome.");
             }

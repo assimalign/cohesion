@@ -105,14 +105,16 @@ public sealed class SqlTableReclamationContextTests
         await session.ExecuteAsync("CREATE TABLE retired(id INT)", cancellationToken: ceiling.Token);
         await session.ExecuteAsync("INSERT INTO retired VALUES(1)", cancellationToken: ceiling.Token);
         var gate = TransactionCheckpointInterlock.ForStorage(database.DataStorage);
+        long pin = database.TableReclamation.EnterStatement();
+        await session.ExecuteAsync("DROP TABLE retired", cancellationToken: ceiling.Token);
         var holder = DedicatedTestTask.Run(() =>
         {
             using var admission = gate.Enter("LongHolder", cancellationToken: ceiling.Token);
             held.Set(); release.Wait(ceiling.Token);
         });
         held.Wait(ceiling.Token);
-        await session.ExecuteAsync("DROP TABLE retired", cancellationToken: ceiling.Token);
         database.TableReclamation.BeforeBatch = (_, _) => SynchronizationContext.SetSynchronizationContext(new GateWaitSignal(queued));
+        database.TableReclamation.ExitStatement(pin);
         var running = DedicatedTestTask.Run(() => database.TableReclamation.RunBatch(ceiling.Token));
         try
         {
@@ -154,6 +156,8 @@ public sealed class SqlTableReclamationContextTests
         await session.ExecuteAsync("CREATE TABLE retired(id INT)", cancellationToken: guard.Token);
         await session.ExecuteAsync("INSERT INTO retired VALUES(1)", cancellationToken: guard.Token);
         var reclamation = database.TableReclamation;
+        long pin = reclamation.EnterStatement();
+        await session.ExecuteAsync("DROP TABLE retired", cancellationToken: guard.Token);
         int visits = 0;
         reclamation.BeforeBatch = (_, _) =>
         {
@@ -172,7 +176,7 @@ public sealed class SqlTableReclamationContextTests
         try
         {
             held.Wait(guard.Token);
-            await session.ExecuteAsync("DROP TABLE retired", cancellationToken: guard.Token);
+            reclamation.ExitStatement(pin);
             running = DedicatedTestTask.Run(() => reclamation.RunBatch(guard.Token));
             await queued.Task.WaitAsync(guard.Token);
             application = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, guard.Token);

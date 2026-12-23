@@ -158,6 +158,26 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         await engine.DisposeAsync();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Create: a closed declared database is established and its files are preserved")]
+    public async Task CreateDatabaseAsync_ClosedDeclaredDatabase_ShouldRefuseWithoutChangingFilesAsync()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using var engine = await Declare("sales").BuildAsync(token);
+        var created = await engine.OpenDatabaseAsync("sales", token);
+        await created.DisposeAsync();
+        engine.TryGetDatabase("sales", out _).ShouldBeFalse();
+        var before = FormatProbeCrash.Snapshot(_rootPath);
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("sales", token));
+
+        // Assert
+        CheckDiagnostic(failure, "CK03001");
+        engine.TryGetDatabase("sales", out _).ShouldBeFalse();
+        FormatProbeCrash.AssertUnchanged(_rootPath, before);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Names: a drop of 'SALES' drops the database created as 'sales' (#1392)")]
     [InlineData(true)]
     [InlineData(false)]
@@ -378,9 +398,6 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         Directory.CreateDirectory(directory);
         await File.WriteAllBytesAsync(Path.Combine(directory, "keyvalue.log"), [], TestTimeout.Token());
 
-        // The engine names the directory from its root path, which keeps '/' on every operating system.
-        string reported = Path.Combine(((FileSystemPath)_rootPath).ToString(), "sales");
-
         // Act
         var open = await Should.ThrowAsync<DatabaseNotFoundException>(async () => await engine.OpenDatabaseAsync("SALES", TestTimeout.Token()));
         var create = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("sales", TestTimeout.Token()));
@@ -390,11 +407,13 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         var created = await engine.CreateDatabaseAsync("Sales", TestTimeout.Token());
 
         // Assert: the journal survives both refusals and is cleared by the drop.
-        CheckDiagnostic(open, "CK06004");
-        open.Message.ShouldBe($"Database 'SALES' has a directory without a database in it at '{reported}'. Call DropDatabaseAsync, then CreateDatabaseAsync.");
+        CheckDiagnostic(open, "CV06106");
+        open.Message.ShouldBe("Creation of database 'SALES' did not finish. Declare it on the engine builder with AddDatabase " +
+            "so the engine finishes creation at startup, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.");
         create.ShouldNotBeOfType<DatabaseNotFoundException>();
-        CheckDiagnostic(create, "CK06004");
-        create.Message.ShouldBe($"Database 'sales' has a directory without a database in it at '{reported}'. Call DropDatabaseAsync, then CreateDatabaseAsync.");
+        CheckDiagnostic(create, "CV06106");
+        create.Message.ShouldBe("Creation of database 'sales' did not finish. Declare it on the engine builder with AddDatabase " +
+            "so the engine finishes creation at startup, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.");
         afterCreate.ShouldBe(["keyvalue.log"]);
         afterDrop.ShouldBeEmpty();
         created.Name.ToString().ShouldBe("Sales");

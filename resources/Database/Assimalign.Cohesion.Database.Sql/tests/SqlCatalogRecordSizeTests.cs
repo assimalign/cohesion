@@ -201,7 +201,7 @@ public sealed class SqlCatalogRecordSizeTests
     private static async Task PublishAsync(SqlStorage storage, int kind, string field, CancellationToken cancellationToken)
     {
         var catalog = SqlTestCatalog.Open(storage);
-        if (kind != SqlCatalogCreation.NamespaceRecordKind)
+        if (kind != SqlCatalog.NamespaceRecordKind)
         {
             await catalog.CreateSchemaAsync(new SqlCatalogNamespace("dbo"), cancellationToken);
         }
@@ -240,7 +240,7 @@ public sealed class SqlCatalogRecordSizeTests
                 var domain = new SqlCatalogDomain("d", "TEXT", $"'{field}'", false, null, null, [], DatabaseObjectOwner.Adhoc, null);
                 await catalog.CreateDomainAsync(domain, cancellationToken);
                 break;
-            case SqlCatalogCreation.NamespaceRecordKind:
+            case SqlCatalog.NamespaceRecordKind:
                 await catalog.CreateSchemaAsync(new SqlCatalogNamespace(field), cancellationToken);
                 break;
             default:

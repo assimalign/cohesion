@@ -340,12 +340,6 @@ public sealed class EngineRootDirectoryTests : IDisposable
         {
             foreach (string file in new[] { DataFileSet(model) + ".log", DataFileSet(model) + ".bak" })
             { File.WriteAllBytes(Path.Combine(directory, file), []); }
-            if (model == "Sql")
-            {
-                foreach (string file in new[] { "catalog.dat", "catalog.log", "catalog.bak" })
-                { File.WriteAllBytes(Path.Combine(directory, file), []); }
-            }
-            if (model == "Sql") { File.WriteAllBytes(Path.Combine(directory, "sql.create"), []); }
         }
         File.SetUnixFileMode(_root, (UnixFileMode)493);
         using var events = Record(model);
@@ -358,9 +352,16 @@ public sealed class EngineRootDirectoryTests : IDisposable
         File.GetUnixFileMode(_root).ShouldBe(ownerMode);
         CheckWarning(events, model, 493);
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(model switch
-        { "Documents" => "CD06103", "Graph" => "CG06018", "Blob" => "CB06004", _ => "CK06004" });
+        {
+            "Documents" => "CD06103",
+            "Graph" => "CG06018",
+            "Blob" => "CB06004",
+            "Sql" => "CS03401",
+            "KeyValuePair" => "CV06106",
+            _ => throw new ArgumentOutOfRangeException(nameof(model))
+        });
         error.Message.ShouldContain("DropDatabaseAsync", Case.Sensitive);
-        if (model is "Sql" or "KeyValuePair") { error.Message.ShouldContain("without a database in it", Case.Sensitive); }
+        error.Message.ShouldContain("did not finish. Declare it on the engine builder with AddDatabase", Case.Sensitive);
         await engine.DropDatabaseAsync("sales", CancellationToken.None);
         Directory.Exists(directory).ShouldBeFalse();
     }

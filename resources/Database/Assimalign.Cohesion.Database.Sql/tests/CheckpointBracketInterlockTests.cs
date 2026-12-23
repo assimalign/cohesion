@@ -9,7 +9,6 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Testing;
@@ -131,10 +130,9 @@ public sealed partial class CheckpointBracketInterlockTests
         await using var setup = await database.CreateSessionAsync(ceiling.Token);
         await using var writer = await database.CreateSessionAsync(ceiling.Token);
         await setup.ExecuteAsync("CREATE TABLE live (id INT)", cancellationToken: ceiling.Token);
-        var catalogGate = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage);
         var source = EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Transactions");
         using var recorder = new EventSourceRecorder(source, EventLevel.Verbose);
-        Action? original = database.CatalogStorage.OnCheckpointNeeded;
+        Action? original = database.DataStorage.OnCheckpointNeeded;
         int rounds = 0;
         int deferred = 0;
         var watch = Stopwatch.StartNew();
@@ -144,16 +142,20 @@ public sealed partial class CheckpointBracketInterlockTests
             {
                 using var reclaimEntered = new ManualResetEventSlim();
                 using var catalogEntered = new ManualResetEventSlim();
-                using var release = new ManualResetEventSlim();
+                using var releaseReclaim = new ManualResetEventSlim();
+                using var releaseCatalog = new ManualResetEventSlim();
+                using var catalogQueued = new ManualResetEventSlim();
                 await setup.ExecuteAsync($"CREATE TABLE retired{rounds} (id INT)", cancellationToken: ceiling.Token);
                 await setup.ExecuteAsync($"INSERT INTO retired{rounds} VALUES (1)", cancellationToken: ceiling.Token);
                 database.TableReclamation.BeforeBatchCommit = (_, token) =>
-                { reclaimEntered.Set(); release.Wait(token); };
-                await setup.ExecuteAsync($"DROP TABLE retired{rounds}", cancellationToken: ceiling.Token);
-                catalogGate.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeTrue();
-                database.CatalogStorage.CheckpointJournalSize = 1;
-                database.CatalogStorage.OnCheckpointNeeded = () =>
-                { catalogEntered.Set(); release.Wait(ceiling.Token); };
+                { reclaimEntered.Set(); releaseReclaim.Wait(token); };
+                long epoch = database.TableReclamation.EnterStatement();
+                try
+                {
+                    await setup.ExecuteAsync($"DROP TABLE retired{rounds}", cancellationToken: ceiling.Token);
+                    database.Coordinator.Checkpoint(ceiling.Token);
+                }
+                finally { database.TableReclamation.ExitStatement(epoch); }
                 var reclaiming = Task.Factory.StartNew(() => database.TableReclamation.RunBatch(ceiling.Token),
                     CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 Task? catalog = null;
@@ -161,20 +163,36 @@ public sealed partial class CheckpointBracketInterlockTests
                 try
                 {
                     reclaimEntered.Wait(ceiling.Token);
-                    catalog = Task.Factory.StartNew(() => database.Catalog.CreateSchemaAsync(
-                        new SqlCatalogNamespace($"scope{rounds}"), ceiling.Token).GetAwaiter().GetResult(),
+                    // Act: queue a writer behind the batch. Its options callback owns
+                    // _writer and therefore excludes the completion of the intent.
+                    int writerThread = 0;
+                    database.DataStorage.OnCheckpointNeeded = () =>
+                    {
+                        if (Environment.CurrentManagedThreadId != Volatile.Read(ref writerThread)) { return; }
+                        catalogEntered.Set();
+                        releaseCatalog.Wait(ceiling.Token);
+                    };
+                    database.DataStorage.CheckpointJournalSize = 1;
+                    catalog = Task.Factory.StartNew(() => database.Catalog.CreateSequenceIfAbsentAsync(
+                        "dbo", $"scope{rounds}", () =>
+                        {
+                            Volatile.Write(ref writerThread, Environment.CurrentManagedThreadId);
+                            catalogQueued.Set();
+                            return new();
+                        }, false, ceiling.Token).GetAwaiter().GetResult(),
                         CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    catalogQueued.Wait(ceiling.Token);
+                    database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeFalse();
+                    releaseReclaim.Set();
                     catalogEntered.Wait(ceiling.Token);
-                    // Act: the statement queues behind reclamation, while a separate catalog
-                    // bracket holds its own gate. Neither checkpoint waits for a model lock.
                     writing = Task.Run(async () => await writer.ExecuteAsync("INSERT INTO live VALUES (1)", cancellationToken: ceiling.Token));
                     database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeFalse();
-                    catalogGate.TryCheckpoint(TimeSpan.Zero, ceiling.Token).ShouldBeFalse();
                     deferred += 2;
                 }
                 finally
                 {
-                    release.Set();
+                    releaseReclaim.Set();
+                    releaseCatalog.Set();
                     try
                     {
                         await Task.WhenAll(reclaiming, catalog ?? Task.CompletedTask, writing ?? Task.CompletedTask).WaitAsync(ceiling.Token);
@@ -186,8 +204,8 @@ public sealed partial class CheckpointBracketInterlockTests
                     }
                     finally
                     {
-                        database.CatalogStorage.CheckpointJournalSize = 0;
-                        database.CatalogStorage.OnCheckpointNeeded = original;
+                        database.DataStorage.CheckpointJournalSize = 0;
+                        database.DataStorage.OnCheckpointNeeded = original;
                         database.TableReclamation.BeforeBatchCommit = null;
                     }
                 }
@@ -199,8 +217,8 @@ public sealed partial class CheckpointBracketInterlockTests
         finally
         {
             database.TableReclamation.BeforeBatchCommit = null;
-            database.CatalogStorage.CheckpointJournalSize = 0;
-            database.CatalogStorage.OnCheckpointNeeded = original;
+            database.DataStorage.CheckpointJournalSize = 0;
+            database.DataStorage.OnCheckpointNeeded = original;
         }
         // Assert: independent counters prove the overlap, reclamation and both attributions.
         _output.WriteLine($"rounds={rounds}, forced deferrals={deferred}, reclaimed pages={database.TableReclamation.ReclaimedPages}");

@@ -74,7 +74,7 @@ public sealed class SqlScriptAdmissionTests
             if (fail) { throw new IOException("Checkpoint unavailable"); }
         };
         bool data = step is "insert" or "data-receipt";
-        var storage = data ? database.DataStorage : SqlTestCatalog.Storage(database);
+        var storage = database.DataStorage;
         var gate = TransactionCheckpointInterlock.ForStorage(storage);
         // The raw bracket prevents an inline checkpoint when INSERT crosses the threshold.
         using var blocker = storage.BeginTransaction("HoldScriptCheckpoint");

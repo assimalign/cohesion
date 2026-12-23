@@ -266,7 +266,6 @@ public sealed partial class SqlTableRewriteTests
                 if (stage == "Reserved") { preparedOwner = checked((ulong)value); }
                 if (stage != "Copied") { return; }
                 database.Coordinator.Checkpoint(timeout.Token);
-                SqlTestCatalog.Checkpoint(database);
                 checkpoints++;
                 if (cancel) { cancellation.Cancel(); }
             };
@@ -276,10 +275,9 @@ public sealed partial class SqlTableRewriteTests
                 if (!database.DataStorage.HasOwnerPages(owner))
                 {
                     // This boundary is inside reclamation, after durable frees and before
-                    // the catalog removes the intent. Checkpoint both stores here too.
+                    // the catalog removes the intent. Checkpoint here too.
                     SqlTestCatalog.IntentCount(database, owner).ShouldBe(1);
                     database.Coordinator.Checkpoint(timeout.Token);
-                    SqlTestCatalog.Checkpoint(database);
                     Interlocked.Increment(ref freedBeforeIntentRemoval);
                 }
             };
@@ -293,7 +291,6 @@ public sealed partial class SqlTableRewriteTests
                     await pin.RollbackAsync(timeout.Token);
                     await ReclamationWait.WaitDoneAsync(database, [cancel ? preparedOwner : old], timeout.Token);
                     database.Coordinator.Checkpoint(timeout.Token);
-                    SqlTestCatalog.Checkpoint(database);
                 }
             }
             finally

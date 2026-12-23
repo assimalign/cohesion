@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
@@ -21,8 +20,7 @@ internal static class SqlTestCatalog
     internal const int PrefixLength = RecordVersionStamp.HeaderSize;
     internal const int PayloadLimit = SlottedPage.MaxRecordSize - PrefixLength;
 
-    internal static SqlStorage Storage(SqlDatabase database) => database.CatalogStorage;
-    internal static SqlStorage[] Storages(SqlDatabase database) => [database.DataStorage, Storage(database)];
+    internal static SqlStorage Storage(SqlDatabase database) => database.DataStorage;
 
     internal static SqlStorage CreateStorage(string name)
         => CreateStorage(new MemoryStream(), new MemoryStream(), new MemoryStream(), name);
@@ -37,19 +35,16 @@ internal static class SqlTestCatalog
         => SqlStorage.Open(data, journal, backup);
 
     internal static SqlStorage OpenStorage(SqlStorageStrategy strategy, string name)
-        => strategy.OpenStorage(name, catalog: true);
+        => strategy.OpenStorage(name);
 
     internal static SqlCatalog Open(SqlStorage storage) => SqlCatalog.Open(storage);
     internal static SqlCatalog Open(SqlStorage storage, Collation collation) => SqlCatalog.Open(storage, collation);
     internal static SqlCatalog Open(SqlDatabase database) => Open(Storage(database));
 
-    internal static bool Exists(SqlStorageStrategy strategy, string name) => strategy.StorageExists(name, catalog: true);
-    internal static bool DataExists(SqlStorageStrategy strategy, string name) => strategy.StorageExists(name, catalog: false);
+    internal static bool Exists(SqlStorageStrategy strategy, string name) => strategy.StorageExists(name);
 
     internal static bool MatchesLabel(object? label, string database)
-        => Equals(label, database) || Equals(label, DatabaseFileNames.GetCatalogLabel(database));
-
-    internal static void Checkpoint(SqlDatabase database) => Storage(database).Checkpoint();
+        => Equals(label, database);
 
     internal static int IntentCount(SqlStorage storage, ulong owner)
     {
@@ -71,13 +66,6 @@ internal static class SqlTestCatalog
     internal static Cursor Scan(SqlDatabase database) => Scan(Storage(database));
     internal static Cursor ScanIntents(SqlStorage storage, ulong owner)
         => new(storage, storage.GetUnitIterator(SqlStorage.CatalogOwner), owner);
-
-    // The placement test must also see records written under an unexpected owner.
-    internal static Cursor ScanAll(SqlDatabase database)
-    {
-        var storage = Storage(database);
-        return new(storage, storage.GetUnitIterator());
-    }
 
     internal static bool HasRecord(SqlStorage storage, PageId page, int slot)
         => storage.TryReadRecord(page, slot, SqlStorage.CatalogOwner, out _);
@@ -159,34 +147,5 @@ internal static class SqlTestCatalog
         internal ReadOnlyMemory<byte> Data => SqlStorage.CatalogPayload(Bytes);
         internal int Kind => new DatabaseKeyReader(Data.Span).ReadInt32();
         internal ulong Owner => SqlTestCatalog.Owner(_storage, PageId);
-    }
-
-    /// <summary>
-    /// Creates the unmarked files for exercising the database constructor's stamping guard.
-    /// </summary>
-    internal sealed class UnmarkedDatabase : IDisposable
-    {
-        private readonly string _name;
-        private readonly SqlStorage _data;
-        private readonly SqlStorage _catalog;
-
-        internal UnmarkedDatabase(SqlStorageStrategy strategy, string name)
-        {
-            _name = name;
-            _data = strategy.CreateStorage(name, catalog: false);
-            try { _catalog = strategy.CreateStorage(name, catalog: true); }
-            finally { if (_catalog is null) { _data.Dispose(); } }
-        }
-
-        internal SqlCatalog OpenCatalog() => Open(_catalog);
-        internal long LastLsn => _catalog.WriteAheadJournal.LastLsn;
-        internal SqlDatabase CreateDatabase(SqlDatabaseEngine engine, SqlCatalog catalog, CancellationToken cancellationToken)
-            => new(_name, engine, _data, _catalog, catalog, recover: false, cancellationToken);
-
-        public void Dispose()
-        {
-            try { _catalog.Dispose(); }
-            finally { _data.Dispose(); }
-        }
     }
 }

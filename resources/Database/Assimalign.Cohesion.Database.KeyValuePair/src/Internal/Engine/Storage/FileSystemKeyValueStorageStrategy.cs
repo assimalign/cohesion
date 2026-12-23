@@ -127,13 +127,13 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
     {
         string directory = DatabaseFileNames.GetDirectory(_rootPath, name);
         DatabaseCreation.CheckFiles(name, directory, DataFileSet, create,
-            DatabaseDeclarations.TryFind(declarations, name, out _), RefuseInterruptedCreation, reportMissingPrimary: true);
+            DatabaseDeclarations.TryFind(declarations, name, out _), unfinishedGeneration: 1, RefuseInterruptedCreation, reportMissingPrimary: true);
     }
 
     private static DatabaseException RefuseInterruptedCreation(string name, bool preserve)
         => DatabaseException.CreateEngineFailure(preserve ? "CV06104" : "CV06106",
             string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                preserve ? ErrorMessages.CreationSidecarMissing : ErrorMessages.DatabaseCreationIncomplete, name));
+                preserve ? ErrorMessages.CreationSidecarMissing : ErrorMessages.DatabaseBootstrapIncomplete, name));
 
     private sealed class DebugView
     {

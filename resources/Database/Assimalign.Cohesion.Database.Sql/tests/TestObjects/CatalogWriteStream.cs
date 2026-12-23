@@ -4,7 +4,7 @@ using System.IO;
 namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 /// <summary>
-/// Stops the catalog's journal drain, flush or checkpoint page write at the backing handle.
+/// Stops a journal drain, flush or checkpoint page write at the backing handle.
 /// </summary>
 internal sealed class CatalogWriteStream : MemoryStream
 {

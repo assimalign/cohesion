@@ -1,7 +1,7 @@
-using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Storage;
-using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
 
 /// <summary>
@@ -45,13 +45,10 @@ public sealed class SqlStorageDurabilityPolicyTests : IDisposable
         values.ShouldBe([7]);
 
         options.Durability.ShouldBe(durability);
-        var storages = engine.GetStorageSnapshot();
-        storages.Length.ShouldBe(2);
-        foreach (var storage in storages)
-        {
-            storage.SupportsDurableFlush.ShouldBeFalse();
-            storage.CommitDurability.ShouldBe(StorageCommitDurability.None);
-        }
+        var storage = engine.GetStorageSnapshot().ShouldHaveSingleItem();
+        storage.ShouldBeSameAs(database.DataStorage);
+        storage.SupportsDurableFlush.ShouldBeFalse();
+        storage.CommitDurability.ShouldBe(StorageCommitDurability.None);
         engine.State.ShouldBe(EngineState.Running);
     }
 
@@ -68,18 +65,18 @@ public sealed class SqlStorageDurabilityPolicyTests : IDisposable
             Durability = configured,
         });
         await engine.CreateDatabaseAsync("physical-policy");
+        string directory = Path.Combine(_rootPath, "physical-policy");
+        Directory.GetFileSystemEntries(directory).ShouldBe(
+            new[] { Path.Combine(directory, "sql.dat"), Path.Combine(directory, "sql.log"), Path.Combine(directory, "sql.bak") },
+            ignoreOrder: true);
 
-        var storages = engine.GetStorageSnapshot();
-        storages.Length.ShouldBe(2);
-        foreach (var storage in storages)
-        {
-            storage.SupportsDurableFlush.ShouldBeTrue();
-            storage.CommitDurability.ShouldBe(expected);
-        }
+        var storage = engine.GetStorageSnapshot().ShouldHaveSingleItem();
+        storage.SupportsDurableFlush.ShouldBeTrue();
+        storage.CommitDurability.ShouldBe(expected);
         engine.State.ShouldBe(EngineState.Running);
     }
 
-    [Theory]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Unsupported durability: only a new storage is fenced before disposal")]
     [InlineData(StorageCommitDurability.Synchronous, false)]
     [InlineData(StorageCommitDurability.Grouped, false)]
     [InlineData(StorageCommitDurability.Synchronous, true)]
@@ -87,6 +84,7 @@ public sealed class SqlStorageDurabilityPolicyTests : IDisposable
     public async Task NonDurableBacking_WithExplicitDurability_ShouldRejectOpenAndReleaseStorage(
         StorageCommitDurability durability, bool openExisting)
     {
+        // Arrange
         var strategy = new NonDurableStorageStrategy(openExisting);
         await using var engine = SqlDatabaseEngine.Create("sql-engine", new SqlDatabaseEngineOptions
         {
@@ -94,6 +92,7 @@ public sealed class SqlStorageDurabilityPolicyTests : IDisposable
             Durability = durability,
         });
 
+        // Act
         var exception = await Should.ThrowAsync<NotSupportedException>(async () =>
         {
             if (openExisting)
@@ -106,12 +105,27 @@ public sealed class SqlStorageDurabilityPolicyTests : IDisposable
             }
         });
 
-        exception.Message.ShouldContain(nameof(NonDurableStorageStrategy));
-        exception.Message.ShouldContain("unsupported-store");
-        exception.Message.ShouldContain(durability.ToString());
+        // Assert
+        exception.Message.ShouldContain(nameof(NonDurableStorageStrategy), Case.Sensitive);
+        exception.Message.ShouldContain("unsupported-store", Case.Sensitive);
+        exception.Message.ShouldContain(durability.ToString(), Case.Sensitive);
         engine.GetStorageSnapshot().ShouldBeEmpty();
         engine.TryGetDatabase("unsupported-store", out _).ShouldBeFalse();
+        var storage = strategy.LastStorage.ShouldNotBeNull();
         strategy.Streams.Count.ShouldBe(3);
+        if (openExisting)
+        {
+            storage.OfflineError.ShouldBeNull();
+            strategy.Streams[0].ToArray().ShouldBe(strategy.BeforeOpen.Data);
+            strategy.Streams[1].ToArray().ShouldBe(strategy.BeforeOpen.Journal);
+            strategy.Streams[2].ToArray().ShouldBe(strategy.BeforeOpen.Backup);
+        }
+        else
+        {
+            var offline = storage.OfflineError.ShouldNotBeNull();
+            offline.Cause.ShouldBe(StorageOfflineCause.RecoveryInterrupted);
+            offline.Message.ShouldContain("Creation of database 'unsupported-store' did not finish. If the next open fails, follow the instructions in its error message.", Case.Sensitive);
+        }
         foreach (var stream in strategy.Streams)
         {
             stream.CanRead.ShouldBeFalse();
@@ -127,36 +141,41 @@ public sealed class SqlStorageDurabilityPolicyTests : IDisposable
         }
     }
 
-    private sealed class NonDurableStorageStrategy : SqlTestStorageStrategy
+    private sealed class NonDurableStorageStrategy : SqlStorageStrategy
     {
         private readonly bool _exists;
         internal NonDurableStorageStrategy(bool exists) { _exists = exists; }
         internal List<MemoryStream> Streams { get; } = [];
+        internal SqlStorage? LastStorage { get; private set; }
+        internal (byte[] Data, byte[] Journal, byte[] Backup) BeforeOpen { get; private set; }
 
-        protected override SqlStorage CreateStorageCore(Target target)
+        public override SqlStorage CreateStorage(string databaseName)
         {
             var data = new MemoryStream();
             var journal = new MemoryStream();
             var backup = new MemoryStream();
             Streams.AddRange([data, journal, backup]);
-            return SqlStorage.Create(data, journal, backup, target.Label);
+            return LastStorage = SqlStorage.Create(data, journal, backup, databaseName);
         }
 
-        protected override SqlStorage OpenStorageCore(Target target, CancellationToken cancellationToken, bool readOnly)
+        public override SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
         {
-            if (!readOnly) { return CreateStorageCore(target); }
             using var data = new MemoryStream();
             using var journal = new MemoryStream();
             using var backup = new MemoryStream();
-            using (var source = SqlStorage.Create(data, journal, backup, target.Label))
+            using (SqlStorage.Create(data, journal, backup, databaseName)) { }
+            BeforeOpen = (data.ToArray(), journal.ToArray(), backup.ToArray());
+            foreach (byte[] bytes in new[] { BeforeOpen.Data, BeforeOpen.Journal, BeforeOpen.Backup })
             {
-                target.PrepareProbe(source);
+                var stream = new MemoryStream();
+                stream.Write(bytes);
+                stream.Position = 0;
+                Streams.Add(stream);
             }
-            return SqlStorage.Open(new MemoryStream(data.ToArray(), writable: false),
-                new MemoryStream(journal.ToArray(), writable: false), new MemoryStream(backup.ToArray(), writable: false), checkpointOnOpen: false);
+            return LastStorage = SqlStorage.Open(Streams[0], Streams[1], Streams[2], checkpointOnOpen: false);
         }
 
-        protected override bool StorageExistsCore(Target target) => _exists;
+        public override bool StorageExists(string databaseName) => _exists;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => _exists ? ["unsupported-store"] : [];
 
         public override void DropStorage(string databaseName) { }

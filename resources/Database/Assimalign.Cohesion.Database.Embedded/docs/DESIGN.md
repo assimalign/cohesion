@@ -29,8 +29,8 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized. The names include the five sets'
-.dat/.log/.bak files and SQL's catalog.dat/catalog.log/catalog.bak and sql.create.
+one holding only files of an interrupted create or drop is also recognized. Those names
+use the same five stems and the extensions .dat, .log and .bak.
 The default .cohesion-temp directory is
 recognized by name in every model. Sql also recognizes its configured temp directory and
 ancestors under the root, using Path.GetRelativePath's platform comparison; the other four

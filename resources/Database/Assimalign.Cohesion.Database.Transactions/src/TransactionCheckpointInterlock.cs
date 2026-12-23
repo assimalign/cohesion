@@ -16,7 +16,6 @@ namespace Assimalign.Cohesion.Database.Transactions;
 /// <remarks>
 /// Coordinated statements, catalog writes and reclamation share the same per-storage gate.
 /// Acquire model locks before entering; no operation inside the gate may wait for model locks.
-/// Catalog storages have independent gates and no logical writer anchor.
 /// An owner disables the pause before draining shutdown cleanup, and closes admission when storage is fenced offline.
 /// </remarks>
 [System.Diagnostics.DebuggerDisplay("TransactionCheckpointInterlock")]
@@ -147,9 +146,9 @@ public sealed class TransactionCheckpointInterlock
 
     private void AttachOfflineHook()
     {
-        // Models finish composing their cross-storage and lock-wait fences before
-        // the engine arms admission. A coordinator may have created this interlock
-        // earlier, so composition belongs here rather than in its constructor.
+        // Models install their lock-wait fence before the engine arms admission.
+        // A coordinator may have created this interlock earlier, so compose
+        // the hooks here when the model's fence is in place.
         if (ReferenceEquals(_storage.OnOffline, _offlineHook) && _offlineHook is not null) { return; }
         var onOffline = _storage.OnOffline;
         _offlineHook = error =>

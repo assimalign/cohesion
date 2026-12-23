@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
 {
-    private const int namespaceRecordKind = SqlCatalogCreation.NamespaceRecordKind;
+    internal const int NamespaceRecordKind = 15;
     private readonly Dictionary<string, DefinitionSlot<SqlCatalogNamespace>> _namespaces = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<SqlCatalogNamespace>? _namespaceCapture;
 
@@ -60,7 +60,7 @@ public sealed partial class SqlCatalog
     private ValueTask CreateSchemaCoreAsync(SqlCatalogNamespace schema, SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(schema);
-        return CreateDefinitionAsync(_namespaces, schema.Name, schema, namespaceRecordKind,
+        return CreateDefinitionAsync(_namespaces, schema.Name, schema, NamespaceRecordKind,
             SqlCatalogJsonContext.Default.SqlCatalogNamespace, cancellationToken, publication, SqlObjectIdentity.Schema(schema.Name));
     }
 

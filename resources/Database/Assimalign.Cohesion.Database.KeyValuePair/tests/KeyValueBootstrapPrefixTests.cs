@@ -137,7 +137,7 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
         bool published = cut is "header" or "checkpoint";
         using (var data = new StorageStream(new MemoryStream(image.Data, writable: false)))
         {
-            KeyValueCreation.NeedsValidation(data).ShouldBe(!published);
+            DatabaseCreation.NeedsValidation(data).ShouldBe(!published);
         }
         string folder = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
         File.WriteAllBytes(Path.Combine(folder, "keyvalue.dat"), image.Data);
@@ -256,7 +256,7 @@ public sealed class KeyValueBootstrapPrefixTests : IDisposable
         var interrupted = strategy.Capture("resume");
         interrupted.Journal.ShouldBe(registrationJournal.ShouldNotBeNull());
         using var view = OpenImage(interrupted);
-        KeyValueCreation.NeedsValidation(view.Data).ShouldBeTrue();
+        DatabaseCreation.NeedsValidation(view.Data).ShouldBeTrue();
         var registration = KeyValueCatalog.Open(view).GetIndexRegistrations().ShouldHaveSingleItem();
         registration.ObjectId.ShouldBeGreaterThan(unregistered);
         view.GetIndexOwners(0).ShouldHaveSingleItem().OwnerId.ShouldBe(registration.ObjectId);

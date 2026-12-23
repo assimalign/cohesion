@@ -95,9 +95,9 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
 
 ## Scope
 
-- **Engine lifecycle** — create/open/drop/enumerate databases over a storage
-  strategy (file-backed or in-memory); each database owns a data file set and a
-  dedicated catalog file set.
+- **Engine lifecycle** — create, open, drop and enumerate databases on disk or
+  in memory. A database has one data file set (`sql.dat`, `sql.log`, `sql.bak`).
+  The catalog occupies owner 0. Tables and indexes have distinct positive owners.
 - **Sessions and transactions** — explicit transactions map to storage
   transactions (durable commit, page-image rollback); statements outside a
   transaction auto-commit. The session and transaction are sealed leaves of the root
@@ -198,17 +198,16 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
   Returning the same name and body resumes after the committed prefix. Verify invokes suppliers
   and checks completed receipts without running scripts. Only static declarations use the
   constant-time script-set marker. See [Supplying scripts during the engine build](DESIGN.md#supplying-scripts-during-the-engine-build).
-- **Typed rows** — rows encode with the shared self-describing tuple codec,
-  prefixed by the owning table's object id (tables share one record space and
-  scans filter by it).
+- **Typed rows** — rows use the shared self-describing tuple codec. Table scans
+  follow the chain of pages owned by the table's object id.
 - **The wire-protocol server** — `SqlDatabaseServer` (+ `SqlDatabaseServerOptions`)
   fronts one engine on a configured `Connections` listener that it binds at
   start and releases at stop; the session state
   machine, guardrails, and two-phase drain are implemented inside this package
   (servers are per-model and each model carries its own copy of the machinery —
   owner decision 2026-07-14; see DESIGN.md).
-- **Storage operations** — a failed journal or data fsync takes the database offline, both
-  file sets at once: every later operation, in process and over the server, is refused with
+- **Storage operations** — a failed journal or data fsync takes the database offline.
+  Every later operation, in process and over the server, is refused with
   `DatabaseOfflineException` (`CS04004`) until `OpenDatabaseAsync` reopens it and
   recovery decides the unconfirmed commit (#1243); a DDL statement that had committed part of
   itself at the failure is reported unconfirmed and one that had committed nothing is refused
@@ -303,11 +302,9 @@ and text execution; a foreign-model request fails compilation. `SqlQueryRequest`
 use the model-neutral `DatabaseResult` family. Lifecycle and explicit transactions remain
 on `DatabaseSession`.
 
-An interrupted create is adopted only with its durable sql.create claim and initial empty
-data storage. Pre-header files can be restarted through CreateDatabaseAsync or declared
-application Build when no other persisted state conflicts. All catalog sizes are probed read-only
-before a format refusal. The claim changes no record layout and needed no format bump.
-Missing sidecars and ambiguous lost catalogs are preserved and refused.
+A declared create can resume or restart an interrupted creation. Ordinary open
+preserves unfinished files and reports the remedy. The creation checkpoint's
+header generation proves completion. See [SQL creation](DESIGN.md#sql-creation).
 
 
 ## Catalog component
@@ -345,10 +342,9 @@ physical index registrations exported by `Database.Indexing`.
   (#1241).
 - **Atomic index publication** — `CreateIndexAsync` and `PublishTableAsync` require
   each new index description and its matching physical registration together.
-  `GetIndexRegistrations` returns the committed logical directory. Physical tree owners live
-  in root headers; these registrations alone cannot re-attach trees safely. SQL reads those owners
-  before attaching trees on reopen;
-  checkpoint and shutdown cannot replace it with an independently captured snapshot.
+  `GetIndexRegistrations` returns the committed logical directory. SQL verifies
+  the physical tree owners against the root headers before attaching the trees.
+  Checkpoint and shutdown leave the directory unchanged.
 - **Record admission** — format 51 stores a script receipt in a header and ordered
   continuations. Unknown kinds and broken chains report CS06059. DDL generation advances in the transaction that publishes the catalog change.
 
@@ -366,18 +362,9 @@ planner's job.
 
 #### Catalog: Usage
 
-```csharp
-var catalogStorage = SqlStorage.Create(dataStream, journalStream, backupStream, "mydb/catalog");
-var catalog = SqlCatalog.Open(catalogStorage);
-
-var users = await catalog.CreateTableAsync("dbo", "users", new[]
-{
-    new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int64), isNullable: false),
-    new SqlCatalogColumn("name", new DatabaseTypeInfo(DatabaseType.String, maxLength: 100)),
-}, primaryKeyColumns: new[] { "id" });
-```
-
-See [DESIGN.md](DESIGN.md) for the persistence model and decisions.
+The engine opens the catalog internally. Use a [SQL session](#usage) to execute
+definitions. See [Catalog publication](DESIGN.md#catalog-publication) for when the
+results become visible.
 
 
 Standalone sequences have internal catalog objects and share the identity allocator (#1717,
@@ -396,14 +383,13 @@ The Storage component is part of `Assimalign.Cohesion.Database.Sql`, with public
 ### Storage: Sql storage overview
 
 The SQL model's storage facade: `SqlStorage` is the concrete `Storage` implementation
-(model `StorageModel.Sql`) the SQL engine composes per database file set. It exposes
+(model `StorageModel.Sql`) the SQL engine composes per database. It exposes
 row operations for nonzero table owners and internal operations for catalog records.
 An insert takes a table id and returns a `(PageId, SlotIndex)` location for reads,
 updates and deletes. Each row mutation takes a storage transaction. The engine's
 strategies use the `Create` and `Open` factories.
 
-- **Consumed by:** the engine and Catalog components in `Assimalign.Cohesion.Database.Sql`:
-  one data file set for rows and one catalog file set for metadata records.
+- **Consumed by** the engine and catalog components in `Assimalign.Cohesion.Database.Sql`.
 - **Depends on:** the Storage kernel for pages and journaling and the Transactions
   kernel for record stamps.
 - **Docs:** design record in [DESIGN.md](DESIGN.md); the substrate's invariants
@@ -587,10 +573,10 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-An orphan directory without its data file refuses creation with CK06004 and the unchanged remedy.
-A directly opened missing physical data/catalog set carries CK06005. In-memory and file-backed
-strategies share the same condition identities. The orphan-directory format text is resourced
-through this assembly's existing Engine binding; no new public helper or reference is required.
+Without a data file, an explicit create reports CS03401 for an empty directory or
+only empty sidecars and CK06004 for journal or backup bytes or foreign entries.
+Opening a missing physical file set directly carries CK06005. In-memory and file-backed
+strategies share the same condition identities.
 
 Identical SQL error text shares one canonical resource entry; internal accessor aliases are deduplicated without changing the text or culture.
 

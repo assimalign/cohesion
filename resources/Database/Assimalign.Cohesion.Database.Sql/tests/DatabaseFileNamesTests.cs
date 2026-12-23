@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// The area's one database-name rule and name-to-files mapping (#1392), compiled into the SQL
 /// assembly from the root's shared source as into every model. The mapping is a pure function, so
 /// it is tested here without an engine: every spelling of a name maps to one directory, unequal
-/// names to different ones, and a catalog file set is never a database's directory. The rule is a
+/// names to different ones, and a database file is never a database's directory. The rule is a
 /// fixed character set, so these tests state it as literals and never consult
 /// <see cref="Path.GetInvalidFileNameChars"/>, which differs between Windows and Linux: the same
 /// assertions hold on every operating system CI runs.
@@ -71,7 +71,7 @@ public sealed class DatabaseFileNamesTests
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Database names: names that differ otherwise than by case map to different directories (#1392)")]
     public void GetDirectory_UnequalNames_ShouldMapToDifferentDirectories()
     {
-        // Arrange: names one character, one dot or one suffix apart, and the old catalog spelling.
+        // Arrange: names one character, one dot or one suffix apart.
         string[] names = ["sales", "sales.catalog", "sales_", "sales-", "sale", "sales1", "s.ales", "catalog", "sql", "sales.dat", "SALES.CATALOG2"];
 
         // Act
@@ -107,21 +107,20 @@ public sealed class DatabaseFileNamesTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Database names: a catalog file set is inside its database's directory and is never another database's directory (#1392)")]
-    public void GetFiles_CatalogFileSet_ShouldNeverBeADatabaseDirectory()
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Database names: the data files belong to their own database's directory (#1392)")]
+    public void GetFiles_ValidName_ShouldNeverBeADatabaseDirectory()
     {
-        // Arrange: until #1392 the catalog of 'sales' was the directory 'sales.catalog'.
+        // Arrange
         string[] names = ["sales", "sales.catalog", "catalog", "SALES.catalog", "orders"];
 
         foreach (string name in names)
         {
             // Act
             string directory = DatabaseFileNames.GetDirectory(_root, name);
-            var catalog = DatabaseFileNames.GetFiles(directory, DatabaseFileNames.CatalogFileSet);
             var data = DatabaseFileNames.GetFiles(directory, SqlStorageStrategy.DataFileSet);
 
-            // Assert: both sets are files of the database's own directory.
-            foreach (string file in new[] { catalog.Data, catalog.Journal, catalog.Backup, data.Data, data.Journal, data.Backup })
+            // Assert: the files are in the database's own directory.
+            foreach (string file in new[] { data.Data, data.Journal, data.Backup })
             {
                 Path.GetDirectoryName(file).ShouldBe(directory);
                 foreach (string other in names)
@@ -130,7 +129,6 @@ public sealed class DatabaseFileNamesTests
                 }
             }
 
-            catalog.Data.ShouldBe(Path.Combine(directory, "catalog.dat"));
             data.Data.ShouldBe(Path.Combine(directory, "sql.dat"));
         }
 

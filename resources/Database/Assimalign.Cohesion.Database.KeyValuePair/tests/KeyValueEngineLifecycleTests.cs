@@ -424,7 +424,7 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Format: Open refuses storage format 4 with CK06001 and leaves all files untouched (#1251, #1253)")]
-    public async Task OpenDatabaseAsync_StorageFormatFour_ShouldRefuseNamingTheDatabaseAndDataFileAsync()
+    public async Task OpenDatabaseAsync_StorageFormatFour_ShouldNameDatabaseAndPreserveFilesAsync()
     {
         // Arrange: the data file header names storage format 4.
         await using (var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new KeyValueDatabaseEngineOptions { RootPath = _rootPath }))
@@ -443,7 +443,7 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
 
         // Assert
         failure.Message.ShouldStartWith(
-            $"Database 'kv' cannot be opened: its data file was refused. {StorageFormatException.ErrorCode}: ",
+            $"Database 'kv' cannot be opened: its files were refused. {StorageFormatException.ErrorCode}: ",
             Case.Sensitive);
         failure.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
         failure.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);

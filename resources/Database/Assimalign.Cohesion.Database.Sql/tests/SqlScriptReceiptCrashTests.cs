@@ -43,7 +43,7 @@ public sealed class SqlScriptReceiptCrashTests
             firstId = empty.Catalog.NextReservedIdentity;
         }
         storage = storage.CaptureDurableImages();
-        var witnesses = new Dictionary<string, int>();
+        var witnesses = new HashSet<string>();
 
         // Act
         using var recording = storage.RecordCrashPoints();
@@ -57,21 +57,33 @@ public sealed class SqlScriptReceiptCrashTests
         for (int point = 0; point < recording.Count; point++)
         {
             string cut = await InspectAsync(recording.Open(point), firstId, token);
-            witnesses.TryAdd(cut, point);
+            witnesses.Add(cut);
+            var image = recording.Open(point);
+            ulong generation = 0;
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                await using var resumed = await Declare(image).BuildAsync(token);
+                var database = await resumed.OpenDatabaseAsync("db", token);
+                if (pass == 0)
+                {
+                    await ReclamationWait.WaitDoneAsync(database, [], token);
+                    generation = database.Catalog.DdlGeneration;
+                }
+                else
+                {
+                    database.Catalog.DdlGeneration.ShouldBe(generation, cut);
+                }
+                database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
+                var receipt = database.Catalog.Scripts.ShouldHaveSingleItem();
+                receipt.CompletedStatements.ShouldBe(2, cut);
+                (await SqlScriptDataReceipt.ReadAsync(database, token)).ShouldHaveSingleItem()
+                    .ShouldBe((receipt.Name, receipt.ContentHash, 2), cut);
+                (await ValuesAsync(database, token)).ShouldBe(new List<long> { 1, 2 }, cut);
+                if (pass == 0) { image = image.CaptureDurableImages(); }
+            }
         }
-        witnesses.Keys.ShouldBe(new[] { "unstarted", "checksum", "reserved", "builder committed",
+        witnesses.ShouldBe(new[] { "unstarted", "checksum", "reserved", "builder committed",
             "table published", "insert committed", "catalog complete" }, ignoreOrder: true);
-
-        foreach (var (cut, point) in witnesses)
-        {
-            await using var resumed = await Declare(recording.Open(point)).BuildAsync(token);
-            var database = await resumed.OpenDatabaseAsync("db", token);
-            var receipt = database.Catalog.Scripts.ShouldHaveSingleItem();
-            receipt.CompletedStatements.ShouldBe(2, cut);
-            (await SqlScriptDataReceipt.ReadAsync(database, token)).ShouldHaveSingleItem()
-                .ShouldBe((receipt.Name, receipt.ContentHash, 2), cut);
-            (await ValuesAsync(database, token)).ShouldBe(new List<long> { 1, 2 }, cut);
-        }
     }
 
     private static SqlDatabaseEngineBuilder Declare(CrashCaptureSqlStorageStrategy image)

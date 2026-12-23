@@ -26,6 +26,9 @@ internal sealed class DatabaseFileLease
     internal long? Length(string key)
         => _held is null ? _files.GetValueOrDefault(key)?.Length : _held.GetValueOrDefault(key)?.Length;
 
+    // Inspection reads the very file whose name the restart would unlink.
+    internal FileStream? HeldFile(string key) => _held?.GetValueOrDefault(key);
+
     internal Dictionary<string, FileStream> RequireExclusive()
         => _held ?? throw DatabaseException.CreateEngineFailure("CK06004",
             string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseFilesNoExclusiveLocks, _name));
@@ -105,18 +108,21 @@ internal sealed class DatabaseFileLease
         return files;
     }
 
+    internal static bool IsSharingConflict(IOException error)
+        => OperatingSystem.IsWindows() ? (error.HResult & 0xffff) is 32 or 33 : error.HResult is 11 or 35;
+
     private static FileStream Open(string name, string path)
     {
         // Windows permits cooperating readers and deletion through the path. Omitting
         // FileShare.Write conflicts with existing writers and keeps new writers out.
-        // On Unix FileShare.None requests LOCK_EX against the engines' shared locks.
+        // On Unix FileShare.None requests LOCK_EX. The probe checks whether that excludes an engine.
         bool windows = OperatingSystem.IsWindows();
         try
         {
             return new FileStream(path, FileMode.Open, windows ? FileAccess.Read : FileAccess.ReadWrite,
                 windows ? FileShare.Read | FileShare.Delete : FileShare.None, bufferSize: 1);
         }
-        catch (IOException error) when (windows ? (error.HResult & 0xffff) is 32 or 33 : error.HResult is 11 or 35)
+        catch (IOException error) when (IsSharingConflict(error))
         {
             throw Busy(name, error);
         }
@@ -125,7 +131,9 @@ internal sealed class DatabaseFileLease
     private static bool LockIsEffective(string path)
     {
         if (OperatingSystem.IsWindows()) { return true; }
-        try { using var probe = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+        // Probe with an engine's access and sharing. On NFS, SMB and CIFS .NET
+        // can lock an exclusive handle while leaving this engine handle unlocked.
+        try { using var probe = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read); }
         catch (IOException error) when (error.HResult is 11 or 35) { return true; }
         return false;
     }
@@ -148,18 +156,16 @@ internal sealed class DatabaseFileLease
         {
             // Remove identity before any sidecars so a partial drop cannot reopen.
             string primary = DatabaseFileNames.GetFiles(string.Empty, set).Data;
-            string catalog = DatabaseFileNames.GetFiles(string.Empty, DatabaseFileNames.CatalogFileSet).Data;
             if (lease._files.TryGetValue(primary, out var data)) { File.Delete(data.FullName); }
-            if (lease._files.TryGetValue(catalog, out var other)) { File.Delete(other.FullName); }
             foreach (var (key, file) in lease._files)
             {
-                if (key != primary && key != catalog) { File.Delete(file.FullName); }
+                if (key != primary) { File.Delete(file.FullName); }
             }
         });
         RemoveDirectory(name, directory);
     }
 
-    private static DatabaseException Busy(string name, Exception? error = null)
+    internal static DatabaseException Busy(string name, Exception? error = null)
         => DatabaseException.CreateEngineFailure("CK06008",
             string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseFilesBusy, name), error);
 

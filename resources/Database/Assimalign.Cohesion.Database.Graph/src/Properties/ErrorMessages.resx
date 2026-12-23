@@ -42,7 +42,7 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="DatabaseFilesIncomplete" xml:space="preserve"><value>Database '{0}' has a directory without a database in it, or creation stopped before both initial data pages were flushed. Creation never completed. Clear this incomplete file set with DropDatabaseAsync, then call CreateDatabaseAsync again.</value></data>
+  <data name="DatabaseFilesIncomplete" xml:space="preserve"><value>Creation of database '{0}' did not finish. Declare it on the engine builder with AddDatabase so the engine finishes creation at startup, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.</value></data>
   <data name="DatabaseOpenRefused" xml:space="preserve"><value>Database '{0}' cannot be opened. {1}</value></data>
   <data name="GraphDisposed" xml:space="preserve"><value>The graph database or one of its resources has been disposed.</value></data>
   <data name="CatalogRecordTooLarge" xml:space="preserve"><value>Graph catalog metadata encodes to {0} bytes, more than the {1} bytes one graph record can hold.</value></data>

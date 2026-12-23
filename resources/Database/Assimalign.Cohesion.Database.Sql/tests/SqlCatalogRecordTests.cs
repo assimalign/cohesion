@@ -112,7 +112,7 @@ public sealed class SqlCatalogRecordTests
         SqlTestCatalog.PrefixLength.ShouldBe(16);
         var kinds = new HashSet<int>();
         var intents = new List<ulong>();
-        using var iterator = SqlTestCatalog.ScanAll(database);
+        using var iterator = SqlTestCatalog.Scan(database);
         while (iterator.MoveNext())
         {
             var bytes = iterator.Current.Bytes.Span;

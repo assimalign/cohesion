@@ -69,7 +69,7 @@ internal sealed class KeyValueCheckpointWorker : DatabaseCheckpointWorker<KeyVal
             || TransactionCheckpointInterlock.ForStorage(storage).ObserveAdmissionPause());
         if (visit is not null)
         {
-            visit.Due = new DatabaseWorkerPass.DueState(closed, due, false,
+            visit.Due = new DatabaseWorkerPass.DueState(closed, due,
                 storage.JournalLength, storage.CheckpointJournalSize);
         }
         return due;

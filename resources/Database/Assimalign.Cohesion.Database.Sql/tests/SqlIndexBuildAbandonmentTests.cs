@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -46,7 +47,8 @@ public sealed class SqlIndexBuildAbandonmentTests
             owner.ShouldBe(reserved);
             succeeded.ShouldBeFalse();
             database.DataStorage.HasActiveTransactions.ShouldBeFalse();
-            gateReleased = database.TryCheckpointDataStorage(timeout.Token);
+            TransactionCheckpointInterlock.ForStorage(database.DataStorage).ThrowIfWriteNested();
+            gateReleased = true;
         };
         database.Catalog.IndexReclamationRequested += () => requests++;
         SqlPlanExecutor.IndexBuildBoundary = (boundary, _, _) =>
@@ -81,6 +83,7 @@ public sealed class SqlIndexBuildAbandonmentTests
             reserved.ShouldBeGreaterThan(0UL);
             requests.ShouldBe(1);
             gateReleased.ShouldBeTrue();
+            database.Coordinator.TryCheckpoint(TimeSpan.Zero, timeout.Token).ShouldBeTrue();
             database.Catalog.IsOwnerPrepared(reserved).ShouldBeFalse();
             database.Catalog.IsOwnerRetiring(reserved).ShouldBeTrue();
             database.Catalog.GetPendingTableReclamations().ShouldHaveSingleItem().ShouldBe(reserved);

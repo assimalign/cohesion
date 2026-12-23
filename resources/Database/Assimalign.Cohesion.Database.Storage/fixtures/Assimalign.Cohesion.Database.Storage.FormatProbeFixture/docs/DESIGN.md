@@ -7,7 +7,7 @@ all refused files byte for byte, or tear journal-covered pages and verify exact 
 Graph cases include format-4 entities and physical registrations (CG06017), catalog versions
 (CG06019) and B-tree root stamps (CK06101).
 Graph catalog seeds use v9 as current and v3 as legacy. Graph entity format remains 6.
-KeyValuePair tests prepare one image before launching the child. They checkpoint the sentinel,
+SQL and KeyValuePair tests prepare an image before launching the child. They checkpoint the sentinel,
 capture any marker change in both the page and committed journal and pass the registered
 primary root to the child. The child journals that root and exits with one live uncommitted
 bracket in a crash case. The marker and B-tree format 2 cases pin the first refusal
@@ -41,9 +41,9 @@ journal and must overwrite the stolen 0x55 bytes with checkpointed 0x43 bytes. A
 allocated page supplies committed crash work. The clean-legacy and clean-index modes checkpoint all
 changes and close the physical stores, allowing refused clean opens to exercise the writable path.
 
-The format34-owner mode commits SQL marker 34 and an invalid alternate root owner, then leaves
-unclean journals. SQL must report its format-35 refusal from the recovered catalog before
-physical-owner attachment, preserving every file byte for byte.
+In format34-owner mode the SQL test commits marker 34 and the child journals an invalid
+root owner. SQL checks for format 51 in the recovered catalog before attaching the
+physical owner. The refusal preserves every file byte for byte.
 
 The temp-lease-probe mode creates and reopens a real SQL database with disabled Unix file
 locking. It requires startup warnings and a later CK05005 spill refusal while the database
@@ -57,5 +57,6 @@ The parent kills the process, then verifies temp sweeping, unpublished-owner rec
 the unchanged source and successful retry. Neither stop introduces durable state (#1789).
 
 The `database-lease-probe` mode exercises the [file ownership rules](../../../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
-in a child process with Unix file locking disabled. It verifies all five models and observes
-SQL claim issuance, publication and catalog restart separately.
+in a child process with Unix file locking disabled. In all five models, a declared
+restart preserves the files without proof of exclusive ownership. An explicit drop
+still removes them.

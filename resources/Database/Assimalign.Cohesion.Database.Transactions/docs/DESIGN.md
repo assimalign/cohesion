@@ -1475,10 +1475,9 @@ B+Tree entries retain their own physical layout and existing stamp implementatio
 
 **Raw bracket admission (#1283, EN-C1).** TransactionCheckpointInterlock is one sealed concrete
 coordination primitive per storage, shared by the coordinator and synchronous catalog or
-reclamation scopes. SQL uses an attributed `SqlCatalog` bracket for `ReserveIndexTreeOwner`,
+reclamation scopes. SQL uses an attributed `SqlCatalog` bracket for `ReserveIndexTreeOwnerAsync`,
 publication and intent removal. The interlock's weak-key registry does not retain closed
-storages. SQL's catalog has an independent interlock with a plain storage checkpoint.
-Data storage binds the coordinator's writer-anchor checkpoint. All gate releases, including
+storages. The database storage binds the coordinator's writer-anchor checkpoint. All gate releases, including
 undo and pruning, service deferred work.
 Synchronous nested scopes share their entering thread's acquisition; the outermost disposal
 runs any deferred checkpoint after its brackets and page latches ended. Canceled acquisition
@@ -1534,7 +1533,7 @@ then the data gate, then storage and page latches. After releasing the gate and 
 durability they take the catalog monitor to publish. Readers take only that monitor. SQL's
 [catalog publication protocol](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#catalog-publication)
 lets a statement holding the data gate read the catalog image during gate contention,
-checkpoint handoff or commit confirmation. SQL's catalog checkpoints never acquire the data gate.
+checkpoint handoff or commit confirmation. SQL catalog writes release the gate before confirmation and publication.
 SQL reclamation takes its run monitor, the data interlock, the accounting monitor, then storage
 and page latches. It releases the data interlock before catalog retirement.
 No raw body waits for a model grant inside the gate. The uncontended synchronous and
@@ -1576,7 +1575,7 @@ when the ordinary size trigger is disabled. The completed checkpoint record is e
 JournalLength includes that record and would immediately repause small positive limits after
 successful checkpoints, so JournalBytesSinceCheckpoint remains necessary. IsAdmissionPaused
 is a pure volatile read; ObserveAdmissionPause is the named observation/request operation.
-After provisioning, the engine arms the data interlock and, for SQL, the catalog interlock
+After provisioning, the engine arms the database's interlock
 before publication. A live pause is due in both the worker predicate and its checkpoint body.
 
 A pending, non-failing checkpoint may pause indefinitely without going offline. An operational
@@ -1595,7 +1594,7 @@ A SQL write waits through a checkpoint pause and resumes at the bracket that
 could not enter. The statement deadline ends that wait with CK04014 (57014).
 Caller cancellation, shutdown and an offline fence can also end it. LockTimeout
 bounds individual lock waits only. A self-committing statement first calls
-`WaitForAdmissionAsync` on the catalog storage before taking locks. This checks
+`WaitForAdmissionAsync` on the database's storage before taking locks. This checks
 the journal threshold without acquiring the gate. A pause can open again before
 entry, so each bracket still checks admission.
 
@@ -1683,10 +1682,11 @@ The recovery sequence preserves the journal until all its consumers finish.
    storage bracket.
 5. `CompleteRecovery` checkpoints after both purges, before sessions can begin.
    Earlier truncation would erase the lifecycle records needed to classify index entries.
-   KeyValuePair can then honor checkpoints between orphan reclamation batches on
-   established databases. A declared create resuming bootstrap defers the checkpoint
-   through reclamation, primary build and catalog commits, then forces a coordinated
-   checkpoint to record completion.
+   SQL skips `CompleteRecovery` on a clean open because the checkpoint already
+   describes an idle database.
+   SQL and KeyValuePair keep checkpoint requests from interrupting recovery. A
+   declared create resuming bootstrap defers the checkpoint until its final catalog
+   commit, then forces a coordinated checkpoint to record completion.
 
 **Classification from the verification pass (#1669).** `TransactionRecovery.Analyze`
 asks the journal for its immutable `StorageJournalSummary`. Storage records the
@@ -1698,8 +1698,7 @@ A commit therefore proves an anchored writer too. An empty or lost journal still
 the anchor authoritative. Storage owns framing, checksum validation and physical replay.
 The dependency still runs from Transactions to Storage, and the scrub policy stays here.
 
-SQL and KeyValuePair pass their deferred data journals after index attachment. Blob,
-Documents and Graph use their deferred store journals. Documents and Graph also call
+Each engine supplies its deferred journal after index attachment. Documents and Graph also call
 `Analyze` for retirement checks before scrub, either on a read-only recovered probe or
 on the writable instance. Each open supplies its own verified extent. The format check
 and coordinator can share the same snapshot until a write intervenes. No page payload

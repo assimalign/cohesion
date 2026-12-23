@@ -1829,7 +1829,7 @@ upgrades are #1152). How each model surfaces the refusal:
 
 | Model | Where its open checks | Error |
 |---|---|---|
-| SQL | The kind-8 SQL catalog marker requires the current format 51 before the data file set opens. Attachment checks tree roots before recovery. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
+| SQL | SQL checks the kind-8 marker for the current format 51 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
 | Key-value | The entry-space marker requires version 5. Attachment checks the primary tree before recovery. | `DatabaseException` reports CV06107 for a version mismatch and CK06101 for an incompatible tree. |
 | Document | `DocumentCatalog.EnsureIndexFormat`, before the recovery scrub; the attach check again in the catalog's open | "Database 'x' cannot be opened. CK06101: …" |
 | Graph | `GraphStore.EnsureIndexFormat`, before the recovery scrub; the attach check again in the store's open | the same |
@@ -1844,8 +1844,8 @@ each model repeats the open and compares every file byte (#1809, #1644).
 When replay can change pages, engines use Storage's recovered read-only view for format
 checks (#1744). It applies the same commit selection, page-image decoder and LSN-chain checks
 as physical recovery. Metadata, registrations and roots pass before replay writes anything.
-KeyValuePair borrows its three streams for the probe. Refusal preserves every file, including
-a dirty journal. Acceptance discards the probe and runs normal recovery. Torn pages are
+SQL and KeyValuePair each borrow their three streams for the probe. Refusal preserves
+every file, including a dirty journal. Acceptance discards the probe and runs normal recovery. Torn pages are
 reconstructed before checking the tree format. Each engine has process-exit refusal and
 current-format recovery tests.
 
@@ -2439,4 +2439,4 @@ Concrete eligible types carry their own concise display and private nested Debug
 
 Owner enumeration uses Storage.GetIndexOwners in bounded independent batches from the recovered header directory; model open does not read every allocated page again. Directory adapters perform retirement in memory only, without I/O or model callbacks under the directory monitor. IndexRetirement.MustYield checks size and admission only; each caller adds its interval and pending engine checkpoint signal.
 
-Documents retains existing name references, a bounded source/posting workspace and one document's extracted keys. UNIQUE checks adjacent built keys. Failed or cancelled builds retain an unpublished owner until the safe horizon, and ordinary Documents writes use a separate non-durable apply helper with their original state-machine shape. Journal figures describe per-checkpoint peaks and are checked against the trigger plus the largest measured single-chunk delta. Documents and Graph include publication metadata in the same file; SQL measures its data journal, including creator lifecycle records, while catalog publication has a separate journal.
+Documents retains existing name references, a bounded source/posting workspace and one document's extracted keys. UNIQUE checks adjacent built keys. Failed or cancelled builds retain an unpublished owner until the safe horizon, and ordinary Documents writes use a separate non-durable apply helper with their original state-machine shape. Journal figures describe per-checkpoint peaks and are checked against the trigger plus the largest measured single-chunk delta. For Documents, Graph and SQL the journal includes publication metadata. SQL also counts creator lifecycle records.

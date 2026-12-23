@@ -492,7 +492,7 @@ public abstract class DatabaseEngineWorker
     /// <exception cref="InvalidOperationException">No pass is running.</exception>
     /// <remarks>
     /// <para>
-    /// A pass that reports several failures of one database (one per file set of the database)
+    /// A pass that reports several failures of one database
     /// counts once: the minimum is on failed passes, as Neo4j's count is on failed checkpoint runs.
     /// </para>
     /// <para>

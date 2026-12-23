@@ -242,7 +242,7 @@ public sealed partial class SqlSortSpillConformanceTests
             await using var session = await database.CreateSessionAsync(); await SeedHashJoin(session);
             await using (var rows = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,payload FROM jl ORDER BY id")) { left=await Rows(rows); }
             await using (var rows = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,payload FROM jr ORDER BY id")) { right=await Rows(rows); }
-            database.Coordinator.Checkpoint(CancellationToken.None); SqlTestCatalog.Checkpoint(database);
+            database.Coordinator.Checkpoint(CancellationToken.None);
             SqlPlanExecutor.ObserveHashSpill = (phase, _) =>
             {
                 if (phase is "join-input" or "join-seal" or "join-seal-scratch" or "join-partitioned" or "join-ordered" && !images.ContainsKey(phase))

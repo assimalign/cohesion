@@ -145,15 +145,14 @@ public sealed partial class SqlPhysicalMaintenanceTests
 
             // Assert
             failure.ShouldNotBeNull();
-            database.CatalogStorage.IsOffline.ShouldBeTrue();
             database.DataStorage.IsOffline.ShouldBeTrue();
             var offline = failure.ShouldBeOfType<StorageOfflineException>();
             offline.CommitRecordWritten.ShouldBeTrue();
-            offline.Cause.ShouldBe(database.CatalogStorage.OfflineError!.Cause);
-            offline.Message.ShouldBe(database.CatalogStorage.OfflineError.Message);
+            offline.Cause.ShouldBe(database.DataStorage.OfflineError!.Cause);
+            offline.Message.ShouldBe(database.DataStorage.OfflineError.Message);
             failure.InnerException.ShouldBeSameAs(injected);
-            database.CatalogStorage.OfflineError!.InnerException.ShouldBeSameAs(injected);
-            database.CatalogStorage.OfflineError.Message.ShouldContain("Catalog publication failed after its commit", Case.Sensitive);
+            database.DataStorage.OfflineError!.InnerException.ShouldBeSameAs(injected);
+            database.DataStorage.OfflineError.Message.ShouldContain("Catalog publication failed after its commit", Case.Sensitive);
         }
         await using var reopened = await Builder(crash!).BuildAsync(guard.Token);
         var current = await reopened.OpenDatabaseAsync("typed", guard.Token);

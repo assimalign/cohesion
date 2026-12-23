@@ -13,6 +13,7 @@ using Xunit.Abstractions;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -474,7 +475,11 @@ public sealed class SqlSequenceEvaluationAndLockingTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        await using var engine = SqlDatabaseEngine.Create("sequence-fix", new());
+        await using var engine = SqlDatabaseEngine.Create("sequence-fix", new()
+        {
+            StorageStrategy = new CrashCaptureSqlStorageStrategy(StorageCommitDurability.Grouped),
+            Durability = StorageCommitDurability.Grouped
+        });
         var db = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var a = await db.CreateSessionAsync(timeout.Token);
         await Exec(a, "CREATE SEQUENCE s");
@@ -482,7 +487,19 @@ public sealed class SqlSequenceEvaluationAndLockingTests
         await Exec(a, "INSERT INTO t VALUES (1)");
         var writer = await db.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, timeout.Token);
         int reservations = 0;
-        db.Catalog.ReservationCommitting = () => { Interlocked.Increment(ref reservations); entered.Set(); release.Wait(timeout.Token); };
+        // The reservation writes under the gate. Hold its durability wait after release.
+        var original = db.DataStorage.OnCommitPending;
+        db.Catalog.ReservationCommitting = () =>
+        {
+            Interlocked.Increment(ref reservations);
+            db.DataStorage.OnCommitPending = () =>
+            {
+                db.DataStorage.OnCommitPending = original;
+                entered.Set();
+                release.Wait(timeout.Token);
+                db.DataStorage.FlushPendingCommits();
+            };
+        };
         var operation = DedicatedTestTask.Run(() => Exec(a, sql, timeout.Token), timeout.Token);
         Task<int>? other = null;
         try
@@ -501,7 +518,7 @@ public sealed class SqlSequenceEvaluationAndLockingTests
         }
         finally
         {
-            release.Set(); db.Catalog.ReservationCommitting = null;
+            release.Set(); db.Catalog.ReservationCommitting = null; db.DataStorage.OnCommitPending = original;
             try { await operation.WaitAsync(timeout.Token); } catch { }
             if (other is not null) { try { await other.WaitAsync(timeout.Token); } catch { } }
             await db.Coordinator.RollbackAsync(writer, CancellationToken.None);

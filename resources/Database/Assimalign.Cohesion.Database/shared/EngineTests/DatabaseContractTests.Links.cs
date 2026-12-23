@@ -16,11 +16,8 @@ public sealed partial class DatabaseContractTests
         foreach (bool declared in new[] { false, true })
         {
             yield return ["directory", declared];
-            foreach (string set in HasCatalog ? new[] { DataSet, "catalog" } : new[] { DataSet })
-            {
-                yield return [set + ".log", declared];
-                yield return [set + ".bak", declared];
-            }
+            yield return [DataSet + ".log", declared];
+            yield return [DataSet + ".bak", declared];
         }
     }
 
@@ -65,7 +62,6 @@ public sealed partial class DatabaseContractTests
         foreach (bool declared in new[] { false, true })
         {
             yield return [DataSet + ".dat", declared, false];
-            if (HasCatalog) { yield return ["catalog.dat", declared, false]; }
         }
         foreach (string entry in new[] { "directory", DataSet + ".dat", DataSet + ".log", DataSet + ".bak", "unrelated" })
         {

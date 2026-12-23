@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
+
+using Shouldly;
 
 using Assimalign.Cohesion.Connections.InMemory;
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Internal;
@@ -15,19 +19,47 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
+    private const string offlineCode = "CG06012";
     private static string DataSet => "graph";
+    private static long UnfinishedGeneration => 0;
+    private static int PagesAtFirstCommit => 0;
+    private static string CreationRefusalCode(bool absent, bool restartable)
+        => "CG06018";
+
     private static ProtocolMessageFamily Family => GraphProtocol.Family;
     private static GraphDatabaseEngineBuilder CreateBuilder() => GraphDatabaseEngine.CreateBuilder("contracts");
 
     private static DatabaseServer CreateServer(GraphDatabaseEngine engine, InMemoryConnectionListener listener)
         => GraphDatabaseServer.Create(engine, new() { Listener = listener });
 
-    private sealed class PausedStrategy(CreatePause pause) : GraphStorageStrategy
+    private static async Task WriteDataAsync(GraphDatabase database)
     {
+        await using var session = await database.CreateSessionAsync();
+        await session.ExecuteAsync("INSERT (:N {k:7})");
+    }
+
+    private static async Task<int> ReadDataAsync(GraphDatabase database)
+    {
+        await using var session = await database.CreateSessionAsync();
+        await using var result = (DatabaseResultSet)await session.ExecuteAsync("MATCH (n:N) RETURN n.k");
+        var values = new List<int>();
+        await foreach (var row in result.GetRowsAsync()) { values.Add(Convert.ToInt32(row.GetValue(0))); }
+        return values.ShouldHaveSingleItem();
+    }
+
+    private sealed class PausedStrategy : GraphStorageStrategy
+    {
+        private readonly CreatePause _pause;
+
+        internal PausedStrategy(CreatePause pause)
+        {
+            _pause = pause;
+        }
+
         public override GraphStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
         {
-            var files = pause.OpenFiles(false);
-            return GraphStorage.Create(files.Data, files.Journal, files.Backup, databaseName, StorageCommitDurability.None);
+            var files = _pause.OpenFiles();
+            return GraphStorage.Create(files.Data, files.Journal, files.Backup, databaseName, _pause.Durability);
         }
 
         public override GraphStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false) => throw new NotSupportedException();

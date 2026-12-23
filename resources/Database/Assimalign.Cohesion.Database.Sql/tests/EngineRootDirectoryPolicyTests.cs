@@ -107,11 +107,7 @@ public sealed class EngineRootDirectoryPolicyTests
     [InlineData("graph.bak", true)]
     [InlineData("blob.log", true)]
     [InlineData("blob.bak", true)]
-    [InlineData("catalog.dat", true)]
-    [InlineData("catalog.log", true)]
-    [InlineData("catalog.bak", true)]
-    [InlineData("sql.create", true)]
-    [InlineData("catalog.foreign", false)]
+    [InlineData("sql.foreign", false)]
     [InlineData("foreign.log", false)]
     [InlineData("SQL.log", false)]
     public void FindForeignEntry_InterruptedFileSet_ShouldRecognizeExactFileNames(string file, bool expected)

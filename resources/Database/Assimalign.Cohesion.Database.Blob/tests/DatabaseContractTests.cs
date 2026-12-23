@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Blob;
@@ -15,19 +16,48 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
+    private const string offlineCode = "CB06002";
     private static string DataSet => "blob";
+    private static long UnfinishedGeneration => 0;
+    private static int PagesAtFirstCommit => 0;
+    private static string CreationRefusalCode(bool absent, bool restartable)
+        => "CB06004";
+
     private static ProtocolMessageFamily Family => BlobProtocol.Family;
     private static BlobDatabaseEngineBuilder CreateBuilder() => BlobDatabaseEngine.CreateBuilder("contracts");
 
     private static DatabaseServer CreateServer(BlobDatabaseEngine engine, InMemoryConnectionListener listener)
         => BlobDatabaseServer.Create(engine, new() { Listener = listener });
 
-    private sealed class PausedStrategy(CreatePause pause) : BlobStorageStrategy
+    private static async Task WriteDataAsync(BlobDatabase database)
     {
+        await using var session = await database.CreateSessionAsync();
+        var container = await session.CreateContainerAsync("items");
+        await using var stream = await container.OpenWriteAsync("seven");
+        stream.WriteByte(7);
+    }
+
+    private static async Task<int> ReadDataAsync(BlobDatabase database)
+    {
+        await using var session = await database.CreateSessionAsync();
+        var container = await session.GetContainerAsync("items");
+        await using var stream = await container.OpenReadAsync("seven");
+        return stream.ReadByte();
+    }
+
+    private sealed class PausedStrategy : BlobStorageStrategy
+    {
+        private readonly CreatePause _pause;
+
+        internal PausedStrategy(CreatePause pause)
+        {
+            _pause = pause;
+        }
+
         public override BlobStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
         {
-            var files = pause.OpenFiles(false);
-            return BlobStorage.Create(files.Data, files.Journal, files.Backup, databaseName, StorageCommitDurability.None);
+            var files = _pause.OpenFiles();
+            return BlobStorage.Create(files.Data, files.Journal, files.Backup, databaseName, _pause.Durability);
         }
 
         public override BlobStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false) => throw new NotSupportedException();

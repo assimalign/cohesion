@@ -14,8 +14,8 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized. The names include the five sets'
-.dat/.log/.bak files and SQL's catalog.dat/catalog.log/catalog.bak and sql.create.
+one holding only files of an interrupted create or drop is also recognized. Those names
+use the same five stems and the extensions .dat, .log and .bak.
 The default .cohesion-temp directory is
 recognized by name; this model has no configurable temp directory.
 .DS_Store files are recognized. Other root entries, including reparse points, are foreign.
@@ -89,7 +89,7 @@ because it records no admission waits. Production cancellation and writer lockin
 The preflight decodes owner-zero catalog metadata through Storage's recovered read-only view,
 including the catalog record version refusal. Chunk pages have no independent open-time format
 gate. Cache has no persisted-format open gate.
-A refusal preserves data, journals, backups, catalog files and sidecars byte for byte, including
+A refusal preserves the data, journal and backup files byte for byte, including
 committed and uncommitted crash records. Acceptance discards the probe, opens the original files
 and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
 its journal before the gate reads it. No format version or diagnostic identity changes.
@@ -212,8 +212,7 @@ A detached write-back completion wakes collection without advancing other databa
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
 share one critical section. Provisional and published storage share a flush lane in SQL and
-KeyValuePair. SQL also waits for any outstanding provisional catalog flush before flushing
-that catalog itself. The provisional collection path rechecks later registrations.
+KeyValuePair. The provisional collection path rechecks later registrations.
 
 Disposal continues joining every lane before storage closes. Root event 36 names each database
 and worker kind still running, once per second while disposal waits. **Open owner question:
@@ -496,10 +495,8 @@ File-backed databases use `<RootPath>/<storage name>/blob.dat`, `blob.log`, and 
 where the storage name is the invariant lower case of the database's name (#1392). Database names
 compare ignoring case, so every spelling of a name reaches that one directory on every OS: on Linux
 an open of `SALES` finds `sales`, a create of `SALES` after `sales` is refused as existing, and a
-drop of `SALES` drops `sales`. Before #1392 the engine scanned the root for a directory whose name
-matched ignoring case, which cost a scan per open and was ambiguous when `sales` and `Sales` both
-existed on a case-sensitive file system; now the directory is a pure function of the name
-(`DatabaseFileNames`, shared with every model; the area design, §3.3, has the reasoning). A name
+drop of `SALES` drops `sales`. Every model uses the same mapping in
+`DatabaseFileNames` (see §3.3 of the area design). A name
 follows the area's one rule, with the same verdict on every OS: 1 to 128 ASCII letters, digits,
 `_`, `-` and `.`; no leading, trailing or doubled dot; no Windows device name before the first
 dot. Database enumeration includes persisted databases and opens them through recovery; health
@@ -542,9 +539,8 @@ lost acknowledged commits. No sidecar is silently recreated, even beside an empt
 database. Preserve ambiguous files and restore a complete backup. This follows Neo4j's
 missing-log refusal (community/configuration/src/main/java/org/neo4j/configuration/GraphDatabaseSettings.java:697-698;
 community/kernel/src/main/java/org/neo4j/kernel/recovery/Recovery.java:1146-1153).
-A declaration can restart with any subset of the three files when the data file is
-absent or at most one page and the journal and backup are absent or empty. This
-includes empty sidecars alone and every intermediate step of a stopped restart.
+Before any header slot verifies, only a declared create can start over, subject to
+the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create).
 Explicit open and create name `DropDatabaseAsync` then `CreateDatabaseAsync`.
 With surviving sidecar bytes and no data file, finish a known drop or preserve all
 files and restore the complete set from backup. A clean-close journal beside a
@@ -1645,8 +1641,7 @@ The Catalog component is internal to `Assimalign.Cohesion.Database.Blob` and liv
 
 The catalog keeps container definitions and blob properties as first-class versioned records.
 It shares one Blob.Storage file set and one TransactionCoordinator with the content chains.
-This gives metadata and content a single commit decision, including after a crash. There is
-no independent catalog transaction and no separate catalog journal.
+This gives metadata and content a single commit decision, including after a crash.
 
 The catalog and storage components live in `Database.Blob`. Arrows below show their
 internal dependencies and references to shared kernel packages.

@@ -13,6 +13,7 @@ internal sealed class GroupCommitRecorder : EventListener
 {
     private readonly ConcurrentQueue<EventWrittenEventArgs> _events = new();
 
+    internal Action<string>? Checkpointed { get; set; }
     internal Action<string>? Flushed { get; set; }
 
     internal int FlushCount(string database) => Count(database, 8);
@@ -32,6 +33,7 @@ internal sealed class GroupCommitRecorder : EventListener
 
     protected override void OnEventWritten(EventWrittenEventArgs eventData)
     {
+        if (eventData.EventId == 6 && eventData.Payload?[0] is string name) { Checkpointed?.Invoke(name); }
         if (eventData.EventId is 8 or 9) { _events?.Enqueue(eventData); }
         if (eventData.EventId == 8 && eventData.Payload?[0] is string database) { Flushed?.Invoke(database); }
     }

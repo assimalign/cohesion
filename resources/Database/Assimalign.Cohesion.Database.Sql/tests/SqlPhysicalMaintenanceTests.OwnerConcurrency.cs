@@ -159,7 +159,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem().Definition.Name.ShouldBe("ix");
             guard.IsCancellationRequested.ShouldBeFalse();
         }
-        finally { gate.JournalSizeLimit = 0; holder.Dispose(); SqlTestCatalog.Checkpoint(database); }
+        finally { gate.JournalSizeLimit = 0; holder.Dispose(); database.Coordinator.Checkpoint(CancellationToken.None); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Index callbacks observe complete catalog publications (#1808)")]

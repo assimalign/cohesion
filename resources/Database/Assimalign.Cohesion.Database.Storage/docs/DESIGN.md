@@ -14,8 +14,8 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized. The names include the five sets'
-.dat/.log/.bak files and SQL's catalog.dat/catalog.log/catalog.bak and sql.create.
+one holding only files of an interrupted create or drop is also recognized. Those names
+use the same five stems and the extensions .dat, .log and .bak.
 The default .cohesion-temp directory is
 recognized by name in every model. Sql also recognizes its configured temp directory and
 ancestors under the root, using Path.GetRelativePath's platform comparison; the other four
@@ -94,11 +94,12 @@ then releases it before disposing children, continuing after close failures. Cal
 hold a storage page latch across these calls. An unrelated statement can read, cancel, dispose
 or create a run while another statement is blocked in page I/O.
 
-File engines keep the conservative floor: 2.54 GiB per open database at default options. For
-N = max(1, published database count), C = 1 MiB + N * (BufferPoolCapacity + 128 * 8192 +
-2 * (JournalSizeLimit + JointBracketBytes(32, 0))); floor = C + max(1 MiB, ceil(C / 4)), saturating
-on overflow. A refused spill preserves database headroom. An in-memory engine has no journals
-on the temporary volume and uses the 1 MiB minimum.
+The SQL engine reserves free space for each published database, counting at least one.
+Each contributes its buffer pool capacity, journal cap and one reclamation bracket
+(`SqlCopyBudget.BracketBytes(SqlTableReclamation.BatchSize, 0)`). For their sum plus 1 MiB,
+`TempFreeSpaceFloor` reserves another quarter, rounded up, with a minimum addition of 1 MiB.
+The result saturates on overflow. A refused spill preserves database headroom. An in-memory
+engine uses the 1 MiB minimum because it has no journal on the temporary volume.
 
 Files are lazy, delete-on-close, sequential-scan and opened with FileShare.Delete only. The run
 caches its handle once. A directory belongs to one spilling engine: two engines over one root
@@ -432,11 +433,25 @@ Cohesion throws immediately rather than deferring the cursor's out-of-bounds fla
 
 ### Page 0: the identity block and two alternating header slots
 
+`InitializeNew` reserves page 0 and extends the data file to two pages. It writes
+the empty owner-zero data page at page 1, flushes, writes the identity and
+generation-one slot at page 0, then flushes again. The journal receives no
+record until both flushes succeed. Synchronous and grouped durability sync each
+flush. With `None` the writes are drained without a durability guarantee. Under
+durable policies a verified header proves that the first data page reached the
+medium before the header. The [restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create)
+uses that evidence even when the file has been cut short.
+
+Each checkpoint counts complete pages from the file length just before the
+data flush that precedes its slot. A page id returned to the free-space map
+after a refused allocation may lie beyond the end of the file. Counting it would
+make an intact file appear short. Open reconstructs the map from the actual file.
+
 `StorageHeaderSlotFormat` in the shared `JournalFormat` module lets Storage and model
 creation checks verify a slot from page-zero bytes. Both require the slot magic, a valid
 CRC-32C, a positive generation, non-negative floors and a consistent anchor description.
 Storage also checks the identity, reads the referenced anchor chain and checks journal
-coverage after a read failure. KeyValuePair reads the slot ranges individually and treats an
+coverage after a read failure. SQL and KeyValuePair read the slot ranges individually and treat an
 unreadable slot as unverified. Storage decides which checkpoint is usable before the model
 checks creation state.
 
@@ -572,8 +587,7 @@ the persisted LSN floor and the chained checkpoint anchor.
   to accept any positive version.
 - **Engines name the database.** Every model engine catches the refusal around its storage
   open and rethrows it with the database's name, as it already does for an index-format
-  refusal. SQL opens two file sets per database and names the one refused in its format
-  exception, which its server forwards to the client.
+  refusal. The SQL server forwards the format exception to the client.
 - **Journal frames are fenced too.** A frame whose length, magic and CRC-32C verify but whose
   version byte differs from 5 belongs to another format. The reader refuses it with
   `StorageFormatException` (naming the frame's position) instead of stopping there as if it
@@ -897,9 +911,8 @@ third of the 4,096-page rate ("Measurements").
   eviction rents one private page image, and a flush reuses one image for its whole pass.
   Pending loads reserve frames within the same capacity rather than allocating an
   unbounded second buffer set. An open database costs up to about 33 MiB of pool memory
-  at default capacity. SQL also has a 128-page (1 MiB) catalog pool, for about 34 MiB in
-  total. Each journal has two retained buffers of 64 KiB to 1 MiB (up to 2 MiB per
-  journal, 4 MiB across SQL's two journals, #1276). In memory the database also holds
+  at default capacity. The journal has two retained buffers of 64 KiB to 1 MiB
+  (up to 2 MiB per database, #1276). In memory the database also holds
   its data and journal. The journal
   is bounded by the checkpoint size ("Checkpoint triggers"), but its buffer is a `MemoryStream`'s,
   which doubles as it grows: when the journal passes 256 MiB the buffer becomes 512 MiB until the
@@ -1159,7 +1172,8 @@ object ids, so a table scan stops decoding the whole database.
   commit protocol; interrupted frees undo, durable frees are skipped on reopen. Neither the
   storage format nor the B-tree node layout changes. SQL format 11 gates its required index tags
   and catalog kind-14 intent. The SQL worker supplies the reader horizon and immutable retired
-  identity; storage supplies bounded physical reclamation, without a database apply gate.
+  identity. The worker holds the storage gate for each bounded reclamation bracket and
+  releases it before confirming the bracket and retiring the intent.
 - **A page on the free list is never write-locked.** Both commit and rollback
   release the bracket's write locks and mark it inactive under the transaction lock.
   In the same hold, Storage takes the owner lock, removes each released page's
@@ -1325,7 +1339,7 @@ Neo4j `54a7dcf7c25` and RavenDB `83399cb8bc8`.
   (`NBuffers / 32`, `xlog.c:5248`; Neo4j's `db.tx_log.buffer.size` is 512 KiB to 4 MiB,
   `community/configuration/src/main/java/org/neo4j/configuration/GraphDatabaseSettings.java:679-684`).
   It never shrinks: the append and spare/draining buffers retain at most 2 MiB per open
-  journal, 4 MiB for SQL's data and catalog file sets together. A full buffer
+  journal. A full buffer
   is written out in
   one call before the next frame is encoded. A frame larger than 1 MiB (an operation record of
   that size; no page image is) is written directly after the buffered frames, from a pooled array.
@@ -1460,7 +1474,7 @@ ordinary B-tree space created by splits. User rollback does not shrink the index
 7. **Storage-qualified transaction ownership (#1286).** Every record or page mutation
    validates the bracket's owning Storage by reference before enlisting a latch or taking a pin, lock,
    pre-image or journal record. A foreign bracket throws `StorageTransactionException`
-   with `Code = StorageTransactionErrorCode.ForeignStorage`, naming both storages.
+   with `Code = StorageTransactionErrorCode.ForeignStorage`, naming the originating storage and the target.
    Page write locks hold the bracket object itself, so equal
    sequence numbers from different storages never identify the same lock owner.
    Commit and rollback route through the bracket's immutable owner. The lock order at
@@ -2004,22 +2018,12 @@ caller that tells the causes apart reads the enum, never the message:
   The offline group-flush regression waits for an actual monitor waiter, then verifies a signalled,
   abandoned wait and the offline refusal. Opt-in internal wait records distinguish this from a
   timed-out self-help window; elapsed time is diagnostic and the join has a 30-second hang guard.
-- **Several file sets of one database go offline together.** `Storage.OnOffline` is raised
-  exactly once, with the error, by the call that took the storage offline, before that call
-  returns or throws. SQL wires each storage's hook to the other's
-  `Storage.TakeOffline(error)`, so the second file set goes offline in the same moment and no file
-  of the database changes after the failure. The hook runs outside the journal's lock and the
-  group-commit lock, which is what lets the two handlers run at once without deadlock: neither
-  storage waits on the other's journal (a test runs another thread through the failing journal's
-  lock from inside the hook). It may run under the failing storage's header, transaction or pool
-  lock, so a handler takes other storages offline and ends the database's lock waits
-  (`TransactionCoordinator.AbandonLockWaits`, #1268, which does no lock-table work on the calling
-  thread), and does nothing else. Every path to offline raises it, a failed drain of the append
-  buffer (#1252) and a failed header slot write (#1268) included. Before the #1243 review
-  SQL spread the state only when something next read it, and in between the page
-  write-back and journal-flush workers, which visit storages directly, kept writing the other
-  file set (a probe saw the catalog's data file rewritten within one write-back interval of a
-  data-journal fsync failure).
+- **Offline notification.** The call taking the storage offline raises `Storage.OnOffline`
+  exactly once with the error, before returning or throwing. The hook runs outside
+  the journal and group-commit locks but can hold the storage's header, transaction
+  or pool lock. Every engine ends lock waits through `TransactionCoordinator.AbandonLockWaits`,
+  which does no lock-table work on the calling thread. Every path to offline raises
+  the hook, including a failed append-buffer drain or header slot write.
 - **Only a reopen brings it back.** Disposing an offline storage writes nothing; opening the file
   set again runs recovery over the journal as the media holds it. Every engine lists an offline
   database in `DatabaseEngine.OfflineDatabases`, and `Database.Hosting` reports the application
@@ -2056,10 +2060,9 @@ Exception)` is that entry point:
   `CK06002` message reads "The
   storage is offline: {reason} (last failure: {message}). Its engine stopped retrying, …".
 - **Everything else is the offline storage of #1243.** The journal latches the error under its
-  lock, the group-commit waiters are released, `OnOffline` is raised once (so a second file set
-  goes offline and the database's lock waits end), nothing more is written to either file,
-  closing included, and only a reopen, whose recovery reads the journal, brings the file set
-  back. Nothing about the media is unknown here, unlike after a failed fsync, so the reopen's
+  lock, the group-commit waiters are released, `OnOffline` is raised once and
+  the database's lock waits end. Nothing more is written, including at close. Only a
+  reopen, whose recovery reads the journal, brings the file set back. Nothing about the media is unknown here, unlike after a failed fsync, so the reopen's
   recovery replays an intact journal; the latch is the same so that no engine path can write to a
   database it gave up on. A storage already offline returns `false` and keeps its first error.
 - **The engine calls it on a thread of its own, never a background worker's.** The latch is
@@ -2295,19 +2298,17 @@ Recovery never replays onto page 0 either: nothing journals it, so an image of i
 An open over a data stream whose `CanWrite` is false is a recovered read-only view. The existing
 model storage factories own these streams; no new public interface or producer-to-consumer
 visibility grant is needed. When journal analysis finds applicable page records, engines
-gate the recovered view before physical recovery. KeyValuePair borrows its three open
-streams through read-only wrappers with independent cursors. It also probes an initial
-header or a request to finish bootstrap. Other engines open read-only handles and
-dispose the probes before opening the originals for physical recovery. SQL skips the
-probe only when both sets need no recovery. Its catalog gates precede the data probe.
+gate the recovered view before physical recovery. SQL and KeyValuePair borrow the open
+streams through read-only wrappers with independent cursors. They also probe when no
+slot proves a generation above one or a declaration asks to resume bootstrap. Other
+engines open read-only handles and dispose the probes before opening the files for writing.
 
 Without applicable records the writable open can run the gates directly. Empty physical
 plans write nothing, `checkpointOnOpen` is false, and an unwritten store writes nothing
 on disposal. The source-shared JournalFormat module provides the frame reader and analysis.
 The preliminary scan stops at the first full image of an existing page above zero. Only
 journals without such an image need full analysis. It checks
-cancellation between frames, including SQL's open token, and never masks a
-catalog refusal with a data I/O failure. An anchor-only journal conservatively retains the probe.
+cancellation between frames, including SQL's open token. An anchor-only journal conservatively retains the probe.
 Custom internal strategies without a raw-source precheck conservatively retain it too. Refusal,
 cancellation and probe disposal issue no writes, truncation, checkpoint, backup or sidecar creation.
 A read failure retains its existing I/O/corruption identity. A probe mutation is API misuse and
@@ -2346,9 +2347,9 @@ allocator/owner and analysis identity state is unchanged from physical recovery:
 transaction identities and distinct journal page identities, with no retained payloads. Scan workspace is a returned 256 KiB journal chunk (or one larger frame), one page-header buffer and an optional 8 KiB page
 for existing owner-scan checksum verification. Model-decoded catalog
 metadata follows the gate-read pages. No journal-size cap refuses an otherwise openable database;
-there is no temporary file and no dependence on query spill. In-memory preflights borrow closed
-MemoryStream buffers through non-writable views; they do not copy whole databases or journals.
-SQL's private block overlay has been removed in favor of this one mechanism.
+there is no temporary file and no dependence on query spill.
+SQL and KeyValuePair borrow the streams prepared for the in-memory open. The other
+models borrow closed `MemoryStream` buffers through non-writable views.
 
 A probe is invisible to Storage lifecycle telemetry: no HeaderReadFallback, RecoveryStart,
 RecoveryStop, JournalTailLost, open/close counting or current-storages gauge transition. Only the
@@ -2367,23 +2368,18 @@ Paths use `<project>/...` as shorthand for
 | Shared Indexing | `Indexing/src/BTreeIndexManager.cs` EnsureFormat and `Indexing/src/BTreeIndex.cs` EnsureFormat, reading every registered root |
 | Graph | `Graph/src/Storage/GraphStore.cs` EnsureIndexFormat (entity headers via `Graph/src/Internal/Storage/GraphRecordCodec.cs`, registration version at `Graph/src/Storage/GraphStore.Indexes.cs`, roots); `Graph/src/Catalog/GraphCatalog.cs` EnsureFormat (every catalog record version via `Graph/src/Internal/Catalog/GraphCatalogCodec.cs`) |
 | Documents | `Documents/src/Catalog/DocumentCatalog.cs` EnsureIndexFormat (metadata kind/version headers via `Documents/src/Internal/Catalog/DocumentCatalogCodec.cs` EnsureHeader and EnsureVersion; registrations at `Documents/src/Catalog/DocumentCatalog.Indexes.cs`; roots) |
-| SQL, catalog and data | `Sql/src/SqlDatabaseEngine.cs` OpenCatalog (table-extension and index-record versions in `Sql/src/Catalog/SqlCatalog.cs`); `Sql/src/SqlDatabase.cs` ThrowIfFormatIsNotCurrent; `Sql/src/SqlDatabase.cs` EnsureIndexFormats (data roots); shared storage gates on both sets |
+| SQL | `Sql/src/Internal/Engine/Storage/SqlCreation.cs` Load checks catalog record versions via `SqlCatalog.Open`, the format marker, creation state and registered roots via `SqlDatabase.EnsureIndexFormats` |
 | KeyValuePair | `KeyValuePair/src/KeyValueDatabase.cs` checks the entry-space marker and primary registration and root. `KeyValueCreation` checks bootstrap state in the same storage. |
 | Blob | `Blob/src/BlobDatabase.cs` EnsureFormats, decoding owner-zero records with `Blob/src/Internal/Catalog/BlobCatalogCodec.cs` catalog-version gate |
 | Transactions | No model-specific persisted database-open format gate |
 | Cache | No persisted database-open format gate; it owns no storage file set |
-
-SQL's optional ProbeStorage describes interrupted-creation metadata only. A strategy returning
-null still has to honor the readOnly argument of OpenStorage when the preflight is required.
-When preflight is needed, catalog refusals precede even a read-only data open and data header/root
-refusals precede writable catalog opens. Instance-level checks remain as defense in depth and preserve their existing codes.
 
 The probe adds **no durable boundary**. Its boundaries are read header/chains, analyze/index journal,
 scan recovered headers, gate catalog/registrations/roots, dispose, then hand off to the existing
 physical-recovery boundaries. Cancellation or a read fault before handoff leaves the original
 crash image intact. Acceptance uses the same redo, data flush, logical scrub and checkpoint ordering
 as before. Process-exit fixtures leave committed and stolen uncommitted physical
-brackets in every engine, including both SQL file sets. Refusals
+brackets in every engine. Refusals
 compare every file through engine disposal; current-format cases tear journal-covered root stamps
 and data pages and assert exact committed bytes after recovery and a second reopen. Storage tests
 compare every probe page with real recovery over mixed histories and protected anchors; the
@@ -2648,7 +2644,9 @@ PostgreSQL uses:
   `RequestCheckpoint(CHECKPOINT_CAUSE_XLOG)`, `src/backend/access/transam/xlog.c:2358-2367`,
   `2579-2584`).
 - **Time, as a backstop.** `Storage.IsCheckpointDue(interval)` is also true once `interval` has
-  passed since the last checkpoint (or the open) *and* the journal received a record since then.
+  passed since the last checkpoint (or the open) *and* the journal has work
+  beyond that checkpoint. Even when the engine defers checkpointing on open,
+  a journal ending at its recovered checkpoint sets the idle baseline.
   An idle storage is not checkpointed by time, as PostgreSQL skips a checkpoint when no important
   WAL was written since the last one (`CreateCheckPoint`,
   `src/backend/access/transam/xlog.c:7759-7775`); its timer is `checkpoint_timeout`
@@ -2721,8 +2719,8 @@ collects that mark; autonomous progress is required before that collection.
 The coordinator and all remaining normal-operation raw brackets now share
 TransactionCheckpointInterlock per storage: SQL catalog writes (including allocation, definitions,
 script receipts, renames and TRUNCATE), KeyValuePair catalog writes, and SQL table
-reclamation. KeyValuePair catalog writes enter the data gate. SQL's catalog gate
-operates independently of its data gate. Blob chunk and catalog writes use ApplyStatementAsync and retain that
+reclamation. SQL and KeyValuePair catalog brackets use the same gate as statements.
+Blob chunk and catalog writes use ApplyStatementAsync and retain that
 route. Transactions event 21 attributes every event-15 deferral to its holder class and optional
 owner. A semaphore permit reserved for a descheduled waiter is attributed when that admission
 publishes its class; it is not reported as an unidentified raw bracket. Maintenance, undo and
@@ -3007,7 +3005,7 @@ managed memory.
 **How it was found.** A diagnostic build moved every page buffer into native memory
 flanked by large no-access reservations, so a write outside a page faults at the
 writing instruction instead of corrupting a neighbour. The fault moved to
-`SlottedPage.UpdateSlot`, inside the catalog's `UpsertRecord`. A single-threaded loop of
+`SlottedPage.UpdateSlot`, inside a catalog record update. A single-threaded loop of
 `ADD COLUMN` / `DROP COLUMN` with no writers at all then crashed between cycle 50 and
 100: concurrency only changed the timing.
 
@@ -3023,8 +3021,7 @@ allocated each `BufferEntry` immediately after its 8 KiB buffer (measured: the o
 starts 8 bytes after the buffer's last byte, its LRU-node reference about 24 bytes
 after), so the overflow overwrote the entry's `Node` reference; the very next `Pin` of
 that page — the commit's after-image capture — handed the garbage reference to
-`LinkedList.Remove`. Neither a missing lock nor state shared between the catalog and
-data storages was involved, and the pin/unpin/recycle lifecycle was intact.
+`LinkedList.Remove`. The page locking and pin/unpin/recycle lifecycle were intact.
 
 **The fix** removes the cause and the class: relocation requires the whole record in
 free space and leaves the page untouched otherwise (the catalog then relocates the

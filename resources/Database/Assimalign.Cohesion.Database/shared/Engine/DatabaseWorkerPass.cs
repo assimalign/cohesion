@@ -91,11 +91,11 @@ internal sealed class DatabaseWorkerPass
     }
 
     // These are the model predicate's inputs, captured independently of its return value.
-    // Storage due flags include the storage's size and time backstops; the lengths and
-    // thresholds are diagnostic samples that can change concurrently with the predicate.
-    internal readonly record struct DueState(bool Closed, bool DataDue, bool CatalogDue,
-        long DataLength, long DataThreshold, long CatalogLength = 0, long CatalogThreshold = 0)
+    // The due flag includes the storage's size and time backstops. The journal length
+    // and threshold are diagnostic samples that can change concurrently with the predicate.
+    internal readonly record struct DueState(bool Closed, bool DataDue,
+        long DataLength, long DataThreshold)
     {
-        internal bool IsDue => !Closed && (DataDue || CatalogDue);
+        internal bool IsDue => !Closed && DataDue;
     }
 }

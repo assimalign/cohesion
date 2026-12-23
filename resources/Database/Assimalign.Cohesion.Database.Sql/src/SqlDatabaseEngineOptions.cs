@@ -96,9 +96,9 @@ public sealed class SqlDatabaseEngineOptions
     /// Unix directories are created 0700, files 0600; group/other-writable directories are refused.
     /// On Windows an explicit directory keeps its inherited ACL. Data is unencrypted. Unix runs survive a kill until the next sweep; Windows
     /// deletes runs on process exit. Power loss can leave runs on every OS. OS backups of RootPath can capture live temp files.
-    /// File engines reserve 2.54 GiB per open database at defaults. For N = max(1, open databases),
-    /// C = 1 MiB + N * (BufferPoolCapacity + 128 * 8192 + 2 * (JournalSizeLimit +
-    /// reclamation bracket bytes for 32 rows)), the floor is C + max(1 MiB, ceil(C / 4)).
+    /// File engines reserve about 1.29 GiB per open database at defaults. For N = max(1, open databases),
+    /// C = 1 MiB + N * (BufferPoolCapacity + resolved JournalSizeLimit +
+    /// reclamation bracket bytes for 32 pages), the floor is C + max(1 MiB, ceil(C / 4)).
     /// An in-memory engine reserves only 1 MiB on this volume.</remarks>
     public FileSystemPath? TempDirectory { get; set; }
 
@@ -121,7 +121,7 @@ public sealed class SqlDatabaseEngineOptions
     public long? StatementTempSpaceQuota { get; set; }
 
     /// <summary>
-    /// Gets or sets the checkpoint time backstop: the longest a file set (data or catalog) whose
+    /// Gets or sets the checkpoint time backstop: the longest a database whose
     /// journal received records waits for a checkpoint, which durably flushes its pages and
     /// truncates its journal. Defaults to 5 minutes, PostgreSQL's <c>checkpoint_timeout</c>;
     /// under load <see cref="CheckpointJournalSize"/> triggers checkpoints first. An idle file set
@@ -193,12 +193,11 @@ public sealed class SqlDatabaseEngineOptions
 
     /// <summary>
     /// Gets or sets the buffer pool capacity of each database's data file set, in bytes: a whole
-    /// number of 8 KiB pages, at least 1 MiB. Defaults to 32 MiB (4,096 pages). The catalog file
-    /// set keeps a fixed 1 MiB pool.
+    /// number of 8 KiB pages, at least 1 MiB. Defaults to 32 MiB (4,096 pages).
     /// </summary>
     /// <remarks>
     /// The pool allocates its page buffers as pages are first loaded, so a database costs up to
-    /// this much memory, plus the 1 MiB catalog pool and about 160 bytes of bookkeeping per
+    /// this much memory, plus about 160 bytes of bookkeeping per
     /// resident page (0.6 MiB at 4,096 pages), once it touched that many pages. A 4 MiB index did not fit the previous 128-page
     /// default, and random inserts into it paid a steal and a reload per touch (#1236, #1254).
     /// </remarks>

@@ -34,8 +34,7 @@ public sealed class SqlStorageOperationsTests
     /// <summary>
     /// The commit's journal fsync fails: the caller gets the unconfirmed commit, and from then on
     /// every operation — a new session, a statement, BEGIN, COMMIT and ROLLBACK of an open
-    /// transaction, over the wire too — is refused with CS04004, and nothing reaches either file
-    /// set, while the background workers run and when the sessions close. Reopening the database
+    /// transaction, over the wire too — is refused with CS04004, and nothing reaches the files, while the background workers run and when the sessions close. Reopening the database
     /// runs recovery, which keeps the commit when its record's bytes survived and drops it when
     /// they were lost with the failed fsync; the open transaction is aborted either way.
     /// </summary>
@@ -74,21 +73,16 @@ public sealed class SqlStorageOperationsTests
         }
 
         var dataAtTheFailure = strategy.Capture(name);
-        var catalogAtTheFailure = strategy.Capture(name, catalog: true);
 
-        // The catalog file set went offline with the data set, before anything read either
-        // state: the storage's own flag, not the instance's. Every worker then runs a pass, with a
-        // checkpoint due by size, before any session operation.
-        bool catalogOfflineAtOnce = database.CatalogStorage.IsOffline;
+        // Inspect the storage flag before any session operation, then force a worker pass.
+        bool offlineAtOnce = database.DataStorage.IsOffline;
         database.DataStorage.CheckpointJournalSize = 1;
-        database.CatalogStorage.CheckpointJournalSize = 1;
         foreach (var worker in harness.Engine.Workers.OfType<DatabaseEngineWorker>())
         {
             worker.RunIteration(CancellationToken.None).ShouldBeTrue(worker.Fault?.ToString());
         }
 
         var dataAfterTheWorkers = strategy.Capture(name);
-        var catalogAfterTheWorkers = strategy.Capture(name, catalog: true);
         var refusals = new List<DatabaseOfflineException>
         {
             await Should.ThrowAsync<DatabaseOfflineException>(async () => await database.CreateSessionAsync()),
@@ -113,7 +107,6 @@ public sealed class SqlStorageOperationsTests
         await session.DisposeAsync();
         bool offlineAfterTheClose = database.IsOffline;
         var dataBeforeTheReopen = strategy.Capture(name);
-        var catalogBeforeTheReopen = strategy.Capture(name, catalog: true);
 
         var reopened = await harness.Engine.OpenDatabaseAsync(name);
         await using var observer = await reopened.CreateSessionAsync();
@@ -139,17 +132,13 @@ public sealed class SqlStorageOperationsTests
 
         staleCommit.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
 
-        // Assert: nothing reached either file set after the failure, from the workers or the close.
-        catalogOfflineAtOnce.ShouldBeTrue();
+        // Assert: nothing reached the files after the failure, from the workers or the close.
+        offlineAtOnce.ShouldBeTrue();
         dataAfterTheWorkers.Data.ShouldBe(dataAtTheFailure.Data);
         dataAfterTheWorkers.Journal.ShouldBe(dataAtTheFailure.Journal);
-        catalogAfterTheWorkers.Data.ShouldBe(catalogAtTheFailure.Data);
-        catalogAfterTheWorkers.Journal.ShouldBe(catalogAtTheFailure.Journal);
         offlineAfterTheClose.ShouldBeTrue();
         dataBeforeTheReopen.Data.ShouldBe(dataAtTheFailure.Data);
         dataBeforeTheReopen.Journal.ShouldBe(dataAtTheFailure.Journal);
-        catalogBeforeTheReopen.Data.ShouldBe(catalogAtTheFailure.Data);
-        catalogBeforeTheReopen.Journal.ShouldBe(catalogAtTheFailure.Journal);
 
         // Assert: the reopen is a new, online instance, and recovery decided.
         reopened.ShouldNotBeSameAs(database);
@@ -158,14 +147,11 @@ public sealed class SqlStorageOperationsTests
     }
 
     /// <summary>
-    /// The data set's journal fsync fails on a commit while the catalog set holds pages the
-    /// write-back worker would write. With no engine call in between, the catalog set is already
-    /// offline, and a pass of every worker changes neither of its files. A second database in the
-    /// same engine, whose DDL left the same kind of dirty catalog pages, shows the pass would have
-    /// written them (#1243).
+    /// A failed flush stops writes immediately. Dirty catalog pages on another database
+    /// on the same engine prove that the worker pass would have written those pages.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: a failed data journal fsync stops the catalog file set at once, before any engine call")]
-    public async Task Commit_DataJournalFsyncFails_ShouldStopTheCatalogFileSetAtOnce()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: a failed fsync stops writes before the next engine call")]
+    public async Task Commit_JournalFsyncFails_ShouldStopWriteBackAtOnce()
     {
         // Arrange: quiet workers, so only the passes the test runs write anything back.
         const string name = "data-fails";
@@ -192,35 +178,33 @@ public sealed class SqlStorageOperationsTests
             unspent = failures.Remaining;
         }
 
-        bool catalogOfflineAtOnce = database.CatalogStorage.IsOffline;
-        var catalogAtTheFailure = strategy.Capture(name, catalog: true);
-        var controlCatalogBefore = strategy.Capture(control, catalog: true);
-        database.CatalogStorage.CheckpointJournalSize = 1;
+        bool offlineAtOnce = database.DataStorage.IsOffline;
+        var atTheFailure = strategy.Capture(name);
+        var controlBefore = strategy.Capture(control);
+        database.DataStorage.CheckpointJournalSize = 1;
         foreach (var worker in engine.Workers.OfType<DatabaseEngineWorker>())
         {
             worker.RunIteration(CancellationToken.None).ShouldBeTrue(worker.Fault?.ToString());
         }
 
-        var catalogAfterTheWorkers = strategy.Capture(name, catalog: true);
-        var controlCatalogAfter = strategy.Capture(control, catalog: true);
+        var afterTheWorkers = strategy.Capture(name);
+        var controlAfter = strategy.Capture(control);
 
         // Assert
         unspent.ShouldBe(0);
-        catalogOfflineAtOnce.ShouldBeTrue();
-        catalogAfterTheWorkers.Data.ShouldBe(catalogAtTheFailure.Data);
-        catalogAfterTheWorkers.Journal.ShouldBe(catalogAtTheFailure.Journal);
-        controlCatalogAfter.Data.ShouldNotBe(controlCatalogBefore.Data);
+        offlineAtOnce.ShouldBeTrue();
+        afterTheWorkers.Data.ShouldBe(atTheFailure.Data);
+        afterTheWorkers.Journal.ShouldBe(atTheFailure.Journal);
+        controlAfter.Data.ShouldNotBe(controlBefore.Data);
         controlDatabase.IsOffline.ShouldBeFalse();
     }
 
     /// <summary>
-    /// The catalog set's journal fsync fails during a DDL statement. The data set goes offline in
-    /// the same moment: with no engine call in between a pass of every worker changes neither of
-    /// its files, and a transaction that wrote before the failure cannot commit. The DDL itself is
-    /// unconfirmed, not refused: its catalog commit record was written (#1243).
+    /// A failed DDL commit fences the database before the next engine call. The workers
+    /// cannot write, and a transaction that wrote before the failure cannot commit.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: a failed catalog journal fsync stops the data file set at once and refuses a pending commit")]
-    public async Task Ddl_CatalogJournalFsyncFails_ShouldStopTheDataFileSetAtOnce()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: a failed DDL flush stops writes and refuses a pending commit")]
+    public async Task Ddl_JournalFsyncFails_ShouldRefusePendingCommit()
     {
         // Arrange: dirty data pages, and a transaction with a pending write.
         const string name = "catalog-fails";
@@ -234,10 +218,10 @@ public sealed class SqlStorageOperationsTests
         var pending = await other.BeginTransactionAsync();
         await other.ExecuteAsync("INSERT INTO t (id, val) VALUES (4, 4)");
 
-        // Act: the catalog journal's fsync fails while CREATE TABLE commits its catalog bracket.
+        // Act: the journal's fsync fails while CREATE TABLE commits its catalog bracket.
         DatabaseTransactionCommitUnconfirmedException ddl;
         int unspent;
-        using (var failures = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1, databaseName: name, catalog: true))
+        using (var failures = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1, databaseName: name))
         {
             ddl = await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () =>
                 await session.ExecuteAsync("CREATE TABLE u (id INT NOT NULL)"));
@@ -268,7 +252,7 @@ public sealed class SqlStorageOperationsTests
     }
 
     /// <summary>
-    /// A DDL statement commits several durable brackets in the catalog and data file sets. Each
+    /// A DDL statement commits several durable brackets. Each
     /// of its journal fsyncs fails in turn, with the record bytes surviving, and the database is
     /// reopened. Whatever part of the statement the reopen keeps, the caller was told the outcome
     /// is unconfirmed, never that the statement was refused: a caller told "refused" would not
@@ -415,31 +399,21 @@ public sealed class SqlStorageOperationsTests
 
         var offlineError = failed.DataStorage.OfflineError.ShouldNotBeNull();
 
-        // Another statement holds the apply gate and an old snapshot. DROP must finish while
-        // reclamation waits for that snapshot, without acquiring the apply gate.
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var released = new Release(() => release.TrySetResult());
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var holder = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        var holding = database.Coordinator.ApplyStatementAsync<bool>(holder, async _ =>
-        {
-            entered.SetResult();
-            await release.Task;
-            return true;
-        }, durable: false).AsTask();
-        await entered.Task.WaitAsync(timeout.Token);
+        // An older statement fences reclamation without holding the write gate.
         await using var ddl = await database.CreateSessionAsync();
         ulong owner = database.Catalog.Tables.Single().ObjectId;
-        var drop = ddl.ExecuteAsync("DROP TABLE t", cancellationToken: timeout.Token).AsTask();
-        await drop.WaitAsync(timeout.Token);
-        bool catalogCommitted = !database.Catalog.TryGetTable("dbo", "t", out _);
-        database.TableReclamation.ReclaimedPages.ShouldBe(0);
+        long epoch = database.TableReclamation.EnterStatement();
+        bool catalogCommitted;
+        try
+        {
+            await ddl.ExecuteAsync("DROP TABLE t", cancellationToken: timeout.Token).AsTask().WaitAsync(timeout.Token);
+            catalogCommitted = !database.Catalog.TryGetTable("dbo", "t", out _);
+            database.TableReclamation.ReclaimedPages.ShouldBe(0);
 
-        // Act: storage goes offline after DROP returned; then release the old statement.
-        database.DataStorage.TakeOffline(offlineError);
-        release.SetResult();
-        await Record.ExceptionAsync(async () => await holding.WaitAsync(timeout.Token));
-        await Record.ExceptionAsync(async () => await database.Coordinator.RollbackAsync(holder));
+            // Act: storage goes offline after DROP returned, before reclamation.
+            database.DataStorage.TakeOffline(offlineError);
+        }
+        finally { database.TableReclamation.ExitStatement(epoch); }
         var reopened = await engine.OpenDatabaseAsync(name);
         await using var observer = await reopened.CreateSessionAsync();
 
@@ -447,14 +421,15 @@ public sealed class SqlStorageOperationsTests
         catalogCommitted.ShouldBeTrue();
         (await Scalar(observer, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 't'")).ShouldBe(0L);
         await ReclamationWait.WaitDoneAsync(reopened, [owner], timeout.Token);
-        reopened.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(reopened.DataStorage.PageManager.PageCount - 2);
+        reopened.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(
+            reopened.DataStorage.PageManager.PageCount - 1 - reopened.DataStorage.GetOwnerPages(0).Count);
     }
 
     /// <summary>
     /// A DDL statement whose only durable steps leave nothing a reopened database shows is refused,
     /// not unconfirmed (#1272): here <c>CREATE TABLE</c> has committed its table's identity
-    /// reservation, which persists only the object-id counter, and waits for the statement apply
-    /// gate to build its primary-key tree when the database goes offline. The table could never
+    /// reservation, which persists only the object-id counter, and is about to build its
+    /// primary-key tree when the database goes offline. The table could never
     /// be published, so the caller is told the statement was refused and may retry it. The
     /// reservation did commit: the next table created after the reopen skips its identity.
     /// </summary>
@@ -483,36 +458,28 @@ public sealed class SqlStorageOperationsTests
 
         var offlineError = failed.DataStorage.OfflineError.ShouldNotBeNull();
 
-        // Another statement holds the database's apply gate, so the create reserves its table's
-        // identity in the catalog and then waits to build the primary-key tree.
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var released = new Release(() => release.TrySetResult());
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var holder = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        var holding = database.Coordinator.ApplyStatementAsync<bool>(holder, async _ =>
-        {
-            entered.SetResult();
-            await release.Task;
-            return true;
-        }, durable: false).AsTask();
-        await entered.Task.WaitAsync(_timeout);
+        // Hold CREATE after both identity reservations, before its first tree bracket.
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        database.Catalog.IndexBuildStarted += _ => { entered.Set(); release.Wait(_timeout); };
         await using var ddl = await database.CreateSessionAsync();
-        var create = ddl.ExecuteAsync("CREATE TABLE u (id INT PRIMARY KEY)").AsTask();
-        bool createWaited = !await CompletesWithin(create, TimeSpan.FromMilliseconds(200));
+        var create = DedicatedTestTask.Run(async () => await ddl.ExecuteAsync("CREATE TABLE u (id INT PRIMARY KEY)"));
+        try
+        {
+            entered.Wait(_timeout).ShouldBeTrue();
+            create.IsCompleted.ShouldBeFalse();
 
-        // Act: the database goes offline while the create waits; then the gate is released.
-        database.DataStorage.TakeOffline(offlineError);
-        release.SetResult();
-        await Record.ExceptionAsync(async () => await holding.WaitAsync(_timeout));
+            // Act
+            database.DataStorage.TakeOffline(offlineError);
+        }
+        finally { release.Set(); }
         var refused = await Should.ThrowAsync<DatabaseException>(async () => await create.WaitAsync(_timeout));
-        await Record.ExceptionAsync(async () => await database.Coordinator.RollbackAsync(holder));
         var reopened = await engine.OpenDatabaseAsync(name);
         await using var observer = await reopened.CreateSessionAsync();
         await observer.ExecuteAsync("CREATE TABLE v (id INT NOT NULL)");
 
         // Assert: refused with the offline code, the table absent after the reopen, and the
         // reservation's identity never reused.
-        createWaited.ShouldBeTrue();
         var offline = refused.ShouldBeOfType<DatabaseOfflineException>();
         offline.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         offline.Diagnostics.ShouldContain(d => d.Code == "CS04004");
@@ -673,8 +640,8 @@ public sealed class SqlStorageOperationsTests
         database.Coordinator.NextDeferredUndoRetry.ShouldBeNull();
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Buffer pool: the data file set gets the 32 MiB default and the catalog a 1 MiB pool")]
-    public async Task BufferPoolCapacity_Default_ShouldSizeTheDataFileSetAndKeepTheCatalogSmall()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Buffer pool: the database gets one 32 MiB pool by default")]
+    public async Task BufferPoolCapacity_Default_ShouldSizeOnePool()
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("sql-engine", new SqlDatabaseEngineOptions());
@@ -683,7 +650,7 @@ public sealed class SqlStorageOperationsTests
         // Act & Assert
         new SqlDatabaseEngineOptions().BufferPoolCapacity.ShouldBe(32L * 1024 * 1024);
         database.DataStorage.BufferPoolCapacity.ShouldBe(4096);
-        database.CatalogStorage.BufferPoolCapacity.ShouldBe(SqlDatabaseEngine.CatalogBufferPoolPages);
+        engine.GetStorageSnapshot().ShouldHaveSingleItem().ShouldBeSameAs(database.DataStorage);
         database.DataStorage.CheckpointJournalSize.ShouldBe(256L * 1024 * 1024);
         new SqlDatabaseEngineOptions().CheckpointInterval.ShouldBe(TimeSpan.FromMinutes(5));
     }
@@ -877,20 +844,6 @@ public sealed class SqlStorageOperationsTests
 
     private static async Task<bool> CompletesWithin(Task task, TimeSpan wait)
         => await Task.WhenAny(task, Task.Delay(wait)) == task;
-
-    // Lets a held statement end when a test leaves its scope, a failed assertion included.
-    // Declared after the engine, it runs before the engine's disposal, which waits for that statement.
-    private sealed class Release : IDisposable
-    {
-        private readonly Action _release;
-
-        public Release(Action release)
-        {
-            _release = release;
-        }
-
-        public void Dispose() => _release();
-    }
 
     // Polls a condition the engine's workers make true, for at most the test timeout.
     private static async Task<bool> Eventually(Func<bool> condition)

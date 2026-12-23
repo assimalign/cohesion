@@ -889,7 +889,8 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
             }
             catch (DatabaseNotFoundException)
             {
-                // The name may have been dropped or its creation may never have finished.
+                // Skip a dropped name or an unfinished declared database.
+                // An undeclared unfinished database ends enumeration with the model's refusal.
                 continue;
             }
 

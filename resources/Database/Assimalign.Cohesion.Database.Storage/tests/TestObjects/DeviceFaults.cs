@@ -229,6 +229,8 @@ internal sealed class DeviceFaults
     /// </summary>
     internal void Clear()
     {
+        BeforeDataSync = null;
+        BeforeDataGrowth = null;
         FailPageWrites = false;
         FailNextPageWrites(0);
         FailHeaderWrites = false;
@@ -402,8 +404,19 @@ internal sealed class DeviceFaults
         }
     }
 
+    /// <summary>
+    /// Runs before a durable data flush, including either creation flush.
+    /// </summary>
+    internal Action? BeforeDataSync { get; set; }
+
+    /// <summary>
+    /// Runs before growth of the data file.
+    /// </summary>
+    internal Action? BeforeDataGrowth { get; set; }
+
     private void BeforeDurableDataFlush()
     {
+        BeforeDataSync?.Invoke();
         WaitForDevice(_dataFlushGate, ref _stalledDataFlushes);
     }
 
@@ -502,7 +515,11 @@ internal sealed class DeviceFaults
             _faults.AfterWrite(offset);
         }
 
-        public void SetLength(long length) => _inner.SetLength(length);
+        public void SetLength(long length)
+        {
+            if (!_journal && _faults.BeforeDataGrowth is { } before && length > Length) { before(); }
+            _inner.SetLength(length);
+        }
 
         public void Flush(bool durable)
         {

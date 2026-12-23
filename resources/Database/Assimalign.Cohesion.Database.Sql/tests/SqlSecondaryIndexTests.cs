@@ -174,7 +174,6 @@ public sealed class SqlSecondaryIndexTests : IDisposable
             await CreateAsync(session, 1, count, original);
             await VerifyAsync(database, session, original);
             database.Coordinator.Checkpoint(token);
-            SqlTestCatalog.Checkpoint(database);
         }
 
         IReadOnlyList<BTreeIndexRegistration> expected;

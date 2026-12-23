@@ -87,11 +87,11 @@ public sealed class SqlEnumAlterTests
             await ExecuteAsync(session, "INSERT INTO events(v) VALUES('blue'),('zulu')");
             var snapshot = db.Catalog.CaptureSnapshot();
             var before = snapshot.Domains.Single(d => d.Name == "mood").Enum!;
-            long writes = storage.DataPageWrites("db");
+            long writes = storage.PageWrites("db");
             await ExecuteAsync(session, "ALTER TYPE mood ADD VALUE 'quiet' BEFORE 'blue'");
             await ExecuteAsync(session, "ALTER TYPE mood ADD VALUE 'warm' AFTER 'blue'");
             await ExecuteAsync(session, rename);
-            storage.DataPageWrites("db").ShouldBe(writes);
+            storage.PageWrites("db").ShouldBe(writes);
             var current = db.Catalog.Domains.Single(d => d.Name == "mood").Enum!;
             current.Labels.Select(label => label.Text).ShouldBe(["zulu", "quiet", "sky", "warm", "red"]);
             current.Convert("quiet").Label.Id.ShouldBe(4);
@@ -259,12 +259,12 @@ public sealed class SqlEnumAlterTests
         await ExecuteAsync(session, "CREATE UNIQUE INDEX ix ON events(v)");
         var original = database.Catalog.Domains.Single().Enum!;
         var index = database.Catalog.GetIndexes(database.Catalog.Tables.Single().ObjectId).Single();
-        long writes = storage.DataPageWrites("db");
+        long writes = storage.PageWrites("db");
         using var points = storage.RecordCrashPoints();
         await ExecuteAsync(session, "ALTER TYPE mood " + action);
         points.Dispose();
         session.LastStatementMetrics!.SelfCommits.ShouldBe(1);
-        storage.DataPageWrites("db").ShouldBe(writes);
+        storage.PageWrites("db").ShouldBe(writes);
         database.Catalog.GetIndexes(database.Catalog.Tables.Single().ObjectId).Single().ShouldBeSameAs(index);
         var updated = database.Catalog.Domains.Single().Enum!;
         await VerifyAsync(session, updated, true);

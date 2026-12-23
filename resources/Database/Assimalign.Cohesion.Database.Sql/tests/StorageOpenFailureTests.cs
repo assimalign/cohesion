@@ -14,12 +14,10 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class StorageOpenFailureTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Open: data and catalog I/O failures are coded and permit retry")]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task OpenDatabaseAsync_StorageReadFailure_ShouldCodeAndReleaseFileSets(bool catalog, bool rawIo)
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Open: I/O failures are coded and permit retry")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenDatabaseAsync_StorageReadFailure_ShouldCodeAndReleaseFiles(bool rawIo)
     {
         // Arrange
         var strategy = new FaultInjectingJournalSqlStorageStrategy();
@@ -32,7 +30,7 @@ public sealed class StorageOpenFailureTests
         }
         await database.DisposeAsync();
         Exception cause = rawIo ? new IOException("Injected device failure.") : new StorageIOException("Injected storage failure.");
-        strategy.OpenFailure = isCatalog => isCatalog == catalog ? cause : null;
+        strategy.OpenFailure = cause;
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("test", CancellationToken.None).AsTask());
@@ -55,14 +53,13 @@ public sealed class StorageOpenFailureTests
         }
         count.ShouldBe(1);
     }
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Create: wrapped storage subclasses carry the model code before publication")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CreateDatabaseAsync_WrappedStorageFailure_ShouldCodeAndLeaveUnpublished(bool catalog)
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Create: wrapped storage subclasses carry the model code before publication")]
+    public async Task CreateDatabaseAsync_WrappedStorageFailure_ShouldCodeAndLeaveUnpublished()
     {
         // Arrange
         var cause = new AggregateException(new InvalidOperationException("Other failure."), new StorageTransactionException("Injected create failure."));
-        var strategy = new FaultInjectingJournalSqlStorageStrategy { CreateFailure = isCatalog => isCatalog == catalog ? cause : null };
+        var strategy = new FaultInjectingJournalSqlStorageStrategy { CreateFailure = cause };
         await using var engine = SqlDatabaseEngine.Create("create-failures", new() { StorageStrategy = strategy });
 
         // Act
@@ -74,4 +71,47 @@ public sealed class StorageOpenFailureTests
         engine.TryGetDatabase("test", out _).ShouldBeFalse();
     }
 
+    /// <summary>
+    /// A nested storage failure keeps its commit outcome at either publication entry.
+    /// </summary>
+    /// <param name="create">Whether to create a new database or reopen a closed one.</param>
+    /// <param name="written">Whether the storage appended its commit record.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Engine: Wrapped offline failures preserve the commit outcome")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task PublishDatabase_WrappedOfflineFailure_ShouldPreserveCommitOutcomeAsync(bool create, bool written)
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        using var source = SqlTestCatalog.CreateStorage("source");
+        source.TakeOffline(StorageOfflineCause.RecoveryInterrupted, "Interrupted", new IOException());
+        var offline = source.OfflineError.ShouldNotBeNull();
+        var cause = written ? StorageOfflineException.CommitUnconfirmed(offline) : offline;
+        var wrapped = new AggregateException(new InvalidOperationException(), cause);
+        var strategy = new FaultInjectingJournalSqlStorageStrategy();
+        await using var engine = SqlDatabaseEngine.Create("failures", new() { StorageStrategy = strategy });
+        if (create) { strategy.CreateFailure = wrapped; }
+        else
+        {
+            await (await engine.CreateDatabaseAsync("test", token)).DisposeAsync();
+            strategy.OpenFailure = wrapped;
+        }
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+        {
+            if (create) { await engine.CreateDatabaseAsync("test", token); }
+            else { await engine.OpenDatabaseAsync("test", token); }
+        });
+
+        // Assert
+        if (written) { failure.ShouldBeOfType<DatabaseTransactionCommitUnconfirmedException>(); }
+        else { failure.ShouldBeOfType<DatabaseOfflineException>(); }
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
+        failure.InnerException.ShouldBeSameAs(cause);
+        engine.TryGetDatabase("test", out _).ShouldBeFalse();
+    }
 }

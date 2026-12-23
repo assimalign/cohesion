@@ -55,9 +55,8 @@ representation — model-specific layouts live in the Storage components of each
   decides every unconfirmed commit (PostgreSQL's PANIC on a failed WAL fsync).
   `StorageOfflineException.Cause` (`StorageOfflineCause`: `JournalFlush`, `DataFlush`,
   `HeaderWrite`) names what failed, and the first failure is kept for the life of the instance.
-  `OnOffline` is raised once when it happens, with that failure, so an engine takes a
-  database's other file sets offline in the same moment, and `CommitRecordWritten` marks a
-  commit that may survive.
+  Storage raises `OnOffline` once with that failure so the engine can end the database's
+  lock waits immediately. `CommitRecordWritten` marks a commit that may survive.
 - **Checkpoint triggers** — `CheckpointJournalSize` asks for a checkpoint when the journal
   reaches a size (`OnCheckpointNeeded`), and `IsCheckpointDue(interval)` adds a time backstop
   that skips idle journals; engines default to 256 MiB and 5 minutes (#1254).

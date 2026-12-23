@@ -25,11 +25,9 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The catalog owns its own storage instance — separate from the database's data
-/// file set — so metadata records and user rows never share a scan space, while
-/// still getting the same page/WAL durability. The engine composes one catalog
-/// storage per database: the <c>catalog</c> file set in the database's directory,
-/// beside its data set, labeled <c>{database}/catalog</c> in its storage header.
+/// The catalog occupies owner zero in the database's storage. Its records
+/// share the journal, buffer pool and checkpoint gate with rows and indexes.
+/// Catalog scans visit only the catalog owner.
 /// </para>
 /// <para>
 /// DDL operations are self-committing: each runs in its own storage transaction and
@@ -74,9 +72,9 @@ public sealed partial class SqlCatalog
     private const int maximumPayloadSize = SlottedPage.MaxRecordSize - RecordVersionStamp.HeaderSize;
 
     private const int tableRecordKind = 1;
-    private const int counterRecordKind = SqlCatalogCreation.CounterRecordKind;
+    internal const int CounterRecordKind = 2;
     private const int indexRecordKind = 5;
-    private const int defaultCollationRecordKind = SqlCatalogCreation.CollationRecordKind;
+    internal const int DefaultCollationRecordKind = 7;
     internal const int RecordSpaceFormatKind = 8;
     private const int scriptRecordKind = 12;
     private const int scriptStateRecordKind = 13;
@@ -94,8 +92,8 @@ public sealed partial class SqlCatalog
     private readonly Dictionary<ulong, (string Schema, string Name)> _tableNames = new();
     private readonly Dictionary<(ulong TableObjectId, string Name), IndexSlot> _indexes = new(IndexNameComparer.Instance);
     private readonly Dictionary<ulong, SqlReclamationIntent> _pendingReclamations = new();
-    // Order: object grants, TruncateSnapshotGate when needed, _writer, storage
-    // admission, _sync. A writer can wait for admission, the checkpoint run at
+    // Order: object grants, TruncateSnapshotGate when needed, _writer, the database
+    // gate, _sync. A writer can wait for the gate, the checkpoint run at
     // release and confirmation. Readers never take _writer. The only exception
     // to keeping _sync a leaf is fencing a failed publication before readers
     // can enter. They see a complete image or an offline catalog.
@@ -123,12 +121,12 @@ public sealed partial class SqlCatalog
     /// Opens the catalog persisted in the given storage (an empty storage yields an
     /// empty catalog).
     /// </summary>
-    /// <param name="storage">The dedicated catalog storage file set.</param>
+    /// <param name="storage">The database storage.</param>
     /// <returns>The catalog.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="storage"/> is null.</exception>
     /// <exception cref="SqlCatalogException">A persisted record is malformed.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
-    public static SqlCatalog Open(SqlStorage storage)
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
+    internal static SqlCatalog Open(SqlStorage storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
         var catalog = new SqlCatalog(storage);
@@ -140,11 +138,11 @@ public sealed partial class SqlCatalog
     /// <summary>
     /// Opens the catalog and establishes its database default string collation.
     /// </summary>
-    /// <param name="storage">The dedicated catalog storage file set.</param>
+    /// <param name="storage">The database storage.</param>
     /// <param name="defaultCollation">
-    /// The database default collation, adopted only by an empty catalog. Reopening a
-    /// populated catalog keeps its persisted default, so the value is fixed for the
-    /// lifetime of the database.
+    /// The collation requested at creation. A declaration can replace the default
+    /// of an unfinished database before any tables exist. An established database
+    /// opens with its persisted default.
     /// </param>
     /// <returns>The catalog.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="storage"/> or <paramref name="defaultCollation"/> is null.</exception>
@@ -153,9 +151,9 @@ public sealed partial class SqlCatalog
     /// default. Their index keys are encoded through the collation they inherited, so it cannot be
     /// changed.
     /// </exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">Writing the default collation would reenter an active operation on this storage.</exception>
-    public static SqlCatalog Open(SqlStorage storage, Collation defaultCollation)
+    internal static SqlCatalog Open(SqlStorage storage, Collation defaultCollation)
     {
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(defaultCollation);
@@ -170,7 +168,7 @@ public sealed partial class SqlCatalog
     /// Captures namespaces, tables, views, definitions, index descriptions and default collation atomically.
     /// </summary>
     /// <returns>A read-only capture unaffected by later catalog publications.</returns>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public SqlCatalogSnapshot CaptureSnapshot()
     {
         lock (_sync)
@@ -262,30 +260,27 @@ public sealed partial class SqlCatalog
     /// Gets the persisted default string collation, or Binary when none was configured.
     /// </summary>
     /// <remarks>
-    /// Read-only by design. The default is established when the catalog is opened
-    /// (<see cref="Open(SqlStorage, Collation)"/>) and never changes afterwards,
-    /// because every index key on a column that inherited it is encoded through its
-    /// byte transform.
+    /// Creation, including a resumed creation, sets the default before the engine
+    /// publishes the database. Later opens read it unchanged because index keys
+    /// on columns that inherit it use its byte transform.
     /// </remarks>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public Collation DefaultCollation
     {
         get
         {
-            // Established before Open publishes the catalog and immutable thereafter.
             ThrowIfOffline();
             return _defaultCollation;
         }
     }
 
     /// <summary>
-    /// Establishes the database default collation at open time. Only a catalog with no
-    /// tables can adopt a different default: an existing table's index keys are encoded
-    /// through the collation it inherited, so changing it would invalidate them.
+    /// Sets the default collation during creation. Only a catalog without tables can
+    /// adopt a different default when creation resumes.
     /// </summary>
     /// <param name="collation">The database default collation.</param>
     /// <exception cref="SqlCatalogException">The catalog contains tables and the default would change.</exception>
-    private void InitializeDefaultCollation(Collation collation)
+    internal void InitializeDefaultCollation(Collation collation)
     {
         ArgumentNullException.ThrowIfNull(collation);
         // The engine opens the catalog before configuring checkpoint admission,
@@ -300,7 +295,7 @@ public sealed partial class SqlCatalog
             }
 
             var writer = new DatabaseKeyWriter();
-            writer.AppendInt32(defaultCollationRecordKind).AppendInt8((sbyte)collation.Id);
+            writer.AppendInt32(DefaultCollationRecordKind).AppendInt8((sbyte)collation.Id);
             Write(0, CancellationToken.None, transaction =>
             {
                 var location = _storage.WriteCatalogRecord(transaction, _defaultCollationLocation, writer.ToArray());
@@ -322,7 +317,7 @@ public sealed partial class SqlCatalog
     /// The counter and metadata change share a transaction. Saving a receipt or an unchanged
     /// index directory and replacing storage with TRUNCATE leave the generation unchanged.
     /// </remarks>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public ulong DdlGeneration
     {
         get
@@ -343,7 +338,7 @@ public sealed partial class SqlCatalog
     /// <summary>
     /// Gets every table in the catalog.
     /// </summary>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public IReadOnlyList<SqlCatalogTable> Tables
     {
         get
@@ -363,7 +358,7 @@ public sealed partial class SqlCatalog
     /// <param name="name">The table name.</param>
     /// <param name="table">When this method returns true, the table.</param>
     /// <returns>True when the table exists; otherwise false.</returns>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public bool TryGetTable(string schema, string name, out SqlCatalogTable table)
     {
         lock (_sync)
@@ -391,7 +386,7 @@ public sealed partial class SqlCatalog
     /// <returns>The created table with its assigned object identity.</returns>
     /// <exception cref="SqlCatalogException">A table with the name already exists, or the definition is invalid.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogTable> CreateTableAsync(
         string schema,
@@ -413,7 +408,7 @@ public sealed partial class SqlCatalog
     /// <returns>The created table with its assigned object identity.</returns>
     /// <exception cref="SqlCatalogException">A table with the name already exists, or the definition is invalid.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
@@ -525,7 +520,7 @@ public sealed partial class SqlCatalog
     /// <returns>A task that completes once the drop is durable.</returns>
     /// <exception cref="SqlCatalogException">The table does not exist, or another table references it.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask DropTableAsync(
         string schema,
@@ -543,7 +538,7 @@ public sealed partial class SqlCatalog
     /// <returns>A task that completes once the drop or absence receipt is durable. An absence receipt does not advance DDL generation.</returns>
     /// <exception cref="SqlCatalogException">Another table references it.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
@@ -649,7 +644,7 @@ public sealed partial class SqlCatalog
     /// </exception>
     /// <exception cref="ArgumentNullException"><paramref name="column"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogTable> AddColumnAsync(
         string schema,
@@ -675,7 +670,7 @@ public sealed partial class SqlCatalog
     /// </exception>
     /// <exception cref="ArgumentNullException"><paramref name="column"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
@@ -748,7 +743,7 @@ public sealed partial class SqlCatalog
     /// every dropped column's physical ordinal, no longer fits one catalog record.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogTable> DropColumnAsync(
         string schema,
@@ -775,7 +770,7 @@ public sealed partial class SqlCatalog
     /// every dropped column's physical ordinal, no longer fits one catalog record.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
@@ -893,7 +888,7 @@ public sealed partial class SqlCatalog
     /// </summary>
     /// <param name="tableObjectId">The table's object identity.</param>
     /// <returns>The table's index descriptions; empty when it has none.</returns>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public IReadOnlyList<SqlCatalogIndex> GetIndexes(ulong tableObjectId)
     {
         lock (_sync)
@@ -916,7 +911,7 @@ public sealed partial class SqlCatalog
     /// <param name="name">The index name.</param>
     /// <param name="index">When this method returns true, the index description.</param>
     /// <returns>True when the index exists; otherwise false.</returns>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public bool TryGetIndex(ulong tableObjectId, string name, out SqlCatalogIndex index)
     {
         lock (_sync)
@@ -948,7 +943,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The table or a key column does not exist, the index name already exists on the table, or the required matching physical registration is missing, duplicated, or invalid.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="index"/> or <paramref name="registrations"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogIndex> CreateIndexAsync(
         SqlCatalogIndex index,
@@ -972,7 +967,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The table or a key column does not exist, the index name already exists on the table, or the required matching physical registration is missing, duplicated, or invalid.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="index"/> or <paramref name="registrations"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
@@ -1071,7 +1066,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The index does not exist.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="registrations"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask DropIndexAsync(
         ulong tableObjectId,
@@ -1095,7 +1090,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The table does not exist.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="registrations"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
@@ -1176,7 +1171,7 @@ public sealed partial class SqlCatalog
     /// inputs for re-attaching trees: the SQL engine resolves physical owners before attachment.
     /// </remarks>
     /// <returns>The stored logical registrations, empty when none were saved.</returns>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public IReadOnlyList<BTreeIndexRegistration> GetIndexRegistrations()
     {
         lock (_sync)
@@ -1190,7 +1185,7 @@ public sealed partial class SqlCatalog
     /// Gets the format of the rows and index trees, or zero before creation writes the marker.
     /// An existing database requires exactly the engine's current version.
     /// </summary>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     public int RecordSpaceFormatVersion
     {
         get
@@ -1211,7 +1206,7 @@ public sealed partial class SqlCatalog
     /// <returns>A task that completes once the marker is durable.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="version"/> is zero or negative.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the write.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask SetRecordSpaceFormatVersionAsync(int version, CancellationToken cancellationToken = default)
         => WriteAsync(() => SetRecordSpaceFormatVersionAttempt(version, cancellationToken), cancellationToken);
@@ -1292,7 +1287,7 @@ public sealed partial class SqlCatalog
                         LoadView(reader.ReadString(out _), (unit.PageId, unit.SlotIndex));
                         if (!reader.IsAtEnd) { throw new SqlCatalogException("CS03033", ErrorMessages.ViewMetadataInvalid); }
                         break;
-                    case namespaceRecordKind:
+                    case NamespaceRecordKind:
                         LoadNamespace(reader.ReadString(out _), (unit.PageId, unit.SlotIndex));
                         if (!reader.IsAtEnd) { throw new SqlCatalogException("CS06059", ErrorMessages.NamespaceRecordMalformed); }
                         break;
@@ -1323,7 +1318,7 @@ public sealed partial class SqlCatalog
 
                         break;
 
-                    case counterRecordKind:
+                    case CounterRecordKind:
                         ulong persisted = (ulong)reader.ReadInt64();
 
                         if (persisted > _nextObjectId)
@@ -1336,7 +1331,7 @@ public sealed partial class SqlCatalog
                             throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogLoadSqlCatalog2);
                         }
                         _ddlGeneration = (ulong)reader.ReadInt64();
-                        if (!reader.IsAtEnd || _counterLocation is not null)
+                        if (persisted is 0 or ulong.MaxValue || !reader.IsAtEnd || _counterLocation is not null)
                         {
                             throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogLoadSqlCatalog2);
                         }
@@ -1363,7 +1358,7 @@ public sealed partial class SqlCatalog
                         { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
                         break;
 
-                    case defaultCollationRecordKind:
+                    case DefaultCollationRecordKind:
                         _defaultCollation = Collation.FromId((byte)reader.ReadInt8());
                         if (!reader.IsAtEnd)
                         {
@@ -1525,7 +1520,7 @@ public sealed partial class SqlCatalog
         StorageTransaction transaction, ulong nextObjectId, ulong generation)
     {
         var writer = new DatabaseKeyWriter();
-        writer.AppendInt32(counterRecordKind).AppendInt64((long)nextObjectId).AppendInt64((long)generation);
+        writer.AppendInt32(CounterRecordKind).AppendInt64((long)nextObjectId).AppendInt64((long)generation);
         return _storage.WriteCatalogRecord(transaction, _counterLocation, writer.ToArray());
     }
 
@@ -1790,6 +1785,10 @@ public sealed partial class SqlCatalog
     private static SqlCatalogTable DecodeTable(ref DatabaseKeyReader reader)
     {
         ulong objectId = (ulong)reader.ReadInt64();
+        if (objectId is 0 or ulong.MaxValue)
+        {
+            throw new SqlCatalogException("CS06059", ErrorMessages.TableOwnerInvalid);
+        }
         string schema = reader.ReadString(out _);
         string name = reader.ReadString(out _);
         int columnCount = reader.ReadInt32();
@@ -2053,6 +2052,10 @@ public sealed partial class SqlCatalog
     private static SqlCatalogIndex DecodeIndex(ref DatabaseKeyReader reader)
     {
         ulong tableObjectId = (ulong)reader.ReadInt64();
+        if (tableObjectId is 0 or ulong.MaxValue)
+        {
+            throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid);
+        }
         string name = reader.ReadString(out _);
         bool isUnique = reader.ReadBoolean();
         int columnCount = reader.ReadInt32();
@@ -2203,7 +2206,7 @@ public sealed partial class SqlCatalog
     /// <see cref="PublishTableAsync"/> succeeds; abandoning a reservation never reuses
     /// its identity. Callers serialize DDL; a reservation does not lock the name.
     /// </remarks>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogTable> ReserveTableAsync(
         string schema,
@@ -2243,7 +2246,7 @@ public sealed partial class SqlCatalog
     /// <see cref="PublishTableAsync"/> succeeds; abandoning a reservation never reuses
     /// its identity. Callers serialize DDL; a reservation does not lock the name.
     /// </remarks>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
@@ -2272,8 +2275,8 @@ public sealed partial class SqlCatalog
             owningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, owningSchema,
             cancellationToken, publication, prepareOwner: false, awaitDurability: publication is not null, ifNotExists), cancellationToken);
 
-    // A failed statement still consumes its identity. A reader of the public durable
-    // generation must also wait if it gets here before the next catalog commit.
+    // A failed statement still consumes its identity. Confirm the pending LSN
+    // on failure or when a generation reader arrives before publication.
     internal void ConfirmReservation()
     {
         long pending;
@@ -2388,7 +2391,7 @@ public sealed partial class SqlCatalog
     /// another column. The catalog owns metadata persistence; physical tree creation and row
     /// validation remain the caller's responsibility.
     /// </remarks>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask PublishTableAsync(
         SqlCatalogTable table,
@@ -2427,7 +2430,7 @@ public sealed partial class SqlCatalog
     /// another column. The catalog owns metadata persistence; physical tree creation and row
     /// validation remain the caller's responsibility.
     /// </remarks>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
@@ -2667,7 +2670,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The table or constraint does not exist.</exception>
     /// <exception cref="StorageException">The backing storage cannot persist the metadata change.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>
     public ValueTask<SqlCatalogTable> DropConstraintAsync(
         string schema,
@@ -2690,7 +2693,7 @@ public sealed partial class SqlCatalog
     /// <exception cref="SqlCatalogException">The table or constraint does not exist.</exception>
     /// <exception cref="StorageException">The backing storage cannot persist the metadata change.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
+    /// <exception cref="StorageOfflineException">The database storage is offline; reopen the database before reading or changing its metadata.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="publication"/> is null.</exception>
     /// <exception cref="SqlCatalogException">The target or preceding state does not match, the script identity changed, or the receipt exceeds the record limit.</exception>
     /// <exception cref="StorageTransactionException">The write would reenter an active operation on this catalog's storage.</exception>

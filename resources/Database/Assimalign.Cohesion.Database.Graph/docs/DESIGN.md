@@ -30,8 +30,8 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized. The names include the five sets'
-.dat/.log/.bak files and SQL's catalog.dat/catalog.log/catalog.bak and sql.create.
+one holding only files of an interrupted create or drop is also recognized. Those names
+use the same five stems and the extensions .dat, .log and .bak.
 The default .cohesion-temp directory is
 recognized by name; this model has no configurable temp directory.
 .DS_Store files are recognized. Other root entries, including reparse points, are foreign.
@@ -855,7 +855,7 @@ The graph entity/registration and B-tree gates precede the catalog gate. An imag
 catalog v3 and B-tree page format 2 therefore reports only CK06101 in `Diagnostics`
 before CG06019 could be reached. Clean and abruptly stopped images retain every byte;
 repeated opens preserve that order (FormatOrderIntegrationTests, #1809, #1644).
-A refusal preserves data, journals, backups, catalog files and sidecars byte for byte, including
+A refusal preserves the data, journal and backup files byte for byte, including
 committed and uncommitted crash records. Acceptance discards the probe, opens the original files
 and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
 its journal before the gate reads it. No format version or diagnostic identity changes.
@@ -1125,8 +1125,7 @@ A detached write-back completion wakes collection without advancing other databa
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
 share one critical section. Provisional and published storage share a flush lane in SQL and
-KeyValuePair. SQL also waits for any outstanding provisional catalog flush before flushing
-that catalog itself. The provisional collection path rechecks later registrations.
+KeyValuePair. The provisional collection path rechecks later registrations.
 
 Disposal continues joining every lane before storage closes. Root event 36 names each database
 and worker kind still running, once per second while disposal waits. **Open owner question:
@@ -1411,14 +1410,10 @@ invariant lower case of the database's name (#1392). Database names compare igno
 spelling reaches that one directory on every OS: on Linux an open of `SALES` finds `sales`, a create
 of `SALES` after `sales` is refused as existing, and a drop of `SALES` drops `sales`.
 
-- **Why a pure function, not a scan.** Before #1392 the engine scanned the root for a directory
-  whose name matched ignoring case. That cost a directory scan per open, create and drop, and on a
-  case-sensitive file system it was ambiguous when `sales` and `Sales` both existed. The directory
-  is now computed from the name by `DatabaseFileNames`, the function every model shares (the area
-  design, `3.3, has the rejected alternatives).
-- **One name rule on every OS.** 1 to 128 ASCII letters, digits, `_`, `-` and `.`; no leading,
-  trailing or doubled dot; no Windows device name before the first dot. The rule used to be the
-  platform's invalid file-name characters, so `a:b` was valid on Linux and refused on Windows.
+- **The directory** is computed from the name by `DatabaseFileNames`, the function every
+  model shares (see §3.3 of the area design).
+- **One name rule on every OS.** 1 to 128 ASCII letters, digits, `_`, `-` and `.`, no leading,
+  trailing or doubled dot, and no Windows device name before the first dot.
 - **Enumeration** takes each directory under the root that is a lower-case valid name holding
   `graph.dat`, so it skips a case-variant directory made outside the engine. Such a directory is
   outside the contract: on Windows and macOS the file system resolves an open's lower-case path to
@@ -1450,9 +1445,8 @@ lost acknowledged commits. No sidecar is silently recreated, even beside an empt
 database. Preserve ambiguous files and restore a complete backup. This follows Neo4j's
 missing-log refusal (community/configuration/src/main/java/org/neo4j/configuration/GraphDatabaseSettings.java:697-698;
 community/kernel/src/main/java/org/neo4j/kernel/recovery/Recovery.java:1146-1153).
-A declaration can restart with any subset of the three files when the data file is
-absent or at most one page and the journal and backup are absent or empty. This
-includes empty sidecars alone and every intermediate step of a stopped restart.
+Before any header slot verifies, only a declared create can start over, subject to
+the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create).
 Explicit open and create name `DropDatabaseAsync` then `CreateDatabaseAsync`.
 With surviving sidecar bytes and no data file, finish a known drop or preserve all
 files and restore the complete set from backup. A clean-close journal beside a

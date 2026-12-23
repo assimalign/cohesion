@@ -107,13 +107,16 @@ public sealed class KeyValueInterruptedCreationTests : IDisposable
         FormatProbeCrash.AssertUnchanged(_rootPath, before);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Creation: A one-page primary restarts only through a declaration with empty sidecars")]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task CreateDatabaseAsync_SinglePagePrimary_ShouldPreserveCheckpointEvidenceAsync(bool sidecars, bool checkpoint)
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Creation: A verified header or a checkpoint protects a short primary from restart")]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    public async Task CreateDatabaseAsync_SinglePagePrimary_ShouldPreserveCheckpointEvidenceAsync(bool sidecars, bool checkpoint, bool verified)
     {
-        // Arrange: only the initial data page reached disk; optionally its sidecars did too.
+        // Arrange: retain page zero, with either a verified or a torn first slot.
         string directory = Path.Combine(_rootPath, "kv");
         Directory.CreateDirectory(directory);
         var initialHeader = new byte[Page.Size];
@@ -128,12 +131,18 @@ public sealed class KeyValueInterruptedCreationTests : IDisposable
             if (!checkpoint)
             {
                 storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, "Interrupted creation.",
-                    new IOException("Stopped before the second page.")).ShouldBeTrue();
+                    new IOException("Stopped before checkpoint.")).ShouldBeTrue();
             }
         }
         StorageHeaderSlotFormat.TryReadSlot(initialHeader, 0, out var first).ShouldBeTrue();
         first.Generation.ShouldBe(1L);
         initialHeader.AsSpan(StorageHeaderSlotFormat.Slot1Offset, StorageHeaderSlotFormat.SlotSize).ContainsAnyExcept((byte)0).ShouldBeFalse();
+        if (!verified)
+        {
+            initialHeader[StorageHeaderSlotFormat.Slot0Offset + StorageHeaderSlotFormat.ChecksumOffset] ^= 1;
+            StorageHeaderSlotFormat.TryReadSlot(initialHeader, 0, out _).ShouldBeFalse();
+        }
+        bool preserve = verified || checkpoint;
         File.WriteAllBytes(Path.Combine(directory, "keyvalue.dat"), initialHeader);
         new FileInfo(Path.Combine(directory, "keyvalue.dat")).Length.ShouldBe(Page.Size);
         var before = FormatProbeCrash.Snapshot(_rootPath);
@@ -146,11 +155,11 @@ public sealed class KeyValueInterruptedCreationTests : IDisposable
             FormatProbeCrash.AssertUnchanged(_rootPath, before);
             var create = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("kv", TestTimeout.Token()));
             open.Message.ShouldBe(create.Message);
-            open.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(checkpoint ? "CV06104" : "CV06106");
-            create.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(checkpoint ? "CV06104" : "CV06106");
-            open.Message.ShouldContain(checkpoint ? "Preserve all files and restore the complete file set from backup"
-                : "DropDatabaseAsync, then call CreateDatabaseAsync again", Case.Sensitive);
-            open.Message.ShouldNotContain(checkpoint ? "DropDatabaseAsync" : "restore", Case.Sensitive);
+            open.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(preserve ? "CV06104" : "CV06106");
+            create.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(preserve ? "CV06104" : "CV06106");
+            open.Message.ShouldContain(preserve ? "Preserve all files and restore the complete file set from backup"
+                : "DropDatabaseAsync and then CreateDatabaseAsync to start again", Case.Sensitive);
+            open.Message.ShouldNotContain(preserve ? "DropDatabaseAsync" : "restore", Case.Sensitive);
             engine.TryGetDatabase("kv", out _).ShouldBeFalse();
         }
         FormatProbeCrash.AssertUnchanged(_rootPath, before);
@@ -158,7 +167,7 @@ public sealed class KeyValueInterruptedCreationTests : IDisposable
         var builder = KeyValueDatabaseEngine.CreateBuilder("declared");
         builder.Options.RootPath = _rootPath;
         builder.AddDatabase("kv");
-        if (checkpoint)
+        if (preserve)
         {
             var refusal = await Should.ThrowAsync<DatabaseException>(async () => await builder.BuildAsync(TestTimeout.Token()));
             refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06104");
@@ -181,7 +190,7 @@ public sealed class KeyValueInterruptedCreationTests : IDisposable
             {
                 rows.MoveNext().ShouldBeFalse();
             }
-            if (checkpoint) { return; }
+            if (preserve) { return; }
             await replacement.DropDatabaseAsync("kv", token);
         }
 

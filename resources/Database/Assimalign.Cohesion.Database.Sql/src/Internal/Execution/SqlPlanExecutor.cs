@@ -1755,8 +1755,8 @@ internal sealed partial class SqlPlanExecutor
     /// The statement takes the table's Exclusive lock, so in-flight row writers finish
     /// first and later ones see the new definition (a writer bound to the old one fails
     /// with "changed while the statement was waiting"), and the constraint checks read
-    /// a stable definition. It holds no apply gate and scans nothing: the work is O(1)
-    /// in the table's size and no other table's writer waits on it.
+    /// a stable definition. It takes the gate only for the catalog bracket and scans
+    /// no rows, so the work is O(1) in the table's size.
     /// </para>
     /// <para>
     /// The one durable step is the catalog commit. A crash before it leaves the old
@@ -1928,8 +1928,8 @@ internal sealed partial class SqlPlanExecutor
 
     /// <summary>
     /// Builds a secondary index in bounded brackets under the table's Exclusive
-    /// lock. The data journal must cover the complete tree before the independent
-    /// catalog commit publishes the description and registration together. The
+    /// lock. The catalog commit confirms all the preceding build brackets when
+    /// it publishes the description and registration together. The
     /// build walks every stored version — visible or not — and inserts entries
     /// carrying the version's original stamps, so snapshots older than the index
     /// read exactly what the equivalent row scan shows them. Uniqueness is

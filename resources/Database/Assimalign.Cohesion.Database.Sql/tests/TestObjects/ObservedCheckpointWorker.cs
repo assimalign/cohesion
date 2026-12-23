@@ -23,7 +23,7 @@ internal sealed class ObservedCheckpointWorker : DatabaseCheckpointWorker<Observ
     protected override long GetJournalLength(Database database) => 0;
     protected override bool IsCheckpointDue(Database database, TimeSpan interval, DatabaseWorkerPass.Visit? visit)
     {
-        if (visit is not null) { visit.Due = new(false, database.Due, false, 0, 0); }
+        if (visit is not null) { visit.Due = new(false, database.Due, 0, 0); }
         return database.Due;
     }
     protected override bool Checkpoint(Database database, TimeSpan interval, CancellationToken cancellationToken) => Work();

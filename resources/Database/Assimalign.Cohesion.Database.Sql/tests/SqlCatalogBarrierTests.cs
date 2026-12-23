@@ -17,7 +17,7 @@ using Assimalign.Cohesion.Testing;
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 /// <summary>
-/// Exercises admission and live-index lookup while the two file sets have independent gates.
+/// Exercises admission and live-index lookup on the database write gate.
 /// </summary>
 [Collection(nameof(SqlDatabaseEventSourceCollection))]
 public sealed class SqlCatalogBarrierTests
@@ -66,8 +66,8 @@ public sealed class SqlCatalogBarrierTests
     /// Cross the data limit twice, before another chunk and immediately before publication.
     /// </summary>
     /// <returns>The asynchronous test.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sql] - Data journal pauses allow heap creation and final index publication")]
-    public async Task ExecuteAsync_IndexChunksCrossDataLimit_ShouldPublishHeapAndCompletedIndexDuringPausesAsync()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Heap creation and final index publication wait for the journal pause")]
+    public async Task ExecuteAsync_IndexChunksCrossDataLimit_ShouldPublishHeapAndCompletedIndexAfterPausesAsync()
     {
         // Arrange
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -84,8 +84,9 @@ public sealed class SqlCatalogBarrierTests
         var gate = TransactionCheckpointInterlock.ForStorage(data);
         using var holder = data.BeginTransaction("HoldDataCheckpoint");
         using var events = RecordAdmission();
+        long table = (long)database.Catalog.Tables.ShouldHaveSingleItem().ObjectId;
         int committed = 0;
-        bool publishedDuringPause = false;
+        bool? publishedDuringPause = null;
         SqlPlanExecutor.IndexBuildBoundary = (stage, _, _) =>
         {
             // The first commit stops the next chunk. The final commit leaves only publication.
@@ -104,17 +105,31 @@ public sealed class SqlCatalogBarrierTests
             // Act
             await WaitForAdmissionAsync(events, database, "Statement", building, token);
             Volatile.Read(ref committed).ShouldBe(1);
-            var heap = await other.ExecuteAsync("CREATE TABLE unrelated(id INT)", cancellationToken: token);
+            var heap = other.ExecuteAsync("CREATE TABLE unrelated(id INT)", cancellationToken: token).AsTask();
+            await WaitForAdmissionAsync(events, database, "SqlCatalog", heap, token);
 
-            // Assert
-            heap.Diagnostics.ShouldBeEmpty();
-            database.Catalog.TryGetTable("dbo", "unrelated", out _).ShouldBeTrue();
+            // Assert: neither writer can pass the first pause. The last chunk crosses
+            // the limit again, leaving the completed tree waiting for publication.
+            database.Catalog.TryGetTable("dbo", "unrelated", out _).ShouldBeFalse();
             gate.IsAdmissionPaused.ShouldBeTrue();
             building.IsCompleted.ShouldBeFalse();
             gate.JournalSizeLimit = 0;
+            while (!events.Events.Any(item => item.EventId == 25 && Equals(item.Payload![0], data.Name.ToString()) &&
+                Equals(item.Payload[1], "SqlCatalog") && Equals(item.Payload[2], table)))
+            {
+                if (building.IsCompleted) { await building; break; }
+                await Task.Delay(1, token);
+            }
+            Volatile.Read(ref committed).ShouldBe(3);
+            gate.IsAdmissionPaused.ShouldBeTrue();
+            database.Catalog.GetIndexRegistrations().ShouldBeEmpty();
+            building.IsCompleted.ShouldBeFalse();
+            gate.JournalSizeLimit = 0;
             (await building.WaitAsync(token)).Diagnostics.ShouldBeEmpty();
+            (await heap.WaitAsync(token)).Diagnostics.ShouldBeEmpty();
+            database.Catalog.TryGetTable("dbo", "unrelated", out _).ShouldBeTrue();
             committed.ShouldBe(3);
-            publishedDuringPause.ShouldBeTrue();
+            publishedDuringPause.ShouldBe(false);
         }
         finally
         {
@@ -327,7 +342,7 @@ public sealed class SqlCatalogBarrierTests
     }
 
     /// <summary>
-    /// Hold the catalog checkpoint after the tree is complete. Only publication may repeat.
+    /// Hold the checkpoint after the tree is complete. Only publication may repeat.
     /// </summary>
     /// <param name="createTable">Whether the tree belongs to a new primary key.</param>
     /// <returns>The asynchronous test.</returns>

@@ -21,7 +21,7 @@ using TransactionEvents = Assimalign.Cohesion.Testing.EventSourceRecorder;
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 /// <summary>
-/// Exercises cold catalog lookups inside a coordinated statement while a writer waits for a grant or admission.
+/// Exercises cold catalog lookups inside a coordinated statement while a writer waits for a grant or the write gate.
 /// </summary>
 [Collection(nameof(SqlDatabaseEventSourceCollection))]
 public sealed class SqlCatalogBindingTests
@@ -36,19 +36,7 @@ public sealed class SqlCatalogBindingTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = deadline.Token;
         // Bound the whole exercise, including teardown if a synchronous monitor acquisition wedges.
-        await Task.Run(() => ExerciseBindingAsync(waitForSequence: false, token), token).WaitAsync(token);
-    }
-
-    /// <summary>
-    /// A sequence reservation waiting outside _writer must let DELETE bind its index.
-    /// </summary>
-    /// <returns>The asynchronous test.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sql] - DELETE rebuilds a cold index binding while a sequence waits for catalog admission")]
-    public async Task ExecuteAsync_SequenceReservationWaiting_ShouldRebindInsideDeleteAsync()
-    {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var token = deadline.Token;
-        await Task.Run(() => ExerciseBindingAsync(waitForSequence: true, token), token).WaitAsync(token);
+        await Task.Run(() => ExerciseBindingAsync(token), token).WaitAsync(token);
     }
 
     /// <summary>
@@ -107,26 +95,13 @@ public sealed class SqlCatalogBindingTests
         catalog.CaptureSnapshot().Sequences.ShouldHaveSingleItem().Name.ShouldBe("s");
     }
 
-    /// <summary>
-    /// A busy catalog gate cannot stop an unrelated DELETE from rebuilding its binding.
-    /// </summary>
-    /// <returns>The asynchronous test.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sql] - DELETE rebuilds a cold binding while CREATE SEQUENCE waits for a busy gate")]
-    public async Task ExecuteAsync_BusyCatalogGate_ShouldRebindInsideDeleteAsync()
-    {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var token = deadline.Token;
-        await Task.Run(() => ExerciseBindingAsync(false, token, busyGate: true), token).WaitAsync(token);
-    }
-
-    // Both callbacks precede synchronous CREATE SEQUENCE admission with no ownership grant to acquire.
     private static async Task WaitForGateAsync(Task<Thread> creating, CancellationToken token)
     {
         var thread = await creating.WaitAsync(token);
         while ((thread.ThreadState & ThreadState.WaitSleepJoin) == 0) { await Task.Delay(1, token); }
     }
 
-    private static async Task ExerciseBindingAsync(bool waitForSequence, CancellationToken token, bool busyGate = false)
+    private static async Task ExerciseBindingAsync(CancellationToken token)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("catalog-binding", new()
@@ -140,7 +115,6 @@ public sealed class SqlCatalogBindingTests
         await writer.ExecuteAsync("CREATE TABLE items(v INT)", cancellationToken: token);
         await writer.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: token);
         await writer.ExecuteAsync("INSERT INTO items VALUES(1)", cancellationToken: token);
-        if (waitForSequence) { await writer.ExecuteAsync("CREATE SEQUENCE s", cancellationToken: token); }
         var table = database.Catalog.Tables.ShouldHaveSingleItem();
         var executor = new SqlQueryExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
         var coordinator = database.Coordinator;
@@ -149,31 +123,16 @@ public sealed class SqlCatalogBindingTests
         using var holder = database.DataStorage.BeginTransaction("HoldDeleteCheckpoint");
         using var events = new TransactionEvents(EventSource.GetSources().Single(source =>
             source.Name == "Assimalign.Cohesion.Database.Transactions"), EventLevel.Verbose);
-        var catalogGate = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database));
-        using var catalogHolder = waitForSequence ? SqlTestCatalog.Storage(database).BeginTransaction("HoldSequenceCheckpoint") : null;
         using var release = new ManualResetEventSlim();
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var creating = new TaskCompletionSource<Thread>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task? blocking = null;
         Task<DatabaseResult>? dropping = null;
-        Task? reserving = null;
         bool rebuiltInsideApply = false;
         SqlStatementContext statement = default;
         statement = new SqlStatementContext(transaction, coordinator, resultPreparation: new SqlResultPreparation(() =>
         {
             coordinator.TryGetStorageTransaction(transaction, out var bracket).ShouldBeTrue();
             bracket.ShouldNotBeNull().IsActive.ShouldBeTrue();
-            if (busyGate)
-            {
-                blocking.ShouldNotBeNull().IsCompleted.ShouldBeFalse();
-                reserving.ShouldNotBeNull().IsCompleted.ShouldBeFalse();
-            }
-            else if (waitForSequence)
-            {
-                catalogGate.IsAdmissionPaused.ShouldBeTrue();
-                reserving.ShouldNotBeNull().IsCompleted.ShouldBeFalse();
-            }
-            else { dropping.ShouldNotBeNull().IsCompleted.ShouldBeFalse(); }
+            dropping.ShouldNotBeNull().IsCompleted.ShouldBeFalse();
             statement.Metrics.LiveIndexBuilds.ShouldBe(2);
             statement.References.LiveIndexes.Single().Value.ShouldHaveSingleItem().Metadata.Name.ShouldBe("ix");
             rebuiltInsideApply = true;
@@ -194,42 +153,27 @@ public sealed class SqlCatalogBindingTests
                 statement.References.LiveIndexes.Single().Value.ShouldHaveSingleItem().Metadata.Name.ShouldBe("ix");
                 statement.References.LiveIndexes.Clear();
 
-                // Act. Confirm the other session is parked before allowing DELETE to enter the data gate.
-                if (busyGate)
+                // Act. Park DELETE at the gate when admission resumes, so DROP can reach
+                // its table lock. No catalog monitor is held by the gate holder.
+                var blocking = DedicatedTestTask.Run(() =>
                 {
-                    blocking = DedicatedTestTask.Run(() =>
-                    {
-                        using var lease = catalogGate.Enter("HoldCatalogGate", cancellationToken: token);
-                        held.SetResult();
-                        release.Wait(token);
-                    }, token);
+                    using var lease = gate.Enter("HoldDelete", cancellationToken: token, drain: true);
+                    held.SetResult();
+                    release.Wait(token);
+                }, token);
+                try
+                {
                     await held.Task.WaitAsync(token);
-                    SqlPlanExecutor.BeforeSequenceCreate = () => creating.TrySetResult(Thread.CurrentThread);
-                    reserving = DedicatedTestTask.Run(async () =>
-                    {
-                        var result = await writer.ExecuteAsync("CREATE SEQUENCE s", cancellationToken: token);
-                        result.Status.ShouldBe(DatabaseResultStatus.Success);
-                    }, token);
-                    await WaitForGateAsync(creating.Task, token);
-                }
-                else if (waitForSequence)
-                {
-                    var sequence = database.Catalog.Sequences.ShouldHaveSingleItem();
-                    catalogGate.JournalSizeLimit = 2;
-                    catalogGate.ObserveAdmissionPause().ShouldBeTrue();
-                    reserving = DedicatedTestTask.Run(() => JournalAdmissionPauseTests.ReadRowsAsync(writer,
-                        "SELECT CAST(nextval('s') AS INT)", 1, token), token);
-                    // The refusal reports the wait. Retrying outside _writer is silent.
-                    await WaitForEventAsync(events, reserving, item => item.EventId == 25 &&
-                        item.Payload is { Count: 3 } payload && Equals(payload[0], SqlTestCatalog.Storage(database).Name.ToString()) &&
-                        Equals(payload[1], "SqlCatalog") && Equals(payload[2], (long)sequence.ObjectId), token);
-                }
-                else
-                {
+                    gate.JournalSizeLimit = 0;
                     dropping = writer.ExecuteAsync("DROP INDEX ix ON items", cancellationToken: token).AsTask();
                     await WaitForEventAsync(events, dropping, item => item.EventId == 7 &&
                         item.Payload is { Count: 4 } payload && Equals(payload[0], "db") &&
                         Equals(payload[2], FormattableString.Invariant($"Object:{table.ObjectId}")) && Equals(payload[3], "Exclusive"), token);
+                }
+                finally
+                {
+                    release.Set();
+                    await blocking.WaitAsync(token);
                 }
             }
             finally
@@ -240,46 +184,17 @@ public sealed class SqlCatalogBindingTests
 
             // Assert
             rebuiltInsideApply.ShouldBeTrue();
-            if (busyGate)
-            {
-                blocking.ShouldNotBeNull().IsCompleted.ShouldBeFalse();
-                reserving.ShouldNotBeNull().IsCompleted.ShouldBeFalse();
-            }
-            else if (waitForSequence)
-            {
-                catalogGate.IsAdmissionPaused.ShouldBeTrue();
-                reserving.ShouldNotBeNull().IsCompleted.ShouldBeFalse();
-            }
-            else { dropping.ShouldNotBeNull().IsCompleted.ShouldBeFalse(); }
+            dropping.ShouldNotBeNull().IsCompleted.ShouldBeFalse();
         }
         finally
         {
             gate.JournalSizeLimit = 0;
             holder.Dispose();
-            if (busyGate)
-            {
-                SqlPlanExecutor.BeforeSequenceCreate = null;
-                release.Set();
-                if (blocking is not null) { await blocking.WaitAsync(token); }
-            }
-            if (waitForSequence)
-            {
-                catalogGate.JournalSizeLimit = 0;
-                catalogHolder?.Dispose();
-            }
             await coordinator.RollbackAsync(transaction, token);
         }
 
-        if (waitForSequence || busyGate)
-        {
-            await reserving.ShouldNotBeNull().WaitAsync(token);
-            database.Catalog.GetIndexes(table.ObjectId).ShouldHaveSingleItem().Name.ShouldBe("ix");
-        }
-        else
-        {
-            (await dropping.ShouldNotBeNull().WaitAsync(token)).Status.ShouldBe(DatabaseResultStatus.Success);
-            database.Catalog.GetIndexes(table.ObjectId).ShouldBeEmpty();
-        }
+        (await dropping.ShouldNotBeNull().WaitAsync(token)).Status.ShouldBe(DatabaseResultStatus.Success);
+        database.Catalog.GetIndexes(table.ObjectId).ShouldBeEmpty();
         await JournalAdmissionPauseTests.ReadRowsAsync(writer, "SELECT v FROM items WHERE v=1", 1, token);
     }
 

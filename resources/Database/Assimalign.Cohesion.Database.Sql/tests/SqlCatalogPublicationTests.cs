@@ -191,7 +191,7 @@ public sealed class SqlCatalogPublicationTests
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         int cancelled = 0;
-        storage.CatalogWriteStarting = () =>
+        storage.WriteStarting = () =>
         {
             // Grouped durability may publish the write on its dedicated flush thread.
             if (Interlocked.Exchange(ref cancelled, 1) == 0) { cancellation.Cancel(); }
@@ -204,7 +204,7 @@ public sealed class SqlCatalogPublicationTests
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         finally
         {
-            storage.CatalogWriteStarting = null;
+            storage.WriteStarting = null;
         }
         cancelled.ShouldBe(1);
     }
