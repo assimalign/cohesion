@@ -2271,7 +2271,15 @@ non-increasing page-record LSN, invalidated analysis or third range sends the or
 journal through ordered, commit-gated replay. This also keeps an invalid uncommitted
 payload from causing a refusal.
 
-With that proof, recovery stamps each final checksum and writes adjacent selected pages
+If the plan has pages to write and the durability policy requires a sync, recovery
+syncs the journal once before either replay path writes its first page. A process
+crash can leave verified records only in the operating system's cache. The sync
+protects those records against a power loss during replay. If it fails, the open
+fails with the data file untouched.
+This protection assumes the last journal sync succeeded, because after a failed
+sync the operating system can discard dirty pages and report success on the next sync.
+
+With matching counts, recovery stamps each final checksum and writes adjacent selected pages
 together, stopping at each gap or block boundary. The second range, when present,
 reuses those buffers in one sequential replay. Each page's changes depend only on its
 own earlier bytes. The journal survives through the data flush and the existing
@@ -2377,8 +2385,8 @@ Paths use `<project>/...` as shorthand for
 The probe adds **no durable boundary**. Its boundaries are read header/chains, analyze/index journal,
 scan recovered headers, gate catalog/registrations/roots, dispose, then hand off to the existing
 physical-recovery boundaries. Cancellation or a read fault before handoff leaves the original
-crash image intact. Acceptance uses the same redo, data flush, logical scrub and checkpoint ordering
-as before. Process-exit fixtures leave committed and stolen uncommitted physical
+crash image intact. Acceptance proceeds through physical recovery, logical scrub and checkpoint.
+Process-exit fixtures leave committed and stolen uncommitted physical
 brackets in every engine. Refusals
 compare every file through engine disposal; current-format cases tear journal-covered root stamps
 and data pages and assert exact committed bytes after recovery and a second reopen. Storage tests
@@ -2776,8 +2784,9 @@ reference is PostgreSQL's `max_wal_size` of 1 GB (`max_wal_size_mb = 1024`,
   checkpoint can run, so one statement that writes more than the size (`INSERT ... SELECT` or a large upload) overshoots it by that much. The owner default for
   #1270 keeps this soft trigger: bracket caps remain rejected, and splitting a statement
   requires a separate design that preserves statement atomicity.
-  Index builds (#1808) now use a shared 64-entry durable-bracket loop in the models,
-  preserving one logical/catalog publication while allowing checkpoints between chunks.
+  The shared index build loop (#1808) groups up to 64 entries per bracket and
+  leaves durability to the model. Posting builds use their own loop. Both allow
+  checkpoints between brackets and publish the index once.
   Their size overshoot is limited to the admitted chunk; the generic journal-size hard
   bound remains deferred, and #1270 is not fully delivered by this soft trigger.
 - Recovery replayed about 20 ms per MB of journal from a warm file cache in format 2 (the #1251
@@ -2834,6 +2843,13 @@ bracket and sets `CommitRecordWritten` on the thrown exception.
 can also apply the policy to another record, such as a logical commit. Its offline
 refusal leaves that flag clear. MVCC visibility, joins, and constraint enforcement
 do not read this setting.
+
+`Storage.ConfirmPendingCommits(byteLimit)` checks the whole journal between deferred
+brackets. Under a durable policy it waits through the last LSN when the appended
+length exceeds the durably flushed position by at least the limit. A flush confirms
+only bytes already written when it began. Opening and truncating the journal start
+the confirmed position at zero. A failed wait takes the storage offline and sets
+`CommitRecordWritten`. Under None the check returns without draining.
 
 **Changing the setting (owner decision 26 of 2026-10-06).** Each model storage's
 `Create`/`Open` resolves the setting through `ConfigureCommitDurability` before it initializes

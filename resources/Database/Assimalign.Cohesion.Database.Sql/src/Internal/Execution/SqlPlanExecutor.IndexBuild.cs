@@ -38,15 +38,13 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var row in ScanVersions(table, cancellationToken)) { total++; }
             }
             statement.ProvisioningProgress?.Invoke(0, total);
-            long journalStart = 0;
-            // The publication commit also covers every preceding B-tree bracket.
-            bool waitPerBracket = definition.Kind == IndexKind.Posting;
+            // Publication confirms the root and every build bracket in journal order.
+            // The reservation covers an abandoned tree until that commit.
             PostingIndex? posting = null;
             var index = await statement.Coordinator.ApplyStatementAsync(statement.Transaction,
                 async bracket =>
                 {
                     IndexBuildBracketOpened?.Invoke(bracket);
-                    journalStart = _storage.JournalLength - 38;
                     if (definition.Kind == IndexKind.Posting)
                     {
                         posting = await _indexManager.CreatePostingAsync(statement.Transaction, table.ObjectId, eventOwner,
@@ -60,9 +58,9 @@ internal sealed partial class SqlPlanExecutor
                     IndexBuildBoundary?.Invoke("root-before-commit", 0, _storage.JournalLength);
                     return createdIndex;
                 },
-                durable: waitPerBracket, cancellationToken).ConfigureAwait(false);
+                durable: false, cancellationToken).ConfigureAwait(false);
+            _storage.ConfirmPendingCommits();
             IndexBuildBoundary?.Invoke("root-committed", 0, _storage.JournalLength);
-            await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
             if (posting is not null)
             {
                 await BuildPostingsAsync(table, metadata!, posting, ordinals, statement, cancellationToken).ConfigureAwait(false);
@@ -80,7 +78,6 @@ internal sealed partial class SqlPlanExecutor
                 await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
                 {
                     IndexBuildBracketOpened?.Invoke(bracket);
-                    journalStart = _storage.JournalLength - 38;
                     foreach (var version in included)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -90,9 +87,9 @@ internal sealed partial class SqlPlanExecutor
                     }
                     IndexBuildBoundary?.Invoke("chunk-before-commit", included.Length, _storage.JournalLength);
                     return true;
-                }, durable: waitPerBracket, cancellationToken).ConfigureAwait(false);
+                }, durable: false, cancellationToken).ConfigureAwait(false);
+                _storage.ConfirmPendingCommits();
                 IndexBuildBoundary?.Invoke("chunk-committed", batch.Length, _storage.JournalLength);
-                await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
                 processed += batch.Length;
                 statement.ProvisioningProgress?.Invoke(processed, Math.Max(processed, total));
             }, _ => default, cancellationToken,

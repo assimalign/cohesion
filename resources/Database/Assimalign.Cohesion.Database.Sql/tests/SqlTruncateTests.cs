@@ -569,7 +569,18 @@ public sealed class SqlTruncateTests
             // Act: retain each write/flush/length boundary through preparation and publication.
             using (recorder = strategy.RecordCrashPoints())
             {
-                await ExecAsync(truncate, "TRUNCATE p RESTART IDENTITY CASCADE", timeout.Token);
+                int prepared = 0;
+                SqlPlanExecutor.TruncatePrepared = () =>
+                {
+                    recorder.Capture();
+                    var journal = database.DataStorage.WriteAheadJournal;
+                    database.DataStorage.EnsureCommitDurable(journal.LastLsn);
+                    recorder.Capture();
+                    prepared++;
+                };
+                try { await ExecAsync(truncate, "TRUNCATE p RESTART IDENTITY CASCADE", timeout.Token); }
+                finally { SqlPlanExecutor.TruncatePrepared = null; }
+                prepared.ShouldBe(1);
             }
         }
 

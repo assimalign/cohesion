@@ -165,6 +165,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private long _lastLsn;
     private long _writtenLsn;
     private long _durableLsn;
+    private long _durableLength;
     private bool _initialized;
     private bool _disposed;
 
@@ -420,6 +421,25 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         {
             EnsureInitialized();
             return Volatile.Read(ref _length);
+        }
+    }
+
+    /// <summary>
+    /// Gets the bytes beyond the last durable flush, including buffered frames.
+    /// </summary>
+    internal long PendingBytes
+    {
+        get
+        {
+            // A checkpoint resets both positions. Retry if the confirmed position
+            // changed while sampling the length, without taking the append lock.
+            long durable, length;
+            do
+            {
+                durable = Volatile.Read(ref _durableLength);
+                length = Length;
+            } while (durable != Volatile.Read(ref _durableLength));
+            return Math.Max(0, length - durable);
         }
     }
 
@@ -797,6 +817,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                     lock (_syncRoot)
                     {
                         Volatile.Write(ref _length, 0);
+                        Volatile.Write(ref _durableLength, 0);
                         _checkpointSignaled = false;
                         lsn = direct
                             ? PrepareDirectFrameLocked(0, JournalRecordType.Checkpoint, default, ReadOnlySpan<byte>.Empty, activeTransactions, out _, out _)
@@ -1352,6 +1373,9 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     {
         WriteOutMedium(disposing);
         long target = _writtenLsn;
+        // Only the medium owner advances this offset. Appenders can already
+        // be extending _length in the replacement buffer during the flush.
+        long written = _appendOffset;
         try
         {
             FlushCore(durable);
@@ -1370,6 +1394,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
             if (durable)
             {
                 Volatile.Write(ref _durableLsn, target);
+                Volatile.Write(ref _durableLength, written);
             }
         }
     }

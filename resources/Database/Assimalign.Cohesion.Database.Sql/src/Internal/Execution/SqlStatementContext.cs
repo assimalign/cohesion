@@ -40,12 +40,10 @@ internal readonly struct SqlStatementContext
         DateTimeOffset? transactionStart = null,
         SqlDdlInterlock? ddlInterlock = null,
         SqlResultPreparation? resultPreparation = null,
-        TimeSpan metadataLockTimeout = default,
-        bool checkpointCopy = false)
+        TimeSpan metadataLockTimeout = default)
     {
         _transactionStartTicks = (transactionStart ?? DateTimeOffset.UtcNow).UtcTicks;
-        _names = checkpointCopy ? new CopyNames(provisioningSchema, databaseName, metadataLockTimeout)
-            : provisioningSchema is null && metadataLockTimeout == TimeSpan.Zero ? databaseName
+        _names = provisioningSchema is null && metadataLockTimeout == TimeSpan.Zero ? databaseName
             : new ProvisioningNames(provisioningSchema, databaseName, metadataLockTimeout);
         Transaction = transaction;
         Coordinator = coordinator;
@@ -83,21 +81,6 @@ internal readonly struct SqlStatementContext
     internal SqlDdlInterlock? DdlInterlock { get; }
 
     internal TimeSpan MetadataLockTimeout => (_names as ProvisioningNames)?.LockTimeout ?? TimeSpan.Zero;
-
-    // Marker in the existing provisioning-only slot: ordinary context/metrics
-    // sizes and allocation budgets stay unchanged, including nonzero lock timeouts.
-    internal bool CheckpointCopy => _names is CopyNames;
-
-    internal long CopyCheckpointBytes => ((CopyNames)_names).CheckpointBytes;
-    internal void ConfigureCopyCheckpoint(long bytes) => ((CopyNames)_names).CheckpointBytes = bytes;
-    internal long AddCopyJournalBytes(long bytes)
-    {
-        var copy = (CopyNames)_names;
-        return copy.JournalBytes = checked(copy.JournalBytes + Math.Max(0, bytes));
-    }
-
-    internal void SetCopyJournalBytes(long bytes) => ((CopyNames)_names).JournalBytes = bytes;
-    internal void ResetCopyJournalBytes() => SetCopyJournalBytes(0);
 
     /// <summary>
     /// Gets the database's transaction coordinator.
@@ -179,7 +162,7 @@ internal readonly struct SqlStatementContext
 
     [global::System.Diagnostics.DebuggerDisplay("ProvisioningNames")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlStatementContext.ProvisioningNames.DebugView))]
-    private class ProvisioningNames
+    private sealed class ProvisioningNames
     {
         internal ProvisioningNames(string? schema, object database, TimeSpan lockTimeout)
         {
@@ -199,16 +182,6 @@ internal readonly struct SqlStatementContext
             {
                 _ = value;
             }
-        }
-    }
-
-    private sealed class CopyNames : ProvisioningNames
-    {
-        internal long JournalBytes { get; set; }
-        internal long CheckpointBytes { get; set; } = SqlCopyBudget.CopyCheckpointBytes;
-        internal CopyNames(string? schema, object database, TimeSpan lockTimeout)
-            : base(schema, database, lockTimeout)
-        {
         }
     }
 

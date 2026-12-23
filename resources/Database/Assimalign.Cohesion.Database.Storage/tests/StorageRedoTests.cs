@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 
@@ -342,6 +343,125 @@ public sealed class StorageRedoTests
         {
             recovered.Read(location.PageId, location.SlotIndex).ShouldBe(text);
         }
+    }
+
+    /// <summary>
+    /// A process crash leaves a commit in the operating system's cache. A power loss during
+    /// replay can tear any write of the data file, so the journal must already be durable.
+    /// </summary>
+    /// <param name="capacity">The page budget that selects staged or ordered replay.</param>
+    [Theory(DisplayName = "Cohesion Test [Storage] - Redo: the journal sync precedes every staged or ordered write, even across a second power loss")]
+    [InlineData(4)]
+    [InlineData(2)]
+    public void OpenExisting_RecoveryWithUnsyncedJournal_ShouldCoverEveryDataWrite(int capacity)
+    {
+        // Arrange: six consecutive pages fit in two staged ranges at capacity four. A third
+        // range at capacity two forces ordered replay. Only the OS can see the commit.
+        var images = UnsyncedCommit();
+        var dataWrites = new CrashPoint();
+        int writesAtSync = -1;
+        var sync = new CrashPoint
+        {
+            Flushed = (_, durable) => { if (durable) { writesAtSync = dataWrites.Writes; } }
+        };
+        using var data = new CrashSimulationStream(images.Data, writeThrough: true, dataWrites);
+        using var journal = new CrashSimulationStream(crashPoint: sync) { DurableFlushesOnly = true };
+        journal.Write(images.Journal, 0);
+        journal.CaptureDurable().ShouldBeEmpty();
+
+        // Act
+        using var recovered = TornStorage.Open(data, journal, poolCapacity: capacity);
+        var complete = recovered.CaptureDurable();
+
+        // Assert
+        writesAtSync.ShouldBe(0);
+        journal.FlushCount.ShouldBe(1);
+        complete.Journal.ShouldBe(images.Journal);
+        recovered.CountRecords(7).ShouldBe(6);
+        if (capacity == 4) { dataWrites.Writes.ShouldBe(2); }
+        else { dataWrites.Writes.ShouldBeGreaterThanOrEqualTo(6); }
+
+        for (int write = 1; write <= dataWrites.Writes; write++)
+        {
+            foreach (int sectors in new[] { 0, 7 })
+            {
+                var cut = new CrashPoint { CrashAtWrite = write, DurableSectors = sectors };
+                using var pages = new CrashSimulationStream(images.Data, writeThrough: true, cut);
+                using var log = new CrashSimulationStream { DurableFlushesOnly = true };
+                log.Write(images.Journal, 0);
+                SimulatedPowerLossException.ShouldBeThrownBy(() => TornStorage.Open(pages, log, poolCapacity: capacity));
+
+                using var again = TornStorage.Open((pages.CaptureDurable(), log.CaptureDurable()));
+                again.CaptureDurable().Data.ShouldBe(complete.Data, $"write {write}, {sectors} sectors");
+                again.CountRecords(7).ShouldBe(6);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Recovery stops before writing any page if the journal cannot be synced.
+    /// </summary>
+    /// <param name="capacity">The page budget that selects staged or ordered replay.</param>
+    [Theory(DisplayName = "Cohesion Test [Storage] - Redo: a journal sync failure prevents every staged or ordered write")]
+    [InlineData(4)]
+    [InlineData(2)]
+    public void OpenExisting_RecoverySyncFailure_ShouldLeaveDataUntouched(int capacity)
+    {
+        // Arrange
+        var images = UnsyncedCommit();
+        var point = new CrashPoint();
+        var failure = new IOException();
+        var sync = new CrashPoint { Flushed = (_, durable) => { if (durable) { throw failure; } } };
+        using var data = new CrashSimulationStream(images.Data, writeThrough: true, point);
+        using var journal = new CrashSimulationStream(crashPoint: sync);
+        journal.Write(images.Journal, 0);
+
+        // Act
+        var offline = Should.Throw<StorageOfflineException>(() => TornStorage.Open(data, journal, poolCapacity: capacity));
+
+        // Assert
+        offline.InnerException.ShouldBeSameAs(failure);
+        point.Writes.ShouldBe(0);
+        data.CaptureLive().ShouldBe(images.Data);
+    }
+
+    /// <summary>
+    /// Recovery needs both a page to write and a durable policy to require a journal sync.
+    /// </summary>
+    /// <param name="clean">A durable open at a checkpoint or a non-durable open with pages to replay.</param>
+    [Theory(DisplayName = "Cohesion Test [Storage] - Redo: a clean open or non-durable replay skips the journal sync")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OpenExisting_RecoveryWithoutDurablePages_ShouldSkipJournalSync(bool clean)
+    {
+        // Arrange
+        using var pages = new CrashSimulationStream(writeThrough: true);
+        using var log = new CrashSimulationStream { DurableFlushesOnly = true };
+        if (!clean) { log.Write(UnsyncedCommit().Journal, 0); }
+        using var data = new StorageStream(pages);
+        using var journal = StorageJournal.Create(log);
+        if (clean) { journal.Checkpoint([], forceDurable: false); }
+
+        // Act
+        var recovered = StorageRecovery.Run(data, journal, forceDurable: clean);
+
+        // Assert
+        recovered.RebuiltPages.Count.ShouldBe(clean ? 0 : 6);
+        log.CaptureDurable().ShouldBeEmpty();
+    }
+
+    private static (byte[] Data, byte[] Journal) UnsyncedCommit()
+    {
+        using var source = TornStorage.Create(journalWriteThrough: false, journalDurableFlushesOnly: true);
+        using var transaction = source.BeginTransaction();
+        for (byte i = 1; i <= 6; i++)
+        {
+            source.Insert(transaction, 7, Enumerable.Repeat(i, 7000).ToArray());
+        }
+        transaction.Commit(awaitDurability: false);
+        source.Log.Flush(forceDurable: false);
+        source.CaptureDurable().Journal.ShouldBeEmpty();
+        return source.CaptureLive();
     }
 
     // ---------------------------------------------------------------- committed full images

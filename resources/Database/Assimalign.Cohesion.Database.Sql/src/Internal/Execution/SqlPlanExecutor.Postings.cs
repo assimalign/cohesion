@@ -132,20 +132,17 @@ internal sealed partial class SqlPlanExecutor
                 IndexBuildBoundary?.Invoke("chunk-start", 0, _storage.JournalLength);
                 // Each move writes one batch or installs the completed dictionary.
                 // Admission precedes every page latch and may truncate the journal.
-                long start;
                 bool more;
                 using (gate.EnterIndependent("SqlIndexBuild", unchecked((long)builder.Sequence.Value), token))
                 {
-                    start = _storage.JournalLength;
                     more = build.MoveNext();
                 }
                 IndexBuildBoundary?.Invoke(more ? "chunk-committed" : "posting-installed", more ? build.Current : 0, _storage.JournalLength);
-                await CheckpointReplacementCopyAsync(statement, start, token).ConfigureAwait(false);
                 if (!more) { break; }
             }
 
-            // Publication is a separate durable catalog commit. Its crash
-            // recovery must never scrub a published build as an aborted writer.
+            // Readers check this sequence. The builder never enrolls as a writer,
+            // so ending it appends nothing. Catalog publication confirms the build.
             await statement.Coordinator.CommitAsync(builder, token).ConfigureAwait(false);
             _indexManager.MarkPostingBuild(table.ObjectId, metadata.Name, builder.Sequence);
             statement.ProvisioningProgress?.Invoke(documents.Count, documents.Count);

@@ -321,7 +321,7 @@ public sealed partial class SqlTableRewriteTests
         await ReclamationWait.WaitDoneAsync(database, [previous.ObjectId], timeout.Token);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Rewrite: durable batches remain unreachable until complete publication")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Rewrite: committed batches remain unreachable until complete publication")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task RewriteTableAsync_MultipleBatches_ShouldPublishAllOrReclaimAbandonedRows(bool cancel)

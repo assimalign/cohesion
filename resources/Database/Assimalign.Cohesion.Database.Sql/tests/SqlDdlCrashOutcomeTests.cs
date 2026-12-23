@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
@@ -293,22 +294,46 @@ public sealed class SqlDdlCrashOutcomeTests
             if (owner == initial && !database.DataStorage.HasOwnerPages(owner))
             {
                 freedWithIntent = SqlTestCatalog.HasIntent(database, owner);
+                database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
             }
         };
 
         // Act
         using var points = storage.RecordCrashPoints();
-        await ExecuteAsync(session, step switch
+        int prepared = 0;
+        void CapturePreparation()
         {
-            "create" => create,
-            "insert" => insert,
-            "index" => "CREATE INDEX ix ON items(v)",
-            "truncate" => "TRUNCATE TABLE items",
-            "rewrite" => "ALTER TABLE items ALTER COLUMN v TYPE BIGINT",
-            "drop" => "DROP TABLE items",
-            _ => throw new ArgumentOutOfRangeException(nameof(step))
-        }, token);
+            var journal = database.DataStorage.WriteAheadJournal;
+            journal.LastLsn.ShouldBeGreaterThan(journal.DurableLsn);
+            points.Capture();
+            database.DataStorage.EnsureCommitDurable(journal.LastLsn);
+            journal.DurableLsn.ShouldBe(journal.LastLsn);
+            points.Capture();
+            prepared++;
+        }
+        SqlPlanExecutor.TruncatePrepared = CapturePreparation;
+        SqlPlanExecutor.RewriteStage = (stage, _) => { if (stage == "Prepared") { CapturePreparation(); } };
+        try
+        {
+            await ExecuteAsync(session, step switch
+            {
+                "create" => create,
+                "insert" => insert,
+                "index" => "CREATE INDEX ix ON items(v)",
+                "truncate" => "TRUNCATE TABLE items",
+                "rewrite" => "ALTER TABLE items ALTER COLUMN v TYPE BIGINT",
+                "drop" => "DROP TABLE items",
+                _ => throw new ArgumentOutOfRangeException(nameof(step))
+            }, token);
+        }
+        finally
+        {
+            SqlPlanExecutor.TruncatePrepared = null;
+            SqlPlanExecutor.RewriteStage = null;
+        }
+        prepared.ShouldBe(step is "truncate" or "rewrite" ? 1 : 0);
         await ReclamationWait.WaitDoneAsync(database, [], token);
+        database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
         points.Dispose();
 
         // Assert
@@ -370,6 +395,7 @@ public sealed class SqlDdlCrashOutcomeTests
                 if (first is not null) { applied.ShouldBe(first.Value); }
                 outcomes.Add(applied);
                 first = applied;
+                current.DataStorage.EnsureCommitDurable(current.DataStorage.WriteAheadJournal.LastLsn);
                 image = image.CaptureDurableImages();
             }
         }

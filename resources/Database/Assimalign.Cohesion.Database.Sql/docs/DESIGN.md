@@ -220,7 +220,9 @@ and position bytes to StatementMemoryBudget before retention (CS05067).
 It sorts the streams by document and by term then document. BulkBuild
 installs them in bounded storage transactions, with journal checks,
 checkpoint opportunities and cancellation between transactions. The
-builder commits before the catalog can publish the description and root.
+builder commits to settle snapshot visibility. It registers no writes of its
+own and appends no commit record. The [catalog publication](#ddl-durability-in-one-journal)
+confirms the posting build before exposing the description and root.
 A crash before publication leaves a reclaimable owner. A crash after
 publication preserves every posting. Older pinned snapshots unable to see
 the builder use the table until they acquire a fresh snapshot.
@@ -684,9 +686,9 @@ error. Stage runs belong to the statement and share its quota; final client resu
 their existing lifetime and cap. Fitting EXPLAIN ANALYZE keeps the base hash policy;
 actual spills update the status and append byte/run fields.
 
-No durable boundary is added: stage append/seal, partition append/seal and ordinal merge
-are disposable temp operations, as in PostgreSQL tuplestore.c:842-882. CTAS retains table
-reservation, each 64-row copy bracket, builder commit and catalog publication. Crash images
+Stage append/seal, partition append/seal and ordinal merge are disposable temp
+operations, as in PostgreSQL tuplestore.c:842-882. CTAS follows the
+[DDL durability order](#ddl-durability-in-one-journal). Crash images
 at every existing write/flush/length and each sealed new stage converge to an absent,
 reclaimed destination or its exact complete rows; startup sweeping deletes orphan temp
 images. The executable corpus compares an independently built 1439d9ff6 at 440 grant/quota
@@ -881,8 +883,8 @@ the source arrays through enumeration. Subsequent rows transfer ownership as the
 encoded. For null/fixed-width sources that cannot release enough cell payload, the existing
 64-record batch uses its fixed 520,472 B allowance beyond the grant; successful reservations
 remain charged. This credit applies only to statements admitted by the spill root: recursive sources, SQL/JSON sources and JSON-using domain CHECKs retain their original copy admission. Eligible in-memory statements can use the credit without a temp directory. It closes #1838 without changing a fitting copy's charges or introducing a
-write bracket. The durable boundaries remain table reservation, each existing 64-row
-copy bracket, builder commit and catalog publication; fault-injected write/flush/length
+write bracket. The [builder commit](#ddl-durability-in-one-journal) covers the 64-row
+copy brackets. Fault-injected write/flush/length
 images cover unordered spooling and consumed-source credit as well as ordered spooling.
 Each recovered image converges to an absent/reclaimed or complete destination.
 
@@ -1657,9 +1659,8 @@ checkpoint work after the physical bracket ends. Definition DDL refuses at metad
 admission (CREATE VIEW does so before reaching journal admission); unrelated table DDL
 can acquire a compatible metadata lease but still observes the journal admission policy.
 
-No durable boundary is added. Existing reservation/abandonment intent, each bounded copy
-bracket and checkpoint, builder transaction commit, and catalog/receipt publication are the
-crash boundaries. Fault-storage images at every write, flush and length change converge to
+The CTAS [durability rules](#ddl-durability-in-one-journal) apply to spilled copies too.
+Fault-storage images at every write, flush and length change converge to
 an absent/reclaimed owner or the complete table in physical insertion order. A sort-stage
 image has only the abandonment intent. Killed-process fixtures cover both sort input and
 copy after the first bracket; startup sweeps runs before retrying the absent table. Temp
@@ -1793,11 +1794,10 @@ and copies contexts while excluding the next pass; it does not drain other backg
 Callers must release the data gate and both catalog monitors before entering the barrier.
 Reclamation can wait for the gate while holding its run monitor and access the catalog later.
 
-Table reclamation takes the data interlock without model locks, commits each 32-page batch without
-awaiting durability under its allocation-accounting monitor, then ensures its captured journal LSN
-is durable after gate release and before removing the intent. A post-admission size-due exit runs
-the pulled checkpoint at disposal. The copy checkpoint waits for an in-flight reclamation batch at
-the gate. CheckpointBusy can arise only from ungated brackets (open-time scrubs, dispose-time
+[Reclamation](#deferred-table-reclamation-decision-77) takes the gate without model locks,
+commits under the allocation-accounting monitor and releases the gate before any pacing wait.
+A post-admission size-due exit runs the pulled checkpoint at disposal.
+CheckpointBusy can arise only from ungated brackets (open-time scrubs, dispose-time
 adoption and raw tests). Deterministic checks cover nested-write refusal and confirmation
 outside admission. A non-parallel free-running stress continues for at least a second and until
 statement, catalog, reclamation and checkpoint-contention counters progress, with a 45-second ceiling.
@@ -2854,7 +2854,7 @@ TRUNCATE read snapshots filter prepared and abandoned sequences from their curre
 The shared rewrite copier counts every scanned version and charges decoded rows, conversion
 arrays and encoded records for each chunk through the statement memory ledger. Charges unwind
 on success, cancellation and refusal. Budget exhaustion uses CS05067 before publication and
-leaves the old owner and definition live, even after earlier chunks have been copied durably.
+leaves the old owner and definition live, even if earlier chunks have reached disk.
 INFORMATION_SCHEMA lists identity sequences deliberately, unlike PostgreSQL's information_schema.sql:1696
 internal-dependency exclusion; TINYINT has eight-bit numeric precision.
 
@@ -2911,7 +2911,7 @@ also takes sequence grants before its old-table X grant.
 Populated ADD identity uses the same recoverable prepared-owner copier and atomic publisher
 as ALTER TYPE, inline on the SQL DDL execution path. Physical owner-page/slot scan order
 assigns values; source MVCC stamps, existing indexes and new enforcing indexes are preserved.
-Copied chunks are durable before publication; a crash leaves either the old table or the full
+Publication confirms the copied chunks. A crash leaves either the old table or the full
 new column. Backfill calls the shared allocator outside the apply gate and records the caller's
 sequence state. ADD GENERATED on an existing NOT NULL column retains its data. TRUNCATE
 maps ownership to replacement ids and persists restart endpoints in the publication commit.
@@ -5803,10 +5803,9 @@ each for a different owner and at most 32 data or index pages. Skipped owners co
 bracket. The next pass starts after the last owner that opened a bracket, even if it
 rolled back, and wraps in discovery order. The worker wakes on a drop, database open,
 or at most 25 ms while pending. The engine waits for the build to finish before it starts
-reclamation. An older snapshot held by
-a physical rewrite can postpone reclamation. Each bounded batch takes the data apply gate,
-releases it and then awaits commit durability. A size-due release can still run a sharp
-checkpoint under the gate. Ordinary ownership and dependency checks apply to DROP.
+reclamation. An older snapshot held by a physical rewrite can postpone reclamation.
+A size-due release can run a sharp checkpoint under the gate. Ordinary ownership
+and dependency checks apply to DROP.
 
 Reclamation yields before every owner's bracket when the journal is due for a checkpoint
 (size or interval) or the engine has a checkpoint wake pending (#1447). This changes every SQL
@@ -5824,9 +5823,7 @@ A stalled open bracket can still refuse multiple attempts, but cannot append ano
 WAL; there is no elapsed-time or absolute attempt-count promise while it remains open.
 The checkpointer, journal truncation, write-back and page allocation paths are unchanged.
 
-Before this change, DROP's Exclusive object lock excluded writers (IntentExclusive) but plain
-SELECT did not take a table lock. An in-flight scan could skip pages the statement freed; the
-iterator's type/owner checks avoided decoding a reused page as the old table. Cleanup now waits
+DROP's Exclusive object lock excludes writers (IntentExclusive). Cleanup also waits
 for every potentially older reader. After observing committed catalog unpublication, discovery
 allocates and ends a fresh logical transaction as a fence. Both `Manager.OldestActive` and the
 coordinator's open contexts must be newer than that fence. Discovery receives a snapshot of committed
@@ -5847,10 +5844,16 @@ API. PostgreSQL uses a different fence: `RelationDropStorage` schedules deletion
 Each batch holds the reclaimer's run lock and takes the storage gate before the retired
 page write locks. Every free is WAL-covered, removes the owner tag and enters the FSM
 only after commit. Recovery rebuilds the owner directories and FSM from recovered headers.
-After releasing the gate the worker confirms the batch's LSN. A crash before intent
-retirement with no pages left requires only retirement on the next pass. CREATE with the same
-name is independent, including after a reopen. Closing cancels and joins a batch before closing
-storage; the durable intent resumes on the next open. Memory and file strategies use the same path.
+After releasing the gate the worker confirms every full batch of 32 pages.
+That wait paces large drops so other sessions can write between batches.
+For a shorter batch the worker waits only at the
+[journal confirmation limit](#ddl-durability-in-one-journal). Intent deletion
+commits without a wait.
+The worker checks both page directories before removing the intent. Journal order puts
+the deletion after every free, so a crash can leave an intent for an empty owner.
+The next pass then removes it without freeing anything. A page reused by a new owner
+belongs to that owner's directory alone. CREATE with the same name is independent,
+including after a reopen. Closing cancels and joins a batch before closing storage.
 
 Each allocated index page, including split siblings and roots, carries its physical owner.
 The [kind-14 intent](#catalog-durable-table-reclamation-decision-77-1443) stays in the
@@ -5876,7 +5879,7 @@ are met, with a time ceiling; every retired identity is reclaimed and cumulative
 remain zero. The durable-image recorder covers every write through an actively interrupted batch,
 its rollback/retry, the final data commit before retirement, and I/O inside retirement. Every image
 reopens through both session and `Database.Sql.Client` paths, verifies replacement rows/index seeks,
-reuses freed pages, and compares both FSMs with a full page-header walk. Synchronous and grouped
+reuses freed pages, and compares the FSM with a full page-header walk. Synchronous and grouped
 durability model power loss; None models only its documented process-crash guarantee, retaining OS
 writes without promising that unflushed bytes survive power loss. Client tests additionally
 check exact FSM accounting and physical file-length stability when the freed pages are reused.
@@ -5887,8 +5890,7 @@ lose their data and index pages, for the catalog intents to clear and for the pu
 lane to finish its visit. The lane can be idle between visits, and the TRUNCATE visibility
 marker can temporarily hide an intent while the old owner still holds pages.
 
-Committed retirements stay visible until the pages are durably freed and the catalog
-transaction finishes. Prepared owners that can still go live do not count. A later publication
+Committed retirements stay visible until the catalog removes their intents. Prepared owners that can still go live do not count. A later publication
 can request more work. The Q8D benchmark measures Build including open, recovery and DROP.
 
 ### Declared databases: the engine builder's build phases
@@ -7450,20 +7452,30 @@ another live tree. [Open](#sql-creation) validates the map before recovery can w
 ### DDL durability in one journal
 
 Confirmation through a commit record also covers all earlier LSNs in the database.
-For ordinary CREATE TABLE and B-tree CREATE INDEX the order is as follows.
+CREATE TABLE, index builds and table replacements use this order.
 
 1. CREATE TABLE appends its unpublished identity and generation. With no tree, the
    catalog publication confirms both brackets. With a tree, the first catalog owner
    reservation confirms both reservations, including the abandonment intent, before
    root allocation. Public reservations, script receipts and prepared CTAS owners
    each wait independently.
-2. The root and bounded build chunks append their commits without waiting. Each
-   additional tree has its own owner reservation and build. Prepared replacement
-   trees and posting indexes retain their build waits.
+2. Roots, copied rows and index entries commit in bounded brackets without
+   per-bracket durability waits. Each additional tree has its own owner reservation
+   and build. CREATE TABLE AS commits its row writer before publication, covering
+   every copy bracket. For posting indexes the builder only controls visibility
+   and the catalog commit covers the physical work.
 3. Catalog publication confirms the tree changes, definition, registrations and
    removal of the intents together before acknowledgement. An enrolled statement
    appends and confirms its own logical commit **after** publication. A heap-only CREATE has no
    such record.
+
+To bound the work for a later sync, a rewrite, B-tree build or CREATE TABLE AS
+calls `ConfirmPendingCommits` after each bracket releases the apply gate.
+`BulkBuild` checks after each posting bracket inside the caller's gate.
+Under a durable policy all these checks wait through the latest LSN when
+16 MiB of the journal is pending, including work from other builds and sessions.
+Publication or the CTAS builder commit covers any remaining tail. Admission and
+checkpoint triggers count appended bytes regardless of confirmation.
 
 The [catalog writer](#catalog-publication) serializes counter advances. A reservation leaves the name available
 and the definition invisible. A failed or canceled CREATE confirms any outstanding
@@ -7491,8 +7503,8 @@ and its publishing transaction has not begun. An unpublished failure releases th
 so the durable intent survives for ordinary bounded owner reclamation. DROP INDEX stages a new intent atomically
 with removing its registration and description. The existing table-reclamation worker protects
 transaction snapshots and detached statement handles using its post-unpublication sequence
-fence and statement epochs, frees exactly that owner in 32-page durable batches, and removes
-the intent only after data durability and an empty owner directory. It yields to checkpoint
+fence and statement epochs. It [frees that owner](#deferred-table-reclamation-decision-77)
+and removes the intent when the owner directory is empty. It yields to checkpoint
 signals, interval/size due checks and the shared admission pause. Other indexes and the heap
 remain allocated. Table and namespace retirement stage all their distinct tree owners too.
 
@@ -10095,7 +10107,7 @@ bounded peer-sent names) are in the area's
 | 13 | `ExtensionRegistered` | Verbose | — | `kind` (`Scalar`, `Aggregate`, `Type`, `Cast`), `name` (cut to 256 characters per identifier; a cast is `source -> target`) |
 | 14 | `ScriptApplied` | Informational | — | `engineName`, `database`, `script`, `hash`; never the script body |
 | 15 | `TableReclamationStarted` | Informational | — | `engineName`, `database`, `objectId` (retired identity) |
-| 16 | `TableReclamationCompleted` | Informational | — | same as 15, `pages` (durable data/index frees in this process) |
+| 16 | `TableReclamationCompleted` | Informational | — | same as 15, `pages` (committed data/index frees in this process) |
 | 17 | `TransactionCleanupFailed` | Warning | — | `transactionId`, `exceptionType`, `exceptionMessage` (bounded to 1024 characters) |
 | 18 | `TerminalDrainTimedOut` | Warning | — | `sessionId`, `drainTimeoutMilliseconds`, `suppressedCount` |
 | 19 | `TableReclamationYielded` | Verbose | — | `engineName`, `database`, `objectId` (each poll yielding to a due or pending checkpoint) |
@@ -11105,9 +11117,10 @@ that needs the new image takes `_sync` and sees the complete change.
    validation or staging. Access reader caches and reserve dictionary capacity under
    `_sync`. Staging can mark retained table descriptions in `_keptReadVersions`.
    A failure before the commit record rolls back the bracket and removes any new marks.
-2. For a confirmed write check that the journal can still provide the configured
-   flush before append. Append with `Commit(awaitDurability: false)`, capture the LSN, then dispose the
-   bracket and release admission. Any deferred checkpoint runs on release.
+2. Except for an unpublished table reservation, check that the journal can still
+   provide the configured flush before append. Append with `Commit(awaitDurability: false)`,
+   capture the LSN, then dispose the bracket and release admission. Any deferred
+   checkpoint runs on release.
 3. Call `ConfirmCommit()` outside admission. Synchronous and Grouped confirm the
    bracket's own commit record under the storage policy. None drains to the journal
    file for process restart. Readers can still see the complete image from before
@@ -11119,8 +11132,10 @@ that needs the new image takes `_sync` and sees the complete change.
    cannot publish the same name first. Request index reclamation
    after releasing both monitors.
 
-Only an ordinary statement's unpublished table reservation can defer step 3. It
-records its LSN with the generation under `_sync`. The next confirmed catalog
+[Background intent removal](#deferred-table-reclamation-decision-77) skips step 3
+and leaves the pending reservation LSN alone. Public completion waits. An ordinary
+statement's unpublished table reservation defers step 3 and records its LSN
+with the generation under `_sync`. The next confirmed catalog
 commit covers that LSN and clears it. `ConfirmReservation` and `DdlGeneration`
 capture the pending LSN under `_sync`, call `ConfirmDdlCommit` outside the monitor,
 then clear the LSN under `_sync` only if it still matches. The getter returns the
@@ -11251,8 +11266,8 @@ parents with CS04064 before rebinding or backfill. This also covers a name disap
 lock acquisition starts. CTAS remains outside SQ-T1.
 
 The catalog internally reserves fresh owner identities with existing kind-14 reclamation
-intents, without changing the logical generation. Prepared empty B-trees commit durably before
-one catalog transaction replaces every table and index description, registration, dependent
+intents, without changing the logical generation. The publication commit confirms the
+prepared empty B-trees as it replaces every table and index description, registration, dependent
 view table/column identity and identity-counter owner. It removes prepared intents and adds
 retired-owner intents in that same commit. A volatile storage binding generation invalidates
 plans and view images independently of the durable logical DDL generation, which stays unchanged
@@ -11358,10 +11373,9 @@ while this statement remains active.
 
 Reservation commits a new identity and existing kind-14 reclamation intent together. All copied
 rows carry one dedicated builder transaction's writer sequence. Batches contain at most 64 rows
-and release the apply gate between brackets; every bracket appends without awaiting durability,
-including the final batch and exact multiples of 64. The builder commits durably outside the apply
-gate after the last flush and source disposal, before catalog publication. Its later commit record
-makes every earlier bracket durable through the ordered WAL. Whole-owner abandonment supplies
+and release the apply gate between brackets. The [copy limit](#ddl-durability-in-one-journal)
+bounds unconfirmed journal bytes. The builder commits outside the apply gate after
+the final batch and source disposal, before catalog publication. Whole-owner abandonment supplies
 failure cleanup, so the builder needs no growing per-row undo ledger.
 
 Ordinary MVCC over the builder's single commit controls visibility. A snapshot taken before that
@@ -11402,7 +11416,7 @@ abandonment reclamation. Nonparallel stress runs for a minimum interval and then
 complete-read, build and concurrent reclamation counters all move, with a 90-second hang guard.
 NativeAOT smoke copies rows and verifies no-data evaluation suppression over the wire.
 Tests pin snapshots before builder commit, between commit and publication, and after publication;
-journal flush counts stay zero through every copy bracket and advance at builder commit.
+a copy below the confirmation limit makes its first wait after reservation at builder commit.
 Abandonment tests capture the owner through TableAsStage, assert it is listed pending while a
 statement pin prevents reclamation, and assert HasOwnerPages is false after the pin ends and the
 worker drains. Destination assignment is tested independently of source evaluation: a conversion
@@ -11560,8 +11574,9 @@ for reservation and publication. Rewrite decodes the source table's physical lay
 frozen missing values, then writes currently live rows with dense ordinals into the reserved
 owner. Historical versions remain available through the retired owner for old snapshots;
 they do not need copying. Existing committed writer stamps are retained. A batch holds at most
-64 decoded rows and durably inserts its rows and all index entries together, releasing the
-apply gate between batches. Unique indexes are validated before publication. Identity cursors,
+64 decoded rows and commits its rows and all index entries together, releasing the
+apply gate between batches. Unique indexes are validated before
+[publication confirms the copy](#ddl-durability-in-one-journal). Identity cursors,
 constraints, collation, defaults, missing values, ownership and dependent view identities follow
 the same catalog swap as TRUNCATE CONTINUE IDENTITY. Prepared owners and failures retain
 kind-14 reclamation intents. Every publication or cleanup requests reclamation after its
@@ -11643,11 +11658,9 @@ or dependency is added. An unconfirmed retirement commit fences cached reads unt
 
 The SQL version-purge worker captures that snapshot after Build. It releases `_sync`
 before allocating reader fences, waits for older transactions and statements, then
-frees owner-tagged data/index pages in bounded durable batches. It never walks mutable catalog
-pages: a storage iterator's pin does not protect a record against ordinary deletion and page reuse.
-Only after the last batch is durable does the worker retire the intent. Recovery
-restores free headers and the FSM before resumption. A retained intent with no
-remaining pages completes on retry.
+[reclaims the owner](#deferred-table-reclamation-decision-77) in bounded batches.
+It never walks mutable catalog pages because a storage iterator's pin does not protect
+a record against ordinary deletion and page reuse.
 
 #### Catalog: Record admission
 
@@ -12288,8 +12301,8 @@ by — `Assimalign.Cohesion.Database.Storage`.
   owner zero, which belongs to the catalog. An update or a delete checks the owner
   of the target page before it takes the page. The transactional
   `FreeOwnerPages` accepts a positive batch bound. Recovered page headers rebuild
-  both directories and the FSM, making repeated batches crash-safe. Data frees
-  are durable before the worker removes the intent.
+  both directories and the FSM. [Reclamation](#deferred-table-reclamation-decision-77)
+  records every free before the removal of the intent.
   The catalog owns intent retirement. The worker copies pending identities under
   `_sync` and releases it before any data-page batch. Review crash tests cover
   active-batch interruption and final retirement in synchronous/grouped modes,

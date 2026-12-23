@@ -81,8 +81,10 @@ transaction/statement-epoch fences; Graph and Documents use signed-root registra
 A receipt is committed before freeing the root and is excluded from attachment and pruning.
 Recovered liveness is checked before any write; a live definition cannot be overridden by a
 receipt. FreeOwnerPages commits bounded batches, and owner-directory emptiness, rather than a
-short batch, proves completion. Receipt/intent removal follows data durability. A restart can
-therefore repeat any stage without attaching a partly freed tree or freeing a live owner.
+short batch, proves completion. The journal records the page frees before the removal
+of the receipt or intent. A crash can leave the intent with no pages, in which case the
+next pass removes it. A restart can repeat any stage without attaching a partly freed tree
+or freeing a live owner.
 SQL keeps its existing 32-page reclamation grant; Graph and Documents share a 64-page grant.
 Every pass yields to a due checkpoint, a pending model checkpoint signal and admission pause.
 Maintenance already holds its coordinator apply gate; it must not enter that gate recursively.
@@ -91,8 +93,8 @@ Maintenance already holds its coordinator apply gate; it must not enter that gat
 
 The Build shared-source module supplies one IndexBuildLoop to SQL, Documents and
 Graph without a new public implementation bridge or shipped friend grant. It retains at most
-64 source entries per chunk, commits each model-supplied physical bracket durably, then invokes
-one publication callback. Source enumeration, memory charging and cancellation occur outside
+64 source entries per chunk. The model commits each physical bracket, and the loop invokes
+one publication callback after the last chunk. Source enumeration, memory charging and cancellation occur outside
 the apply gate; writer reservations and the logical creator remain held across chunks.
 The shared IndexBuildBudget meters model-owned reservations without depending on an engine.
 Model roots provide event callbacks; Catalog/Storage do not reference engine diagnostics.
@@ -103,11 +105,12 @@ adjacent-key validation, per-document extraction and chunk workspace against Sta
 refusals apply; no diagnostic identity is added. KeyValuePair only bootstraps an empty primary
 tree, so it has no row backfill loop.
 
-Durable boundaries are owner reservation/abandonment intent, root/registration creation, every
-64-entry chunk, final definition/catalog publication, logical commit, retirement receipt,
-page-batch retyping before commit, confirmed page-batch commit, and receipt/intent deletion.
-Crash images on both sides of these boundaries converge to exact owners and registrations;
-root pages remain fixed through splits. The storage size trigger can overshoot by the currently
+SQL reserves the owner with its abandonment intent before allocating the root. Its catalog
+publication confirms the preceding root and chunk records. Documents and Graph wait for
+the root and its registration together, and their B-tree builds also wait for each chunk.
+For all three models the [sorted posting build](#sorted-posting-build) uses the publication
+commit to confirm the tail. Crash images on either side of publication converge to the
+corresponding owners and registrations. Root pages remain fixed through splits. The storage size trigger can overshoot by the currently
 admitted chunk. Online builds, leaf merges and empty-leaf reclamation remain outside this work.
 
 ## Full-text posting storage (#1626)
@@ -370,12 +373,17 @@ at each level can be underfilled. Every finished page uses the existing codecs,
 owner and structure latch. Subsequent inserts can use the reserved space or
 split, and delete, undo and purge use their usual page paths.
 
-The model durably reserves the owner and records its abandonment intent before
-creating the index. It keeps exclusive DDL ownership until publication. All
-input brackets write detached pages under that owner. The final move, which
-returns false, installs the dictionary at its original root and writes both
-document counters in one bracket. Only after that commit may the model publish
-the registration and clear the abandonment intent in its catalog transaction.
+The model records the abandonment intent before or in the same bracket as the
+root and keeps exclusive DDL ownership until publication. All input brackets
+write detached pages under that owner. The final move, which returns false,
+installs the dictionary at its original root and writes both document counters
+in one bracket. Batches and installation commit without waiting for the disk.
+After releasing the index latch and ending each bracket, the builder calls
+`Storage.ConfirmPendingCommits` with a 16 MiB limit. The limit covers all
+unsynced bytes on that journal, including earlier builds and other writers.
+The caller publishes the registration and clears the abandonment intent in a
+waiting commit on the same storage, making the remaining records durable
+before readers can use the index.
 A crash before catalog publication leaves the intent, even if all pages were
 installed. Recovery reclaims the entire owner in bounded grants, including
 pages that no root reaches. A crash after publication reopens the complete tree.

@@ -2383,8 +2383,9 @@ memory, with no spill. Exceeding the grant fails with CD05018 and abandons the o
 
 Advance `PostingIndex.BulkBuild` under checkpoint admission for each storage transaction
 of at most 64 input records. Checkpointing can proceed between steps. The final advance
-installs the trees. Only then does a durable bracket flip the sign of the registration
-and insert the versioned definition. Reattach the directory, publish the in-memory version
+installs the trees. A durable bracket then flips the sign of the registration and inserts
+the versioned definition. Its commit confirms the preceding build records, including
+installation. Reattach the directory, publish the in-memory version
 and commit the DDL transaction. A crash before publication leaves a retirement receipt.
 A crash between publication and logical commit leaves an aborted definition for recovery
 to discard and a registered orphan for retirement. After logical commit both trees and
@@ -4595,7 +4596,7 @@ byte. This model retains no state requiring a family reset and declares no reset
 return therefore sends only a needed ROLLBACK. The exact two-byte public record/payload replaces
 the former form without a compatibility reader; see Database.Protocol DESIGN.
 
-Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition whose receipt was already deleted releases its owner-directory reference on the next pass. Ordinary writes keep the original apply helper; only build chunks use the durable helper. Per-checkpoint journal peaks include final publication metadata and must fit the configured trigger plus the largest measured chunk delta.
+Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition whose receipt was already deleted releases its owner-directory reference on the next pass. The durable apply helper handles root creation, B-tree build chunks and publication. Per-checkpoint journal peaks include final publication metadata and must fit the configured trigger plus the largest measured chunk delta.
 A short snapshot fence advances the coordinator's idle horizon beyond each reserved build owner before allocation. The older logical creator pins that owner for the entire build; after a failed creator ends, committed chunks can retire without waiting for another user transaction. Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
 
 Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for name references, resolved source chunks, posting chunks and extracted-key sets. The packed-undo Release fixture on .NET 11 Arm64 measures PUT/DELETE minima of 23,072/14,016 bytes without an index and 35,936/26,760 bytes with one. Guards allow 128 bytes of runtime headroom and reject an injected 129-byte allocation.

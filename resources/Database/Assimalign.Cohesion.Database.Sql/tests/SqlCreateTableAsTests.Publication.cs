@@ -301,7 +301,7 @@ public sealed partial class SqlCreateTableAsTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS: all copy batches append without flushing and the builder commit supplies durability")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS: batches below the byte limit append without flushing and the builder commit supplies durability")]
     [InlineData(65)]
     [InlineData(128)]
     [InlineData(129)]

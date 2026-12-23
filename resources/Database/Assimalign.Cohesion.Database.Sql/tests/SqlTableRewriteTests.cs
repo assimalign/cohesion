@@ -274,7 +274,7 @@ public sealed partial class SqlTableRewriteTests
                 Interlocked.Increment(ref reclaimedBatches);
                 if (!database.DataStorage.HasOwnerPages(owner))
                 {
-                    // This boundary is inside reclamation, after durable frees and before
+                    // This boundary is inside reclamation, after committed frees and before
                     // the catalog removes the intent. Checkpoint here too.
                     SqlTestCatalog.IntentCount(database, owner).ShouldBe(1);
                     database.Coordinator.Checkpoint(timeout.Token);

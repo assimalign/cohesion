@@ -141,6 +141,7 @@ internal sealed partial class SqlPlanExecutor
                                 }
                                 return ValueTask.FromResult(true);
                             }, false, cancellationToken).ConfigureAwait(false);
+                            _storage.ConfirmPendingCommits();
                             batch.Clear();
                             statement.Metrics.ReleaseHashMemory(batchBytes);
                             batchBytes = 0;

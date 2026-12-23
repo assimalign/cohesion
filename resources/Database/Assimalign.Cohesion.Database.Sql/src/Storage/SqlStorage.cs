@@ -301,6 +301,12 @@ public sealed class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
         Flush();
     }
 
+    // The unsynced journal bytes at which a statement or the reclaimer waits between
+    // its brackets. Tests lower it.
+    internal long PendingCommitByteLimit { get; set; } = 16L * 1024 * 1024;
+
+    internal void ConfirmPendingCommits() => base.ConfirmPendingCommits(PendingCommitByteLimit);
+
     // A deferred bracket already appended its commit record. Preserve the fail-stop
     // behavior of an inline commit even if a grouped notification itself throws.
     internal void ConfirmDdlCommit(long lsn)

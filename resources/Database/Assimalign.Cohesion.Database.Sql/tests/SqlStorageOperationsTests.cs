@@ -253,7 +253,7 @@ public sealed class SqlStorageOperationsTests
     }
 
     /// <summary>
-    /// A DDL statement commits several durable brackets. Each
+    /// A DDL statement can cross several durability boundaries. Each
     /// of its journal fsyncs fails in turn, with the record bytes surviving, and the database is
     /// reopened. Whatever part of the statement the reopen keeps, the caller was told the outcome
     /// is unconfirmed, never that the statement was refused: a caller told "refused" would not
@@ -268,6 +268,10 @@ public sealed class SqlStorageOperationsTests
     [InlineData("CREATE INDEX ix_name ON t (name)", "SELECT COUNT(*) FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME = 'ix_name'", 1L)]
     [InlineData("DROP TABLE t", "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 't'", 0L)]
     [InlineData("ALTER TABLE t ADD COLUMN extra INT", "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE COLUMN_NAME = 'extra'", 1L)]
+    [InlineData("TRUNCATE TABLE t", "SELECT COUNT(*) FROM t", 0L)]
+    [InlineData("ALTER TABLE t ALTER COLUMN id TYPE BIGINT", "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE COLUMN_NAME = 'id' AND UPPER(DATA_TYPE) = 'BIGINT'", 1L)]
+    [InlineData("CREATE INDEX words ON t USING FULLTEXT(name)", "SELECT COUNT(*) FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME = 'words'", 1L)]
+    [InlineData("CREATE INDEX places ON t USING SPATIAL(g) WITH (xmin=0,ymin=0,xmax=10,ymax=10)", "SELECT COUNT(*) FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME = 'places'", 1L)]
     public async Task Ddl_EveryFsyncFails_ShouldBeUnconfirmed(string ddl, string count, long countWhenApplied)
     {
         var outcomes = new List<bool>();
@@ -280,8 +284,8 @@ public sealed class SqlStorageOperationsTests
             var database = await engine.CreateDatabaseAsync(name);
             await using (var setup = await database.CreateSessionAsync())
             {
-                await setup.ExecuteAsync("CREATE TABLE t (id INT NOT NULL, name VARCHAR(50))");
-                await setup.ExecuteAsync("INSERT INTO t (id, name) VALUES (1, 'a'), (2, 'b')");
+                await setup.ExecuteAsync("CREATE TABLE t (id INT NOT NULL, name VARCHAR(50), g GEOMETRY(GEOMETRY,0))");
+                await setup.ExecuteAsync("INSERT INTO t VALUES (1, 'a', 'POINT(1 1)'), (2, 'b', 'POINT(2 2)')");
             }
 
             // Act: fail the statement's fsync after letting `skip` through.
@@ -315,6 +319,99 @@ public sealed class SqlStorageOperationsTests
         // the case a refusal would misreport.
         outcomes.Count.ShouldBeGreaterThan(0);
         outcomes.ShouldContain(true);
+    }
+
+    private const string rewrite = "ALTER TABLE t ALTER id TYPE BIGINT USING id+1000";
+    private const string build = "CREATE INDEX ix ON t(id)";
+    private const string copy = "CREATE TABLE target AS SELECT id FROM t";
+
+    /// <summary>
+    /// Fail each wait from reservation through publication and logical commit. A one-byte
+    /// limit makes the root and all three copy brackets cross the limit independently.
+    /// </summary>
+    /// <param name="ddl">The operation that copies the rows or builds the tree.</param>
+    /// <param name="survives">Whether the failed sync's journal bytes survive the reopen.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Offline: each failed copy confirmation is unconfirmed and recovery leaves only complete objects")]
+    [InlineData(rewrite, false)]
+    [InlineData(rewrite, true)]
+    [InlineData(build, false)]
+    [InlineData(build, true)]
+    [InlineData(copy, false)]
+    [InlineData(copy, true)]
+    public async Task Ddl_CopyWaitFails_ShouldBeUnconfirmedAndRecoverWholeObjectsAsync(string ddl, bool survives)
+    {
+        // Arrange: one reservation, the crossing brackets, publication and one logical commit.
+        // CTAS commits its builder before publication. The other two commit the statement after it.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var token = timeout.Token;
+        const int rows = 130;
+        int crossings = (rows + 63) / 64 + (ddl == build ? 1 : 0);
+        int publication = crossings + (ddl == copy ? 3 : 2);
+        for (int wait = 1; wait <= crossings + 3; wait++)
+        {
+            var strategy = new FaultInjectingJournalSqlStorageStrategy(durable: true) { LoseUnconfirmedJournalOnReopen = !survives };
+            await using var engine = SqlDatabaseEngine.Create("copy-waits", QuietOptions(strategy));
+            var database = await engine.CreateDatabaseAsync("ddl", token);
+            await using var session = await database.CreateSessionAsync(token);
+            await session.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: token);
+            await session.ExecuteAsync("INSERT INTO t VALUES " + string.Join(',', Enumerable.Range(1, rows).Select(id => $"({id})")),
+                cancellationToken: token);
+            ulong original = database.Catalog.Tables.Single().ObjectId;
+            ulong candidate = database.Catalog.NextReservedIdentity;
+            database.DataStorage.PendingCommitByteLimit = 1;
+
+            // Act
+            DatabaseTransactionCommitUnconfirmedException error;
+            using (var fault = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1, wait - 1, "ddl"))
+            {
+                error = await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () =>
+                    await session.ExecuteAsync(ddl, cancellationToken: token), $"wait {wait}");
+                fault.Remaining.ShouldBe(0);
+                fault.Attempts.ShouldBe(wait);
+            }
+
+            // Assert: a crossing confirms physical commits even when publication has yet to start.
+            database.IsOffline.ShouldBeTrue();
+            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
+            if (wait > 1 && wait <= crossings + 1)
+            {
+                StorageOfflineException.Find(error).ShouldNotBeNull().CommitRecordWritten.ShouldBeTrue();
+            }
+            var reopened = await engine.OpenDatabaseAsync("ddl", token);
+            await ReclamationWait.DrainReclamationAsync(reopened, token);
+            bool published = wait > publication || wait == publication && survives;
+            bool replaced = published && ddl == rewrite;
+            reopened.Catalog.TryGetTable("dbo", "t", out var table).ShouldBeTrue();
+            table.ObjectId.ShouldBe(replaced ? candidate : original);
+            await using var reader = await reopened.CreateSessionAsync(token);
+            await CheckRowsAsync("t", replaced ? 1001 : 1);
+            reopened.Catalog.TryGetTable("dbo", "target", out var target).ShouldBe(published && ddl == copy);
+            if (target is not null)
+            {
+                target.ObjectId.ShouldBe(candidate);
+                await CheckRowsAsync("target", 1);
+            }
+            var registrations = reopened.Catalog.GetIndexRegistrations();
+            registrations.Count.ShouldBe(published && ddl == build ? 1 : 0);
+            reopened.Catalog.GetIndexes(table.ObjectId).Count.ShouldBe(registrations.Count);
+            if (registrations.Count != 0)
+            {
+                var registration = registrations.Single();
+                reopened.IndexManager.PageOwner(registration).ShouldBe(candidate);
+                await ReclamationWait.ReadSurvivingTreeAsync(reopened, registration, rows, token);
+            }
+            reopened.Catalog.CaptureTableReclamations().ShouldBeEmpty();
+            SqlTableReclamationTests.AssertPageAccounting(reopened, !published ? candidate : replaced ? original : null);
+
+            async Task CheckRowsAsync(string name, int first)
+            {
+                await using var result = (DatabaseResultSet)await reader.ExecuteAsync($"SELECT id FROM {name} ORDER BY id", cancellationToken: token);
+                var ids = new List<int>();
+                await foreach (var row in result.GetRowsAsync(token)) { ids.Add(Convert.ToInt32(row.GetValue(0))); }
+                ids.ShouldBe(Enumerable.Range(first, rows));
+            }
+        }
     }
 
     /// <summary>

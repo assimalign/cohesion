@@ -16,6 +16,79 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 [Collection("Document index concurrency")]
 public sealed class DocumentSearchRecoveryTests
 {
+    [Fact(DisplayName = "Cohesion Test [Documents] - Full-text publication covers every build chunk when unconfirmed journal bytes are lost")]
+    public async Task Open_LostPostingTails_ShouldRecoverWithConstantFlushCount()
+    {
+        // Arrange
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var token = limit.Token;
+
+        // Act
+        int small = await BuildAsync(3);
+        int large = await BuildAsync(130);
+
+        // Assert
+        large.ShouldBe(small);
+
+        async Task<int> BuildAsync(int count)
+        {
+            var strategy = new FaultInjectingJournalStorageStrategy(durable: true) { LoseUnconfirmedJournalOnReopen = true };
+            await using var engine = Create(strategy);
+            var database = await engine.CreateDatabaseAsync("source", token);
+            await using var session = await database.CreateSessionAsync(token);
+            var items = await session.CreateCollectionAsync("items", token);
+            var oracle = new DocumentSearchOracle(TextAnalyzer.Simple, "t");
+            for (int i = 0; i < count; i++)
+            {
+                string id = i.ToString("D3");
+                const string json = """{"t":"red"}""";
+                await items.PutAsync(session, id, Encoding.UTF8.GetBytes(json), cancellationToken: token);
+                oracle.Put(id, json);
+            }
+            const string ddl = "CREATE INDEX words ON items(t) USING FTS";
+            database.Coordinator.Checkpoint(token);
+            int flushes = 0, atRoot = 0, atInstallation = 0, atPublication = 0, images = 0;
+            database.Catalog.AfterIndexRetirementMutation = stage =>
+            {
+                if (stage is not ("build-root" or "build-chunk" or "build-installed" or "build-published")) { return; }
+                if (stage == "build-root") { atRoot = flushes; }
+                if (stage == "build-installed") { atInstallation = flushes; }
+                if (stage == "build-published") { atPublication = flushes; }
+
+                // Drain to the file so that reopen must discard the unconfirmed tail.
+                database.DataStorage.WriteAheadJournal.Flush(forceDurable: false);
+                strategy.CopyDatabase("source", "image" + ++images);
+            };
+            FaultInjectingJournalStorageStrategy.BeforeCommitFlush = () => flushes++;
+            try { await session.ExecuteAsync(ddl, cancellationToken: token); }
+            finally
+            {
+                FaultInjectingJournalStorageStrategy.BeforeCommitFlush = null;
+                database.Catalog.AfterIndexRetirementMutation = null;
+            }
+            strategy.CopyDatabase("source", "committed");
+            images.ShouldBe(3 + (2 * count + 63) / 64);
+            atRoot.ShouldBeGreaterThan(0);
+            atInstallation.ShouldBe(atRoot);
+            atPublication.ShouldBe(atInstallation + 1);
+            flushes.ShouldBe(atPublication + 1);
+            for (int i = 1; i <= images; i++)
+            {
+                await using var image = await engine.OpenDatabaseAsync("image" + i, token);
+                await using var reader = await image.CreateSessionAsync(token);
+                await DocumentSearchTests.RefuseAsync(reader, "SELECT * FROM items d WHERE SEARCH(d,'red')", "CD01058");
+                for (int pass = 0; pass < 8; pass++) { image.Coordinator.RunVersionPurgePass(token); }
+                image.DataStorage.GetIndexOwners(0).ShouldBeEmpty();
+                using var registrations = image.DataStorage.GetUnitIterator(1);
+                registrations.MoveNext().ShouldBeFalse();
+            }
+            await using var complete = await engine.OpenDatabaseAsync("committed", token);
+            await using var committed = await complete.CreateSessionAsync(token);
+            await DocumentSearchTests.CheckAsync(committed, oracle, "red");
+            return flushes;
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents] - Every posting build commit is either abandoned or completely visible after recovery")]
     public async Task Open_BuildBoundaries_ShouldRecoverDefinitionAndOwner()
     {

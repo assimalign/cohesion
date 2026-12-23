@@ -500,6 +500,37 @@ public sealed class JournalTests
         records[0].Type.ShouldBe(JournalRecordType.BeginTransaction);
     }
 
+    /// <summary>
+    /// Truncation discards the confirmed byte position. A checkpoint that merely drains
+    /// the new frame leaves even that frame pending.
+    /// </summary>
+    /// <param name="durable">Whether to sync the checkpoint frame.</param>
+    [Theory(DisplayName = "Cohesion Test [Storage] - PendingBytes starts at the checkpoint after truncation")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PendingBytes_Checkpoint_ShouldCountOnlyTheNewJournal(bool durable)
+    {
+        // Arrange
+        using var journal = StorageJournal.Create(new CrashSimulationStream { DurableFlushesOnly = true });
+        journal.AppendBegin(1);
+        journal.EnsureDurable(journal.AppendCommit(1));
+        long prefix = journal.Length;
+        journal.PendingBytes.ShouldBe(0);
+        journal.AppendCommit(2);
+
+        // Act
+        journal.Checkpoint([], forceDurable: durable);
+        long checkpoint = journal.Length;
+        checkpoint.ShouldBeLessThan(prefix);
+        journal.PendingBytes.ShouldBe(durable ? 0 : checkpoint);
+        long last = journal.AppendCommit(3);
+
+        // Assert
+        journal.PendingBytes.ShouldBe(journal.Length - (durable ? checkpoint : 0));
+        journal.EnsureDurable(last);
+        journal.PendingBytes.ShouldBe(0);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Storage] - Journal: unsupported checkpoint durability fails without acknowledgment")]
     public void Journal_Checkpoint_ShouldTruncateAndPreserveLsnMonotonicity()
     {
