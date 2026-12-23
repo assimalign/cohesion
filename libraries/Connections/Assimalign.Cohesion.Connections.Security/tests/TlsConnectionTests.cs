@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.IO;
 using System.IO.Pipelines;
 using System.Text;
 using System.Threading;
@@ -46,6 +47,54 @@ public class TlsConnectionTests : IClassFixture<TestCertificateFixture>
         await securedServer.Output.WriteAsync(serverPayload, timeout.Token);
         byte[] clientReceived = await securedClient.Input.ReadExactlyAsync(serverPayload.Length, timeout.Token);
         clientReceived.ShouldBe(serverPayload);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Connections.Security] - Input stays complete when the peer closes between TLS records")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReadAsync_PeerClosesBetweenRecords_ShouldKeepInputCompleteAsync(bool readAtServer)
+    {
+        // Arrange
+        using CancellationTokenSource timeout = new(_testTimeout);
+        (IDuplexConnection client, IDuplexConnection server) = InMemoryConnectionPair.Create();
+        var (securedClient, securedServer) = await UpgradePairAsync(client, server, timeout.Token);
+        await using IDuplexConnection sender = readAtServer ? securedClient : securedServer;
+        await using IDuplexConnection receiver = readAtServer ? securedServer : securedClient;
+        byte[] payload = [1, 2, 3];
+        await sender.Output.WriteAsync(payload, timeout.Token);
+
+        // Act
+        await (readAtServer ? client : server).DisposeAsync();
+
+        // Assert
+        (await receiver.Input.ReadExactlyAsync(payload.Length, timeout.Token)).ShouldBe(payload);
+        for (int i = 0; i < 2; i++)
+        {
+            ReadResult end = await receiver.Input.ReadAsync(timeout.Token);
+            end.IsCompleted.ShouldBeTrue();
+            end.Buffer.IsEmpty.ShouldBeTrue();
+            receiver.Input.AdvanceTo(end.Buffer.End);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Connections.Security] - A truncated TLS record fails the read")]
+    public async Task ReadAsync_PeerClosesInsideRecord_ShouldThrowIOExceptionAsync()
+    {
+        // Arrange
+        using CancellationTokenSource timeout = new(_testTimeout);
+        (IDuplexConnection client, IDuplexConnection server) = InMemoryConnectionPair.Create();
+        var (securedClient, securedServer) = await UpgradePairAsync(client, server, timeout.Token);
+        await using IDuplexConnection clientLifetime = securedClient;
+        await using IDuplexConnection serverLifetime = securedServer;
+
+        // Act
+        // The application data record declares 32 bytes, but only one reaches the server.
+        byte[] partialRecord = [0x17, 0x03, 0x03, 0x00, 0x20, 0x01];
+        await client.Output.WriteAsync(partialRecord, timeout.Token);
+        await client.DisposeAsync();
+
+        // Assert
+        await Should.ThrowAsync<IOException>(() => securedServer.Input.ReadAsync(timeout.Token).AsTask());
     }
 
     [Fact]
