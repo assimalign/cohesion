@@ -228,7 +228,8 @@ The module composes the root bases, not interfaces: the area deleted every root 
 During `Build`, each model factory creates its servers from the completed options.
 The [shared options check](../../Assimalign.Cohesion.Database/docs/DESIGN.md#explicit-server-listeners)
 also runs for direct server creation. An unset `Authenticator` permits TCP loopback
-and listeners without an IP endpoint. For a wildcard or another non-loopback IP,
+and listeners without a network address (in-memory, named pipe, Unix domain socket).
+For a wildcard or another non-loopback IP,
 `Build` propagates `DatabaseException` with diagnostic `CK07103` before any server binds.
 Supply an authenticator or explicitly choose `DatabaseAuthenticator.AllowAll` to
 accept every caller. The HTTP health listener has its own configuration.

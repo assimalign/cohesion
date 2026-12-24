@@ -5,11 +5,25 @@ Import `Assimalign.Cohesion.Database` to call `server.Listen(endpoint)` for plai
 options on SQL, Documents, Graph, Blob and KeyValuePair. The Database SDK supplies
 `Database.Tcp` and `Connections.Security`.
 
-Use an absolute URI with an explicit positive port. Both methods accept IP literals,
-`localhost` and wildcards. They reject DNS names and port zero. Outside loopback, including
-on wildcards, set `server.Authenticator` before server creation or it fails with `CK07103`.
+Use an absolute URI with an explicit positive port. Both methods accept `localhost`
+and IP literals, including `0.0.0.0` and `[::]`. They reject DNS names and port zero.
+Outside loopback, set `server.Authenticator` before server creation or it fails with `CK07103`.
 The server owns the listener and disposes it on stop. Give each listener its own address.
 A duplicate bind fails startup with `AddressAlreadyInUse` and the host rolls back the first bind.
+
+## Serve an inherited socket
+
+Reference `Assimalign.Cohesion.Connections.Tcp` and import its namespace and `System.Net`.
+Pass the `ulong` handle of a listening TCP or Unix domain socket to the listener.
+The listener takes ownership at bind. A non-loopback IP address, including `0.0.0.0`
+or `[::]`, requires an explicit authenticator. The server checks the adopted address
+before it accepts a connection.
+
+```csharp
+server.Authenticator = authenticator;
+server.Listener = TcpConnectionListener.Create(tcp =>
+    tcp.EndPoint = new FileHandleEndPoint(handle, FileHandleType.Tcp));
+```
 
 ## Listen over TLS
 

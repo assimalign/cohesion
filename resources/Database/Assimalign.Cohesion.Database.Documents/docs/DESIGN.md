@@ -3064,8 +3064,9 @@ MaxSessions (100), AuthenticationTimeout (10 seconds), IdleTimeout (30 minutes),
 ShutdownDrainTimeout (30 seconds) and TerminalDrainLinger (two seconds). Authentication and idle
 timers may be infinite; the drain budget and linger must be positive and finite in the runtime timer range. Stop cancels accepts and idle/handshake reads, drains active operations,
 then aborts them when the drain budget expires. Rejected-peer cleanup is tracked through Stop.
-An unset authenticator selects `DatabaseAuthenticator.AllowAll` on loopback or a listener without
-an IP endpoint. A non-loopback TCP listener requires an explicit authenticator at creation (`CK07103`).
+An unset authenticator selects `DatabaseAuthenticator.AllowAll` on loopback or listeners without
+a network address (in-memory, named pipe, Unix domain socket).
+A non-loopback TCP listener requires an explicit authenticator at creation (`CK07103`).
 Readiness is the shared DatabaseServer state after a successful bind. The engine remains owned
 by the composition root; an engine-built server is disposed by that engine.
 

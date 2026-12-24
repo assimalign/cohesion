@@ -4,7 +4,8 @@
 
 Both `Listen(Uri)` and `Listen(Uri, TlsServerOptions)` resolve the same TCP endpoint and
 return the concrete server options instance. `DatabaseTcpEndpoint` uses `Uri.IdnHost`.
-It maps `localhost` to IPv4 loopback and wildcards to the corresponding any address.
+It maps `localhost` to IPv4 loopback, `0.0.0.0` to `IPAddress.Any` and `[::]` to
+`IPAddress.IPv6Any`. The TCP listener uses the `IPv6Any` instance to enable dual mode.
 It accepts IPv4 and IPv6 literals and refuses DNS names with `CK07101`. PostgreSQL resolves
 names at this point (`pg_getaddrinfo_all` in `pqcomm.c`). Cohesion deliberately does not.
 The URI must be absolute, with a host, an explicit positive port and no user information,
