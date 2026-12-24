@@ -34,8 +34,9 @@ implementation's core runs.
   deliberate later addition once a real method demands it.
 - **`AllowAll` accepts every claimed principal without checking evidence.**
   For local development, an unset `Authenticator` selects `DatabaseAuthenticator.AllowAll`
-  on TCP loopback (`localhost`, `127.0.0.0/8`, `::1`) and on listeners without an IP
-  endpoint, including in-memory listeners. Changing the bind address to a wildcard
+  on TCP loopback (`localhost`, `127.0.0.0/8`, `::1`) and on listeners without a
+  network address (in-memory, named pipe, Unix domain socket).
+  Changing the bind address to a wildcard
   or another non-loopback IP requires an explicit choice. Server creation fails
   with [CK07103](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel)
   unless the application supplies an authenticator. Setting

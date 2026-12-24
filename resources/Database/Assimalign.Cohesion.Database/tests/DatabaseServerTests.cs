@@ -53,6 +53,25 @@ public class DatabaseServerTests
         server.EndPoint.ShouldBeSameAs(address);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database] - Server: an unresolved handle leaves the bound address unset")]
+    public void SetEndPoint_UnresolvedHandle_ShouldStillAcceptAnAddress()
+    {
+        // Arrange
+        using var engine = new TestEngine();
+        var server = new TestServer(engine);
+        var handle = new FileHandleEndPoint(42, FileHandleType.Tcp);
+        var address = new IPEndPoint(IPAddress.Loopback, 5740);
+
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => server.Bind(handle));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK07105");
+        server.EndPoint.ShouldBeNull();
+        server.Bind(address);
+        server.EndPoint.ShouldBeSameAs(address);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database] - Server: a start starts once, and a second start while running returns")]
     public async Task StartAsync_Twice_ShouldStartOnce()
     {

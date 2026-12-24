@@ -22,13 +22,14 @@ internal static class DatabaseTcpEndpoint
             return IPAddress.Loopback;
         }
 
-        if (host is "*" or "+" or "0.0.0.0")
+        if (host == "0.0.0.0")
         {
             return IPAddress.Any;
         }
 
         if (host is "[::]" or "::")
         {
+            // TcpConnectionListener enables dual mode only for the IPv6Any instance. Parsing "::" creates another.
             return IPAddress.IPv6Any;
         }
 

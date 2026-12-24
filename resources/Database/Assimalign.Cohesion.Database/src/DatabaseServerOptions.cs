@@ -22,12 +22,13 @@ public abstract class DatabaseServerOptions
     public IDuplexConnectionListener? Listener { get; set; }
 
     /// <summary>
-    /// Gets or sets the authenticator for incoming sessions. On TCP loopback
-    /// (<c>localhost</c>, <c>127.0.0.0/8</c> or <c>::1</c>) and listeners without an
-    /// IP endpoint, <see langword="null"/> selects <see cref="DatabaseAuthenticator.AllowAll"/>.
-    /// Any other TCP address, including a wildcard, requires an explicit authenticator
-    /// at server creation and before binding. Set <see cref="DatabaseAuthenticator.AllowAll"/> explicitly
-    /// to accept every caller under the principal name they supply.
+    /// Gets or sets the authenticator for incoming sessions. On IP loopback and listeners
+    /// without a network address (in-memory, named pipe, Unix domain socket),
+    /// <see langword="null"/> selects <see cref="DatabaseAuthenticator.AllowAll"/>.
+    /// A non-loopback IP address or a <see cref="DnsEndPoint"/> requires an explicit
+    /// authenticator. The server checks an inherited socket once the listener adopts it.
+    /// Set <see cref="DatabaseAuthenticator.AllowAll"/> explicitly to accept every caller
+    /// under the principal name they supply.
     /// </summary>
     public DatabaseAuthenticator? Authenticator { get; set; }
 
@@ -48,14 +49,16 @@ public abstract class DatabaseServerOptions
     /// <param name="model">The model's diagnostic name.</param>
     /// <param name="engineName">The engine the server fronts.</param>
     /// <exception cref="ArgumentException">Listener is missing or MaxSessions is not positive.</exception>
-    /// <exception cref="DatabaseException">A non-loopback IP listener has no authenticator (CK07103).</exception>
+    /// <exception cref="DatabaseException">A non-loopback IP address or DNS name has no authenticator (CK07103).</exception>
     protected void ValidateCommon(string model, DatabaseName engineName)
     {
         if (MaxSessions <= 0)
         { throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerSessionLimitInvalid, model, engineName), nameof(MaxSessions)); }
         if (Listener is null)
         { throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerListenerRequired, model, engineName), nameof(Listener)); }
-        if (Authenticator is null && Listener.EndPoint is IPEndPoint endpoint && !IPAddress.IsLoopback(endpoint.Address))
+        // A FileHandleEndPoint can pass here because we check the adopted address again after bind.
+        if (Authenticator is null && Listener.EndPoint is { } endpoint &&
+            (endpoint is DnsEndPoint || endpoint is IPEndPoint ip && !IPAddress.IsLoopback(ip.Address)))
         {
             throw DatabaseException.CreateRootFailure("CK07103",
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerAuthenticatorRequired, model, engineName, endpoint));

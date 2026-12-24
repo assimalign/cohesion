@@ -8373,7 +8373,8 @@ listener. Listener ownership therefore transfers to the server when start is
 attempted. Stop is terminal: restart symmetry is a fresh server with a fresh
 listener, never reuse of the disposed pair.
 An unset `options.Authenticator` selects `DatabaseAuthenticator.AllowAll` on loopback
-or a listener without an IP endpoint. A non-loopback TCP listener requires an
+or listeners without a network address (in-memory, named pipe, Unix domain socket).
+A non-loopback TCP listener requires an
 explicit authenticator at server creation (`CK07103`). The engine is likewise
 owned by the composition root: engines are data machines (create → use →
 dispose), and the server never disposes its engine.
