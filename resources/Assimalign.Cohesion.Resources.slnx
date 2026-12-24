@@ -224,6 +224,9 @@
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/">
 		<Project Path="Database/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/Assimalign.Cohesion.Database.Graph.RecoveryFixture.csproj" />
 	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph/samples/Assimalign.Cohesion.Database.Graph.AotSample/">
+		<Project Path="Database/Assimalign.Cohesion.Database.Graph/samples/Assimalign.Cohesion.Database.Graph.AotSample/Assimalign.Cohesion.Database.Graph.AotSample.csproj" />
+	</Folder>
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph/src/">
 		<Project Path="Database/Assimalign.Cohesion.Database.Graph/src/Assimalign.Cohesion.Database.Graph.csproj" />
 	</Folder>
@@ -262,6 +265,16 @@
 	</Folder>
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Schema/tests/">
 		<Project Path="Database/Assimalign.Cohesion.Database.Graph.Schema/tests/Assimalign.Cohesion.Database.Graph.Schema.Tests.csproj" />
+	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/">
+		<File Path="Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/DESIGN.md" />
+		<File Path="Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/src/">
+		<Project Path="Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/src/Assimalign.Cohesion.Database.Graph.Schema.Migrations.csproj" />
+	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/tests/">
+		<Project Path="Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/tests/Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests.csproj" />
 	</Folder>
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Hosting/">
 		<File Path="Database/Assimalign.Cohesion.Database.Hosting/README.md" />

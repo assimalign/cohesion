@@ -22,7 +22,9 @@ This feature library references the engine and the portable schema package. SDK 
 continue to reference only the portable schema and SQL language projects in this family.
 
 `Assimalign.Cohesion.Database.Graph.Schema` is public too. It turns C# declarations into GQL
-statements and references the graph language and wire types, not the engine.
+statements and references the graph language and wire types. The public
+`Assimalign.Cohesion.Database.Graph.Schema.Migrations` assembly references the declaration
+library and the Graph engine to apply the differences at database startup.
 
 Every shipped inventory member is also listed in the Database CI matrix and the installer
 release inventory. Validate assembly closure and package contents by packing this runtime
