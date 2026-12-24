@@ -58,11 +58,12 @@ internal sealed class DatabaseConnector
     public ProtocolVersion ServerVersion { get; private set; }
 
     /// <summary>
-    /// Gets a value indicating whether the connection is open and usable.
+    /// Gets whether the session and transport still report an open connection.
     /// </summary>
     /// <remarks>
-    /// An exchange failure that certified its complete response leaves the connection open; a
-    /// protocol or transport failure, a cancellation, or an unfinished response marks it broken.
+    /// A complete error response can leave the session open. The peer can also end a session
+    /// while the transport still reports it open. <see cref="HasEnded"/> checks for that case
+    /// between exchanges.
     /// </remarks>
     public bool IsOpen => _isOpen && _connection is { State: ConnectionState.Open or ConnectionState.Opening };
 
@@ -73,17 +74,26 @@ internal sealed class DatabaseConnector
     public IReadOnlyList<string> Capabilities { get; private set; } = Array.Empty<string>();
 
     // A transport can close with a terminal Error still buffered. An admitted lease may
-    // consume that error once, while IsOpen continues to describe physical health to the pool.
+    // consume that error once even when the transport reports that it has closed.
     internal bool CanExecute => _isOpen && !_isClosed;
 
     internal void Invalidate() => _isOpen = false;
 
     /// <summary>
-    /// Opens the connection: dials the transport and runs the startup, authenticate and ready
-    /// handshake. The owning client calls it once, before the first rental.
+    /// Dials the transport and runs the startup, authenticate and ready handshake.
     /// </summary>
+    /// <remarks>
+    /// The owning client calls this once, before the first rental. If a write fails, a rejection
+    /// sent by the server takes precedence over the transport failure.
+    /// </remarks>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <exception cref="DatabaseClientException">Thrown when the dial fails (<see cref="ProtocolErrorCode.ConnectionFailure"/>, with the factory's exception as the inner exception), the transport breaks during the handshake (<see cref="ProtocolErrorCode.Internal"/>, with the transport's exception as the inner exception), the server breaks the protocol (<see cref="ProtocolErrorCode.ProtocolViolation"/>) or the server rejects the handshake (version, authentication, unknown database, capacity).</exception>
+    /// <exception cref="DatabaseClientException">
+    /// A failed dial gives <see cref="ProtocolErrorCode.ConnectionFailure"/>. A handshake rejection
+    /// carries the server's code. A malformed rejection gives
+    /// <see cref="ProtocolErrorCode.ProtocolViolation"/>.
+    /// A transport failure without a rejection gives <see cref="ProtocolErrorCode.Internal"/>.
+    /// Dial and transport failures keep the original exception as the inner exception.
+    /// </exception>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> cancels the dial or the handshake; a dial failure the transport reports after the cancellation is its inner exception.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the connection, or an object the connection factory needs, is disposed.</exception>
     internal async ValueTask OpenAsync(CancellationToken cancellationToken = default)
@@ -264,7 +274,7 @@ internal sealed class DatabaseConnector
         {
             // An admitted exchange owns cancellation on an open, empty transport (#1313).
             // Do not bypass its core and cancellation hooks on that normal path.
-            if (!IsOpen || _connection!.ConnectionClosed.IsCancellationRequested || HasBufferedResponse())
+            if (HasEnded())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 ProtocolFrame? terminal;
@@ -323,6 +333,11 @@ internal sealed class DatabaseConnector
         catch (ProtocolException exception)
         {
             throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, exception.Message, exception));
+        }
+        catch (Exception exception) when (IsTransportFailure(exception) && _exchangeWriter!.HasUnfinishedWrite)
+        {
+            throw await FromWriteFailureAsync(exception, ErrorMessages.ConnectorExecuteAsyncDatabaseClient2,
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsTransportFailure(exception))
         {
@@ -443,26 +458,38 @@ internal sealed class DatabaseConnector
         }
     }
 
-    private bool HasBufferedResponse()
+    /// <summary>
+    /// Checks a session between exchanges. The pool has popped it or the lease has admitted
+    /// its sole operation, so no reader can overlap the check.
+    /// </summary>
+    internal bool HasEnded()
     {
-        // The lease admits one operation under its lock, then releases it before any I/O.
-        // No reader can overlap this peek. Preserve both consumed and examined positions
-        // so the frame reader sees exactly the same bytes, including fragmented headers.
         try
         {
-            if (!_connection!.Input.TryRead(out var result)) { return false; }
+            if (!IsOpen || _connection!.ConnectionClosed.IsCancellationRequested)
+            {
+                return true;
+            }
+
+            var input = _connection.Input;
+            if (!input.TryRead(out var result))
+            {
+                return false;
+            }
             try
             {
                 return !result.Buffer.IsEmpty || result.IsCompleted;
             }
             finally
             {
-                _connection.Input.AdvanceTo(result.Buffer.Start, result.Buffer.Start);
+                // A held lease still needs the terminal frame, even a fragmented header.
+                input.AdvanceTo(result.Buffer.Start, result.Buffer.Start);
             }
         }
-        catch (InvalidOperationException exception)
+        catch (Exception exception) when (IsTransportFailure(exception) ||
+            exception is InvalidOperationException or OperationCanceledException)
         {
-            throw new IOException(ErrorMessages.ResponseReadClosed, exception);
+            return true;
         }
     }
 
@@ -523,13 +550,42 @@ internal sealed class DatabaseConnector
     {
         try
         {
-            await _writer!.WriteFrameAsync(new ProtocolFrame(type, payload), cancellationToken).ConfigureAwait(false);
-            await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            await _exchangeWriter!.WriteFrameAsync(new ProtocolFrame(type, payload), cancellationToken).ConfigureAwait(false);
+            await _exchangeWriter.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsTransportFailure(exception))
         {
-            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.WriteFrameAsyncDatabaseClient, exception));
+            throw await FromWriteFailureAsync(exception, ErrorMessages.WriteFrameAsyncDatabaseClient,
+                cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    // The server can send its reason and close while a write is in flight. A partial response
+    // can precede that reason. One deadline covers all frames through the final Error. Only a
+    // failed write leaves frames unread. After any other failure the server may still be waiting
+    // for the rest of the request, and the read would last until the deadline.
+    private async ValueTask<DatabaseClientException> FromWriteFailureAsync(Exception failure,
+        string message, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            while (!timeout.IsCancellationRequested &&
+                await _reader!.ReadFrameAsync(timeout.Token).ConfigureAwait(false) is { } frame)
+            {
+                if (frame.Type is ProtocolMessageType.Error or ProtocolMessageType.Diagnostics)
+                {
+                    return await FromErrorFrameAsync(frame, timeout.Token).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (Exception read) when (IsTransportFailure(read) ||
+            read is InvalidOperationException or ProtocolException or OperationCanceledException or DatabaseClientException)
+        {
+            // Keep the original failure if the read fails, also behind Diagnostics, or the wait ends.
+        }
+        return MarkBroken(new DatabaseClientException(ProtocolErrorCode.Internal, message, failure));
     }
 
     /// <summary>
@@ -583,8 +639,7 @@ internal sealed class DatabaseConnector
     }
 
     /// <summary>
-    /// Translates an error received during startup or between exchanges into a client
-    /// exception carrying the server's wire code; either path terminates the connection.
+    /// Translates a terminal error into a client exception carrying the server's wire code.
     /// </summary>
     /// <remarks>
     /// A malformed error payload, or one that carries the client-local

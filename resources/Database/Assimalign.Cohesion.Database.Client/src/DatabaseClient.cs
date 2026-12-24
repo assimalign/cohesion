@@ -98,15 +98,24 @@ public sealed class DatabaseClient : IAsyncDisposable
     public DatabaseConnectionSettings Settings { get; }
 
     /// <summary>
-    /// Rents an open, authenticated connection from the pool, dialing and
-    /// handshaking a new one when no pooled connection is idle and the pool is
-    /// under its size limit. Waits when the pool is exhausted.
+    /// Rents an authenticated connection, waiting when the pool is exhausted.
     /// </summary>
+    /// <remarks>
+    /// The pool checks idle sessions locally and closes any that have ended. If none remain,
+    /// it dials a new connection. A server rejection can arrive even if a handshake write fails.
+    /// </remarks>
     /// <param name="cancellationToken">Cancellation token for the operation, including the wait for a free slot.</param>
     /// <returns>A new lease over an open authenticated session; dispose it to return the session to the pool. The lease remains disposed even if the session is rented again.</returns>
     /// <exception cref="ObjectDisposedException">Thrown when the client, or an object its connection factory needs, is disposed.</exception>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> cancels the wait for a slot, the dial or the handshake; a dial failure the transport reports after the cancellation is its inner exception.</exception>
-    /// <exception cref="DatabaseClientException">A changed database name that breaks the name rule gives <see cref="ProtocolErrorCode.DatabaseNotFound"/> before reuse or dialing. Thrown when the dial fails, with <see cref="ProtocolErrorCode.ConnectionFailure"/>, the endpoint in the message and the transport's exception (for example a <see cref="System.Net.Sockets.SocketException"/>, a TLS handshake failure or a connect timeout) as the inner exception; when the transport breaks during the handshake (the peer resets or closes the connection), with <see cref="ProtocolErrorCode.Internal"/> and the transport's exception, if any, as the inner exception; or when the server rejects the handshake, with the server's wire code, or breaks the protocol, with <see cref="ProtocolErrorCode.ProtocolViolation"/>.</exception>
+    /// <exception cref="DatabaseClientException">
+    /// An invalid database name gives <see cref="ProtocolErrorCode.DatabaseNotFound"/> before
+    /// reuse or dialing. A failed dial gives <see cref="ProtocolErrorCode.ConnectionFailure"/>,
+    /// the endpoint in the message and the transport exception as the inner exception. A handshake
+    /// rejection carries the server's wire code. A protocol error gives
+    /// <see cref="ProtocolErrorCode.ProtocolViolation"/>. A disconnect without a rejection gives
+    /// <see cref="ProtocolErrorCode.Internal"/> with the transport exception, if any, inside.
+    /// </exception>
     public async ValueTask<DatabaseConnection> RentAsync(CancellationToken cancellationToken = default)
     {
         long waitStartTimestamp = DatabaseClientEventSource.Log.GetPoolTimestamp();
@@ -164,7 +173,7 @@ public sealed class DatabaseClient : IAsyncDisposable
                         break;
                     }
                 }
-                if (idle.IsOpen)
+                if (!idle.HasEnded())
                 {
                     var rental = new DatabaseConnection(this, idle);
                     DatabaseClientEventSource.Log.ConnectionRented(idle, reused: true, waitStartTimestamp, waitEndTimestamp);
