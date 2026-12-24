@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
+
 using Assimalign.Cohesion.Database.Graph.Language.Internal;
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph.Language;
 
@@ -331,7 +333,7 @@ public sealed partial class GqlQueryParser
                     if (Failed) { break; }
                     var value = ParsePredicate();
                     if (!Failed) { RejectCompositePropertyValue(value); }
-                    if (!properties.TryAdd(name, value)) { Error("CG00006", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserParsePropertiesVoid, name), start); }
+                    if (!properties.TryAdd(name, value)) { Error("CG00006", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserParsePropertiesVoid, ParseMemory.Preview(name)), start); }
                 } while (!Failed && Take(TokenType.Comma));
             }
             Expect(TokenType.RightBrace, "'}'");

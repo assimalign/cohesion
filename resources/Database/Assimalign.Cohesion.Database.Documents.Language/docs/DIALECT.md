@@ -1,5 +1,24 @@
 # OQL SQL++ dialect
 
+## Parse memory limit
+
+`QueryParserOptions.ParseMemoryLimit` sets a positive byte count per statement. The default
+is 64 MiB. The parser estimates the source copy, token list, tree and working collections
+across all clauses. `CD05025` names the limit and marks the token that would exceed it.
+The session stays usable. A parse reports at most 256 diagnostics.
+
+The engine uses `StatementMemoryBudget`, with a floor of 1 MiB.
+Parsing and execution have separate allowances.
+
+These compact ASCII statements fit at the default limit. One more value in the same form
+exceeds it. The counts measure parsing only.
+
+| Statement without a terminator | Values | Statement bytes |
+|---|---:|---:|
+| `SELECT [1,1,...] FROM c` | 140,976 | 281,967 |
+| `SELECT ['a','a',...] FROM c` | 171,185 | 684,755 |
+| `SELECT a FROM c WHERE a IN (1,1,...)` | 140,974 | 281,976 |
+
 ## Savepoint execution conformance (#1726, XT-5)
 
 The engine SavepointMatrixTests and client SavepointFailureWireTests extend the named-control

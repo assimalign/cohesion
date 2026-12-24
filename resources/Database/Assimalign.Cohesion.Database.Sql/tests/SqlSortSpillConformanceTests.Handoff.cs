@@ -24,9 +24,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Spill deferred keys: drained LINQ tuples are collectible before the arena exists (#1789)")]
     public async Task ExecuteAsync_DeferredKeyHandoff_ShouldReleaseLiveKeys()
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_DeferredKeyHandoff_ShouldReleaseLiveKeys);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_DeferredKeyHandoff_ShouldReleaseLiveKeys);
             return;
         }
 

@@ -632,7 +632,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 await WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken).ConfigureAwait(false);
             }
         }
-        await WriteFrameAsync(ProtocolMessageType.Error, new ProtocolErrorMessage(code, message).Encode(), cancellationToken).ConfigureAwait(false);
+        await WriteFrameAsync(ProtocolMessageType.Error, DatabaseWire.EncodeError(code, message), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

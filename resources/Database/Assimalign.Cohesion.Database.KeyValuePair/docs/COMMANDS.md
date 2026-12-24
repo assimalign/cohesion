@@ -16,6 +16,12 @@ wire encoding and removes the inherited public text capability (#1576).
 Update `Internal/Execution/KeyValueCommandParser.cs`, this document, and the command/introspection
 corpus tests together whenever the grammar changes.
 
+## Parse memory limit
+
+A command has 64 MiB of estimated memory for splitting and binding its words. The first word
+that would exceed it gets `CV05005`. The server returns `ParseFailure` and the connection stays
+ready. There is no argument-count limit. The number that fits depends on the word lengths.
+
 ## Validation and reporting order
 
 1. The server decodes the Execute frame and each tuple-codec parameter. Malformed encoding

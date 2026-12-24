@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+
 using Assimalign.Cohesion.Database.Documents.Language.Internal;
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents.Language;
@@ -13,6 +15,8 @@ namespace Assimalign.Cohesion.Database.Documents.Language;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Language.OqlQueryParser.DebugView))]
 public sealed partial class OqlQueryParser : QueryParser
 {
+    private const int maximumDiagnostics = 256;
+    private readonly long _parseMemoryLimit;
     private readonly bool _allowUnregisteredFunctions;
     private bool _geoObject;
     private string _source = string.Empty;
@@ -27,14 +31,21 @@ public sealed partial class OqlQueryParser : QueryParser
     private int _selectOperationDepth;
 
     /// <summary>Initializes an OQL parser.</summary>
-    /// <param name="options">Optional shared analyzer configuration.</param>
+    /// <param name="options">The parse memory limit and analyzers, or null to use the defaults.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="QueryParserOptions.ParseMemoryLimit"/> is not positive.
+    /// </exception>
     public OqlQueryParser(QueryParserOptions? options = null) : this(false, options) { }
 
     /// <summary>Initializes a parser which can defer named function resolution to an engine.</summary>
     /// <param name="allowUnregisteredFunctions">Defers unknown function binding to an engine catalog; the default keeps standalone unknown-name diagnostics.</param>
-    /// <param name="options">Optional shared analyzer configuration.</param>
-    public OqlQueryParser(bool allowUnregisteredFunctions, QueryParserOptions? options = null) : base(options ?? new QueryParserOptions(), serializeCalls: true)
+    /// <param name="options">The parse memory limit and analyzers, or null to use the defaults.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="QueryParserOptions.ParseMemoryLimit"/> is not positive.
+    /// </exception>
+    public OqlQueryParser(bool allowUnregisteredFunctions, QueryParserOptions? options = null) : base(options ??= new QueryParserOptions(), serializeCalls: true)
     {
+        _parseMemoryLimit = options.ParseMemoryLimit;
         _allowUnregisteredFunctions = allowUnregisteredFunctions;
     }
 
@@ -44,7 +55,7 @@ public sealed partial class OqlQueryParser : QueryParser
     /// <inheritdoc />
     protected override QueryStatement ParseCore(TokenLexer lexer, ReadOnlySpan<char> query)
     {
-        _source = query.ToString();
+        _source = string.Empty;
         _tokens.Clear();
         _diagnostics.Clear();
         _parameterFormPositions.Clear();
@@ -52,10 +63,20 @@ public sealed partial class OqlQueryParser : QueryParser
         _position = 0;
         _depth = 0;
         _selectOperationDepth = 0;
+        _callPairs = [];
+        _comprehensionTails = [];
+
+        var memory = new ParseMemory(_parseMemoryLimit);
+        if (!memory.TryCharge(256 + ParseMemory.StringBytes(query.Length)))
+        {
+            while (lexer.MoveNext() && lexer.Current.Type == TokenType.Comment) { }
+            return RefuseMemory(lexer.Current, 1 + TokenLexer.CountLineBreaks(query[..lexer.Current.Position]));
+        }
+
+        _source = query.ToString();
         int line = 1;
         int scanned = 0;
         bool needsCallPairs = false;
-        _callPairs = [];
         while (lexer.MoveNext())
         {
             var token = lexer.Current;
@@ -64,11 +85,13 @@ public sealed partial class OqlQueryParser : QueryParser
             line += TokenLexer.CountLineBreaks(_source.AsSpan(scanned, token.Position - scanned));
             scanned = token.Position;
 
-            var item = new Lexeme(token.Type, token.Value.ToString(), token.Position,
+            if (!memory.TryCharge(TokenBytes(token, _tokens.Count == 0))) { return RefuseMemory(token, line); }
+            string text = token.Type == TokenType.Comment ? string.Empty : token.Value.ToString();
+            var item = new Lexeme(token.Type, text, token.Position,
                 token.Position + token.Value.Length, line);
             if (token.Type == TokenType.Comment)
             {
-                if (!IsCompleteComment(item.Text))
+                if (!IsCompleteComment(token.Value))
                 {
                     Error("CD00003", ErrorMessages.OqlQueryParserParseCoreVoid, item);
                 }
@@ -83,6 +106,7 @@ public sealed partial class OqlQueryParser : QueryParser
                     (IsWord(item, "OVER") || IsWord(item, "RESPECT") || IsWord(item, "IGNORE")))
                 { needsCallPairs = true; }
                 _tokens.Add(item);
+                if (_diagnostics.Count == maximumDiagnostics) { continue; }
                 if (token.Type is TokenType.String or TokenType.QuotedIdentifier && !IsCompleteQuoted(item.Text))
                 {
                     Error("CD00003", ErrorMessages.OqlQueryParserParseCoreVoid2, item);
@@ -144,7 +168,7 @@ public sealed partial class OqlQueryParser : QueryParser
             }
             else
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause($"EXPLAIN {Current.Text}", Profile.Language, Span(start, Current)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause($"EXPLAIN {ParseMemory.Preview(Current.Text)}", Profile.Language, Span(start, Current)));
                 expression = EmptyExpression();
             }
         }
@@ -202,11 +226,11 @@ public sealed partial class OqlQueryParser : QueryParser
         {
             if (Is("RETURNING"))
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("RETURNING", Profile.Language, Span(Current, Current)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause("RETURNING", Profile.Language, Span(Current, Current)));
             }
             else if (Is("LIMIT") || Is("OFFSET"))
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause(Current.Text.ToUpperInvariant(), Profile.Language, Span(Current, Current)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause(Current.Text.ToUpperInvariant(), Profile.Language, Span(Current, Current)));
             }
             else if (Take(TokenType.Semicolon) && Current.Type != TokenType.Eof)
             {
@@ -214,7 +238,7 @@ public sealed partial class OqlQueryParser : QueryParser
             }
             else if (Current.Type != TokenType.Eof)
             {
-                Error("CD00002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.OqlQueryParserParseCoreVoid7, Current.Text), Current);
+                Error("CD00002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.OqlQueryParserParseCoreVoid7, ParseMemory.Preview(Current.Text)), Current);
             }
         }
 
@@ -223,12 +247,13 @@ public sealed partial class OqlQueryParser : QueryParser
         foreach (var token in _tokens)
         {
             if (token.Type != TokenType.Unrecognized || token.Text != "?") { continue; }
+            expression = EmptyExpression();
+            if (_diagnostics.Count + unsupported.Count >= maximumDiagnostics) { break; }
             if (!_parameterFormPositions.Contains(token.Start))
             {
                 _diagnostics.RemoveAll(diagnostic => diagnostic.Start == token.Start);
                 Error("CD00002", ErrorMessages.OqlQueryParserParseCoreVoid8, token);
             }
-            expression = EmptyExpression();
         }
         if (!Failed && HasWindowSuffix()) { ValidateWindowPositions(expression); }
         expression.SetStatementText(_source);
@@ -274,7 +299,7 @@ public sealed partial class OqlQueryParser : QueryParser
         // The vector grammar owns the entire option object and all unsupported suffixes.
         if (IsVectorIndex("CREATE") || IsVectorIndex("DROP")) { return result; }
         var (indexKeyStart, indexKeyEnd) = FindIndexKeyRange();
-        for (int index = 0; index < _tokens.Count; index++)
+        for (int index = 0; index < _tokens.Count && result.Count + _diagnostics.Count < maximumDiagnostics; index++)
         {
             var token = _tokens[index];
             if (token.Type == TokenType.Semicolon)
@@ -359,7 +384,7 @@ public sealed partial class OqlQueryParser : QueryParser
                 if (index + 1 < _tokens.Count && IsWord(_tokens[index + 1], "DISTINCT"))
                 {
                     var modifier = _tokens[++index];
-                    _diagnostics.Add(QueryDiagnostics.UnsupportedClause(value + " DISTINCT", Profile.Language, Span(token, modifier)));
+                    AddDiagnostic(QueryDiagnostics.UnsupportedClause(value + " DISTINCT", Profile.Language, Span(token, modifier)));
                 }
                 else if (index + 1 < _tokens.Count && IsWord(_tokens[index + 1], "ALL")) { index++; }
                 continue;
@@ -384,7 +409,7 @@ public sealed partial class OqlQueryParser : QueryParser
                 // refines that one construct rather than adding a second refusal.
                 if (function && result.Count > 0 && result[^1].Item2.Start == _tokens[index - 2].Start)
                 { result.RemoveAt(result.Count - 1); }
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause(construct, Profile.Language, Span(token, token)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause(construct, Profile.Language, Span(token, token)));
                 break;
             }
             // ColLabel accepts reserved words after AS; quantifier pins remain positional.
@@ -460,7 +485,7 @@ public sealed partial class OqlQueryParser : QueryParser
             {
                 // A nested MERGE statement owns its text, while a field named merge
                 // remains an ordinary expression in SATISFIES.
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("MERGE", Profile.Language, Span(token, token)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause("MERGE", Profile.Language, Span(token, token)));
                 break;
             }
 
@@ -529,7 +554,7 @@ public sealed partial class OqlQueryParser : QueryParser
             }
             if (value == "EXISTS" && IsExistsBindingQuantifier(index, ref existsBindings))
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("EXISTS binding quantifier", Profile.Language, Span(token, token)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause("EXISTS binding quantifier", Profile.Language, Span(token, token)));
                 index += 2;
                 continue;
             }
@@ -552,7 +577,7 @@ public sealed partial class OqlQueryParser : QueryParser
 
             if (value == "EXISTS")
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("EXISTS", Profile.Language, Span(token, token)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause("EXISTS", Profile.Language, Span(token, token)));
                 break;
             }
             if (value is "JOIN" or "NEST" && selectHead >= statementStart) { continue; }
@@ -581,7 +606,7 @@ public sealed partial class OqlQueryParser : QueryParser
             }
 
             if (value is "JOIN" or "NEST")
-            { _diagnostics.Add(QueryDiagnostics.UnsupportedClause(value + (merge ? " in MERGE" : " in UPDATE or DELETE"), Profile.Language, Span(token, token))); break; }
+            { AddDiagnostic(QueryDiagnostics.UnsupportedClause(value + (merge ? " in MERGE" : " in UPDATE or DELETE"), Profile.Language, Span(token, token))); break; }
 
             var reported = token;
 
@@ -742,7 +767,13 @@ public sealed partial class OqlQueryParser : QueryParser
         _tokens[index - 2].Type is TokenType.Identifier or TokenType.QuotedIdentifier or
             TokenType.String or TokenType.Keyword or TokenType.Function;
 
-    private OqlSelectExpression EmptyExpression() => new(string.Empty, null, [], null, [], null, [], false, false, null, null, Span(Current, Current));
+    private void AddDiagnostic(Diagnostic diagnostic)
+    {
+        if (_diagnostics.Count < maximumDiagnostics) { _diagnostics.Add(diagnostic); }
+    }
+
+    private OqlSelectExpression EmptyExpression() => EmptyExpression(Current);
+    private static OqlSelectExpression EmptyExpression(Lexeme token) => new(string.Empty, null, [], null, [], null, [], false, false, null, null, Span(token, token));
     private bool IsIndexStatement(string verb) => IsDdlStatement(verb, "INDEX") || IsVectorIndex(verb) || verb == "CREATE" &&
         IsDdlStatement("CREATE", "UNIQUE") && _position + 2 < _tokens.Count && IsWord(_tokens[_position + 2], "INDEX");
     private bool IsDdlStatement(string verb, string kind) => Is(verb) && _position + 1 < _tokens.Count &&
@@ -831,6 +862,7 @@ public sealed partial class OqlQueryParser : QueryParser
 
     private void Error(string code, string message, Lexeme token)
     {
+        if (_diagnostics.Count == maximumDiagnostics) { return; }
         // Recovery can reach one bad token from several rules, as with SELECT ~a FROM c. It is
         // one mistake, so a second error with the same code at the same span is dropped (#1101).
         foreach (var existing in _diagnostics)
@@ -841,7 +873,7 @@ public sealed partial class OqlQueryParser : QueryParser
             }
         }
 
-        _diagnostics.Add(new Diagnostic
+        AddDiagnostic(new Diagnostic
         {
             Code = code, Message = message, Start = token.Start, End = token.End,
             Line = token.Line, Severity = DiagnosticSeverity.Error, Location = DiagnosticLocation.Absolute,
@@ -886,7 +918,7 @@ public sealed partial class OqlQueryParser : QueryParser
         return false;
     }
 
-    private static bool IsCompleteComment(string text)
+    private static bool IsCompleteComment(ReadOnlySpan<char> text)
     {
         if (!text.StartsWith("/*", StringComparison.Ordinal))
         {

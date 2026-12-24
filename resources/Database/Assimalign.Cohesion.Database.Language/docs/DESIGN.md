@@ -4,6 +4,16 @@ The shared query-language substrate for database models. It owns model-neutral l
 syntax-tree primitives, diagnostic production, and parser orchestration; SQL, OQL, GQL, and future model
 languages own their vocabulary and grammar.
 
+## Parse memory limit
+
+`QueryParser` checks that `QueryParserOptions.ParseMemoryLimit` is positive. SQL, OQL and GQL
+capture the value at construction and renew the allowance for each statement. The default is
+64 MiB. The estimate covers the source copy, tree and working collections. SQL charges as its
+grammar advances. OQL and GQL charge as they collect tokens, before building their trees.
+
+The parsers share a byte counter and a UTF-16 string size estimate as source. Key-Value uses
+the same counter with a fixed allowance for splitting and binding command words.
+
 ## Analyzer completion and statement diagnostics (#1267)
 
 The synchronous parser waits on all analyzer tasks through a cancellation-aware blocking wait,

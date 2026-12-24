@@ -134,28 +134,28 @@ public sealed class GraphLabelChainWireTests
     }
 
     /// <summary>
-    /// 500,000 nested groups are deeper than any server thread's stack. The parse stops with
+    /// The nested groups are deeper than any server thread's stack. The parse stops with
     /// CG00009, which the server reports as the CG05008 execution failure (the text is within the
     /// language; the thread is too small for it), and the same pooled session serves the next query.
     /// </summary>
     /// <remarks>
     /// The server parses on a thread pool thread, whose default stack is 8 MB on Linux
-    /// (RLIMIT_STACK) against 1 to 1.5 MB on Windows, so the depth has to defeat 8 MB even at 32
-    /// bytes per level. 500,000 levels keep the longest template's text (about 10 MB) under the
-    /// protocol's 16 MB frame limit.
+    /// (RLIMIT_STACK) against 1 to 1.5 MB on Windows. Each depth is about twice or more of what
+    /// 8 MB hold of its group in a Release build, and its tokens still fit in the server's parse
+    /// memory limit, which refuses a longer text with CG05034 before the parse can nest.
     /// </remarks>
     /// <param name="template">The statement, with the nested text at <c>{0}</c>.</param>
     /// <param name="open">The text that opens one level.</param>
     /// <param name="leaf">The innermost text.</param>
+    /// <param name="depth">The number of levels.</param>
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Label chains: nesting past the server's stack is a CG05008 execution failure that keeps the session")]
-    [InlineData("MATCH (n:{0}) RETURN n.name", "!(", "L0")]
-    [InlineData("MATCH (n) WHERE n:{0} RETURN n.name", "(L1|", "L0")]
-    [InlineData("MATCH (n) WHERE {0} RETURN n.name", "(n.name = 'one' AND ", "n.name = 'one'")]
-    [InlineData("INSERT (:{0})", "(", "L0")]
-    public async Task QueryAsync_NestingPastTheStack_ShouldFailAsCohdbg008AndKeepSession(string template, string open, string leaf)
+    [InlineData("MATCH (n:{0}) RETURN n.name", "!(", "L0", 60_000)]
+    [InlineData("MATCH (n) WHERE n:{0} RETURN n.name", "(L1|", "L0", 45_000)]
+    [InlineData("MATCH (n) WHERE {0} RETURN n.name", "(n.name = 'one' AND ", "n.name = 'one'", 20_000)]
+    [InlineData("INSERT (:{0})", "(", "L0", 60_000)]
+    public async Task QueryAsync_NestingPastTheStack_ShouldFailAsCohdbg008AndKeepSession(string template, string open, string leaf, int depth)
     {
         // Arrange
-        const int depth = 500_000;
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         await connection.ExecuteAsync("INSERT (:L0 {name: 'one'})", cancellationToken: harness.Token);

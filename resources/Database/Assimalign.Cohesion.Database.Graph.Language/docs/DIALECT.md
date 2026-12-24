@@ -1,5 +1,24 @@
 # Cohesion GQL dialect
 
+## Parse memory limit
+
+`QueryParserOptions.ParseMemoryLimit` sets a positive byte count per statement. The default
+is 64 MiB. The parser estimates the source copy, token list, tree and working collections
+across all clauses. `CG05034` names the limit and marks the token that would exceed it.
+The session stays usable. A parse reports at most 256 diagnostics.
+
+The engine uses one quarter of `QueryMemoryBudget`, with a floor of 1 MiB.
+Parsing and execution have separate allowances. This also applies to named scripts at start-up.
+
+These compact ASCII statements fit at the default limit. One more value in the same form
+exceeds it. The counts measure parsing only.
+
+| Statement without a terminator | Values | Statement bytes |
+|---|---:|---:|
+| `RETURN [1,1,...]` | 223,681 | 447,370 |
+| `RETURN ['a','a',...]` | 159,015 | 636,068 |
+| `RETURN 1 IN [1,1,...]` | 223,679 | 447,371 |
+
 ## Savepoint execution conformance (#1726, XT-5)
 
 The engine SavepointMatrixTests and client SavepointFailureWireTests extend the named-control

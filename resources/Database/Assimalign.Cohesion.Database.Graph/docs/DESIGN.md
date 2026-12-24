@@ -750,12 +750,12 @@ buffer, so an oversized declaration does not first allocate its encoded bytes. C
 definitions and graph-type variants share one object slot. Allocation measurements disable
 tiered compilation to keep background work out of the samples. The label index sorts by
 identity, so the fixture selects a database in which Counter sorts before Temporary.
-Ordinary INSERT/SET/DELETE minima are 35,560/62,648/48,600 bytes per statement.
-Typed-label minima are 36,856/63,928/48,600 bytes. Exact index minima are
-39,272/68,144/52,304 bytes, or 40,776/69,680/53,144 with an unrelated text index.
+Ordinary INSERT/SET/DELETE minima are 35,512/62,600/48,552 bytes per statement.
+Typed-label minima are 36,808/63,880/48,552 bytes. Exact index minima are
+39,224/68,096/52,256 bytes, or 40,728/69,632/53,096 with an unrelated text index.
 Each ceiling allows exactly 128 bytes above the measured minimum. The regression
 controls inject 129 bytes or 1 KiB. Closed-type INSERT and SET use exact equality
-at 38,072 and 65,176 bytes. The untyped MATCH (a:U) REMOVE a:Extra guard uses 61,872 bytes
+at 38,024 and 65,128 bytes. The untyped MATCH (a:U) REMOVE a:Extra guard uses 61,824 bytes
 plus the same 128 bytes, with injected 129-byte and 1-KiB regression controls.
 Typed, indexed and untyped label-removal measurement children reserve and verify a no-GC window so pool trimming cannot
 discard a single minimum sample; production execution retains its normal GC policy.
@@ -768,7 +768,7 @@ second session holds the writer lock with a SET. Each of 500 measured INSERTs mu
 incomplete before the holder commits and affect one entity after it resumes. The synchronous
 counter is thread-local. The suspended measurement uses the precise process-wide allocation
 counter across the wait and subtracts the holder's synchronous commit work on the calling
-thread. The observed minima are 35,560 and 38,088 bytes respectively, each with 128 bytes
+thread. The observed minima are 35,512 and 38,040 bytes respectively, each with 128 bytes
 of headroom.
 
 Publication reserves 512 bytes for the singleton type route and

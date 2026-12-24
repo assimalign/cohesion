@@ -49,8 +49,20 @@ internal static class DatabaseWire
         return exception.Message;
     }
 
+    internal static byte[] EncodeError(ProtocolErrorCode code, string message)
+        => new ProtocolErrorMessage(code, BoundFailureText(message)).Encode();
+
+    internal static string BoundFailureText(string value, int limit = 4096)
+    {
+        if (value.Length <= limit) { return value; }
+        // Do not split a UTF-16 surrogate pair at the truncation boundary.
+        if (char.IsHighSurrogate(value[limit - 1])) { limit--; }
+        const string marker = " [truncated]";
+        return value[..limit] + marker;
+    }
+
     internal static byte[] ErrorDiagnostic(string code, string message)
-        => new ProtocolDiagnosticsMessage([new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Error, code, message, null, null, 1)]).Encode();
+        => new ProtocolDiagnosticsMessage([new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Error, code, BoundFailureText(message), null, null, 1)]).Encode();
 
     internal static string PrepareRefusal(DatabaseException refusal, string database, out byte[]? diagnostics)
     {
@@ -95,6 +107,7 @@ internal static class DatabaseWire
             if (item.Severity is not (DiagnosticSeverity.Warning or DiagnosticSeverity.Error)) { continue; }
             total++;
             string? message = prepareMessage is null ? item.Message : prepareMessage(item.Message);
+            if (message is not null) { message = BoundFailureText(message); }
             long entrySize = DiagnosticSize(item.Code, message);
             if (overflow || entries.Count == ProtocolDiagnosticsMessage.MaxEntryCount ||
                 entrySize > ProtocolDiagnosticsMessage.MaxPayloadLength - size)

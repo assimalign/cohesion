@@ -253,7 +253,7 @@ public sealed class GraphDatabaseEngineBuilder
         cancellationToken.ThrowIfCancellationRequested();
         foreach (var database in _databases)
         {
-            GraphDeclaredDatabase.ParseScripts(Name, database, cancellationToken);
+            GraphDeclaredDatabase.ParseScripts(Name, database, options, cancellationToken);
         }
 
         // Phases 2 and 3: the engine and its built-in workers, then the factories' products. A

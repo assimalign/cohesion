@@ -12,7 +12,8 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static class GraphDeclaredDatabase
 {
-    internal static void ParseScripts(string engine, GraphDatabaseBuilder declaration, CancellationToken token)
+    internal static void ParseScripts(string engine, GraphDatabaseBuilder declaration,
+        GraphDatabaseEngineOptions options, CancellationToken token)
     {
         foreach (var script in declaration.Scripts)
         {
@@ -20,7 +21,7 @@ internal static class GraphDeclaredDatabase
             token.ThrowIfCancellationRequested();
             try
             {
-                var request = script.Parse();
+                var request = script.Parse(options);
                 if (request.Statement.GqlExpression.TransactionCommand != GqlTransactionCommand.None)
                 {
                     throw DatabaseException.CreateGraphFailure("CG03018", ErrorMessages.ScriptTransactionControl);

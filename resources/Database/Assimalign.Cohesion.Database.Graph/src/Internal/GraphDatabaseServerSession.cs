@@ -627,7 +627,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     {
         try
         {
-            var request = GraphQueryRequest.FromGql(statement, parameters);
+            var request = GraphQueryRequest.FromGql(_engine.ParserOptions, statement, parameters);
             return new GraphQueryRequest(request.Statement, parameters) { ScalarsOnly = true };
         }
         catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
@@ -643,7 +643,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     {
         try
         {
-            return GraphPathsQueryRequest.FromGql(statement, parameters);
+            return new GraphPathsQueryRequest(GraphQueryRequest.FromGql(_engine.ParserOptions, statement, parameters).Statement, parameters);
         }
         catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
         {
@@ -807,7 +807,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     }
 
     private ValueTask WriteErrorAsync(ProtocolErrorCode code, string message, CancellationToken cancellationToken)
-        => WriteFrameAsync(ProtocolMessageType.Error, new ProtocolErrorMessage(code, message).Encode(), cancellationToken);
+        => WriteFrameAsync(ProtocolMessageType.Error, DatabaseWire.EncodeError(code, message), cancellationToken);
 
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.

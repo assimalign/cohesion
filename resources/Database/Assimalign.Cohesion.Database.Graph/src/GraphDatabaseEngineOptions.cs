@@ -2,6 +2,7 @@ using System;
 using System.IO;
 
 using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Graph;
@@ -23,11 +24,22 @@ public sealed class GraphDatabaseEngineOptions
     // Test override. Production uses the shared transaction limit.
     internal int? UndoLedgerLimit { get; set; }
 
-    /// <summary>Gets or sets the retained execution-memory ceiling per statement; defaults to 256 MiB.</summary>
-    /// <remarks>Positive. The default admits 100,000 one-property rows for SET, FOR/INSERT,
+    /// <summary>
+    /// Gets or sets the execution memory limit per statement. The default is 256 MiB.
+    /// GQL parsing, including start-up scripts, has a separate allowance of one quarter of
+    /// this budget, with a floor of 1 MiB. Exceeding the parse limit gives <c>CG05034</c>.
+    /// </summary>
+    /// <remarks>
+    /// Positive. The default admits 100,000 one-property rows for SET, FOR/INSERT,
     /// entity RETURN and QueryPaths. Wider rows and retained intermediate stages use more memory.
-    /// Raise this ceiling for larger workloads; a request may select a lower limit.</remarks>
+    /// Raise this ceiling for larger workloads. A request may select a lower execution limit.
+    /// </remarks>
     public long QueryMemoryBudget { get; set; } = 256L * 1024 * 1024;
+
+    internal QueryParserOptions CreateParserOptions() => new()
+    {
+        ParseMemoryLimit = Math.Max(1024 * 1024, QueryMemoryBudget / 4),
+    };
 
     /// <summary>Gets or sets the physical-work ceiling per statement; defaults to 1,000,000 units.</summary>
     /// <remarks>Positive. Candidates count after direction/type filtering; merge heads and dead ends count.</remarks>

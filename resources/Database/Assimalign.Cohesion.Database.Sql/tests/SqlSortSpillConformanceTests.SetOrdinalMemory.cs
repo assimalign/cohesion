@@ -22,9 +22,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(0)] [InlineData(1)] [InlineData(2)]
     public async Task ExecuteAsync_SetOrdinalLiveHeap_ShouldBoundAppendPeak(int shape)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_SetOrdinalLiveHeap_ShouldBoundAppendPeak, shape);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_SetOrdinalLiveHeap_ShouldBoundAppendPeak, shape);
             return;
         }
 

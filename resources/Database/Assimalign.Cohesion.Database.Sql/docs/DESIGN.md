@@ -12895,7 +12895,7 @@ CTE definitions and references share one identity map; cached view plans are nev
 
 SqlDatabaseEngineOptions.StatementMemoryBudget is a positive byte count, default 67108864
 (64 MiB), snapshotted with engine options. The engine supplies this value, or 1 MiB when the
-budget is smaller, as SqlQueryParserOptions.ParseMemoryLimit for SQL text. The floor lets a
+budget is smaller, as QueryParserOptions.ParseMemoryLimit for SQL text. The floor lets a
 statement parse under a grant that execution then refuses. Parsing can refuse with CS05114
 before execution. Caller-parsed requests have already used the caller's allowance.
 Execution has a separate grant of the same size. It bounds concurrently retained hash builds in one

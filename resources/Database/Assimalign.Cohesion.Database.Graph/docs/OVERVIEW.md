@@ -173,8 +173,9 @@ graph. Use `DROP INDEX prices IF EXISTS` when the index might be absent.
 
 [Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
 registers `database.Schema(...)` as a callback. Put data repairs before it.
-A script must fit in `Options.QueryMemoryBudget` (256 MiB by default). For a large
-repair that fails with CG05020, raise this option for that start.
+A script must fit in `Options.QueryMemoryBudget` (256 MiB by default). Parsing its text has
+a separate allowance of one quarter of that budget, with a floor of 1 MiB. For a large repair
+that fails during parsing (CG05034) or execution (CG05020), raise this option for that start.
 
 Apply opens or creates the database. `GraphProvisioningMode.Verify` requires it
 to exist, all named scripts to match their records, and every callback to return

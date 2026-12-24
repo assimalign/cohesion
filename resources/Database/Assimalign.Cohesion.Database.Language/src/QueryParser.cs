@@ -14,14 +14,18 @@ public abstract class QueryParser
     private readonly object? _gate;
 
     /// <summary>
-    /// Initializes a query parser with its analyzer options.
+    /// Initializes a query parser with its options.
     /// </summary>
-    /// <param name="options">The analyzers and analyzer timeout applied after parsing.</param>
+    /// <param name="options">The parse memory limit, the analyzers and the analyzer timeout.</param>
     /// <param name="serializeCalls">Whether calls on this parser serialize through analyzer completion.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="QueryParserOptions.ParseMemoryLimit"/> is not positive.
+    /// </exception>
     protected QueryParser(QueryParserOptions options, bool serializeCalls = false)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.ParseMemoryLimit, nameof(options));
         _gate = serializeCalls ? new object() : null;
         _options = options;
     }

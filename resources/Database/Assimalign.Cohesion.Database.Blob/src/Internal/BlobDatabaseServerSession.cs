@@ -803,7 +803,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
     }
 
     private ValueTask WriteErrorAsync(ProtocolErrorCode code, string message, CancellationToken cancellationToken)
-        => WriteFrameAsync(ProtocolMessageType.Error, new ProtocolErrorMessage(code, message).Encode(), cancellationToken);
+        => WriteFrameAsync(ProtocolMessageType.Error, DatabaseWire.EncodeError(code, message), cancellationToken);
 
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.

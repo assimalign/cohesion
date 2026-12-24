@@ -120,9 +120,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(4194304L, 0, 1)]
     public async Task ExecuteAsync_SeededHashHeapCorpus_ShouldMatchWithinGrant(long grant, int shard, int shards)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_SeededHashHeapCorpus_ShouldMatchWithinGrant,
+            await HeapProcess.RunAsync(_output, ExecuteAsync_SeededHashHeapCorpus_ShouldMatchWithinGrant,
                 grant, shard, shards);
             return;
         }

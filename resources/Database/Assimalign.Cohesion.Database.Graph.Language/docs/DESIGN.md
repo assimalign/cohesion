@@ -229,6 +229,23 @@ and render the undirected pattern. Neo4j's constraint
 grammar is documented at
 `C:/Source/repos/neo4j/neo4j/community/cypher/front-end/parser/v25/parser/src/main/antlr4/org/neo4j/cypher/internal/parser/v25/Cypher25Parser.g4:1202`.
 
+## Parse memory limit
+
+The parser collects all tokens before building the tree. Both stay live together. The token
+loop can therefore reserve space for each token and its share of the tree before copying
+its text. This covers every grammar path, including attempts the parser abandons.
+
+The estimate starts with 256 bytes and the aligned UTF-16 source copy. The first stored
+token reserves 3 KiB for the root, parser tables and initial arrays. Each stored token
+costs two 24-byte slots at list growth and its string. The token kind accounts for the
+nodes, locations and child references it can produce. List slots count twice because a
+growing list can be half empty. Strings and quoted names include their decoded values.
+The estimate includes pattern elements, property maps and clause lists. A `--` comment
+keeps an entry with its start, end and line. Its text stays in the source.
+
+The first charge beyond the allowance ends parsing. The parser releases the token array
+and reports one error. A source that cannot fit is located at the first non-comment token.
+
 ## Parser and expression tree
 
 `GqlQueryParser` derives from the shared `QueryParser`, and its `Profile` is

@@ -1,4 +1,5 @@
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph.Language;
 
@@ -24,7 +25,7 @@ public sealed partial class GqlQueryParser
             }
         }
         else if (Take("OBJECT")) { Expect("OWNERSHIP"); surface = GqlCatalogSurface.ObjectOwnership; }
-        else { Unsupported("SHOW " + Current.Text, Current); }
+        else { Unsupported("SHOW " + ParseMemory.Preview(Current.Text), Current); }
         return new GqlQueryExpression([], null, [], [], false, [], Span(start, Previous)) { CatalogSurface = surface };
     }
 

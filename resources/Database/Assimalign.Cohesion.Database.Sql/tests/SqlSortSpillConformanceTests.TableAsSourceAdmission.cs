@@ -69,9 +69,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(524288)]
     public async Task ExecuteAsync_TableAsOversizedRecord_ShouldKeepPageRefusal(int width)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_TableAsOversizedRecord_ShouldKeepPageRefusal, width);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_TableAsOversizedRecord_ShouldKeepPageRefusal, width);
             return;
         }
 

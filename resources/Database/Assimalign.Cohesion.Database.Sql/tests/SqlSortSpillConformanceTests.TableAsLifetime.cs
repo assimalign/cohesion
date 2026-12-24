@@ -70,9 +70,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true)]
     public async Task ExecuteAsync_TableAsLiveCopy_ShouldReleaseDrainedRowsWithinBound(bool mutant)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_TableAsLiveCopy_ShouldReleaseDrainedRowsWithinBound, mutant);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_TableAsLiveCopy_ShouldReleaseDrainedRowsWithinBound, mutant);
             return;
         }
 

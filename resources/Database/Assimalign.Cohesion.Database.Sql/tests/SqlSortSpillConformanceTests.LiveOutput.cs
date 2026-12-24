@@ -28,9 +28,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true, true)]
     public async Task ExecuteAsync_OutputDuringOperation_ShouldBoundLiveHeap(bool grouped, bool mutant)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_OutputDuringOperation_ShouldBoundLiveHeap, grouped, mutant);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_OutputDuringOperation_ShouldBoundLiveHeap, grouped, mutant);
             return;
         }
 
@@ -183,9 +183,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true)]
     public async Task ExecuteAsync_CopyCreditDuringOperation_ShouldBoundLiveHeap(bool mutant)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_CopyCreditDuringOperation_ShouldBoundLiveHeap, mutant);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_CopyCreditDuringOperation_ShouldBoundLiveHeap, mutant);
             return;
         }
 

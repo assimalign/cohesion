@@ -48,7 +48,7 @@ public sealed partial class OqlQueryParser
         OqlExpression on = Failed ? new OqlLiteralExpression(null) : ParseExpression();
         if (!Failed && !lookup && (on is not OqlBinaryExpression { Operator: "=", Left: OqlMetaExpression { Member: "id", Arguments.Count: 1 } meta } ||
             meta.Arguments[0] is not OqlPathExpression { Segments.Count: 1 } receiver || receiver.Segments[0].Name != (alias ?? OqlSourceName.Implicit(collection))))
-        { _diagnostics.Add(QueryDiagnostics.UnsupportedClause("MERGE general ON predicate", Profile.Language, Span(onToken, onToken))); }
+        { AddDiagnostic(QueryDiagnostics.UnsupportedClause("MERGE general ON predicate", Profile.Language, Span(onToken, onToken))); }
         OqlMergeUpdateAction? update = null;
         OqlMergeDeleteAction? delete = null;
         OqlMergeInsertAction? insert = null;
@@ -151,5 +151,5 @@ public sealed partial class OqlQueryParser
     }
 
     private void RefuseMerge(string construct)
-        => _diagnostics.Add(QueryDiagnostics.UnsupportedClause(construct, Profile.Language, Span(Current, Current)));
+        => AddDiagnostic(QueryDiagnostics.UnsupportedClause(construct, Profile.Language, Span(Current, Current)));
 }

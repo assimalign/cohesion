@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+
 using Assimalign.Cohesion.Database.Language;
 
 namespace Assimalign.Cohesion.Database.Documents.Language;
@@ -41,7 +42,7 @@ public sealed partial class OqlQueryParser
         // UPDATE paging remains unsupported independently of SELECT capabilities.
         if (!Failed && (Is("LIMIT") || Is("OFFSET")))
         {
-            _diagnostics.Add(QueryDiagnostics.UnsupportedClause("UPDATE " + Current.Text.ToUpperInvariant(), Profile.Language, Span(Current, Current)));
+            AddDiagnostic(QueryDiagnostics.UnsupportedClause("UPDATE " + Current.Text.ToUpperInvariant(), Profile.Language, Span(Current, Current)));
         }
         var returning = ParseReturning();
         return new OqlUpdateExpression(collection, alias, assignments.AsReadOnly(), unset.AsReadOnly(), predicate, Span(start, Previous), returning);
@@ -78,7 +79,7 @@ public sealed partial class OqlQueryParser
         // DELETE paging remains unsupported independently of SELECT capabilities.
         if (!Failed && (Is("LIMIT") || Is("OFFSET")))
         {
-            _diagnostics.Add(QueryDiagnostics.UnsupportedClause("DELETE " + Current.Text.ToUpperInvariant(), Profile.Language, Span(Current, Current)));
+            AddDiagnostic(QueryDiagnostics.UnsupportedClause("DELETE " + Current.Text.ToUpperInvariant(), Profile.Language, Span(Current, Current)));
         }
         var returning = ParseReturning();
         return new OqlDeleteExpression(collection, alias, predicate, Span(start, Previous), returning);
@@ -89,7 +90,7 @@ public sealed partial class OqlQueryParser
         if (Failed || !IsSourceBindingClause()) { return; }
         if (Take("LEFT")) { Take("OUTER"); }
         else { Take("INNER"); }
-        _diagnostics.Add(QueryDiagnostics.UnsupportedClause(Current.Text.ToUpperInvariant() + " in UPDATE or DELETE", Profile.Language, Span(Current, Current)));
+        AddDiagnostic(QueryDiagnostics.UnsupportedClause(Current.Text.ToUpperInvariant() + " in UPDATE or DELETE", Profile.Language, Span(Current, Current)));
     }
 
     private OqlExpression ParseWrite(bool upsert = false)
@@ -142,7 +143,7 @@ public sealed partial class OqlQueryParser
             } while (!Failed && Take(TokenType.Comma));
             if (!Failed && (Is("LIMIT") || Is("OFFSET")))
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause(verb + " VALUES " + Current.Text.ToUpperInvariant(), Profile.Language, Span(Current, Current)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause(verb + " VALUES " + Current.Text.ToUpperInvariant(), Profile.Language, Span(Current, Current)));
             }
         }
         else if (Is("SELECT") || IsParenthesizedQuery())
@@ -160,7 +161,7 @@ public sealed partial class OqlQueryParser
         {
             if (Current.Type != TokenType.Comma || _position + 1 >= _tokens.Count || !IsWord(_tokens[_position + 1], "OPTIONS")) { return false; }
             Advance();
-            _diagnostics.Add(QueryDiagnostics.UnsupportedClause("OPTIONS", Profile.Language, Span(Current, Current)));
+            AddDiagnostic(QueryDiagnostics.UnsupportedClause("OPTIONS", Profile.Language, Span(Current, Current)));
             return true;
         }
 

@@ -26,9 +26,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(5800)]
     public async Task Read_HashOrdinalSource_ShouldBoundMarginalReaders(int width)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, Read_HashOrdinalSource_ShouldBoundMarginalReaders, width);
+            await HeapProcess.RunAsync(_output, Read_HashOrdinalSource_ShouldBoundMarginalReaders, width);
             return;
         }
 

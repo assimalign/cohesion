@@ -467,9 +467,10 @@ category and plain detail. The client preserves codes, severity, messages and so
 locations in the diagnostic collection. Ready carries the resulting transaction status.
 
 GraphClientException copies the underlying database diagnostics carrier; GraphResultSet.Diagnostics exposes ProtocolDiagnostic values. GraphPathResult.Diagnostics exposes path completion warnings. Terminal path statement rejections before path output retain the connection after EOF; later failures discard it.
-The #1230 wire regression sends 500,000 nested label negations through QueryPathsAsync over
+The #1230 wire regression sends 60,000 nested label negations through QueryPathsAsync over
 InMemory and TCP, checks ExecutionFailure/CG05008, then queries on the same rental and rents
-again, verifying the exact server session survives both.
+again, verifying the exact server session survives both. That depth is past the stack of a
+server thread and within the server's parse memory limit, past which the answer is CG05034.
 
 Path completion diagnostics follow Neo4j's completion metadata model
 (community/bolt/src/main/java/org/neo4j/bolt/protocol/common/fsm/response/metadata/DefaultMetadataHandler.java:206).
