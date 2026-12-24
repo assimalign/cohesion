@@ -136,10 +136,9 @@ public sealed class KeyValueDatabaseEngineOptions
     public int PageWriteBackBatchSize { get; set; } = 16;
 
     /// <summary>
-    /// Gets or sets the cadence of the engine's maintenance workers: the MVCC
-    /// version purge (aborted-writer undo retries and physical reclamation of
-    /// versions below the oldest snapshot bound) and index maintenance
-    /// (currently a documented stub — see docs/DESIGN.md).
+    /// Gets or sets the interval between full version purge passes. Each pass also
+    /// sweeps the indexes. Old rows left in a round and leaves reported by deletes
+    /// get earlier visits. This interval bounds the wait of the index worker.
     /// </summary>
     public TimeSpan MaintenanceInterval { get; set; } = TimeSpan.FromSeconds(60);
 

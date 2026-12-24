@@ -93,6 +93,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         Store.IndexBuildStarted = owner => GraphDatabaseEventSource.Log.IndexBuildBegan(storage, owner);
         Store.IndexBuildStopped = (owner, succeeded) => GraphDatabaseEventSource.Log.IndexBuildEnded(storage, owner, succeeded);
         Store.IndexPagesReclaimed = (owner, pages) => GraphDatabaseEventSource.Log.PagesReclaimed(storage, owner, pages);
+        Store.IndexPruning.Filled = engine.IndexMaintenanceSignal.Set;
         Store.Retirement.Started = owner => GraphDatabaseEventSource.Log.IndexReclamationStarted(storage, owner);
         Store.Retirement.Completed = (owner, pages) => GraphDatabaseEventSource.Log.IndexReclamationCompleted(storage, owner, pages);
         Store.Retirement.Failed = (owner, error) =>

@@ -6,6 +6,8 @@ namespace Assimalign.Cohesion.Database;
 internal struct DatabasePurgeResult
 {
     internal bool FullCompleted;
+    internal bool PurgePending;
+    internal bool VersionsPending;
     internal bool UndoRetried;
     internal bool UndoPending;
     internal bool ReclamationPending;

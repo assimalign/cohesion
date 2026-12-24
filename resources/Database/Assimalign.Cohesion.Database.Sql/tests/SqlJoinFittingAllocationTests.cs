@@ -61,7 +61,8 @@ public sealed class SqlJoinFittingAllocationTests
             // 23104000,22952000,20288000,19280000,19360000,25272000,22336000,22888000). Peaks unchanged.
             // #1660 walks COUNT(b.k) directly, saving 192 bytes per statement.
             // #1880 saves 40 bytes per execution of the grouped join.
-            long[] originalBytes=[18976000,18896000,20296000,20184000,28304000,30632000,21848000,22984000,22832000,20152000,19152000,19224000,24584000,22176000,22752000];
+            // #1543 saves the 24-byte closure at transaction end on each of 1,000 executions.
+            long[] originalBytes=[18952000,18872000,20272000,20160000,28280000,30608000,21824000,22960000,22808000,20128000,19128000,19200000,24560000,22152000,22728000];
             long[] originalPeaks=[1464,1536,2160,2360,3232,4056,2856,2088,2216,1888,1192,1568,1808,4352,2048];
             for(int index=0;index<sql.Length;index++)
             {

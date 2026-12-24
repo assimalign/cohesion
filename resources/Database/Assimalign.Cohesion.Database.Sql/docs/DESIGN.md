@@ -3152,8 +3152,9 @@ Warnings repeat at most once per second per database. At the hard ceiling progre
 runner to return, with an explicit health signal rather than silent loss of maintenance.
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
-and owed full purge passes on the pump. They allocate nothing and dispatch no lane. SQL/Key-Value
-index stubs dispatch only through their internal test hook until a real maintenance body exists.
+owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
+worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
+pass after the worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 The completion-pacing regression holds a real completed lane through `AfterDatabase`, then
@@ -3204,9 +3205,9 @@ committer self-help or a statement's
 checkpoint as worker progress. Cancellation, completion, failed thread start, capacity and disposal
 are exercised in the non-parallel lane stress tests. Each runner starts without caller ExecutionContext and restores a clean context after each job,
 preventing apply-gate reentrancy or other AsyncLocal state from crossing databases.
-SQL/Key-Value index compaction remains a stub: the test hook performs counted page write-back
-on its lane and pairs the result with collection. Grouped-commit resilience uses worker flush
-and self-help events; hung-checkpoint progress uses a 30-second hang guard instead of a short
+The index maintenance lane processes queued B+Tree leaves in SQL, Key-Value, Documents and
+Graph. Blob has no B+Tree lane. Grouped-commit resilience uses worker flush and self-help
+events. Hung-checkpoint progress uses a 30-second hang guard instead of a short
 throughput window. Slow-cadence, producer and observer regressions cover runner pauses.
 Completion-wake regressions inspect the collected pass rather than live counters after an await;
 a paused observer cannot credit later regular ticks to that completion. Provisional-flush waits
@@ -7925,10 +7926,9 @@ the provisional storage snapshot described above:
   good, leaving every deferred writer holding its locks until the database closed. The
   stub-era seam was untouched, as designed: activation changed the worker body and
   nothing else.
-- **`SqlIndexMaintenanceWorker`** — retains its inventory/test-hook seam for future
-  empty-page reclamation. Dead-entry pruning (#1195) already runs in the shared
-  coordinator's version-purge pass under the apply gate; this worker does not
-  schedule the same work twice.
+- **`SqlIndexMaintenanceWorker`** visits queued B+Tree leaves. The worker resolves the
+  physical page owner under the apply gate and skips retiring owners. The full version purge
+  pass sweeps the directory independently (#1195).
 
 **Lifecycle (create → use → dispose):** the worker threads live exactly as long
 as the engine. Disposal signals the pumps, joins the threads *before* closing
@@ -12402,21 +12402,17 @@ Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPage
 
 ## Shared B-tree pruning (#1195, #1239)
 
-This model supplies the coordinator's safe `PruneBound` to its B-tree manager and binds
-the current manager to the coordinator's version-purge pass. Record reclamation and a bounded
-index batch therefore share the existing worker schedule; index pruning runs under the apply
-gate, at most 64 leaf pages per pass, with one leaf's tree write latch held at a time.
-Catalog/store manager replacement is observed by the callback. Unique insertion prunes safely
-dead versions during its single cached descent, while pinned snapshots retain their visible
-history. Exact horizon equality retains the entry. Cancellation rolls back the unfinished page
-and retries it on a later pass. Empty leaves and their separator fences remain allocated.
+The full version purge pass sweeps up to 64 leaves through the current manager under the
+apply gate. The index maintenance worker processes leaves reported by deletes, undo, recovery
+and visits to neighboring leaves. Each run takes the gate at most 16 times for up to 16 leaves
+each. A failure costs space and leaves the database online.
 
-The independent index-maintenance worker inventory remains stable; it does not schedule this
-prune a second time. No language syntax, diagnostic code, wire bytes, model/storage/index format
-or transaction semantics change. The shared Indexing DESIGN records PostgreSQL references,
-split-path invariants, deterministic mutants and before/after measurements. Root integration
-tests exercise this model's real coordinator and current index manager, including catalog/store
-reattachment for Documents and Graph.
+Both paths use the coordinator's safe `PruneBound`. An entry with a deleter at or above that
+bound stays visible to snapshots that need it. A visit unlinks an empty leaf and returns its
+page and any empty ancestors in one storage bracket. The root and the last leaf stay.
+A unique insert prunes its key's history. A full leaf can reclaim safe entries to make room.
+The [Indexing design](../../Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md) describes
+the queue, the sweep and the cursor fences.
 
 ## Confirmed record decoding (D1, #1372)
 

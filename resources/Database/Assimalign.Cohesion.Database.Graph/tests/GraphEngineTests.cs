@@ -156,7 +156,7 @@ public sealed class GraphEngineTests
             GraphNodeId id;
             await using (var engine = GraphDatabaseEngine.Create("graph-engine", new() { RootPath = root }))
             {
-                engine.Workers.Select(worker => worker.Kind).Distinct().Count().ShouldBe(4);
+                engine.Workers.Select(worker => worker.Kind).Distinct().Count().ShouldBe(5);
                 engine.State.ShouldBe(EngineState.Running);
                 var db = await engine.CreateDatabaseAsync("persisted");
                 await using var session = await db.CreateSessionAsync();

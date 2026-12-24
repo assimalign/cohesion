@@ -32,6 +32,12 @@ internal sealed partial class GraphStore
     // take only the registry lock and never wait for apply admission while holding it.
     private readonly object _indexRegistrySync = new();
     private BTreeIndexManager _indexes = null!;
+
+    /// <summary>
+    /// Gets the index leaves that wait for the index-maintenance worker.
+    /// </summary>
+    internal BTreePruneQueue IndexPruning { get; }
+
     internal Action? AfterIndexRegistrationsCleared { get; set; }
     internal Action? BeforeIndexReclamation { get; set; }
     internal Action? AfterIndexPrune { get; set; }
@@ -367,6 +373,7 @@ internal sealed partial class GraphStore
                 Storage = _storage,
                 TransactionSource = ResolveStatementBracket,
                 PruneBound = () => _coordinator.PruneBound,
+                PruneQueue = IndexPruning,
                 ExistingIndexes = registrations
             });
             _postings = PostingIndexManager.Create(_indexes, postings);

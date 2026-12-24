@@ -139,7 +139,7 @@ build), the databases it declares (`AddDatabase(name)`: opened or created by the
 dropped while declared), and deferred worker and server factories typed over
 `DocumentDatabaseEngine`. The application owns the resulting
 engine and its nested components. The model has no Hosting dependency. Standalone Create
-remains available; all four built-in workers start with engine creation and stop when the
+remains available. All five built-in workers start with engine creation and stop when the
 engine is disposed.
 
 The engine, database, session, transaction, collection and builder are sealed types; the first
@@ -227,10 +227,10 @@ Deadline-dependent peers and busy test drivers use the linked Storage test helpe
 
 ## Index history reclamation (#1195)
 
-The shared coordinator's purge pass reclaims safe dead B-tree entries and retired index owners in bounded batches;
-unique inserts also prune their key's history while reusing a single descent. Old snapshot
-views remain valid. Empty-leaf reclamation remains deferred, with no format, wire or language
-change. The callback follows the current manager after catalog/store reattachment.
+The version purge worker sweeps indexes in bounded batches. A separate worker visits leaves
+that deletes fill with dead entries. Both respect old snapshots and return empty leaves and
+empty ancestors to Storage. The root and the last leaf stay. A full leaf can make room for
+an insert by removing safe entries. Unique inserts also prune the history of their key.
 
 
 ## Confirmed decode failures (#1372)

@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,6 +10,12 @@ namespace Assimalign.Cohesion.Database.Graph.RecoveryFixture;
 
 internal static class GraphWriteAllocations
 {
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "TriggerWaitCompleted")]
+    private static extern ref Action<TimeSpan>? AfterWait(DatabaseEngineWorker worker);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IndexMaintenanceSignal")]
+    private static extern ManualResetEventSlim Signal(GraphDatabaseEngine engine);
+
     internal static long[] Measure(int injectedKind, int injectedBytes = 1024, bool typed = false, bool indexed = false, bool textIndexed = false, bool removeLabels = false, bool closed = false)
     {
         GraphDatabaseEngine engine;
@@ -28,8 +36,25 @@ internal static class GraphWriteAllocations
             engine.DisposeAsync().GetAwaiter().GetResult();
         }
         var probe = Environment.GetEnvironmentVariable("T3_ALLOCATION_PROBE") == "1" ? new GraphAllocationProbe(database, textIndexed) : null;
+        using var release = new ManualResetEventSlim();
+        using var held = new ManualResetEventSlim();
         try
         {
+            // Keep index maintenance off the apply gate throughout the measured window.
+            var worker = engine.Workers.Single(worker => worker.Kind == DatabaseEngineWorkerKind.IndexMaintenance);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            AfterWait(worker) = _ =>
+            {
+                held.Set();
+                release.Wait();
+            };
+            do
+            {
+                // A wait in progress has already captured its observer.
+                Signal(engine).Set();
+            }
+            while (!held.Wait(10, timeout.Token));
+            AfterWait(worker) = null;
             if (typed || closed)
             {
                 session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(:Counter => {c :: INT64 NOT NULL}), (:Temporary => {id :: INT64 NOT NULL})}", cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
@@ -97,6 +122,7 @@ internal static class GraphWriteAllocations
         }
         finally
         {
+            release.Set();
             session.DisposeAsync().GetAwaiter().GetResult();
             engine.DisposeAsync().GetAwaiter().GetResult();
         }

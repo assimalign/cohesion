@@ -1158,6 +1158,11 @@ object ids, so a table scan stops decoding the whole database.
   pre-existing pages and releases only pages allocated by this bracket, so even
   a page both allocated and freed by the bracket is released once. Returning
   an id before restoring its page could let rollback overwrite the next owner's data.
+- **One page of a latched structure (#2312).** `Storage.FreePage(transaction, pageId, latch)`
+  releases a page the same bracket has unlinked, such as an emptied B+Tree leaf. The caller
+  holds the structure's latch exclusively and the bracket enlists it. The page follows the chain
+  release: retyped `Reclaimed` under the transaction, returned to the free-space map by the
+  commit. Rollback restores it under the latch, so no reader sees a half-restored structure.
 - **Bounded owner reclamation (#1443).** `FreeOwnerPages(transaction, ownerId, maximumPages)`
   snapshots only the positive batch bound, from the record directory followed by a separate
   index-page owner directory. It never copies the whole owner's page set for a bounded call.
@@ -1500,7 +1505,8 @@ ordinary B-tree space created by splits. User rollback does not shrink the index
    the page at its touch, invariant A), the checkpoint anchor pages (written only by header
    writes, never replayed onto, "Checkpoints"). The page manager's raw `AllocatePage` and
    `FreePage` are internal (#1270); external allocation uses `AllocatePageForWrite`, and
-   releases use transactional record deletion or `FreeOwnerPages` with commit-deferred reuse.
+   releases use transactional record deletion, `FreeOwnerPages` or `Storage.FreePage` with
+   commit-deferred reuse.
    The debug consistency check audits the rule on every page, whether or not it was imaged
    since the checkpoint ("The debug consistency check").
 

@@ -21,17 +21,20 @@ public sealed class IndexTestHarness : IAsyncDisposable
     private readonly object _sync = new();
 
     public IndexTestHarness(IFileSystemFileHandle? data = null, IFileSystemFileHandle? journal = null, string? name = null,
-        Func<TransactionSequence>? pruneBound = null)
+        Func<TransactionSequence>? pruneBound = null, bool queue = false)
     {
         Storage = HarnessStorage.Create(data ?? new SimulatedDurableFileHandle(), journal ?? new SimulatedDurableFileHandle(), name);
         LockManager = new Transactions.LockManager();
         Manager = TransactionManager.Create(LockManager, VersionStore.CreateInMemory());
+        Queue = queue ? BTreePruneQueue.Create(Storage, pruneBound!,
+            (owner, index) => IndexManager!.TryGetIndex(owner, index, out var tree) ? tree : null) : null;
         IndexManager = BTreeIndexManager.Create(new BTreeIndexManagerOptions
         {
             Storage = Storage,
             TransactionSource = GetStorageTransaction,
             LockManager = LockManager,
             PruneBound = pruneBound,
+            PruneQueue = Queue,
         });
     }
 
@@ -56,6 +59,8 @@ public sealed class IndexTestHarness : IAsyncDisposable
     public LockManager LockManager { get; }
 
     public BTreeIndexManager IndexManager { get; }
+
+    public BTreePruneQueue? Queue { get; }
 
     /// <summary>
     /// Reopens crashed (or cleanly closed) storage bytes and re-attaches indexes

@@ -120,6 +120,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         Catalog.IndexBuildStarted = owner => DocumentDatabaseEventSource.Log.IndexBuildBegan(storage, owner);
         Catalog.IndexBuildStopped = (owner, succeeded) => DocumentDatabaseEventSource.Log.IndexBuildEnded(storage, owner, succeeded);
         Catalog.IndexPagesReclaimed = (owner, pages) => DocumentDatabaseEventSource.Log.PagesReclaimed(storage, owner, pages);
+        Catalog.IndexPruning.Filled = engine.IndexMaintenanceSignal.Set;
         Catalog.Retirement.Started = owner => DocumentDatabaseEventSource.Log.IndexReclamationStarted(storage, owner);
         Catalog.Retirement.Completed = (owner, pages) => DocumentDatabaseEventSource.Log.IndexReclamationCompleted(storage, owner, pages);
         Catalog.Retirement.Failed = (owner, error) =>

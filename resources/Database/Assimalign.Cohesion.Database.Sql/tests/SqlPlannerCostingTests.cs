@@ -10,6 +10,7 @@ using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -66,6 +67,7 @@ public sealed class SqlPlannerCostingTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("review-cost", new());
+        using var hold = new SqlIndexMaintenanceHold(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync("CREATE TABLE orders(id INT PRIMARY KEY,cust INT)");

@@ -25,7 +25,7 @@ internal sealed class SqlIndexManager
     private readonly object _sync = new();
     private readonly Dictionary<(ulong, string), Entry> _alternate = new(_keys);
     private readonly Dictionary<long, ulong> _owners = new();
-    private readonly List<(BTreeIndexManager Manager, ulong Owner)> _maintenance = new();
+    private readonly List<(BTreeIndexManager Manager, ulong Owner, BTreeIndex? Tree)> _maintenance = new();
     private readonly Dictionary<ulong, int> _maintenancePositions = new();
     private int _prunePosition;
 
@@ -63,7 +63,7 @@ internal sealed class SqlIndexManager
                 }
                 _owners.Add(registration.RootPageId, owner);
                 _alternate.Add(Key(registration.ObjectId, name), entry);
-                AddMaintenance(entry.Manager, owner);
+                AddMaintenance(entry.Manager, owner, entry.Tree);
             }
         }
     }
@@ -81,7 +81,7 @@ internal sealed class SqlIndexManager
             // SQL pre-acquires unique keys by LOGICAL heap identity before apply.
             // Physical owner identities must never introduce a second key-lock
             // namespace or a wait while holding the coordinator's apply gate.
-            LockManager = null, PruneBound = _options.PruneBound, ExistingIndexes = indexes,
+            LockManager = null, PruneBound = _options.PruneBound, ExistingIndexes = indexes, PruneQueue = _options.PruneQueue,
         });
 
     // The caller reserves the owner before apply. If creation throws, the caller
@@ -98,7 +98,7 @@ internal sealed class SqlIndexManager
         lock (_sync)
         {
             _alternate.Add(Key(table, definition.Name), entry);
-            AddMaintenance(manager, owner);
+            AddMaintenance(manager, owner, null);
             _owners.Add(registration.RootPageId, owner);
         }
         return postings;
@@ -136,7 +136,7 @@ internal sealed class SqlIndexManager
         lock (_sync)
         {
             _alternate.Add(Key(table, definition.Name), new Entry(manager, registration, tree));
-            AddMaintenance(manager, owner);
+            AddMaintenance(manager, owner, tree);
             _owners.Add(registration.RootPageId, owner);
         }
         return tree;
@@ -223,10 +223,10 @@ internal sealed class SqlIndexManager
 
     // The round-robin cursor needs a dense list. Move the last entry into a
     // vacated position so dropping a tree never scans or shifts the directory.
-    private void AddMaintenance(BTreeIndexManager manager, ulong owner)
+    private void AddMaintenance(BTreeIndexManager manager, ulong owner, BTreeIndex? tree)
     {
         _maintenancePositions.Add(owner, _maintenance.Count);
-        _maintenance.Add((manager, owner));
+        _maintenance.Add((manager, owner, tree));
     }
 
     private void RemoveMaintenance(ulong owner)
@@ -241,6 +241,20 @@ internal sealed class SqlIndexManager
         _maintenance.RemoveAt(last);
     }
 
+    /// <summary>
+    /// Gets the leaves that wait for the index-maintenance worker.
+    /// </summary>
+    internal BTreePruneQueue? PruneQueue => _options.PruneQueue;
+
+    // The live B+Tree of a physical owner, for the leaves that wait in the prune queue. A drop
+    // retires the owner before it leaves this directory, and its pages are released later, so
+    // under the apply gate a tree found here still owns its pages.
+    internal BTreeIndex? FindTree(ulong owner)
+    {
+        if (_retiringOwner(owner)) { return null; }
+        lock (_sync) { return _maintenancePositions.TryGetValue(owner, out int position) ? _maintenance[position].Tree : null; }
+    }
+
     internal ValueTask<long> PruneAsync(TransactionSequence bound, CancellationToken token)
     {
         const int pageBudget = 64;
@@ -251,7 +265,7 @@ internal sealed class SqlIndexManager
         for (int check = 0; check < checks && remaining > 0; check++)
         {
             token.ThrowIfCancellationRequested();
-            (BTreeIndexManager Manager, ulong Owner) selected;
+            (BTreeIndexManager Manager, ulong Owner, BTreeIndex? Tree) selected;
             lock (_sync)
             {
                 if (_maintenance.Count == 0) { break; }

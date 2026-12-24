@@ -1558,6 +1558,35 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
+    /// Releases one page of a latched structure inside a transaction: the page is retyped
+    /// <see cref="PageType.Reclaimed"/> under the write-ahead log, commit returns it to the
+    /// free-space map, and rollback restores it under the latch.
+    /// </summary>
+    /// <param name="transaction">The owning storage transaction.</param>
+    /// <param name="pageId">The page to release; no other page may still point to it.</param>
+    /// <param name="latch">The latch the structure's readers hold while they read its pages; the caller holds it exclusively.</param>
+    /// <exception cref="ArgumentNullException">The transaction or latch is null.</exception>
+    /// <exception cref="InvalidOperationException">The caller does not hold the latch exclusively.</exception>
+    /// <exception cref="StorageTransactionException">The transaction is inactive or foreign, or the page is busy.</exception>
+    /// <exception cref="StorageIOException">The id names the header or an unallocated page.</exception>
+    public unsafe void FreePage(StorageTransaction transaction, PageId pageId, StoragePageLatch latch)
+    {
+        var owner = ValidateTransaction(transaction);
+        EnlistLatch(owner, latch);
+        using var handle = TouchPage(owner, pageId);
+        owner.MarkLatchedPage((long)pageId);
+        var page = handle.Page;
+        ulong pageOwner = page.OwnerId;
+        ClearBody(page);
+        page.Type = PageType.Reclaimed;
+        page.OwnerId = 0;
+        new SlottedPage(page).Initialize();
+        handle.MarkDirty();
+        owner.RegisterPendingFree((long)pageId, pageOwner);
+        lock (_ownerLock) { _recordFreeBytes.Remove((long)pageId); }
+    }
+
+    /// <summary>
     /// Allocates a fresh page inside a transaction, covered by the write-ahead log.
     /// Rollback returns the page to the allocator. Recovery also finds it
     /// reclaimed unless this storage transaction committed.

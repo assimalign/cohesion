@@ -66,10 +66,10 @@ IndexStructureDirectory contains identities and base instances, with no B-tree c
 kind-specific maintenance loops. BTreeIndexManager supplies the B-tree adapter and preserves
 its public lookup/registration surface. PostingIndexManager registers PostingStructure in the
 same directory as HnswIndexManager and HnswStructure. Format validation visits every adapter before
-attaching any tree. One call grants 64 leaf pages across the directory, preserving the
-B-tree round-robin position and empty-leaf behavior. Retirement removes an adapter with
-constant directory work and leaves detached handles valid under the model's reader horizon.
-The ordinary insert path gains no directory allocations or maintenance calls.
+attaching any tree. A sweep grants 64 leaf pages across the directory in round-robin order.
+A separate queue directs the index worker to B+Tree leaves with many dead entries. Retirement
+removes an adapter with constant directory work and leaves detached handles valid under the
+model's reader horizon.
 
 ## Retired trees (#1808)
 
@@ -110,8 +110,8 @@ publication confirms the preceding root and chunk records. Documents and Graph w
 the root and its registration together, and their B-tree builds also wait for each chunk.
 For all three models the [sorted posting build](#sorted-posting-build) uses the publication
 commit to confirm the tail. Crash images on either side of publication converge to the
-corresponding owners and registrations. Root pages remain fixed through splits. The storage size trigger can overshoot by the currently
-admitted chunk. Online builds, leaf merges and empty-leaf reclamation remain outside this work.
+corresponding owners and registrations. Root pages stay fixed through splits. The storage size
+trigger can overshoot by the admitted chunk. Online builds and leaf merges are outside this work.
 
 ## Full-text posting storage (#1626)
 
@@ -1309,8 +1309,8 @@ writer-stamp tiebreakers are separate. Both insertion paths accept 1,024 bytes a
   sequence stamps; reads filter through the caller's snapshot (writer visible,
   deleter absent-or-invisible). Deletes stamp — never remove — so old snapshots
   keep seeing the entry; an aborted deleter's stamp reverts physically with its
-  page image. Safe dead entries are removed by the bounded purge pass and unique-insert
-  walk (#1195); empty-leaf reclamation and node merges remain separate work.
+  page image. The sweep and the queue remove safe dead entries and unlink empty leaves.
+  A unique insert also prunes its key's history (#1195).
 - **Uniqueness checks the LATEST state, not the snapshot.** Two transactions that
   began before each other's commits would both pass a snapshot-visibility check
   (write skew). Instead: unique inserts *and deletes* first take an exclusive
@@ -1340,8 +1340,8 @@ writer-stamp tiebreakers are separate. Both insertion paths accept 1,024 bytes a
   catalog persists them and re-attaches on open (`ExistingIndexes`). Since the
   root page stays put, a registration changes only through index DDL; the
   catalogs' re-export at their persistence points remains as a backstop and
-  normally finds nothing to write. Dropping an index is a directory operation;
-  its pages await vacuum.
+  normally finds nothing to write. A drop detaches the tree from the directory. The engine
+  releases its pages after the last snapshot that can see it ends.
 
 ### Incremental, cancellable cursors (#1542)
 
@@ -1355,19 +1355,18 @@ count toward that work bound. Both directions descend to their starting bound, t
 NextLeaf or PrevLeaf; a reverse scan never collects the forward range. Each move returns with
 all page handles and the tree latch released.
 For b batches and tree height h, a full scan costs O(b h + visited leaf pages), including
-one descent per batch. Undo-empty leaves can require an extra descent per leaf to keep
-each latch hold bounded; this is the chosen concurrency trade-off.
+one descent per batch. Undo can leave empty leaves. Passing one can cost an extra descent to
+bound the time a reader holds the latch.
 
 After a batch drains, the next descent starts strictly after (before for reverse) the last
 examined (key, reference, writer) identity. The writer tiebreaker distinguishes reused references.
-A split, erase, purge or physical rollback can replace every physical position between batches;
-the cursor retains no page id or slot. If undo left empty leaves, an exhausted first leaf resumes
-at its ancestor separator fence, inclusive forward and exclusive reverse. A separator remains
-a valid logical bound after its source entry is erased. Later empty leaves end the batch at the
-last examined identity. This bounds empty-chain latch holds too, without retaining a potentially
-rolled-back sibling id. Leaf-chain reads and separator descents use the same total entry order.
-Descent retains only a separator's page and slot while the latch is held; only the empty-leaf
-path reopens that page and copies the fence. Ordinary descent allocates no separator keys.
+Pruning can free a leaf between batches, and a split or rollback can move every entry.
+The cursor keeps no page id or slot. If the first leaf is empty, the cursor resumes at the
+ancestor separator fence, inclusive forward and exclusive reverse. A separator remains a valid
+bound after its source entry is erased. Later empty leaves end the batch at the last examined
+identity. Leaf-chain reads and separator descents use the same total entry order. Descent keeps
+a separator's page and slot only under the latch. Only the empty-leaf path reopens that page
+and copies the fence. Ordinary descent allocates no separator keys.
 
 Latch identity belongs to the physical tree, not its replaceable manager. An Indexing-owned
 weak registry keys latches by storage instance and fixed root page, retaining them for the
@@ -2033,16 +2032,17 @@ latch: a cursor read 62 or 304 of 400 entries, or met `CK06102`).
 **A rollback also returns the pages its bracket allocated (#2143).** Under the same
 latch hold, after the existing pages and the parents' links are restored, Storage restores
 each page the bracket allocated to its reserved image and returns its id. The id can be
-handed out again at once, to another owner or to this structure in another role. The rule
-for every reader in this library follows: **no page id is kept across a latch release
-unless the page was committed.** Committed pages of a live structure never return to
-Storage; they move only to the structure's own free list. The readers that keep state
-between latch holds, and what each keeps:
+handed out again at once, to another owner or to this structure in another role. A B+Tree
+can also free a committed leaf or internal page under its exclusive latch. **A reader must
+discard B+Tree page positions when it releases the latch.** A tree's registered root stays
+fixed. Posting and HNSW structures recycle their own committed pages while they are live.
+Each reader keeps only the following state between latch holds.
 
 | Reader | Keeps between latch holds | After a returned page |
 | --- | --- | --- |
 | B+Tree range cursor | A copy of the separator fence and the last examined identity | Descends from the root each batch |
-| B+Tree prune pass | A copy of the separator fence | Descends from the root each grant. It kept the next leaf's id until #2143 |
+| B+Tree sweep | A copy of the separator fence | Descends from the root for each leaf |
+| B+Tree queue | Owner, name and entry position | Finds the tree and descends from the root |
 | HNSW scan | Element addresses of queued candidates | Checks the map, the owner and the page role before it expands a retained candidate. It reported corruption until #2143 |
 | HNSW undo receipt | The element address of a committed statement | A failed statement discards its ledger suffix, so no receipt names a returned page |
 | HNSW prune pass | Element addresses in the metadata page | Written in the bracket they describe and read again under the write latch |
@@ -2299,7 +2299,7 @@ rule 11; #1343 D8). `objectId` is written as a `long`, as every other unsigned i
 area is (`transactionSequence`, `pageId`). The conventions every Database source shares are in the
 area's [`DESIGN.md`](../../../../docs/resources/Database/DESIGN.md#diagnostics-one-event-source-per-assembly).
 
-Keyword: `Splits = 0x1`; the other events check `EventKeywords.None`.
+The keywords are `Splits = 0x1` and `Pruning = 0x2`. Other events check `EventKeywords.None`.
 
 | Id | Event | Level | Keyword | Payload | Written by |
 | --- | --- | --- | --- | --- | --- |
@@ -2311,6 +2311,10 @@ Keyword: `Splits = 0x1`; the other events check `EventKeywords.None`.
 | 6 | `PageSplit` | Verbose | Splits | `database`, `index`, `pageId`, `leaf`, `entries` (before the split) | `SplitLeaf` and `SplitInternal`, and posting leaf and branch splits |
 | 7 | `RootGrown` | Verbose | Splits | `database`, `index`, `rootPageId` | In-place root growth in an HNSW or posting dictionary, a standalone B-tree or a term posting tree |
 | 8 | `WritersPurged` | Informational | — | `database`, `writers`, `entriesRemoved`, `durationMilliseconds` | `BTreeIndexManager.PurgeWritersAsync` with at least one writer: open-time recovery's scrub of unproven writers. Informational, as Graph's and Documents' `IndexRecoveryStart`/`Stop` are: it is Sql's and KeyValuePair's only record of index recovery on open, written once per open, never per operation |
+| 9 | `LeavesPruned` | Verbose | Pruning | `database`, `leavesVisited`, `entriesRemoved`, `pagesFreed`, `leavesWaiting`, `durationMilliseconds` | `BTreePruneQueue.Run` when it visits a leaf |
+
+The queue reads the clock only when a listener requests event 9. The page count includes
+internal pages freed with the leaves.
 
 A split is written as it happens, inside the statement's storage bracket: a split whose parent
 insertion then fails an invariant writes `PageSplit` and then `IndexInvariantViolated`, and the
@@ -2331,6 +2335,7 @@ writes two or three pages; no event is written on a lookup, a cursor or an inser
 
 - Full-text adoption in SQL, Documents and Graph remains future work. Model integration owns analyzer selection, input sorting, logical writer coordination and catalog publication. Spatial implementations can share the maintenance directory.
 - No online index rebuild in the contract yet — DDL-blocking builds first.
+- No merging of partly filled leaves or reduction of a tree's height.
 - Planners own cost estimation and catalog statistics. PostingIndex exposes physical counts for #1626.
 - No in-place upgrade of index pages from an older page format (#1152).
 
@@ -2360,35 +2365,61 @@ nonzero and strictly below a proven safe snapshot bound. Callers serialize catal
 and physical statement rollback with the coordinator's apply gate. The coordinator supplies
 the horizon; Indexing does not inspect transaction commit state or model pages.
 
-One call visits at most 64 leaf pages across the directory, resuming at its saved tree and
-at the separator fence above the last leaf it visited. No page id survives a grant: a split in
-a bracket that later rolls back returns its sibling leaf to Storage, which can hand that id to
-another owner or back to this tree in another role (#2143). Each grant therefore descends from
-the root by the saved separator, at the cost of one descent per leaf, and reaches the restored
-leaf whatever became of the provisional sibling. An empty leaf consumes one page of the budget. The directory tracks create/drop in constant
-time and a drop swaps the last registration into the vacated position; the saved directory
-position remains valid and later passes reach the remaining trees. Each page takes the tree write latch for its entry walk, checks
-cancellation per entry, lazily opens a storage bracket on its first removal, releases the
-latch, then commits. Failed/canceled pages roll back under their enlisted tree latch and
-publish no continuation. Earlier committed pages remain reclaimed. Empty leaves, separator
-fences and page identities stay valid; no page reclamation, merge or format change occurs.
-Orphaned entry bytes are reclaimed by the existing insert-time leaf rebuild before splitting.
+The version purge worker sweeps at most 64 leaf pages across the directory per full pass.
+It saves a directory position and a copy of the separator above the last leaf it visited.
+A drop swaps the last registration into the vacated position. Each visit descends from the
+root, so a split, rollback or returned page cannot invalidate the continuation (#2143).
+An empty leaf consumes one page of the budget. A failed visit leaves the continuation in place.
+
+### B+Tree leaf queue (#2312)
+
+Each database supplies its trees with one `BTreeIndexManagerOptions.PruneQueue`. A standalone
+manager can omit it. A delete reports a leaf whose dead entries occupy a quarter of the usable
+page or whose last live entry it removed. Measuring scans the leaf. The delete checks only at
+every seventeenth position or when it completes a run of dead entries. It skips a leaf already
+waiting. Undo reports an emptied leaf. Recovery reports leaves as it removes unproven writes.
+A visit can report the leaf again and examines its right neighbor. The sweep finds dead ranges
+even after a crash or when the queue has reached its capacity of 4,096 leaves.
+
+The queue keeps the owner, index name, one entry position and the newest deleter. The page id
+only suppresses duplicate reports. Under the apply gate the worker finds the live tree again
+and descends from its root. A retired tree costs a lookup. A pinned leaf waits until the
+bound passes its newest reported deleter. Other leaves can go ahead.
+
+The first report to an empty queue wakes the index maintenance worker. Publishing the open
+databases also wakes it. A run takes the gate at most 16 times for at most 16 leaves each.
+A checkpoint pause preserves the queue. A busy page ends the run and puts the leaf at the
+back without another signal. Other failures discard that hint and reach the worker. They cost
+space and leave the database online. While leaves wait the worker checks again after 25 ms.
+If snapshots pin all the work the delay doubles up to 800 ms.
+
+### Releasing a leaf
+
+Both paths hold the tree's exclusive latch. One storage bracket removes eligible entries from
+one leaf, joins the neighbors of an empty leaf and removes the child from its parent. The
+preceding child takes its range, or the next child if it was first. `Storage.FreePage` returns
+the leaf and every ancestor left without children. The root and the last leaf stay. Deleting a
+child leaves unused bytes in the parent. A split that needs that space repacks the parent
+before inserting its separator. A failed edit rolls back under the latch.
+
+The bracket commits without waiting for a flush. Journal order protects later uses of the
+pages. After each hold the queue asks Storage to confirm pending commits at 16 MiB.
+
+PostgreSQL recycles a deleted page only once no scan can still hold a link to it
+(`src/backend/access/nbtree/README`, "Placing deleted pages in the FSM"). A reader here keeps no
+page position across the latch (#2143), so the commit returns the pages at once.
 
 The page-at-a-time maintenance pattern follows PostgreSQL's `btvacuumpage`
 (`src/backend/access/nbtree/nbtree.c:1403-1415`); its deletion delegates eligibility to the
 table access method (`nbtpage.c:1523-1536`). Cohesion instead proves eligibility from its
-coordinator's stamp horizon. No code copied. Unlike PostgreSQL VACUUM, this cut retains empty
-leaves and does not recycle tree pages.
+coordinator's stamp horizon. No code copied.
 
-`Func<TransactionSequence>? BTreeIndexManagerOptions.PruneBound { get; init; }` supplies
-the same horizon for opportunistic unique-insert pruning. Without it, inserts retain history;
-standalone callers can still invoke explicit pruning with a proven bound. The four B-tree
-models provide `TransactionCoordinator.PruneBound`. Read cursors and latest-live read probes
-remain read-only under their read latch: the old issue's `CollectVisible` walk has been replaced
-by bounded cursors, so mutation belongs to the unique insert's existing exclusive walk and the
-coordinator pass, rather than upgrading reader latches. Uniqueness may still walk an old
-snapshot's retained run; this necessary proof is cancellable per entry, whereas maintenance's
-write-latch hold is bounded to one leaf.
+`BTreeIndexManagerOptions.PruneBound` supplies the safe horizon for inserts. A unique insert
+uses one bound for its key check and its leaf. A full leaf gives up eligible entries if they
+occupy at least an eighth of the page and removing them makes room for the insert. Otherwise
+the tree splits. Without a bound, inserts keep all history. A standalone caller can still
+prune with a proven bound. Read cursors and latest-live probes hold only a read latch.
+A uniqueness check can walk a snapshot's retained run and checks cancellation at each entry.
 
 Tests cover a held snapshot across 1,000 updates, including a snapshot whose minimum comes
 from an older active writer; after it ends, the next pass leaves only the live physical entry.

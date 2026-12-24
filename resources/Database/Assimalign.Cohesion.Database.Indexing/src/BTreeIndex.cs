@@ -44,8 +44,8 @@ namespace Assimalign.Cohesion.Database.Indexing;
 /// access — writers are exclusive, cursors copy bounded batches under the read
 /// latch and resume by entry identity. Entry-level write conflicts are the lock manager's
 /// job (unique keys) and the storage page write locks' job (everything else).
-/// Deletes are tombstones (the deleter stamp); physical reclamation and node merges
-/// belong to the vacuum feature that follows version pruning.
+/// Deletes stamp entries. Pruning unlinks empty leaves under the exclusive latch.
+/// Readers resume from a copied entry or separator, never a saved leaf page id.
 /// </para>
 /// <para>
 /// The latch is a <see cref="StoragePageLatch"/>, and every page write goes through the storage
@@ -67,6 +67,8 @@ namespace Assimalign.Cohesion.Database.Indexing;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Indexing.BTreeIndex.DebugView))]
 public sealed partial class BTreeIndex
 {
+    private const int measureStride = 17;
+
     // Optional test observer of physical entry-directory reads. The ordinary path neither
     // counts work nor performs a process-wide atomic operation (#1285, #1194).
     internal static Action? EntryAccessed { get; set; }
@@ -94,6 +96,7 @@ public sealed partial class BTreeIndex
     private readonly StoragePageLatch _latch;
     private readonly long _rootPageId;
     private readonly Func<TransactionSequence>? _pruneBound;
+    private readonly BTreePruneQueue? _pruneQueue;
     private Separator? _nextPruneBoundary;
 
     internal BTreeIndex(
@@ -104,7 +107,8 @@ public sealed partial class BTreeIndex
         IndexDefinition definition,
         long rootPageId,
         Func<TransactionSequence>? pruneBound = null,
-        StoragePageLatch? structureLatch = null)
+        StoragePageLatch? structureLatch = null,
+        BTreePruneQueue? pruneQueue = null)
     {
         _storage = storage;
         _transactionSource = transactionSource;
@@ -115,6 +119,7 @@ public sealed partial class BTreeIndex
         _rootPageId = rootPageId;
         _latch = structureLatch ?? BTreeLatches.Get(storage, rootPageId);
         _pruneBound = pruneBound;
+        _pruneQueue = pruneQueue;
     }
 
     /// <summary>
@@ -268,7 +273,7 @@ public sealed partial class BTreeIndex
             // committed or our own: uncommitted others are excluded by the lock,
             // and aborted writers' entries were physically reverted by rollback.
             InsertCore(storageTransaction, key.Encoded.Span, entryReference, transaction.Sequence.Value, 0, payload.Span,
-                IsUnique, pruneBound, cancellationToken);
+                IsUnique, pruneBound, cancellationToken, prune: true);
         }
         finally
         {
@@ -342,6 +347,11 @@ public sealed partial class BTreeIndex
                 var writableNode = OpenNode(writable.Page.AsBodySpan(), leafId);
                 writableNode.SetDeleter(index, transaction.Sequence.Value);
                 writable.MarkDirty();
+                if (_pruneQueue is not null && IsWorthMeasuring(writableNode, index)
+                    && !_pruneQueue.Contains(leafId) && writableNode.IsMostlyDead(out ulong newest))
+                {
+                    _pruneQueue.Add(_objectId, Name, leafId, CopyPosition(writableNode, index), newest);
+                }
             }
         }
         finally
@@ -349,6 +359,17 @@ public sealed partial class BTreeIndex
             _latch.ExitWrite();
         }
     }
+
+    // Measuring a leaf reads all of its entries. A delete that ends a run of dead entries is
+    // the one that can complete a dead leaf; the odd stride also meets leaves whose dead
+    // entries lie apart, every second one included.
+    private static bool IsWorthMeasuring(in BTreeNode leaf, int deleted)
+        => deleted % measureStride == 0
+            || (deleted == 0 || leaf.GetDeleter(deleted - 1) != 0)
+                && (deleted == leaf.EntryCount - 1 || leaf.GetDeleter(deleted + 1) != 0);
+
+    private static Separator CopyPosition(in BTreeNode leaf, int index)
+        => new(leaf.GetKey(index).ToArray(), BTreeTiebreaker.Entry, leaf.GetEntryReference(index), leaf.GetWriter(index));
 
     /// <summary>
     /// Opens a cursor over the specified key range, positioned before the first match.
@@ -635,6 +656,11 @@ public sealed partial class BTreeIndex
                 var writableNode = OpenNode(writable.Page.AsBodySpan(), leafId);
                 writableNode.RemoveLeafEntry(index);
                 writable.MarkDirty();
+                if (writableNode.EntryCount == 0)
+                {
+                    _pruneQueue?.Add(_objectId, Name, leafId,
+                        new Separator(key.Encoded.Span.ToArray(), BTreeTiebreaker.Entry, entryReference, writer.Value), 0);
+                }
             }
         }
         finally
@@ -691,53 +717,175 @@ public sealed partial class BTreeIndex
 
     internal (long Removed, bool Completed) PruneLeaf(TransactionSequence bound, CancellationToken cancellationToken)
     {
+        // Advance only after commit. Failure retries the previous range.
+        var (removed, _, next) = VisitLeaf(_nextPruneBoundary, bound, cancellationToken, queued: false);
+        _nextPruneBoundary = next;
+        return (removed, next is null);
+    }
+
+    internal (long Removed, int Freed) PruneQueued(Separator position, TransactionSequence bound, CancellationToken cancellationToken)
+    {
+        var (removed, freed, _) = VisitLeaf(position, bound, cancellationToken, queued: true);
+        return (removed, freed);
+    }
+
+    // Prunes the leaf that holds the position in the current tree (null: the leftmost one),
+    // gives the leaf back when that empties it, and looks at the leaf to its right.
+    private (long Removed, int Freed, Separator? Next) VisitLeaf(Separator? position, TransactionSequence bound,
+        CancellationToken cancellationToken, bool queued)
+    {
         StorageTransaction? transaction = null;
         long removed = 0;
-        Separator? nextBoundary;
+        int freed = 0;
+        Separator? next;
+        Separator? retained = null;
+        ulong retainedDeleter = 0;
+        ulong? rightDeleter = null;
+        long leafId;
+        long nextLeaf;
         try
         {
             _latch.EnterWrite();
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                // A split can roll back between grants and return its sibling to
-                // another tree. Seek the saved separator in the current tree.
-                var boundary = _nextPruneBoundary;
-                var position = boundary is null ? default : boundary.AsSearchKey();
-                long leafId = DescendWithFence(position, boundary is not null, reverse: false,
-                    cursor: null, cancellationToken, out var upper);
-                nextBoundary = upper is { } fence ? CopyFence(fence) : null;
-                using var handle = _storage.PageManager.GetPage((PageId)leafId);
-                var node = OpenNode(handle.Page.AsBodySpan(), leafId);
-                StoragePageHandle? writable = null;
-                try
+                var path = new List<PathEntry>();
+                leafId = position is null ? DescendToLeftmostLeaf(path) : Descend(position.AsSearchKey(), path);
+                next = CopyUpperFence(path);
+                long previousLeaf;
+                bool empty;
+                using (var handle = _storage.PageManager.GetPage((PageId)leafId))
                 {
-                    for (int index = 0; index < node.EntryCount;)
+                    var node = OpenNode(handle.Page.AsBodySpan(), leafId);
+                    StoragePageHandle? writable = null;
+                    try
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        ulong deleter = node.GetDeleter(index);
-                        if (deleter == 0 || deleter >= bound.Value) { index++; continue; }
-                        if (writable is null)
+                        for (int index = 0; index < node.EntryCount;)
                         {
-                            transaction = _storage.BeginTransaction();
-                            writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
-                            node = OpenNode(writable.Page.AsBodySpan(), leafId);
+                            cancellationToken.ThrowIfCancellationRequested();
+                            ulong deleter = node.GetDeleter(index);
+                            if (deleter == 0 || deleter >= bound.Value) { index++; continue; }
+                            if (writable is null)
+                            {
+                                transaction = _storage.BeginTransaction();
+                                writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
+                                node = OpenNode(writable.Page.AsBodySpan(), leafId);
+                            }
+                            node.RemoveLeafEntry(index);
+                            removed++;
                         }
-                        node.RemoveLeafEntry(index);
-                        removed++;
+                        writable?.MarkDirty();
                     }
-                    writable?.MarkDirty();
+                    finally { writable?.Dispose(); }
+
+                    node = OpenNode(handle.Page.AsBodySpan(), leafId);
+                    previousLeaf = node.PrevLeaf;
+                    nextLeaf = node.NextLeaf;
+                    empty = node.EntryCount == 0;
+                    if (!empty && _pruneQueue is not null && node.IsMostlyDead(out retainedDeleter))
+                    {
+                        retained = CopyPosition(node, 0);
+                    }
                 }
-                finally { writable?.Dispose(); }
+
+                int depth = empty ? FindBranch(path) : -1;
+                if (depth >= 0)
+                {
+                    transaction ??= _storage.BeginTransaction();
+                    freed = UnlinkLeaf(transaction, path, depth, leafId, previousLeaf, nextLeaf);
+                }
+
+                if (next is not null && nextLeaf >= 0 && _pruneQueue is not null)
+                {
+                    using var handle = _storage.PageManager.GetPage((PageId)nextLeaf);
+                    if (OpenNode(handle.Page.AsBodySpan(), nextLeaf).IsMostlyDead(out ulong newest))
+                    {
+                        rightDeleter = newest;
+                    }
+                }
+            }
+            catch
+            {
+                // A neighbor or parent can fail after the first link changed.
+                // Restore the links before a reader can acquire the latch.
+                transaction?.Dispose();
+                transaction = null;
+                throw;
             }
             finally { _latch.ExitWrite(); }
 
-            // Advance only after commit. Failure retries the previous range.
-            transaction?.Commit();
-            _nextPruneBoundary = nextBoundary;
-            return (removed, nextBoundary is null);
+            transaction?.Commit(awaitDurability: false);
+            // Only publish hints for a successful visit. Keeping the same leaf
+            // waiting must not wake the worker that just visited it.
+            if (retained is not null)
+            {
+                _pruneQueue!.Add(_objectId, Name, leafId, retained, retainedDeleter, notify: !queued);
+            }
+            if (rightDeleter.HasValue)
+            {
+                _pruneQueue!.Add(_objectId, Name, nextLeaf, next!, rightDeleter.Value);
+            }
+            return (removed, freed, next);
         }
         finally { transaction?.Dispose(); }
+    }
+
+    // The deepest ancestor that keeps another child; -1 when the leaf is the tree's last.
+    private int FindBranch(List<PathEntry> path)
+    {
+        int depth = path.Count - 1;
+        for (; depth >= 0; depth--)
+        {
+            using var handle = _storage.PageManager.GetPage((PageId)path[depth].PageId);
+            if (OpenNode(handle.Page.AsBodySpan(), path[depth].PageId).EntryCount > 0) { break; }
+        }
+        return depth;
+    }
+
+    private Separator? CopyUpperFence(List<PathEntry> path)
+    {
+        for (int i = path.Count - 1; i >= 0; i--)
+        {
+            using var handle = _storage.PageManager.GetPage((PageId)path[i].PageId);
+            var node = OpenNode(handle.Page.AsBodySpan(), path[i].PageId);
+            if (path[i].Slot + 1 < node.EntryCount) { return Separator.FromNode(node, path[i].Slot + 1); }
+        }
+        return null;
+    }
+
+    // The surviving branch gives the range to the preceding child, or to the
+    // next child for slot -1. The root and the path to the last leaf stay.
+    private int UnlinkLeaf(StorageTransaction transaction, List<PathEntry> path, int depth, long leafId, long previousLeaf, long nextLeaf)
+    {
+        if (previousLeaf >= 0)
+        {
+            using var handle = _storage.OpenPageForWrite(transaction, (PageId)previousLeaf, _latch);
+            var node = OpenNode(handle.Page.AsBodySpan(), previousLeaf);
+            node.NextLeaf = nextLeaf;
+            handle.MarkDirty();
+        }
+
+        if (nextLeaf >= 0)
+        {
+            using var handle = _storage.OpenPageForWrite(transaction, (PageId)nextLeaf, _latch);
+            var node = OpenNode(handle.Page.AsBodySpan(), nextLeaf);
+            node.PrevLeaf = previousLeaf;
+            handle.MarkDirty();
+        }
+
+        var (branchId, slot) = path[depth];
+        using (var handle = _storage.OpenPageForWrite(transaction, (PageId)branchId, _latch))
+        {
+            OpenNode(handle.Page.AsBodySpan(), branchId).RemoveChildAt(slot);
+            handle.MarkDirty();
+        }
+
+        for (int i = depth + 1; i < path.Count; i++)
+        {
+            _storage.FreePage(transaction, (PageId)path[i].PageId, _latch);
+        }
+        _storage.FreePage(transaction, (PageId)leafId, _latch);
+        return path.Count - depth;
     }
 
     /// <summary>
@@ -765,6 +913,8 @@ public sealed partial class BTreeIndex
                     var node = OpenNode(handle.Page.AsBodySpan(), leafId);
                     nextLeaf = node.NextLeaf;
 
+                    // The first entry names the leaf's place even when the purge removes it.
+                    var position = _pruneQueue is null || node.EntryCount == 0 ? null : CopyPosition(node, 0);
                     StoragePageHandle? writable = null;
                     try
                     {
@@ -804,6 +954,11 @@ public sealed partial class BTreeIndex
                     finally
                     {
                         writable?.Dispose();
+                    }
+
+                    if (position is not null && OpenNode(handle.Page.AsBodySpan(), leafId).IsMostlyDead(out ulong newest))
+                    {
+                        _pruneQueue!.Add(_objectId, Name, leafId, position, newest);
                     }
                 }
 
@@ -1245,7 +1400,7 @@ public sealed partial class BTreeIndex
 
     private void InsertCore(StorageTransaction transaction, ReadOnlySpan<byte> key, ulong entryReference, ulong writer, ulong deleter,
         ReadOnlySpan<byte> payload,
-        bool unique = false, TransactionSequence pruneBound = default, CancellationToken cancellationToken = default)
+        bool unique = false, TransactionSequence pruneBound = default, CancellationToken cancellationToken = default, bool prune = false)
     {
         var position = BTreeSearchKey.AtEntry(key, entryReference, writer);
         var path = new List<PathEntry>();
@@ -1283,6 +1438,12 @@ public sealed partial class BTreeIndex
         }
 
         using var writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
+        if (!fits && !fitsAfterCompaction && prune && _pruneBound is not null)
+        {
+            // A full leaf gives up its dead entries before it splits.
+            fitsAfterCompaction = PruneFullLeaf(OpenNode(writable.Page.AsBodySpan(), leafId),
+                BTreeNode.LeafEntrySize(key.Length, payload.Length), (unique ? pruneBound : _pruneBound()).Value, ref at);
+        }
         if (!fits && !fitsAfterCompaction)
         {
             SplitLeaf(transaction, path, writable, at, position, deleter, payload, cancellationToken);
@@ -1300,7 +1461,24 @@ public sealed partial class BTreeIndex
         writable.MarkDirty();
     }
 
-    private long DescendToLeftmostLeaf()
+    private static bool PruneFullLeaf(BTreeNode leaf, int needed, ulong bound, ref int at)
+    {
+        int prunable = leaf.GetPrunableBytes(bound);
+        if (prunable < leaf.Body.Length / 8 || needed > leaf.FreeSpace + leaf.OrphanedLeafBytes + prunable)
+        {
+            return false;
+        }
+        for (int index = leaf.EntryCount - 1; index >= 0; index--)
+        {
+            ulong dead = leaf.GetDeleter(index);
+            if (dead == 0 || dead >= bound) { continue; }
+            leaf.RemoveLeafEntry(index);
+            if (index < at) { at--; }
+        }
+        return true;
+    }
+
+    private long DescendToLeftmostLeaf(List<PathEntry>? path = null)
     {
         long current = RootPageId;
 
@@ -1314,6 +1492,7 @@ public sealed partial class BTreeIndex
                 return current;
             }
 
+            path?.Add(new PathEntry(current, -1));
             current = node.LeftmostChild;
         }
     }
@@ -1450,7 +1629,13 @@ public sealed partial class BTreeIndex
             step.Position = slot + 1;
             step.EntryCount = parent.EntryCount;
             EnsureSeparatorOrder(parent, id, step.Position, separator);
-            if (BTreeNode.InternalEntrySize(separator.Key.Length, separator.Tiebreaker) <= parent.FreeSpace)
+            int needed = BTreeNode.InternalEntrySize(separator.Key.Length, separator.Tiebreaker);
+            if (needed > parent.FreeSpace && needed <= parent.FreeSpace + parent.OrphanedInternalBytes)
+            {
+                CompactInternal(parent);
+                step.Handle.MarkDirty();
+            }
+            if (needed <= parent.FreeSpace)
             {
                 return path.Count - depth;
             }
@@ -1592,6 +1777,19 @@ public sealed partial class BTreeIndex
         {
             leaf.InsertLeafEntry(i, keys[i], references[i], writers[i], deleters[i], payloads?[i]);
         }
+    }
+
+    // Repacks an internal node whose removed children left bytes behind. Its content stays.
+    private static void CompactInternal(BTreeNode node)
+    {
+        Span<byte> packed = stackalloc byte[node.Body.Length];
+        var staging = BTreeNode.Initialize(packed, BTreeNode.InternalKind);
+        staging.LeftmostChild = node.LeftmostChild;
+        for (int i = 0; i < node.EntryCount; i++)
+        {
+            staging.InsertInternalEntry(i, node.GetSeparator(i), node.GetChild(i));
+        }
+        packed.CopyTo(node.Body);
     }
 
     /// <summary>

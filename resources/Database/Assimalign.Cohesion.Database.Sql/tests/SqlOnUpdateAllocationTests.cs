@@ -7,6 +7,7 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -36,6 +37,7 @@ public sealed class SqlOnUpdateAllocationTests
             PageWriteBackInterval = TimeSpan.FromHours(1)
         });
         var db = await engine.CreateDatabaseAsync("db");
+        using var hold = new SqlIndexMaintenanceHold(engine);
         await using var session = await db.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY,v INT)");
         await session.ExecuteAsync("CREATE TABLE p(id INT PRIMARY KEY,k INT UNIQUE,v INT)");
