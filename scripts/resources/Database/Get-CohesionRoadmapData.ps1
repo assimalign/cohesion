@@ -11,9 +11,10 @@
                `repository.issues` (title, state, stateReason, updatedAt, issue type, parent,
                labels, sub-issue and dependency summaries, and the Project #13 fields Status,
                Priority, Wave, Category, Tier, Program, Area, Kind and Origin), selects the L03.02
-               subtree (sub-issue closure from #1067 union title-WBS match), re-reads every body
-               whose updatedAt changed, reads the native blocked-by list of every item that has
-               one, reads the project's single-select field options, and writes
+               subtree (sub-issue closure from #1067, and from every item with an L03.02 title and
+               no parent), re-reads every body whose updatedAt changed, reads the native blocked-by
+               list of every item that has one, reads the project's single-select field options, and
+               writes
                `board-snapshot.json` (schema `cohesion.database.board-snapshot/2`).
 
       build    Pure transform. Joins the snapshot with the carried files in data/ (tiers.json,
@@ -381,7 +382,8 @@ function Invoke-Collect {
     if (-not $all.ContainsKey($script:Root)) { throw "Root #$($script:Root) is not in the repository snapshot." }
     if ([string]$all[$script:Root].title -notmatch '^\[L03\.02\.00\]') { throw "Root #$($script:Root) no longer parses as [L03.02.00]: '$($all[$script:Root].title)'. The script hard-codes this one issue number; fix it before regenerating." }
 
-    # ---- subtree: sub-issue closure from the root, union title-WBS match
+    # ---- subtree: everything below the root, and everything below an item that has the root's WBS code but no parent,
+    #      because it was filed and never linked. An item with the code below another root has left the initiative.
     $kids = @{}
     foreach ($n in $all.Values) {
         if ($n.parent) {
@@ -398,12 +400,17 @@ function Invoke-Collect {
         $n = $queue.Dequeue()
         if ($kids.ContainsKey($n)) { foreach ($c in $kids[$n]) { if ($reach.Add($c)) { $queue.Enqueue($c) } } }
     }
-    $titled = [System.Collections.Generic.HashSet[int]]::new()
-    foreach ($n in $all.Values) { if ($n.title -match '^\[L03\.02') { [void]$titled.Add([int]$n.number) } }
     $subtree = [System.Collections.Generic.HashSet[int]]::new($reach)
-    foreach ($t in $titled) { [void]$subtree.Add($t) }
+    foreach ($n in $all.Values) {
+        if (-not $n.parent -and $n.title -match '^\[L03\.02' -and $subtree.Add([int]$n.number)) { $queue.Enqueue([int]$n.number) }
+    }
+    while ($queue.Count) {
+        $n = $queue.Dequeue()
+        if ($kids.ContainsKey($n)) { foreach ($c in $kids[$n]) { if ($subtree.Add($c)) { $queue.Enqueue($c) } } }
+    }
+    $unlinked = $subtree.Count - $reach.Count
     if ($subtree.Count -lt 50) { throw "The L03.02 subtree resolved to only $($subtree.Count) items. Expected several hundred; refusing to emit." }
-    Write-Step "$($subtree.Count) subtree items ($($reach.Count) by sub-issue link, $($titled.Count) by title WBS)."
+    Write-Step "$($subtree.Count) subtree items ($($reach.Count) by sub-issue link, $unlinked by the title WBS of an item without a parent)."
 
     # ---- pass 2: bodies, 50 aliases per request. A cached body is reused only when its
     #      updatedAt equals the page's, so a dependency added to an existing body is seen.
@@ -593,14 +600,14 @@ function Invoke-Collect {
             repo    = $script:Repo
             project = $script:ProjectNumber
             root    = $script:Root
-            method  = "GraphQL repository.issues full pagination ($($all.Count) issues, board fields inline) + body batches keyed by updatedAt + native blocked-by batch + project field options; sub-issue parent inversion + title WBS match"
+            method  = "GraphQL repository.issues full pagination ($($all.Count) issues, board fields inline) + body batches keyed by updatedAt + native blocked-by batch + project field options; sub-issue parent inversion + title WBS of items without a parent"
         }
         projectFields = $projectFields
         counts        = [ordered]@{
             totalItems              = $items.Count
             repositoryIssues        = $all.Count
             reachableBySubIssueLink = $reach.Count
-            matchedByTitleWbs       = $titled.Count
+            addedByTitleWbs         = $unlinked
             open                    = @($items | Where-Object { $_.state -eq 'OPEN' }).Count
             closed                  = @($items | Where-Object { $_.state -eq 'CLOSED' }).Count
             byBoardStatus           = $byStatus

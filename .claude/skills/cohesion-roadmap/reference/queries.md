@@ -84,10 +84,12 @@ Two rules, unioned; neither alone is correct:
 - **Sub-issue closure** from the root `#1067` (`[L03.02.00] Cohesion - Data Platform`), by inverting the
   `parent` field into a child map. The script throws if #1067's title no longer parses as `[L03.02.00]`:
   that issue number is its only hard-coded subtree fact.
-- **Title match** on `^\[L03\.02`: catches an item filed with the right WBS but never linked.
+- **Title match** on `^\[L03\.02` for an issue without a parent, with everything below it: catches an item
+  filed with the right WBS but never linked. An issue with such a title below another root has left the
+  initiative and keeps its code, so it stays out (object mapping, #1006, since 2026-12-24).
 
-The script fails if the union comes back under 50 items rather than emitting a partial roadmap. A
-divergence between the two numbers is itself a finding.
+The script fails if the union comes back under 50 items rather than emitting a partial roadmap. Every item
+that only the second rule finds is itself a finding.
 
 ## 4. Bodies, batched 50 aliases per request
 
