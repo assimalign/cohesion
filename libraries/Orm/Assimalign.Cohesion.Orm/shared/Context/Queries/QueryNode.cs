@@ -47,8 +47,17 @@ internal sealed record CollectionNode(Expression Owner, EntitySource Source, Ent
 /// <summary>
 /// Is one value.
 /// </summary>
-internal sealed partial record ValueNode(string Text, ValueMapping Mapping) : QueryNode
+/// <param name="Write">Writes the value. It can join another entity to have it, so it runs only when the text is used.</param>
+/// <param name="Mapping">The conversion of the value.</param>
+internal sealed partial record ValueNode(Func<string> Write, ValueMapping Mapping) : QueryNode
 {
+    public ValueNode(string text, ValueMapping mapping)
+        : this(() => text, mapping)
+    {
+    }
+
+    public string Text => Write();
+
     public bool CanBeNull { get; init; }
 
     /// <summary>
@@ -78,9 +87,9 @@ internal sealed partial record ValueNode(string Text, ValueMapping Mapping) : Qu
     public string Term => IsCombination ? $"({Text})" : Text;
 
     /// <summary>
-    /// Takes the form that this value needs next to another one, when the database stores both differently.
+    /// Takes the form that is best next to another value, when the database has this one in several.
     /// </summary>
-    /// <param name="other">The other side of a comparison.</param>
+    /// <param name="other">The other side of a comparison, or <see langword="null"/> for a result of the query.</param>
     /// <returns>The same value.</returns>
-    public partial ValueNode Match(QueryNode other);
+    public partial ValueNode Match(QueryNode? other);
 }

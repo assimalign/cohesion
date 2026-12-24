@@ -21,6 +21,7 @@ namespace Assimalign.Cohesion.Database.Documents.Orm;
 /// </remarks>
 public sealed class DocumentModelBuilder : OrmModelBuilder
 {
+    private readonly Dictionary<Type, EntityAccessor> _accessors = [];
     private readonly Dictionary<IOrmEntityType, (string Name, object Value)> _discriminators = [];
 
     /// <summary>
@@ -70,7 +71,8 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
     /// <param name="model">The validated model of classes and relationships.</param>
     /// <returns>The model with document collections and reference fields.</returns>
     /// <exception cref="InvalidOperationException">A field name conflicts with a value, a reference or a nested object,
-    /// the key names a field twice, a discriminator is invalid, or the collection cannot distinguish its entities.</exception>
+    /// the key names a field twice, a discriminator is invalid, the collection cannot distinguish its entities, or a
+    /// property has a type that a document cannot have.</exception>
     protected override IOrmModel CreateModel(IOrmModel model)
     {
         List<DocumentCollection> collections = [];
@@ -157,7 +159,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
             DocumentCollection.EnsureDistinct([.. place], model.Entities);
         }
 
-        return new DocumentModel(model, collections.AsReadOnly());
+        return new DocumentModel(model, collections.AsReadOnly(), EntityMap.Create(model, collections, _accessors));
     }
 
     internal void SetDiscriminator(IOrmEntityType entity, string name, object value)
@@ -232,6 +234,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
         where TEntity : class, IOrmEntity<TEntity>
     {
         DocumentCollectionBuilder<TEntity> collection = new(this, name);
+        _accessors.Add(typeof(TEntity), new EntityAccessor<TEntity>());
         configure?.Invoke(collection);
     }
 }

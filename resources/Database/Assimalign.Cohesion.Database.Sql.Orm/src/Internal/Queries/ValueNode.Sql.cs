@@ -5,5 +5,5 @@ namespace Assimalign.Cohesion.Orm.Internal;
 internal sealed partial record ValueNode
 {
     // A key and the foreign keys for it have the same type.
-    public partial ValueNode Match(QueryNode other) => this;
+    public partial ValueNode Match(QueryNode? other) => this;
 }

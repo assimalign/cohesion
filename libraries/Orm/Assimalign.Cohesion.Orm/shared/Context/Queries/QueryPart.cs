@@ -108,8 +108,8 @@ internal sealed partial class QueryPart
     /// Reads the key that leads from the parent to a row.
     /// </summary>
     /// <param name="row">A row of this part.</param>
-    /// <returns>The key.</returns>
-    public partial EntityKey ReadKey(QueryRow row);
+    /// <returns>The key, or <see langword="null"/> when the row leads to no entity.</returns>
+    public partial EntityKey? ReadKey(QueryRow row);
 
     /// <summary>
     /// Adds the values of an entity.

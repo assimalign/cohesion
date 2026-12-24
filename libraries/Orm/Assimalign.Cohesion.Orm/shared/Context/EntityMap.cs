@@ -82,6 +82,7 @@ internal sealed partial class EntityMap
     {
         object?[] row = new object?[Slots.Count];
         Accessor.GetValues(entity, row.AsSpan(0, Accessor.Values.Count));
+        SetKind(entity, row);
         return row;
     }
 
@@ -129,6 +130,13 @@ internal sealed partial class EntityMap
     public EntityMap GetMap(object entity) => Family.FirstOrDefault(map => map.Accessor.Type == entity.GetType())
         ?? throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.EntityClassDiffers,
             entity.GetType().Name, Accessor.Type.Name));
+
+    /// <summary>
+    /// Gives an entity the value that tells its class, when a property has it.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="row">The stored values of the entity.</param>
+    partial void SetKind(object entity, object?[] row);
 
     /// <summary>
     /// Lets the maps of a model lead to each other.

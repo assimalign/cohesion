@@ -1,406 +1,68 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
-public class SqlConditionTests : IClassFixture<ShopFixture>
+public class SqlConditionTests : ShopConditionTests, IClassFixture<ShopFixture>
 {
     private readonly ShopFixture _shop;
-    private readonly DateTime _day = new(2026, 2, 1);
     private readonly string _gold = "Gold";
-    private readonly string? _none = null;
-    private readonly int _two = 2;
-    private readonly int? _nothing = null;
-    private readonly CustomerLevel _level = CustomerLevel.Silver;
-    private readonly string[] _names = ["Ada", "Linus", "Ada"];
-    private readonly string?[] _mixed = ["ada@example.org", null];
-    private readonly List<int> _ids = [1, 3];
-    private readonly int[] _empty = [];
 
     public SqlConditionTests(ShopFixture shop)
+        : base(shop, "SQL")
     {
         _shop = shop;
     }
 
-    private CustomerEntity Ada => _shop.Customers[0];
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should calculate with numbers as C# does")]
-    public Task Where_Number_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => true,
-            c => false,
-            c => c.Id == new CustomerId(2),
-            c => c.Id != new CustomerId(2),
-            c => c.Id.Value > 2,
-            c => c.Id.Value + 1 == 3,
-            c => c.Id.Value % 2 == 1,
-            c => c.Id.Value / 2 == 1,
-            c => -c.Id.Value < -3);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare texts as C# does")]
-    public Task Where_Text_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Name == "Ada",
-            c => c.Name != "Ada",
-            c => c.Name.Equals("Ada"),
-            c => c.Name.Equals("ADA", StringComparison.OrdinalIgnoreCase),
-            c => string.Equals(c.Name, "alan", StringComparison.OrdinalIgnoreCase));
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare a value object with one value as C# does")]
-    public Task Where_SingleValueObject_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Email == null,
-            c => c.Email != null,
-            c => c.Email.HasValue,
-            c => !c.Email.HasValue,
-            c => c.Email == "ada@example.org",
-            c => c.Email == (EmailAddress)"ADA@example.org");
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare the values of a value object as C# does")]
-    public Task Where_SeveralValueObject_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Home == null,
-            c => c.Home != null,
-            c => c.Home!.City != null,
-            c => c.Home!.City == "London",
-            c => c.Home!.Street == "1 Main St");
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare an enum that is stored by its name as C# does")]
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare the name of an enum that is stored by its name as C# does")]
     public Task Where_EnumName_FindsWhatCSharpFinds()
         => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Level == CustomerLevel.Gold,
-            c => c.Level != CustomerLevel.Gold,
-            c => c.Level == _level,
             c => c.Level.ToString() == _gold,
-            c => new[] { CustomerLevel.Gold, CustomerLevel.Basic }.Contains(c.Level),
-            c => (int)c.Level == 1);
+            c => c.Level.ToString() + "!" == "Gold!");
 
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should follow a reference as C# does")]
-    public Task Where_Reference_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Referrer == null,
-            c => c.Referrer != null,
-            c => c.Referrer!.Name == "Ada",
-            c => c.Referrer!.Referrer!.Name == "Ada",
-            c => c.Referrer!.Referrer != null,
-            c => c.Referrer == Ada,
-            c => c.Referrer != Ada,
-            c => c.Referrer!.Id == new CustomerId(1));
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should refuse to order an enum that is stored by its name")]
+    public async Task Where_OrderOfEnumNames_Refuses()
+    {
+        await RefuseAsync(shop => shop.Customers.Where(c => c.Level > CustomerLevel.Basic), "(Convert(entity.Level, Int32) > 0) orders");
+        await RefuseAsync(shop => shop.Customers.Where(c => c.Referred!.Max(r => r.Level) == CustomerLevel.Gold), "item.Level orders");
+        await RefuseAsync(shop => shop.Customers.OrderBy(c => c.Level), "entity.Level orders");
+    }
 
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should follow a reference to a part of the same row as C# does")]
-    public Task Where_SharedRow_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Profile == null,
-            c => c.Profile != null,
-            c => c.Profile!.Age > 0,
-            c => c.Profile!.Age.HasValue,
-            c => c.Profile!.Age!.Value == 54);
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare the flags of an enum as C# does")]
+    public Task Where_Flags_FindsWhatCSharpFinds()
+        => _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
+            o => o.Status.HasFlag(OrderStatus.Paid),
+            o => (o.Status & OrderStatus.Shipped) != 0);
 
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should find a value in a list as C# does")]
-    public Task Where_ListInMemory_FindsWhatCSharpFinds()
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should write a number into a text, and trim one end as C# does")]
+    public Task Where_NumberInText_FindsWhatCSharpFinds()
         => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => _names.Contains(c.Name),
-            c => !_names.Contains(c.Name),
-            c => _ids.Contains(c.Id.Value),
-            c => _empty.Contains(c.Id.Value),
-            c => !_mixed.Contains((string?)c.Email),
-            c => _ids.Contains(c.Id.Value) && c.Name != "Ada",
-            c => _ids.Contains(c.Id.Value) || c.Name == "Grace");
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should find a part of a text as C# does")]
-    public Task Where_PartOfText_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Name.StartsWith("A"),
-            c => c.Name.StartsWith("A", StringComparison.Ordinal),
-            c => c.Name.StartsWith("a", StringComparison.OrdinalIgnoreCase),
-            c => c.Name.EndsWith("a"),
-            c => c.Name.Contains("in"),
-            c => c.Name.Contains("IN", StringComparison.OrdinalIgnoreCase),
-            c => c.Name.Contains('A'),
-            c => ((string)c.Email!.Value).StartsWith("100%"),
-            c => ((string)c.Email!.Value).Contains("%"),
-            c => c.Home!.Street.Contains("_"),
-            c => c.Home!.City!.Contains("n%d"),
-            c => c.Name.Contains(c.Name),
-            c => c.Home!.Street.StartsWith(c.Name),
-            c => c.Name.StartsWith(""));
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should evaluate text functions as C# does")]
-    public Task Where_TextFunction_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Name.Length == 3,
-            c => c.Name.Trim() == "alan",
-            c => c.Name.TrimStart() == "alan ",
-            c => c.Name.TrimEnd() == " alan",
-            c => c.Name.ToLower() == "alan",
-            c => c.Name.ToUpperInvariant() == "ADA",
-            c => c.Name.Substring(1) == "da",
-            c => c.Name.Substring(1, 1) == "r",
-            c => c.Name.IndexOf("a") == 1,
-            c => c.Name.Replace("a", "o") == "Ado",
-            c => c.Name + "!" == "Ada!",
             c => c.Name + c.Id.Value == "Ada1",
             c => $"{c.Id.Value}: {c.Name}" == "2: Grace",
-            c => string.IsNullOrEmpty(c.Name),
-            c => string.IsNullOrWhiteSpace(c.Name),
-            c => string.Concat(c.Name, "-", c.Name) == "Ada-Ada",
-            c => string.Compare(c.Name, "B") < 0,
-            c => c.Name.CompareTo("Grace") >= 0,
-            c => c.Id.Value.ToString() == "3");
+            c => c.Id.Value.ToString() == "3",
+            c => c.Name.TrimStart() == "alan ",
+            c => c.Name.TrimEnd() == " alan");
 
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should evaluate a collection as C# does")]
-    public Task Where_Collection_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Orders!.Any(),
-            c => !c.Orders!.Any(),
-            c => c.Orders!.Count == 2,
-            c => c.Orders!.Count() == 2,
-            c => c.Orders!.Count(o => o.Total > 5) == 1,
-            c => c.Orders!.Any(o => o.Status == OrderStatus.Paid),
-            c => c.Orders!.All(o => o.Total > 0),
-            c => c.Orders!.Where(o => o.Total > 5).Any(o => o.Note == null),
-            c => c.Orders!.Sum(o => o.Total) > 20,
-            c => c.Orders!.Sum(o => o.Total) == 0,
-            c => c.Orders!.Max(o => o.Total) > 20,
-            c => c.Orders!.Min(o => o.PlacedAt) < _day,
-            c => c.Orders!.Average(o => o.Total) > 1,
-            c => c.Orders!.Select(o => o.Total).Max() == 99.99m);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should evaluate a collection of a collection as C# does")]
-    public Task Where_NestedCollection_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Orders!.Any(o => o.Lines!.Any(l => l.Quantity > 2)),
-            c => c.Orders!.Any(o => o.Lines!.Any(l => l.Product!.Name == "Compilers")),
-            c => c.Orders!.Any(o => o.Note == c.Name),
-            c => c.Orders!.Any(o => o.Total < c.Id.Value),
-            c => c.Orders!.Any(o => o.Lines!.Any(l => l.Quantity == c.Id.Value)),
-            c => c.Referrer!.Orders!.Any(o => o.Total > 50),
-            c => c.Referred!.Any(r => r.Orders!.Count > 1),
-            c => c.Referred!.Any(r => r.Name == c.Name),
-            c => c.Referred!.Count(r => r.Referred!.Any(s => s.Name.Length > c.Name.Length)) == 1);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should combine conditions as C# does")]
-    public Task Where_Logic_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
-            c => c.Name == "Ada" || c.Id.Value > 3,
-            c => (c.Name == "Ada" || c.Id.Value > 3) && c.Home != null,
-            c => !(c.Home!.City != "London"),
-            c => c.Home!.City == "London" == true,
-            c => (c.Home!.City == "London") != (c.Name == "Ada"),
-            c => (c.Id.Value > 2 ? c.Name : c.Home!.City) == "London",
-            c => (c.Id.Value > 2 ? "x" : "y") == "x",
-            c => (c.Id.Value > 2 ? c.Id.Value : 0) == 3,
-            c => _two > 1 && c.Id.Value == _two,
-            c => _none != null && c.Name.Contains(_none!),
-            c => _none == null || c.Name.Contains(_none!),
-            c => c.Id.Value == _nothing,
-            c => Math.Abs(c.Id.Value - 3) == 1,
-            c => Math.Max(c.Id.Value, 3) == 3,
-            c => c.Id.Value * 1.5 > 4.6,
-            c => c.Id.Value * 1.5m > 4.6m);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare an enum that is stored by its number, and decimals as C# does")]
-    public Task Where_EnumNumberAndDecimal_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
-            o => o.Status == OrderStatus.Paid,
-            o => o.Status != OrderStatus.Paid,
-            o => o.Status > OrderStatus.Open,
-            o => (int)o.Status == 2,
-            o => o.Status.HasFlag(OrderStatus.Paid),
-            o => (o.Status & OrderStatus.Shipped) != 0,
-            o => o.Total == 5,
-            o => o.Total == 5.0m,
-            o => o.Total > 5 && o.Total < 25,
-            o => -o.Total > 7,
-            o => o.Total / 2 > 10,
-            o => o.Total * 2 == 41,
-            o => (double)o.Total > 20.4,
-            o => Math.Round(o.Total, MidpointRounding.AwayFromZero) == 8,
-            o => Math.Round(o.Total, 1, MidpointRounding.AwayFromZero) == -7.3m,
-            o => Math.Floor(o.Total) == -8,
-            o => Math.Ceiling(o.Total) == -7);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare dates and their parts as C# does")]
-    public Task Where_Date_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
-            o => o.PlacedAt == new DateTime(2026, 2, 1, 12, 0, 0),
-            o => o.PlacedAt > _day,
-            o => o.PlacedAt >= _day && o.PlacedAt < _day.AddDays(1),
-            o => o.PlacedAt.Date == _day,
-            o => o.PlacedAt.Year == 2025,
-            o => o.PlacedAt.Month == 2,
-            o => o.PlacedAt.Day == 31,
-            o => o.PlacedAt.Hour == 18,
-            o => o.PlacedAt.Minute == 45,
-            o => o.PlacedAt.Second == 59,
-            o => o.PlacedAt.DayOfWeek == DayOfWeek.Sunday,
-            o => o.PlacedAt.DayOfYear == 45);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare moments with an offset as C# does")]
-    public Task Where_Moment_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
-            o => o.ShippedAt == null,
-            o => o.ShippedAt != null,
-            o => o.ShippedAt > new DateTimeOffset(2026, 2, 1, 0, 0, 0, TimeSpan.Zero),
-            o => o.ShippedAt == new DateTimeOffset(2026, 2, 15, 9, 0, 0, TimeSpan.FromHours(2)),
-            o => o.ShippedAt!.Value.Year == 2026,
-            o => o.ShippedAt!.Value.Hour == 1);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare a text that can be missing as C# does")]
-    public Task Where_OptionalText_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
-            o => o.Note == null,
-            o => o.Note != null,
-            o => o.Note == "",
-            o => string.IsNullOrEmpty(o.Note),
-            o => string.IsNullOrWhiteSpace(o.Note),
-            o => o.Note!.Trim() == "x",
-            o => o.Note!.Length == 0,
-            o => (o.Note ?? "none") == "none",
-            o => o.Note + "!" == "!",
-            o => o.Note == o.Customer!.Name);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should follow several references as C# does")]
-    public Task Where_ReferencePath_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
-            o => o.Customer == null,
-            o => o.Customer != null,
-            o => o.Customer == Ada,
-            o => o.Customer != Ada,
-            o => o.Customer!.Id == new CustomerId(1),
-            o => o.Customer!.Name == "Ada",
-            o => o.Customer!.Home!.City == "London",
-            o => o.Customer!.Referrer == Ada,
-            o => o.Customer!.Orders!.Count > 1,
-            o => o.Customer!.Orders!.Any(x => x.Total > o.Total),
-            o => o.Customer!.Profile!.Age > 18,
-            o => o.Customer!.Level == CustomerLevel.Gold);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should follow the references of a collection as C# does")]
-    public Task Where_CollectionPath_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
-            o => o.Lines!.Count == 0,
-            o => o.Lines!.Any(l => l.ProductSku == "BOOK"),
-            o => o.Lines!.Any(l => l.Product!.Weight > 1),
-            o => o.Lines!.Sum(l => l.Quantity) == 4,
-            o => o.Lines!.Sum(l => l.Quantity * l.Product!.Weight) > 2.9,
-            o => o.Lines!.Any(l => l.Product!.Labels.Contains("used")),
-            o => o.Lines!.Any(l => l.Product!.Topics!.Any(t => t.Name == "Writing")),
-            o => o.Lines!.Average(l => l.Quantity) == 2,
-            o => o.Lines!.Max(l => (int?)l.Quantity) == null,
-            o => o.Lines!.Any(l => l.Order == o),
-            o => o.Lines!.Any(l => l.Number == o.Lines!.Count));
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should evaluate an array as C# does")]
-    public Task Where_Array_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Products.OrderBy(p => p.Sku), _shop.Products,
-            p => p.Weight > 0.3,
-            p => p.Weight == 0.1,
-            p => p.Weight == 1.5,
-            p => p.Weight * 2 == 3,
-            p => p.Labels.Contains("used"),
-            p => p.Labels.Count == 0,
-            p => p.Labels.Any(),
-            p => p.Name.Contains("100%"),
-            p => p.Name.EndsWith("%"),
-            p => p.Topics!.Any(),
-            p => p.Topics!.Any(t => t.Name == "Writing"),
-            p => p.Topics!.Count == 2,
-            p => p.Topics!.Any(t => t.Products!.Any(q => q.Weight < 1)),
-            p => p.Topics!.Any(t => t.Products!.Any(q => q.Weight < p.Weight)),
-            p => _names.Contains(p.Name),
-            p => new[] { "BOOK", "PEN" }.Contains(p.Sku),
-            p => string.Compare(p.Sku, "MUG") > 0,
-            p => p.Name.Length > p.Sku.Length * 2);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare an entity whose key has a relationship as C# does")]
-    public Task Where_RelationshipInKey_FindsWhatCSharpFinds()
-        => _shop.CompareAsync(shop => shop.Set<OrderLineEntity>().OrderBy(l => l.Order!.Id).ThenBy(l => l.Number), _shop.Lines,
-            l => l.Number == 1,
-            l => l.Order!.Id == 10,
-            l => l.Order!.Total > 10,
-            l => l.Product!.Sku == "BOOK",
-            l => l.Product!.Name == "Compilers",
-            l => l.Order!.Customer!.Name == "Ada",
-            l => l.Order!.Lines!.Count == 2,
-            l => l.Order == _shop.Orders[0],
-            l => l.Order == null);
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should treat every value of a missing entity or value object as null")]
-    public async Task Where_MissingEntityOrValueObject_HasNoValue()
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare the collection of a related entity with the entity itself as C# does")]
+    public async Task Where_CollectionOfARelatedEntity_FindsWhatCSharpFinds()
     {
-        // C# would throw for the order without a customer, and for the customer without an address, a profile or an e-mail address.
-        await FindAsync(shop => shop.Orders.OrderBy(o => o.Id),
-            (o => o.Customer!.Name != "Ada", "Order 12, Order 13, Order 20, Order 21"),
-            (o => o.Customer!.Home == null, "Order 13"),
-            (o => o.Customer!.Email == null, "Order 13"),
-            (o => o.Customer!.Profile == null, "Order 12, Order 13"));
-        await FindAsync(shop => shop.Customers.OrderBy(c => c.Id),
-            (c => c.Home!.City == null, "Grace, Linus,  alan "),
-            (c => string.IsNullOrEmpty(c.Home!.City), "Grace, Linus,  alan "),
-            (c => !(c.Home!.City == "London"), "Grace, Linus,  alan , ALAN"),
-            (c => !(c.Name == "Ada" || c.Home!.City == "London"), "Grace, Linus,  alan , ALAN"),
-            (c => (c.Home!.City == "London") == (c.Name == "Ada"), "Ada, Grace, Linus,  alan , ALAN"),
-            (c => c.Profile!.Biography == null, "Grace, Linus, ALAN"),
-            (c => c.Profile!.Age == null, "Grace,  alan "),
-            (c => c.Profile!.Age == _nothing, "Grace,  alan "),
-            (c => c.Profile!.Age.GetValueOrDefault() == 0, "Grace,  alan , ALAN"),
-            (c => (c.Profile!.Age ?? -1) == -1, "Grace,  alan "),
-            (c => c.Email == _none, "Linus"),
-            (c => (string?)c.Email != "ada@example.org", "Grace, Linus,  alan , ALAN"),
-            (c => _mixed.Contains((string?)c.Email), "Ada, Linus"),
-            (c => c.Name + c.Email == "Linus", "Linus"));
+        await _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders, o => o.Customer!.Orders!.Any(x => x.Total > o.Total));
+        await _shop.CompareAsync(shop => shop.Products.OrderBy(p => p.Sku), _shop.Products, p => p.Topics!.Any(t => t.Products!.Any(q => q.Weight < p.Weight)));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should refuse what SQL cannot evaluate, and send nothing")]
-    public async Task Where_ExpressionThatSqlCannotEvaluate_Refuses()
+    private async Task RefuseAsync(Func<IOrmContext, IOrmQuery<CustomerEntity>> query, string message)
     {
-        await RefuseAsync(shop => shop.Customers,
-            (c => c.Home == new Address("1 Main St", "London"), "SQL cannot evaluate (entity.Home == new Address(\"1 Main St\", \"London\"))."),
-            (c => c.Name[0] == 'A', "SQL cannot evaluate entity.Name.get_Chars(0)."),
-            (c => c.Id.Value > 1 ^ c.Id.Value > 2, "SQL cannot evaluate ((entity.Id.Value > 1) ^ (entity.Id.Value > 2))."),
-            (c => c.Level > CustomerLevel.Basic, "(Convert(entity.Level, Int32) > 0) orders an enum that is stored by its name, and SQL would compare the names."));
-        await RefuseAsync(shop => shop.Orders,
-            (o => (int)o.Total == 20, "SQL cannot evaluate Convert(entity.Total, Int32)."),
-            (o => Math.Round(o.Total) == 8, "SQL cannot evaluate Round(entity.Total)."),
-            (o => o.ShippedAt < o.PlacedAt, "SQL cannot evaluate Convert(entity.PlacedAt, DateTimeOffset)."),
-            (o => o.PlacedAt.AddDays(1) > _day, "SQL cannot evaluate entity.PlacedAt.AddDays(1)."));
-        await RefuseAsync(shop => shop.Products,
-            (p => (float)p.Weight > 0.3f, "SQL cannot evaluate Convert(entity.Weight, Single)."),
-            (p => p.Labels[0] == "blue", "SQL cannot evaluate entity.Labels.get_Item(0)."));
-    }
+        await using ShopContext shop = _shop.CreateShop();
 
-    private async Task FindAsync<T>(Func<ShopContext, IOrmQuery<T>> query, params (Expression<Func<T, bool>> Condition, string Expected)[] conditions)
-    {
-        foreach (var (condition, expected) in conditions)
-        {
-            await using ShopContext shop = _shop.CreateShop();
+        NotSupportedException error = await Should.ThrowAsync<NotSupportedException>(async () => await query(shop).ToListAsync());
 
-            List<T> found = await query(shop).Where(condition).ToListAsync();
-
-            ShopFixture.Name(found).ShouldBe(expected, condition.ToString());
-        }
-    }
-
-    private async Task RefuseAsync<T>(Func<ShopContext, IOrmQuery<T>> query, params (Expression<Func<T, bool>> Condition, string Message)[] conditions)
-    {
-        foreach (var (condition, message) in conditions)
-        {
-            await using ShopContext shop = _shop.CreateShop();
-            _shop.Database.Statements.Clear();
-
-            NotSupportedException error = await Should.ThrowAsync<NotSupportedException>(async () => await query(shop).Where(condition).ToListAsync());
-
-            error.Message.ShouldStartWith(message);
-            _shop.Database.Statements.ShouldBeEmpty();
-        }
+        error.Message.ShouldBe($"{message} an enum that is stored by its name, and SQL would compare the names. Store the enum as a number, or compare it with ==.");
     }
 }

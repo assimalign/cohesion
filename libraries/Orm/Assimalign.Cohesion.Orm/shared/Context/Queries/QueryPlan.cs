@@ -43,46 +43,51 @@ internal sealed partial class QueryPlan
         List<T> results = [.. rows(Parts[0]).Select(row => (T)Parts[0].Read(row, work)!)];
         foreach (QueryPart part in Parts.Skip(1))
         {
+            EntityLink link = part.Link!;
+            (EntityEntry Entry, EntityKey? Key)[] parents = [.. part.Parent!.Loaded
+                .Select(parent => (parent.Entry, parent.Entry.Map.GetLink(link.Navigation).GetSourceKey(parent.Row)))];
             Dictionary<EntityKey, List<object>> groups = [];
+            foreach ((_, EntityKey? key) in parents)
+            {
+                if (key is { } known)
+                {
+                    groups.TryAdd(known, []);
+                }
+            }
+
             foreach (QueryRow row in rows(part))
             {
-                if (part.Read(row, work) is { } related)
+                // A database can return more rows than the parents need.
+                if (part.ReadKey(row) is { } key && groups.TryGetValue(key, out List<object>? group) && part.Read(row, work) is { } related)
                 {
-                    EntityKey key = part.ReadKey(row);
-                    if (!groups.TryGetValue(key, out List<object>? group))
-                    {
-                        groups.Add(key, group = []);
-                    }
-
                     group.Add(related);
                 }
             }
 
-            Relate(part.Link!, part.Parent!, groups, work);
+            foreach ((EntityEntry parent, EntityKey? key) in parents)
+            {
+                Relate(link, parent, key is { } known ? groups[known] : [], work);
+            }
         }
 
         return results;
     }
 
-    private static void Relate(EntityLink link, QueryPart parents, Dictionary<EntityKey, List<object>> groups, UnitOfWork work)
+    private static void Relate(EntityLink link, EntityEntry parent, List<object> related, UnitOfWork work)
     {
-        foreach ((EntityEntry parent, object?[] row) in parents.Loaded)
+        if (!link.IsCollection && related.Count > 1)
         {
-            List<object> related = parent.Map.GetLink(link.Navigation).GetSourceKey(row) is { } key ? groups.GetValueOrDefault(key, []) : [];
-            if (!link.IsCollection && related.Count > 1)
-            {
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RelatedRowRepeated,
-                    link, related.Count, link.Target.Place));
-            }
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RelatedRowRepeated,
+                link, related.Count, link.Target.Place));
+        }
 
-            work.Relate(parent, link.Navigation, related);
-            if (!link.Navigation.Inverse.IsCollection)
+        work.Relate(parent, link.Navigation, related);
+        if (!link.Navigation.Inverse.IsCollection)
+        {
+            object[] parentOnly = [parent.Entity];
+            foreach (object item in related)
             {
-                object[] parentOnly = [parent.Entity];
-                foreach (object item in related)
-                {
-                    work.Relate(work.Entries[item], link.Navigation.Inverse, parentOnly);
-                }
+                work.Relate(work.Entries[item], link.Navigation.Inverse, parentOnly);
             }
         }
     }

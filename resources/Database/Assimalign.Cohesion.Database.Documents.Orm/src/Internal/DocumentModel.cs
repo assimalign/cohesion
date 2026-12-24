@@ -2,10 +2,11 @@ using System;
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Orm.Internal;
 
-internal sealed record DocumentModel(IOrmModel Model, IReadOnlyList<DocumentCollection> Collections) : IOrmModel
+internal sealed record DocumentModel(IOrmModel Model, IReadOnlyList<DocumentCollection> Collections, IReadOnlyDictionary<Type, EntityMap> Maps) : IOrmModel
 {
     public IReadOnlyList<IOrmType> Types => Model.Types;
 

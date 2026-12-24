@@ -27,7 +27,7 @@ internal sealed partial class StoredType
     public Type Element { get; }
 
     /// <summary>
-    /// Gets whether a text is stored for a value that C# orders in another way, such as the name of an enum.
+    /// Gets whether a text is stored for a value that C# orders in another way, such as the name of an enum or a number in a key.
     /// </summary>
     public bool IsName { get; private init; }
 
@@ -43,7 +43,7 @@ internal sealed partial class StoredType
 
     public bool IsInteger => IsIntegerType(Element) && !IsName;
 
-    public bool IsNumber => IsInteger || Element == typeof(decimal) || Element == typeof(double) || Element == typeof(float);
+    public bool IsNumber => !IsName && (IsInteger || Element == typeof(decimal) || Element == typeof(double) || Element == typeof(float));
 
     /// <summary>
     /// Finds how the database stores a type.

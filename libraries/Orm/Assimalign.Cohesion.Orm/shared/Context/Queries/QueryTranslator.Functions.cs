@@ -229,7 +229,8 @@ internal sealed partial class QueryTranslator
         {
             ValueNode array = TranslateValue(source);
             StoredType items = array.Mapping.Stored;
-            ValueNode one = TranslateValue(item, new ValueMapping(items.Element, items.Item));
+            ValueNode one = TranslateValue(item, new ValueMapping(items.Element, items.Item)).Match(array);
+            EnsureSameForm(one, array, whole);
             return items.IsArray && one.Mapping.ToStored is null
                 ? Condition(Format("In", one.Operand, array.Operand)!, one.CanBeNull || array.CanBeNull) : throw NotSupported(whole);
         }

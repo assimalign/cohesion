@@ -21,4 +21,40 @@
   <data name="DiscriminatorValueInvalid" xml:space="preserve"><value>The discriminator value of {0} must be a nonempty string, a whole number, a bool or an enum value. Give HasDiscriminator the value itself.</value></data>
   <data name="DiscriminatorOnDerived" xml:space="preserve"><value>{0}.{1} has the name of the discriminator, but {2} does not have this property. Declare it on {2}, or give HasDiscriminator another name.</value></data>
   <data name="DiscriminatorNameTaken" xml:space="preserve"><value>{0}.{1} is stored as {2}, and so is the discriminator of {0}. Give one of them another name.</value></data>
+  <data name="TypeNotStored" xml:space="preserve"><value>{0}.{1} is stored as {2}, and a document has no value for it. Store it as a text, a number, a date, a GUID or binary data.</value></data>
+  <data name="EntityNotMapped" xml:space="preserve"><value>{0} is not in the model of {1}. Declare its collection in ConfigureModel.</value></data>
+  <data name="KeyMissing" xml:space="preserve"><value>The key of {0} has no value.</value></data>
+  <data name="KeyCountDiffers" xml:space="preserve"><value>The key of {0} has {1} part(s), not {2}.</value></data>
+  <data name="KeyTypeDiffers" xml:space="preserve"><value>Part {0} of the key of {1} is a {2}, not a {3}.</value></data>
+  <data name="ExpressionNotSupported" xml:space="preserve"><value>OQL cannot evaluate {0}. Load the entities first, and evaluate it on the results.</value></data>
+  <data name="SelectedObjectUsed" xml:space="preserve"><value>Select creates {0}, and OQL has no such object. Filter and order by the entity before Select.</value></data>
+  <data name="CollectionSelected" xml:space="preserve"><value>Select cannot return the collection {0}. Load it with Include, or select a value of it such as its count.</value></data>
+  <data name="NameOrdered" xml:space="preserve"><value>{0} orders a reference, and a document has it as a text. Use the key of the related entity, such as Author.Id.</value></data>
+  <data name="SelectedValueMissing" xml:space="preserve"><value>{0} has no value in a result, and its type does not allow null. Select it as a type that does.</value></data>
+  <data name="RequiredValueNotStored" xml:space="preserve"><value>{0} does not allow null, but a document has no value for {1}. Make the property nullable, or add the value to the documents.</value></data>
+  <data name="StoredValueInvalid" xml:space="preserve"><value>{0} is stored as {1}, but a document has another value for it: {2}. Change the type of the property, or correct the document.</value></data>
+  <data name="RelatedRowRepeated" xml:space="preserve"><value>{0} leads to one entity, but {2} has {1} documents for it.</value></data>
+  <data name="OrderMissing" xml:space="preserve"><value>ThenBy needs an order to continue. Start with OrderBy.</value></data>
+  <data name="IncludeAfterSelect" xml:space="preserve"><value>Include({0}) has to come before Select.</value></data>
+  <data name="IncludeNotRelationship" xml:space="preserve"><value>{0} is not a relationship of {1}. Name the property alone, and filter in the nested query.</value></data>
+  <data name="IncludeQueryInvalid" xml:space="preserve"><value>The nested query of {0} has to continue the query that it receives, and it cannot use Select.</value></data>
+  <data name="IncludeQueryNotNeeded" xml:space="preserve"><value>{0} leads to one entity, so its nested query can only use Include.</value></data>
+  <data name="EntityClassDiffers" xml:space="preserve"><value>A {0} cannot be saved as {1}, because it is not stored with it. Declare its collection in ConfigureModel, and use the set or a relationship of its own class.</value></data>
+  <data name="EntityNotNew" xml:space="preserve"><value>This {0} is already stored. Add is only for a new one, and saving finds what changed in it.</value></data>
+  <data name="EntityKnownTwice" xml:space="preserve"><value>This context already has another object for the same {0}. Get it with FindAsync, and change that one.</value></data>
+  <data name="QueryRunning" xml:space="preserve"><value>This context is running a query. Wait for the end of it before saving.</value></data>
+  <data name="SaveRunning" xml:space="preserve"><value>This context is saving. Wait for the end of it before using the context again.</value></data>
+  <data name="RelationshipContradicts" xml:space="preserve"><value>This {0} got two different objects of {1} for one relationship. Set the relationship on one side only, or the same on both.</value></data>
+  <data name="RelationshipRequired" xml:space="preserve"><value>{0}.{2} needs a value, and this {0} was taken away from its {1} without getting another one. Remove it, or give it another one.</value></data>
+  <data name="KeyChanged" xml:space="preserve"><value>The key of a stored {0} changed, and a key cannot change. Add a new {0} with the other key, and remove this one.</value></data>
+  <data name="RelatedEntityUnknown" xml:space="preserve"><value>{0} leads to a {1} that this context has neither loaded nor noted, so it cannot tell whether that one is new. Add it if it is new, or load it first.</value></data>
+  <data name="RelatedListUnknown" xml:space="preserve"><value>{0} has changes, but this context has not loaded the list and cannot tell what to store. Load it with Include before changing it.</value></data>
+  <data name="RequiredValueMissing" xml:space="preserve"><value>{0}.{1} needs a value and has none.</value></data>
+  <data name="EntityAlreadyExists" xml:space="preserve"><value>{0} cannot be saved, because its key, or another value that only one document can have, is taken.</value></data>
+  <data name="EntityNotFound" xml:space="preserve"><value>{0} cannot be saved, because its document is not in the database any more.</value></data>
+  <data name="SaveRefused" xml:space="preserve"><value>{0} cannot be saved. The inner exception has the answer of the database.</value></data>
+  <data name="CommitRefused" xml:space="preserve"><value>The database refused the changes at the end of the save. The inner exception has its answer.</value></data>
+  <data name="SaveConflict" xml:space="preserve"><value>Other changes to the same documents came in between at every attempt, so nothing was saved. Another save can succeed.</value></data>
+  <data name="DatabaseUnavailable" xml:space="preserve"><value>The database cannot be reached, so nothing was saved. The inner exception has the reason.</value></data>
+  <data name="SaveOutcomeUnknown" xml:space="preserve"><value>The connection was lost before the database confirmed the save, so the changes may or may not be stored.</value></data>
 </root>

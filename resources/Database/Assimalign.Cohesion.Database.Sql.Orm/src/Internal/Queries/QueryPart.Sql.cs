@@ -37,10 +37,10 @@ internal sealed partial class QueryPart
         Select.Order.Clear();
     }
 
-    public partial EntityKey ReadKey(QueryRow row)
+    public partial EntityKey? ReadKey(QueryRow row)
     {
         object?[] values = [.. Link!.SourceSlots.Select((slot, i) => row.Read(i, Link.Source.Slots[slot].Mapping.Stored, Link))];
-        return EntityKey.Create(values, [.. values.Select((_, i) => i)])!.Value;
+        return EntityKey.Create(values, [.. values.Select((_, i) => i)]);
     }
 
     private partial EntitySource AddRelated(QueryPart parent, EntityLink link)

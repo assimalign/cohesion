@@ -12,6 +12,8 @@ namespace Assimalign.Cohesion.Orm.Internal;
 /// </summary>
 internal sealed partial class QuerySelect
 {
+    private string? _page;
+
     public QuerySelect(QueryStatement statement, QuerySelect? inner = null)
     {
         Statement = statement;
@@ -177,8 +179,9 @@ internal sealed partial class QuerySelect
     /// Writes the statement.
     /// </summary>
     /// <param name="result">The text for what each row returns.</param>
+    /// <param name="isOrdered">Whether the order of the rows matters. For a page it always does.</param>
     /// <returns>The text.</returns>
-    public string ToText(string result)
+    public string ToText(string result, bool isOrdered = true)
     {
         StringBuilder text = new("SELECT ");
         text.Append(result).Append(" FROM ").AppendJoin(' ', Sources.Skip(1).Prepend(GetFirstSource()));
@@ -192,22 +195,14 @@ internal sealed partial class QuerySelect
             text.Append(" GROUP BY ").AppendJoin(", ", Groups);
         }
 
-        if (Order.Count > 0)
+        if (Order.Count > 0 && (isOrdered || HasPage))
         {
             text.Append(' ').Append(GetOrder());
         }
 
-        if (Take is { } take)
-        {
-            text.Append(" LIMIT ").Append(Statement.AddParameter(take));
-        }
-
-        if (Skip > 0)
-        {
-            text.Append(" OFFSET ").Append(Statement.AddParameter(Skip));
-        }
-
-        return text.ToString();
+        // The statement can have this text several times, and the parameters only once.
+        _page ??= (Take is { } take ? $" LIMIT {Statement.AddParameter(take)}" : "") + (Skip > 0 ? $" OFFSET {Statement.AddParameter(Skip)}" : "");
+        return text.Append(_page).ToString();
     }
 
     private string GetOrder()

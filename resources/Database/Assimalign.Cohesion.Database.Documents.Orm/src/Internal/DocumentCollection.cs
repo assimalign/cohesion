@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Orm.Internal;
 

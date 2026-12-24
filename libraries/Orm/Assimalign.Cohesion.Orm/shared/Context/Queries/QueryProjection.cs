@@ -67,6 +67,16 @@ internal sealed class QueryProjection
             // Such as the generated conversion of an entity to its model.
             case UnaryExpression { NodeType: ExpressionType.Convert } conversion when IsObject(conversion.Operand):
                 return conversion.Update(Translate(conversion.Operand));
+
+            // C# can write every value as a text, and in any format.
+            case BinaryExpression { NodeType: ExpressionType.Add } text when text.Type == typeof(string):
+                return text.Update(Translate(text.Left), text.Conversion, Translate(text.Right));
+
+            case MethodCallExpression { Method.Name: "Concat" or "Format" } text when text.Method.DeclaringType == typeof(string):
+                return text.Update(null, text.Arguments.Select(Translate));
+
+            case MethodCallExpression { Method.Name: "ToString", Object: { Type.IsValueType: true } owner } text:
+                return text.Update(Translate(owner), text.Arguments.Select(Translate));
         }
 
         QueryNode node = Part.Items.Translate(expression);
@@ -116,7 +126,7 @@ internal sealed class QueryProjection
                 throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CollectionSelected, expression));
 
             default:
-                ValueNode value = Part.Items.ToValue(node, null, expression);
+                ValueNode value = Part.Items.ToValue(node, null, expression).Match(other: null);
                 int index = Part.Select.AddColumn(value.Text);
                 ValueMapping mapping = value.Mapping;
                 string text = expression.ToString();
