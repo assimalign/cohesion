@@ -81,7 +81,7 @@ name, which catches a transitive, package or `HintPath` copy. Harness folders (`
 
 | Rule | Says | Enforced by |
 | --- | --- | --- |
-| **COHLIB001** | A project under `libraries/`, `fabric/` or `sdks/` cannot reference or resolve `resources/` projects. The exact Fabric.ResourceManager.Hosting project and same-area SDKs are the exceptions | Build error |
+| **COHLIB001** | A project under `libraries/`, `fabric/` or `sdks/` cannot reference or resolve `resources/` projects. The exact Fabric.ResourceManager.Hosting project, same-area SDKs and, for now, `Orm.<Model>` are the exceptions | Build error |
 | **COHFAB002** | Layering inside `fabric/`. `Core/Assimalign.Cohesion.Fabric` references no other fabric project. An area model (`fabric/<Area>/Assimalign.Cohesion.Fabric.<Area>`) may reference only the shared model and other area models. Any other project under `fabric/Core/` references fabric projects under `fabric/Core/` only | Build error |
 | **COHFAB003** | Within `fabric/`, only Fabric.Application.Hosting, Fabric.ResourceManager.Hosting and Fabric.ResourceManager.Hosting.InProcess may reference `Assimalign.Cohesion.Hosting`, `Hosting.*` or `Assimalign.Cohesion.DependencyInjection`. No shipped fabric project references Fabric.Application.Hosting | Build error |
 | **COHRES005** | Inside `resources/`, only `Assimalign.Cohesion.ResourceManager.Hosting`, an area's `<Area>.ResourceProvider` and the ResourceManager area's framework producers may resolve a fabric assembly | Build error |

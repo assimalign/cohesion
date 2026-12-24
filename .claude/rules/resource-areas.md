@@ -43,6 +43,8 @@ depend on resources:
 > `resources/**` project, whether by project reference or by a resolved assembly. The one
 > exception is the same-area SDK: a project under `sdks/Assimalign.Cohesion.Sdk.<Area>/` may
 > reference `resources/<Area>/**` (precedent: `Sdk.Database.Tasks → Database.Sql.Schema`).
+> Until the ORM has a permanent home, `libraries/Orm/Assimalign.Cohesion.Orm.<Model>` may
+> reference `resources/Database/**` (`build-system.md`, "The temporary ORM exception").
 
 When a library needs behavior an area owns, the library defines the seam and the area implements
 it. The guard's two layers, harness exemptions, and scope computation are in `build-system.md`

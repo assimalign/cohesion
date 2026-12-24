@@ -315,6 +315,12 @@ decided by path in both layers. It never covers another area. The base SDK
 Fabric.ResourceManager.Hosting source project may reference and resolve `resources/` projects
 (decided 2026-12-09). See [fabric.md](fabric.md) for the fabric boundary.
 
+**The temporary ORM exception.** The four `libraries/Orm/Assimalign.Cohesion.Orm.<Model>` projects
+(`Sql`, `Graph`, `Documents`, `KeyValuePair`) may reference `resources/Database/**`, because the ORM
+reaches a database through its client (decided 2026-12-22). It is decided by path in both layers and
+covers no other area. The base, `Assimalign.Cohesion.Orm`, stays guarded. The exception goes away
+when the ORM leaves `libraries/`; it is not a precedent for another library.
+
 - **Harnesses are exempt by path:** `tests`, `examples`, `samples`, and `fixtures` as complete
   path segments, matched case-insensitively. The match runs against the path
   **relative to the repository root**, so a checkout under a folder named `tests` or `libraries`
