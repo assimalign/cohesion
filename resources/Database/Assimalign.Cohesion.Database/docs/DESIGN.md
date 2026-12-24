@@ -224,6 +224,15 @@ the cause. Once the condition is resolved, a fresh create can report an unfinish
 with its own remedy. Reopening lets recovery decide which commits survived. The distinction
 between a refused statement and an unconfirmed commit applies to work on a published database.
 
+At login, a missing database gets `DatabaseNotFound`. For any other `DatabaseException` on
+open, or an offline refusal when creating the session, the server sends `Unavailable` and
+the engine's diagnostics only after authentication succeeds. A failed authentication reveals
+no reason for the refusal. The server removes the text of each `IOException` and
+`UnauthorizedAccessException` from the client's message and diagnostics because the runtime
+can include a server path. The in-process exception and the `DatabaseOperationFailed` event
+keep the full open failure. `HandshakeRefused` records the server's message with file details,
+subject to its 1024-character limit.
+
 ## Storage corruption (#1160)
 
 Storage corruption is `CK06003` (#1160). The engine translates a

@@ -3071,7 +3071,8 @@ Readiness is the shared DatabaseServer state after a successful bind. The engine
 by the composition root; an engine-built server is disposed by that engine.
 
 Each connection binds one database at the shared handshake (A5/R1). Authentication precedes
-opening its engine session. Unknown databases, refused authentication, incompatible shared
+opening its engine session. Only an authenticated peer gets `Unavailable` with the reason an
+existing database cannot open. Unknown databases, refused authentication, incompatible shared
 versions and malformed requests receive coded shared Error frames and close. Ping/Pong and
 Terminate use the shared protocol. Requests cannot select another database or model.
 
@@ -3401,7 +3402,7 @@ The model raises its own events through one internal event source, named for the
 | 2 | `IndexRecoveryStop` | Informational | `database`, `status` (`Success`, or `Error` for a recovery that threw), `durationMilliseconds` (written when the recovery ends, whatever ended it) |
 | 3 | `SessionAccepted` | Verbose, Sessions | engineName, sessionId, activeSessions |
 | 4 | `SessionRejected` | Warning | engineName, reason, activeSessions, maxSessions, suppressedCount |
-| 5 | `HandshakeRefused` | Warning | sessionId, database, principal, code, detail, suppressedCount |
+| 5 | `HandshakeRefused` | Warning | sessionId, database, principal, code, detail (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), suppressedCount |
 | 6 | `HandshakeTimedOut` | Warning | sessionId, timeoutMilliseconds, suppressedCount |
 | 7 | `SessionClosed` | Verbose, Sessions | sessionId, reason, durationMilliseconds |
 | 8 | `SessionProtocolViolation` | Warning | sessionId, exceptionMessage, suppressedCount |
