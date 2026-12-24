@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
+
 using Assimalign.Cohesion.Database.Language;
 
 namespace Assimalign.Cohesion.Database.Graph.Language;
@@ -72,11 +74,47 @@ public sealed class GqlQueryExpression : GqlExpression
     {
         ArgumentNullException.ThrowIfNull(stages);
         _body = stages;
-        MatchClauses = stages.OfType<GqlMatchStage>().Select(stage => stage.Clause).ToArray();
-        Creates = stages.OfType<GqlInsertStage>().SelectMany(stage => stage.Paths ?? []).ToArray();
-        DeleteVariables = stages.OfType<GqlDeleteStage>().SelectMany(stage => stage.Variables ?? []).ToArray();
-        DetachDelete = stages.OfType<GqlDeleteStage>().Any(stage => stage.Detach);
-        var final = stages.LastOrDefault() as GqlReturnStage;
+        List<GqlMatchClause>? matches = null;
+        List<GqlPathPattern>? creates = null;
+        IReadOnlyList<string>? firstDelete = null;
+        int variableCount = 0;
+        GqlReturnStage? final = null;
+        foreach (var stage in stages)
+        {
+            final = stage as GqlReturnStage;
+            switch (stage)
+            {
+                case GqlMatchStage match:
+                    (matches ??= []).Add(match.Clause);
+                    break;
+                case GqlInsertStage { Paths: { Count: > 0 } paths }:
+                    (creates ??= []).AddRange(paths);
+                    break;
+                case GqlDeleteStage delete:
+                    if (delete.Variables is { Count: > 0 } names)
+                    {
+                        firstDelete ??= names;
+                        variableCount += names.Count;
+                    }
+                    DetachDelete |= delete.Detach;
+                    break;
+            }
+        }
+        MatchClauses = matches?.AsReadOnly() ?? ReadOnlyCollection<GqlMatchClause>.Empty;
+        Creates = creates?.AsReadOnly() ?? ReadOnlyCollection<GqlPathPattern>.Empty;
+        if (firstDelete is null) { DeleteVariables = ReadOnlyCollection<string>.Empty; }
+        else if (firstDelete.Count == variableCount) { DeleteVariables = Array.AsReadOnly(firstDelete.ToArray()); }
+        else
+        {
+            // Only multiple DELETE clauses need another pass. Adding one name after a large
+            // clause can otherwise double the backing array just to hold that last name.
+            var variables = new List<string>(variableCount);
+            foreach (var stage in stages)
+            {
+                if (stage is GqlDeleteStage { Variables: { } names }) { variables.AddRange(names); }
+            }
+            DeleteVariables = variables.AsReadOnly();
+        }
         Projections = final?.Projections ?? [];
         SetQuantifier = final?.SetQuantifier ?? GqlSetQuantifier.All;
         ReturnStar = final?.ReturnStar ?? false;
@@ -118,9 +156,11 @@ public sealed class GqlQueryExpression : GqlExpression
         ? Text ?? base.ToString()! : Internal.GqlPathRenderer.RenderExpression(this);
 
     /// <summary>Gets SET items across all stages in source order.</summary>
-    public IReadOnlyList<GqlSetItem> SetItems => Stages.OfType<GqlSetStage>().SelectMany(stage => stage.Items).ToArray();
+    public IReadOnlyList<GqlSetItem> SetItems =>
+        Array.AsReadOnly(Stages.OfType<GqlSetStage>().SelectMany(stage => stage.Items).ToArray());
     /// <summary>Gets REMOVE items across all stages in source order.</summary>
-    public IReadOnlyList<GqlRemoveItem> RemoveItems => Stages.OfType<GqlRemoveStage>().SelectMany(stage => stage.Items).ToArray();
+    public IReadOnlyList<GqlRemoveItem> RemoveItems =>
+        Array.AsReadOnly(Stages.OfType<GqlRemoveStage>().SelectMany(stage => stage.Items).ToArray());
 
     /// <summary>Gets the query segments separated by explicit NEXT boundaries.</summary>
     public IReadOnlyList<GqlQuerySegment> Segments

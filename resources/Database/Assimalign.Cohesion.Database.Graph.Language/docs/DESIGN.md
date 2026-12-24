@@ -250,7 +250,9 @@ and reports one error. A source that cannot fit is located at the first non-comm
 
 `GqlQueryParser` derives from the shared `QueryParser`, and its `Profile` is
 `GqlLanguageProfile.Instance`. The shared `TokenLexer` supplies graph arrows and punctuation. The
-parser constructs immutable lists/maps in the AST and returns diagnostics on `GqlQueryStatement`.
+parser returns diagnostics on `GqlQueryStatement`. Lists and maps in the parsed tree are immutable.
+If a caller casts one to a mutable interface, attempts to replace, add or remove an item throw
+`NotSupportedException`.
 Its partial files separate the statement, pattern, and scalar-expression grammars. Instances
 serialize concurrent calls and clear their transient state between statements. Shared analyzers run
 through the existing base-class pipeline.

@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
+
 using Assimalign.Cohesion.Database.Language;
 
 namespace Assimalign.Cohesion.Database.Documents.Language;
@@ -26,7 +28,7 @@ public sealed class OqlSelectExpression : OqlQueryExpression
     /// <param name="limit">The optional maximum row count, as a signed integer literal or parameter.</param>
     /// <param name="offset">The optional number of rows to skip, as a signed integer literal or parameter.</param>
     /// <param name="location">The source span.</param>
-    /// <param name="unnest">The ordered array bindings applied before WHERE.</param>
+    /// <param name="unnest">The ordered array bindings applied before WHERE; null takes them from <paramref name="bindings"/>.</param>
     /// <param name="groupAliases">The optional aliases parallel to <paramref name="groupBy"/>; null entries leave terms unnamed.</param>
     /// <param name="groupAs">The optional GROUP AS binding for the array of input binding wrappers.</param>
     /// <param name="bindings">The ordered UNNEST, JOIN and NEST bindings; null uses <paramref name="unnest"/>.</param>
@@ -54,7 +56,9 @@ public sealed class OqlSelectExpression : OqlQueryExpression
         if (windowDefinitions is { Count: > 0 }) { GroupBy = new WindowGrouping(GroupBy, windowDefinitions); }
         Having = having;
         IsDistinct = isDistinct;
-        Unnest = bindings is null ? unnest ?? [] : bindings.OfType<OqlUnnestExpression>().ToArray();
+        Unnest = unnest ?? (bindings is null
+            ? ReadOnlyCollection<OqlUnnestExpression>.Empty
+            : Array.AsReadOnly(bindings.OfType<OqlUnnestExpression>().ToArray()));
     }
 
     /// <summary>Gets whether duplicate projected values are eliminated.</summary>

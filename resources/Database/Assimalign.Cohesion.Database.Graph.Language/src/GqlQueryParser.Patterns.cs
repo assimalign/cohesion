@@ -50,6 +50,7 @@ public sealed partial class GqlQueryParser
     {
         bound = 0;
         var elements = new List<GqlPathElement>();
+        bool parenthesized = false;
         bool needsNode = true;
         do
         {
@@ -77,6 +78,7 @@ public sealed partial class GqlQueryParser
                 { Unsupported("NESTED QUANTIFIER", quantifierStart); }
                 if (!Failed && quantifier is not null && innerBound == 0)
                 { Error("CG00002", ErrorMessages.GqlQueryParserParsePathVoid2, start); }
+                parenthesized = true;
                 elements.Add(new GqlParenthesizedPathPattern(inner, quantifier));
                 bound += innerBound * (quantifier?.Max ?? quantifier?.Min ?? 1);
                 needsNode = false;
@@ -111,9 +113,22 @@ public sealed partial class GqlQueryParser
             { Error("CG00005", ErrorMessages.GqlQueryParserParsePathVoid6, Previous); }
         } while (!Failed);
         if (!Failed && (elements.Count == 0 || needsNode)) { Error("CG00002", ErrorMessages.GqlQueryParserParsePathVoid7, Current); }
-        bool parenthesized = elements.Any(element => element is GqlParenthesizedPathPattern);
-        return new GqlPathPattern(parenthesized ? [] : elements.OfType<GqlPathNode>().Select(element => element.Pattern).ToArray(),
-            parenthesized ? [] : elements.OfType<GqlPathRelationship>().Select(element => element.Pattern).ToArray())
+
+        // A parenthesized segment anywhere in the path suppresses both flat lists. Otherwise
+        // nodes and relationships alternate, even in a prefix ending in a relationship.
+        if (parenthesized || elements.Count == 0)
+        {
+            return new GqlPathPattern(ReadOnlyCollection<GqlNodePattern>.Empty,
+                ReadOnlyCollection<GqlRelationshipPattern>.Empty) { Elements = elements.AsReadOnly() };
+        }
+        var nodes = new GqlNodePattern[(elements.Count + 1) / 2];
+        GqlRelationshipPattern[] relationships = elements.Count == 1 ? [] : new GqlRelationshipPattern[elements.Count / 2];
+        for (int i = 0; i < elements.Count; i++)
+        {
+            if (elements[i] is GqlPathNode node) { nodes[i / 2] = node.Pattern; }
+            else { relationships[i / 2] = ((GqlPathRelationship)elements[i]).Pattern; }
+        }
+        return new GqlPathPattern(Array.AsReadOnly(nodes), Array.AsReadOnly(relationships))
         { Elements = elements.AsReadOnly() };
     }
 
