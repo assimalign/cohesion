@@ -4,6 +4,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
+
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
 public sealed class GraphCatalogDatabaseScopeTests
@@ -17,12 +19,12 @@ public sealed class GraphCatalogDatabaseScopeTests
         await using var session = await own.CreateSessionAsync();
         await using var otherSession = await other.CreateSessionAsync();
         await otherSession.ExecuteAsync("INSERT (:Secret {value: 1})-[:PRIVATE {weight: 2}]->(:Secret)");
-        await GraphSchema.Open(other, otherSession).CreateIndexAsync("Secret", "private_index", "value");
+        await GraphStatements.RunAsync(otherSession, "CREATE INDEX private_index FOR (n:Secret) ON (n.value)");
 
         foreach (string subject in GraphCatalogIntrospectionTests.Subjects)
         {
-            (await GraphCatalogIntrospectionTests.Rows(session, "SHOW " + subject)).ShouldBeEmpty();
-            var otherRows = await GraphCatalogIntrospectionTests.Rows(otherSession, "SHOW " + subject);
+            (await GraphStatements.RowsAsync(session, "SHOW " + subject)).ShouldBeEmpty();
+            var otherRows = await GraphStatements.RowsAsync(otherSession, "SHOW " + subject);
             otherRows.ShouldNotBeEmpty();
             otherRows.All(row => Equals(row[0], "other")).ShouldBeTrue();
             await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync($"SHOW {subject} FROM other"));

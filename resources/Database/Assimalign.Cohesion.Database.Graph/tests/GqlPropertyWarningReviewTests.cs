@@ -11,6 +11,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Transactions.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
@@ -53,9 +54,8 @@ public sealed class GqlPropertyWarningReviewTests
             {
                 var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
                 await using var session = await database.CreateSessionAsync(CancellationToken.None);
-                var schema = GraphSchema.Open(database, session);
-                await schema.SaveLabelAsync(new(Guid.NewGuid(), "Managed", DatabaseObjectOwner.Schema, "schema"), CancellationToken.None);
-                await schema.SaveRelationshipTypeAsync(new(Guid.NewGuid(), "Managed", DatabaseObjectOwner.Schema, "schema"), CancellationToken.None);
+                await session.ExecuteAsync("CREATE LABEL Managed", cancellationToken: CancellationToken.None);
+                await session.ExecuteAsync("CREATE RELATIONSHIP TYPE Managed", cancellationToken: CancellationToken.None);
 
                 // Act / Assert
                 await session.ExecuteAsync(write, cancellationToken: CancellationToken.None);
@@ -166,9 +166,6 @@ public sealed class GqlPropertyWarningReviewTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var writer = await database.CreateSessionAsync(CancellationToken.None);
         await using var observer = await database.CreateSessionAsync(CancellationToken.None);
-        Guid owner = Guid.NewGuid();
-        var schema = GraphSchema.Open(database, writer);
-        if (managed) { await schema.SaveLabelAsync(new(owner, "Managed", DatabaseObjectOwner.Schema, "schema"), CancellationToken.None); }
         await writer.ExecuteAsync(managed ? "INSERT (:Managed)" : "INSERT ()", cancellationToken: CancellationToken.None);
         var request = GraphQueryRequest.FromGql("MATCH (n) RETURN n.present");
         await using var old = await observer.BeginTransactionAsync(IsolationLevel.Snapshot, CancellationToken.None);
@@ -194,7 +191,9 @@ public sealed class GqlPropertyWarningReviewTests
             fresh.Diagnostics.ShouldBeEmpty();
             await foreach (var row in fresh.GetRowsAsync(CancellationToken.None)) { row.GetValue(0).ShouldBe(42L); }
         }
-        if (managed) { (await schema.GetPropertyKeysAsync(owner, CancellationToken.None)).ShouldBeEmpty(); }
+        var keys = await GraphStatements.RowsAsync(writer, "SHOW PROPERTY KEYS", CancellationToken.None);
+        if (managed) { keys.ShouldHaveSingleItem()[4].ShouldBe("present"); }
+        else { keys.ShouldBeEmpty(); }
     }
 
     private static async Task AssertReadAsync(GraphDatabaseSession session, string source, object? expected)

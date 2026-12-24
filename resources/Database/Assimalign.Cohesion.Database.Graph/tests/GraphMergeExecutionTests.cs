@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
@@ -235,7 +236,7 @@ public sealed class GraphMergeExecutionTests
         var db = await engine.CreateDatabaseAsync("patterns");
         await using var session = await db.CreateSessionAsync();
         await session.ExecuteAsync("INSERT (:P {id:0})");
-        await GraphSchema.Open(db, session).CreateIndexAsync("P", "by_id", "id");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_id FOR (n:P) ON (n.id)");
         await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot);
 
         // Act

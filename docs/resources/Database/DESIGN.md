@@ -153,7 +153,7 @@ These are permanent commitments, not MVP scoping — features that contradict th
 - **Code-first is the prime directive.** Application code declares databases on the model engine builder. Database creation and removal belong to the engine API. Wire clients connect to an existing database and have no database-management verbs.
 - **The database is the maximal scope of a statement.** Statements and commands run only in the session's database. No model exposes server or cluster administration through its query or command surface. This boundary keeps application queries independent of reporting databases on the same server.
 - **Each language opts into its clauses.** SQL, OQL and GQL each declare a `QueryLanguageProfile`. The lexer can recognize a keyword even when the parser reports its clause as unsupported (`CK00001`). The three engines test every advertised clause against a live database.
-- **Schema ownership protects definitions.** SQL rejects direct ad-hoc changes to schema-owned definitions. Documents refuses drops and index changes on schema-owned collections. Graph protects schema-owned labels and relationship types. Blob refuses to drop schema-owned containers. KeyValuePair has one implicit key space and no schema owner.
+- **Schema ownership protects definitions.** SQL rejects direct ad-hoc changes to schema-owned definitions. Documents refuses drops and index changes on schema-owned collections. Graph protects the node types, edge types, indexes and constraints owned by a database declaration. Blob refuses to drop schema-owned containers. KeyValuePair has one implicit key space and no schema owner.
 - **Catalog discovery is database-scoped.** SQL exposes read-only [system views](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1) in `INFORMATION_SCHEMA` for standard metadata and `COHESION_SCHEMA` for engine-specific metadata such as indexes and ownership.
 - **Identity is database-scoped.** Authentication and authorization attach to the database, not the server — there are no server-level principals granted across databases. The rejected pattern is the SQL Server-style login-vs-user split: a second principal directory layered on top of the real one, managed forever in parallel. The wire startup already binds `(database, principal)` in one handshake — that is deliberate and stays. Direction for #177 and the `Database.Security` child root: principal stores and authenticator resolution are per-database.
 - **External integration happens through explicit hooks, not shared databases.** Warehouses, ETL, and reporting tools will integrate by tapping purpose-built engine seams (future direction: change-feed/CDC-style hooks on the engines) — never by pointing analytical workloads at operational databases. The hooks are the sanctioned path that keeps the separation principle real when integration pressure arrives. (Future epic; no contracts pre-built.)
@@ -228,8 +228,7 @@ model's record layout on the shared kernel. Both use the model namespace plus
 KeyValuePair keeps index registrations and its entry-space
 format marker in the catalog. SQL and KeyValuePair expose `SqlCatalogException` and
 `KeyValueCatalogException` in their model namespaces. Documents exposes
-`DocumentConstraintViolationException`. The public Graph definition types belong to
-`GraphSchema` and live in `src/ValueObjects/`.
+`DocumentConstraintViolationException`. Graph sessions use GQL statements to declare and inspect the schema.
 
 The dependency direction is engine → Catalog → Storage → shared kernel. Storage
 must use no catalog or engine types, and the catalog must use no engine types.
@@ -424,6 +423,12 @@ and `DROP INDEX` refuse schema-owned targets with `DatabaseObjectLockedException
 later declared scripts can change them. A table and its secondary
 indexes can have different owners. The [ownership rules](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1)
 distinguish a direct index drop from the effects of changing its table.
+
+`Database.Graph.Schema` turns a C# declaration of node types, edge types and indexes
+into GQL commands. [Database.Graph.Schema.Migrations](../../../resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
+registers one script callback. At each start it compares those commands with the graph
+type, indexes and owners exposed by SHOW. The engine runs the differences in Apply
+mode or refuses pending work in Verify mode. The comparison needs no stored history.
 
 The internal `DatabaseAdminEndpointService` uses private Web routes for health, readiness and
 liveness. `DatabaseApplicationContext.GetHealthAsync` reports on engines, databases and the

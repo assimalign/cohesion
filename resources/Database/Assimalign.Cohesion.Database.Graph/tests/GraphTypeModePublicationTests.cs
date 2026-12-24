@@ -6,7 +6,9 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
@@ -23,8 +25,7 @@ public sealed class GraphTypeModePublicationTests
         await using var engine = GraphDatabaseEngine.Create("close-handoff", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
-        await schema.SetGraphTypeAsync(GraphType.Create(), token);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {}", token);
         var ended = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, token);
         await database.Coordinator.RollbackAsync(ended, token);
         int visits = 0;
@@ -34,7 +35,7 @@ public sealed class GraphTypeModePublicationTests
             visits++;
             if (publish)
             {
-                Should.Throw<InvalidOperationException>(() => database.Catalog.TrackGraphTypeMode(ended, null));
+                Should.Throw<InvalidOperationException>(() => database.Catalog.TrackGraphTypeMode(ended, GraphTypeDeclaration.Create()));
             }
             else
             {
@@ -44,12 +45,12 @@ public sealed class GraphTypeModePublicationTests
         };
 
         // Act
-        try { await schema.CloseGraphTypeAsync(token); }
+        try { await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE CLOSED", token); }
         finally { database.Catalog.AfterGraphTypeMutation = null; }
 
         // Assert: both the committed marker and the next data writer observe the close.
         visits.ShouldBe(1);
-        (await schema.GetGraphTypeModeAsync(token)).ShouldBe(GraphTypeMode.Closed);
+        ((await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).SingleOrDefault()?[1]).ShouldBe("CLOSED");
         var refusal = await Should.ThrowAsync<DatabaseException>(async () =>
             await database.CreateNodeAsync(session, [], cancellationToken: token));
         refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03014");
@@ -74,7 +75,7 @@ public sealed class GraphTypeModePublicationTests
 
         // Assert
         refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03013");
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH (:A)-[r:R]->(:B) RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+        (await GraphStatements.RowsAsync(session, "MATCH (:A)-[r:R]->(:B) RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Closed label removal: dependent edge types add no per-write catalog reads")]
@@ -88,11 +89,10 @@ public sealed class GraphTypeModePublicationTests
         {
             var database = await engine.CreateDatabaseAsync("graph" + edgeCount, token);
             await using var session = await database.CreateSessionAsync(token);
-            var schema = GraphSchema.Open(database, session);
-            var type = GraphType.Create([GraphNodeType.Create("A"), GraphNodeType.Create("B")],
-                Enumerable.Range(0, edgeCount).Select(i => GraphEdgeType.Create("R" + i, "A", "B")));
-            await schema.SetGraphTypeAsync(type, token);
-            await schema.CloseGraphTypeAsync(token);
+            var edges = Enumerable.Range(0, edgeCount).Select(i => $"(:A)-[:R{i} =>]->(:B)");
+            await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {" +
+                string.Join(", ", new[] { "(:A =>)", "(:B =>)" }.Concat(edges)) + "}", token);
+            await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE CLOSED", token);
             await database.CreateNodeAsync(session, ["A", "B"], cancellationToken: token);
             int reads = 0;
             long decoded = database.Store.IncidentRecordsDecoded;
@@ -123,7 +123,6 @@ public sealed class GraphTypeModePublicationTests
         await using var engine = GraphDatabaseEngine.Create("reopen", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
         if (setType) { await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(:A =>)} CLOSED", cancellationToken: token); }
         var open = GraphQueryRequest.FromGql("ALTER CURRENT GRAPH TYPE OPEN", null, new GraphQueryLimits { WorkUnits = 1, MemoryBytes = 1 });
 
@@ -132,7 +131,7 @@ public sealed class GraphTypeModePublicationTests
         await session.ExecuteAsync(open, token);
 
         // Assert
-        (await schema.GetGraphTypeModeAsync(token)).ShouldBe(setType ? GraphTypeMode.Open : null);
+        ((await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE", token)).SingleOrDefault()?[1]).ShouldBe(setType ? "OPEN" : null);
         await database.CreateNodeAsync(session, [], cancellationToken: token);
     }
 

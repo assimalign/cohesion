@@ -1,12 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Database.Graph.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph;
 
 /// <summary>
 /// Composes one graph engine: its options, the databases it declares, and its deferred worker
-/// and server factories, for one construction attempt that opens or creates every declared
+/// and server factories, for one construction attempt that provisions every declared
 /// database before it returns.
 /// </summary>
 /// <remarks>
@@ -25,7 +28,7 @@ namespace Assimalign.Cohesion.Database.Graph;
 /// <see cref="AddServer(Action{GraphDatabaseServerOptions})"/> and
 /// <see cref="AddServer(Func{GraphDatabaseEngine, DatabaseServer})"/> products (servers are created
 /// stopped), and composition is frozen; (4) each
-/// declared database is opened, or created when it does not exist, in declaration order; (5) the
+/// declared database is provisioned in declaration order; (5) the
 /// engine is returned. A failure in phases 2 to 4 disposes the engine, with its servers, workers and
 /// open databases, before the build throws.
 /// </para>
@@ -58,6 +61,7 @@ public sealed class GraphDatabaseEngineBuilder
 {
     private readonly DatabaseEngineBuilderState<GraphDatabaseEngine> _state;
     private readonly GraphDatabaseEngineOptions _options = new();
+    private readonly List<GraphDatabaseBuilder> _databases = [];
 
     /// <summary>Initializes a builder for the engine of that name.</summary>
     /// <param name="name">The engine name.</param>
@@ -90,10 +94,11 @@ public sealed class GraphDatabaseEngineBuilder
     public GraphFunctionCollection Functions { get; }
 
     /// <summary>
-    /// Declares a database the engine owns: the build opens it, or creates it when it does not
-    /// exist, before the engine is returned.
+    /// Declares a database the engine owns. The build provisions databases in declaration
+    /// order after attaching workers and servers. By default it creates missing databases.
     /// </summary>
     /// <param name="name">The database name, written once.</param>
+    /// <param name="configure">Configures provisioning at this call. If it throws, this declaration is discarded.</param>
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="ArgumentException">
@@ -110,9 +115,27 @@ public sealed class GraphDatabaseEngineBuilder
     /// The declaration owns the database: the built engine refuses to drop it
     /// (<see cref="DatabaseObjectLockedException"/>, owner decision 56 of 2026-10-09).
     /// </remarks>
-    public GraphDatabaseEngineBuilder AddDatabase(string name)
+    public GraphDatabaseEngineBuilder AddDatabase(string name, Action<GraphDatabaseBuilder>? configure = null)
     {
-        _state.AddDatabase(name);
+        _state.EnsureMutable();
+        DatabaseFileNames.ThrowIfInvalid(name);
+        var databaseName = new DatabaseName(name);
+        foreach (var declared in _databases)
+        {
+            if (declared.Name == databaseName)
+            {
+                throw DatabaseDeclarations.AlreadyDeclared(GraphDatabaseEngine.ModelName, Name, declared.Name);
+            }
+        }
+
+        var database = new GraphDatabaseBuilder(databaseName, _state.EnsureMutable);
+        _databases.Add(database);
+        try { configure?.Invoke(database); }
+        catch
+        {
+            _databases.Remove(database);
+            throw;
+        }
         return this;
     }
 
@@ -184,7 +207,7 @@ public sealed class GraphDatabaseEngineBuilder
     }
 
     /// <summary>
-    /// Builds the engine, then opens or creates every declared database: <see cref="BuildAsync"/>,
+    /// Builds the engine, then provisions every declared database: <see cref="BuildAsync"/>,
     /// bridged on the thread pool, so the caller's synchronization context is never captured.
     /// </summary>
     /// <returns>The operational engine, every declared database open and its servers still stopped.</returns>
@@ -197,7 +220,7 @@ public sealed class GraphDatabaseEngineBuilder
         => Task.Run(async () => await BuildAsync(CancellationToken.None).ConfigureAwait(false)).GetAwaiter().GetResult();
 
     /// <summary>
-    /// Freezes composition, builds the engine with its workers and servers, and opens or creates
+    /// Freezes composition, builds the engine with its workers and servers, and provisions
     /// every declared database before it returns.
     /// </summary>
     /// <param name="cancellationToken">Observed before the engine is created and before each declared database.</param>
@@ -212,7 +235,7 @@ public sealed class GraphDatabaseEngineBuilder
     /// anything is created, and the refusal names the engine.
     /// </exception>
     /// <exception cref="DatabaseException">
-    /// The Unix engine root cannot be tightened automatically (<c>CK06007</c>), or
+    /// A declaration failed to apply or verify, the Unix engine root cannot be tightened automatically (<c>CK06007</c>), or
     /// a declared database's storage format was refused, or opening it failed with corruption
     /// (<c>CK06003</c>) or coded I/O failure (<c>CG06006</c>); the engine was disposed.
     /// </exception>
@@ -235,7 +258,22 @@ public sealed class GraphDatabaseEngineBuilder
         _state.Complete(engine, engine.Compose, GraphDatabaseEngine.ReleaseRefusedWorkerAsync);
 
         // Phase 4: each declared database, in declaration order; a failure disposes the engine.
-        await _state.ProvisionDatabasesAsync(engine, engine.Declare, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var names = new DatabaseName[_databases.Count];
+            for (int i = 0; i < names.Length; i++) { names[i] = _databases[i].Name; }
+            engine.Declare(names);
+            foreach (var database in _databases)
+            {
+                await GraphDeclaredDatabase.ProvisionAsync(engine, database, cancellationToken).ConfigureAwait(false);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        catch (Exception failure) when (failure is not OutOfMemoryException)
+        {
+            await _state.AbortAsync(failure).ConfigureAwait(false);
+            throw;
+        }
 
         // Phase 5.
         return engine;

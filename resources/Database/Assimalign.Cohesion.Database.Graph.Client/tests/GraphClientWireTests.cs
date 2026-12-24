@@ -135,59 +135,24 @@ public sealed class GraphClientWireTests
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
     }
 
-    /// <summary>Schema-owned definitions keep required-property validation and remain unchanged after data writes.</summary>
-    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Schema-owned metadata constrains writes and remains owned")]
-    public async Task ExecuteAsync_SchemaOwnedProperty_ShouldPreserveValidationAndOwnership()
-    {
-        // Arrange
-        await using var harness = await GraphClientTestHarness.StartAsync();
-        Guid labelId = Guid.NewGuid();
-        await using (var session = await harness.Database.CreateSessionAsync(harness.Token))
-        {
-            var schema = GraphSchema.Open(harness.Database, session);
-            await schema.SaveLabelAsync(new(labelId, "Managed"), harness.Token);
-            await schema.SavePropertyKeyAsync(new(labelId, "name", DatabaseType.String, true), harness.Token);
-            await schema.SaveLabelAsync(new(labelId, "Managed", DatabaseObjectOwner.Schema, "Application"), harness.Token);
-        }
-        await using var connection = await harness.Client.ConnectAsync(harness.Token);
-
-        // Act / Assert: data mutation obeys metadata constraints; ownership protects catalog definitions.
-        var error = await Should.ThrowAsync<GraphClientException>(async () =>
-            await connection.ExecuteAsync("INSERT (:Managed {name: 7})", cancellationToken: harness.Token));
-        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Diagnostics.ShouldContain(item => item.Code == "CG03003");
-        error.Message.ShouldNotContain("CG03003:", Case.Sensitive);
-        (await connection.QueryAsync("MATCH (n:Managed) RETURN n.name", cancellationToken: harness.Token)).ShouldBeEmpty();
-        await connection.ExecuteAsync("INSERT (:Managed {name: 'Allowed', extra: TRUE})", cancellationToken: harness.Token);
-        var keys = await connection.QueryAsync("SHOW PROPERTY KEYS", cancellationToken: harness.Token);
-        keys.ShouldHaveSingleItem()["PROPERTY_KEY"].ShouldBe("name");
-        var ownership = await connection.QueryAsync("SHOW OBJECT OWNERSHIP", cancellationToken: harness.Token);
-        ownership.Count.ShouldBe(2);
-        ownership.ShouldAllBe(row => Equals(row[6], "Schema") && Equals(row[7], "Application"));
-        await connection.ExecuteAsync("MATCH (n:Managed) DETACH DELETE n", cancellationToken: harness.Token);
-        (await connection.QueryAsync("SHOW OBJECT OWNERSHIP", cancellationToken: harness.Token)).Count.ShouldBe(2);
-    }
-
     /// <summary>All catalog subjects retain existing metadata types, values, and database scope.</summary>
     [Fact(DisplayName = "Cohesion Test [Graph.Client] - SHOW metadata and database scoping remain unchanged")]
     public async Task QueryAsync_ShowCatalog_ShouldPreserveMetadataAndScope()
     {
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
-        Guid labelId = Guid.NewGuid();
-        Guid typeId = Guid.NewGuid();
         await using (var session = await harness.Database.CreateSessionAsync(harness.Token))
         {
-            var schema = GraphSchema.Open(harness.Database, session);
-            await schema.SaveLabelAsync(new(labelId, "Person"), harness.Token);
-            await schema.SaveRelationshipTypeAsync(new(typeId, "KNOWS"), harness.Token);
-            await schema.SavePropertyKeyAsync(new(labelId, "name", DatabaseType.String, true), harness.Token);
-            await schema.CreateIndexAsync("Person", "by_name", "name", harness.Token);
+            await session.ExecuteAsync("CREATE LABEL Person", cancellationToken: harness.Token);
+            await session.ExecuteAsync("CREATE RELATIONSHIP TYPE KNOWS", cancellationToken: harness.Token);
+            await session.ExecuteAsync("CREATE CONSTRAINT name_type FOR (n:Person) REQUIRE n.name IS :: STRING", cancellationToken: harness.Token);
+            await session.ExecuteAsync("CREATE CONSTRAINT name_required FOR (n:Person) REQUIRE n.name IS NOT NULL", cancellationToken: harness.Token);
+            await session.ExecuteAsync("CREATE INDEX by_name FOR (n:Person) ON (n.name)", cancellationToken: harness.Token);
         }
         var other = await harness.Engine.CreateDatabaseAsync("other", harness.Token);
         await using (var session = await other.CreateSessionAsync(harness.Token))
         {
-            await GraphSchema.Open(other, session).SaveLabelAsync(new(Guid.NewGuid(), "Hidden"), harness.Token);
+            await session.ExecuteAsync("CREATE LABEL Hidden", cancellationToken: harness.Token);
         }
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
 
@@ -195,6 +160,11 @@ public sealed class GraphClientWireTests
         var labels = await connection.QueryAsync("SHOW LABELS", cancellationToken: harness.Token);
         labels.Columns.Select(column => column.Name).ShouldBe(["DATABASE_NAME", "LABEL_ID", "LABEL_NAME"]);
         labels.Columns[1].Type.ShouldBe(DatabaseType.Guid);
+        var labelId = (Guid)labels.ShouldHaveSingleItem()[1]!;
+        var typeId = (Guid)(await connection.QueryAsync("SHOW RELATIONSHIP TYPES", cancellationToken: harness.Token)).ShouldHaveSingleItem()[1]!;
+        labelId.ShouldNotBe(Guid.Empty);
+        typeId.ShouldNotBe(Guid.Empty);
+        typeId.ShouldNotBe(labelId);
         labels.ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { "graph", labelId, "Person" });
         (await connection.QueryAsync("SHOW RELATIONSHIP TYPES", cancellationToken: harness.Token))
             .ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { "graph", typeId, "KNOWS" });
@@ -202,7 +172,13 @@ public sealed class GraphClientWireTests
             .ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { "graph", "LABEL", labelId, "Person", "name", "String", true });
         (await connection.QueryAsync("SHOW INDEXES", cancellationToken: harness.Token))
             .ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { "graph", labelId, "Person", "by_name", "name", false, "EXACT", "NODE", null, null, null });
-        (await connection.QueryAsync("SHOW OBJECT OWNERSHIP", cancellationToken: harness.Token)).Count.ShouldBe(4);
+        var ownership = await connection.QueryAsync("SHOW OBJECT OWNERSHIP", cancellationToken: harness.Token);
+        ownership.Select(row => row.ToArray()).ShouldBe(new object?[][]
+        {
+            ["graph", "LABEL", labelId, "Person", "CONSTRAINT", "name_required", "Adhoc", null],
+            ["graph", "LABEL", labelId, "Person", "CONSTRAINT", "name_type", "Adhoc", null],
+            ["graph", "LABEL", labelId, "Person", "INDEX", "by_name", "Adhoc", null],
+        });
         var error = await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.QueryAsync("SHOW LABELS FROM other", cancellationToken: harness.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);

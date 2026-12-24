@@ -79,7 +79,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
 
         var recovery = recover ? Coordinator.AnalyzeAndScrub() : null;
-        Catalog = GraphCatalog.Open(storage, Coordinator);
+        Catalog = GraphCatalog.Open(storage, Coordinator, name.ToString());
         Store = GraphStore.Open(storage, Coordinator);
         Store.AnalyzeText = AnalyzeText;
         Store.ReadPointKey = (name, snapshot, record) =>
@@ -719,39 +719,26 @@ public sealed partial class GraphDatabase : DatabaseInstance
 
     private async ValueTask ValidatePropertiesAsync(Guid definition, string owner, IReadOnlyDictionary<string, object?>? properties, GraphOperation operation, CancellationToken token, bool deferRequired = false)
     {
-        var keys = ValidateIndependentProperties(definition, owner, properties, operation, deferRequired);
-        // Discovery records untyped keys; explicitly supplied metadata can constrain them.
-        var knownKeys = keys.Select(key => key.Name).ToHashSet(StringComparer.Ordinal);
-        bool? schemaOwned = null;
-        foreach (var property in properties ?? new Dictionary<string, object?>())
+        ValidateConstraints(definition, owner, properties, operation, deferRequired);
+        if (properties is null) { return; }
+        foreach (var property in properties)
         {
-            if (!knownKeys.Contains(property.Key))
+            if (!Catalog.HasPropertyKey(definition, property.Key, operation.Context.Snapshot))
             {
-                // Schema-owned definitions remain closed to ad-hoc metadata changes.
-                schemaOwned ??= Catalog.FindLabel(definition, operation.Context.Snapshot)?.Owner == DatabaseObjectOwner.Schema ||
-                    Catalog.FindRelationshipType(definition, operation.Context.Snapshot)?.Owner == DatabaseObjectOwner.Schema;
-                if (!schemaOwned.Value)
-                {
-                    await Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(definition, property.Key), operation.Context, token).ConfigureAwait(false);
-                }
-                else
-                {
-                    await Catalog.DiscoverPropertyKeyAsync(property.Key, operation.Context, token).ConfigureAwait(false);
-                }
+                await Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(definition, property.Key), operation.Context, token).ConfigureAwait(false);
             }
         }
     }
 
-    private IReadOnlyList<GraphPropertyKeyMetadata> ValidateIndependentProperties(Guid definition, string owner,
+    private void ValidateConstraints(Guid definition, string owner,
         IReadOnlyDictionary<string, object?>? properties, GraphOperation operation, bool deferRequired)
     {
-        var keys = Catalog.GetPropertyKeys(definition, operation.Context.Snapshot);
-        if (!keys.SequenceEqual(Catalog.GetPropertyKeys(definition, LatestSnapshot(operation.Context)))) { DatabaseTransactionAbortedException.ThrowGraphConflict(); }
-        foreach (var key in keys)
+        var rules = Catalog.GetConstraints(definition, operation.Context.Snapshot);
+        if (!rules.SequenceEqual(Catalog.GetConstraints(definition, LatestSnapshot(operation.Context)))) { DatabaseTransactionAbortedException.ThrowGraphConflict(); }
+        foreach (var rule in rules)
         {
-            GraphNumberAssignment.Validate(properties, owner, key.Name, key.Type, !deferRequired && key.Required);
+            GraphNumberAssignment.Validate(properties, owner, rule.PropertyKey, rule.Type, !deferRequired && rule.Type is null);
         }
-        return keys;
     }
 
     internal static DatabaseType TypeOf(object? value) => value switch
@@ -764,8 +751,6 @@ public sealed partial class GraphDatabase : DatabaseInstance
         DatabaseGeometry or DatabaseGeography or Array => throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.PropertyKindUnsupported),
         _ => throw DatabaseException.CreateEngineFailure("CG03003", ErrorMessages.GraphDatabaseTypeOfDatabase),
     };
-
-    internal static bool SupportsPropertyType(DatabaseType type) => GraphPropertyType.Supports(type);
 
     /// <inheritdoc />
     protected override ValueTask<DatabaseSession> CreateSessionCoreAsync(CancellationToken cancellationToken)

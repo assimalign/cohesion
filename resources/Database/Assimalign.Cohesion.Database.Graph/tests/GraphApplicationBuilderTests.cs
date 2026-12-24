@@ -9,6 +9,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
@@ -212,6 +213,44 @@ public sealed class GraphApplicationBuilderTests
         engine.TryGetDatabase("social", out GraphDatabase? _).ShouldBeTrue();
         refusal.Operation.ShouldBe("DROP DATABASE");
         refusal.Message.ShouldStartWith("Graph engine 'graph-declared' declares database 'social'", Case.Sensitive);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Application build provisions a graph and verifies it on restart")]
+    public async Task AddGraphEngine_DeclaredScript_ShouldApplyThenVerify()
+    {
+        // Arrange
+        string root = Path.Combine(Path.GetTempPath(), "graph-application-" + Guid.NewGuid().ToString("N"));
+        var observed = new List<int>();
+        GraphDatabaseEngine Build(GraphProvisioningMode mode)
+        {
+            var builder = new RecordingBuilder();
+            builder.AddGraphEngine("inventory", graph =>
+            {
+                graph.Options.RootPath = root;
+                graph.AddDatabase("shop", database =>
+                {
+                    database.Provisioning = mode;
+                    database.Script(async (reader, token) =>
+                    {
+                        var indexes = await GraphStatements.RowsAsync(reader, "SHOW INDEXES", token);
+                        observed.Add(indexes.Count);
+                        return indexes.Count == 0 ? ["CREATE INDEX prices FOR (n:Item) ON (n.price)"] : [];
+                    });
+                });
+            });
+            return (GraphDatabaseEngine)builder.Factory.ShouldNotBeNull()(new RecordingContext());
+        }
+        try
+        {
+            // Act
+            await using (var first = Build(GraphProvisioningMode.Apply)) { }
+            await using var second = Build(GraphProvisioningMode.Verify);
+
+            // Assert
+            observed.ShouldBe([0, 1]);
+            second.TryGetDatabase("shop", out _).ShouldBeTrue();
+        }
+        finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - AddGraphEngine: a declared name the model refuses fails the verb's factory before the engine exists")]

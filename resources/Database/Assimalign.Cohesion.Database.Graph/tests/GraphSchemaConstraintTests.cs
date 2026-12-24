@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -27,25 +28,28 @@ public sealed class GraphSchemaConstraintTests
         await using var engine = GraphDatabaseEngine.Create("constraints", new());
         var database = await engine.CreateDatabaseAsync("graph");
         await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
-        var id = Guid.NewGuid();
-        if (relationship) { await schema.SaveRelationshipTypeAsync(new(id, "T")); }
-        else { await schema.SaveLabelAsync(new(id, "N")); }
+        string target = relationship ? "()-[n:T]-()" : "(n:N)";
+        if (relationship) { await GraphStatements.RunAsync(session, "CREATE RELATIONSHIP TYPE T"); }
+        else { await GraphStatements.RunAsync(session, "CREATE LABEL N"); }
         string pattern = relationship ? "(a)-[:T {p:'bad'}]->(a)" : "(:N {p:'bad'})";
         await session.ExecuteAsync("INSERT " + pattern);
-        var rule = new GraphConstraintMetadata(id, "rule", existence ? "missing" : "p", existence ? null : DatabaseType.Int64);
+        var owner = (await GraphStatements.RowsAsync(session, relationship ? "SHOW RELATIONSHIP TYPES" : "SHOW LABELS")).ShouldHaveSingleItem();
+        string rule = $"CREATE CONSTRAINT rule FOR {target} REQUIRE n." + (existence ? "missing IS NOT NULL" : "p IS :: INT64");
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () => await schema.CreateConstraintAsync(rule));
+        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(rule));
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
-        (await schema.GetConstraintsAsync()).ShouldBeEmpty();
-        if (existence) { (await schema.GetPropertyKeysAsync(id)).ShouldNotContain(item => item.Name == "missing"); }
+        (await GraphStatements.RowsAsync(session, "SHOW CONSTRAINTS")).ShouldBeEmpty();
+        if (existence) { (await GraphStatements.RowsAsync(session, "SHOW PROPERTY KEYS")).ShouldNotContain(item => Equals(item[4], "missing")); }
         await session.ExecuteAsync(relationship ? "MATCH ()-[r:T]->() SET r.p=1, r.missing=TRUE" : "MATCH (n:N) SET n.p=1, n.missing=TRUE");
-        await schema.CreateConstraintAsync(rule);
-        (await schema.FindConstraintAsync("rule")).ShouldBe(rule);
-        (await schema.GetConstraintsAsync()).ShouldHaveSingleItem().ShouldBe(rule);
+        await session.ExecuteAsync(rule);
+        (await GraphStatements.RowsAsync(session, "SHOW CONSTRAINTS")).ShouldHaveSingleItem().ShouldBe(new object?[]
+        {
+            "graph", relationship ? "RELATIONSHIP TYPE" : "LABEL", owner[1], owner[2],
+            "rule", existence ? "missing" : "p", existence ? null : "Int64", existence
+        });
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Constraints: CREATE SET REMOVE MERGE and DELETE share enforcement")]
@@ -68,14 +72,12 @@ public sealed class GraphSchemaConstraintTests
         await using var engine = GraphDatabaseEngine.Create("constraints", new());
         var database = await engine.CreateDatabaseAsync("graph");
         await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
-        Guid label = Guid.NewGuid(), type = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(label, "N"));
-        await schema.SaveRelationshipTypeAsync(new(type, "T"));
-        foreach (var (id, prefix) in new[] { (label, "node"), (type, "edge") })
+        await GraphStatements.RunAsync(session, "CREATE LABEL N");
+        await GraphStatements.RunAsync(session, "CREATE RELATIONSHIP TYPE T");
+        foreach (var (target, prefix) in new[] { ("(n:N)", "node"), ("()-[n:T]-()", "edge") })
         {
-            await schema.CreateConstraintAsync(new(id, prefix + "_type", "p", DatabaseType.Int64));
-            await schema.CreateConstraintAsync(new(id, prefix + "_exists", "p"));
+            await session.ExecuteAsync($"CREATE CONSTRAINT {prefix}_type FOR {target} REQUIRE n.p IS :: INT64");
+            await session.ExecuteAsync($"CREATE CONSTRAINT {prefix}_exists FOR {target} REQUIRE n.p IS NOT NULL");
         }
         await session.ExecuteAsync("INSERT (a:N {k:1,p:1})-[:T {p:1}]->(a)");
 
@@ -84,11 +86,11 @@ public sealed class GraphSchemaConstraintTests
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH (n:N) RETURN n.p")).ShouldHaveSingleItem()[0].ShouldBe(1L);
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH ()-[r:T]->() RETURN r.p")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+        (await GraphStatements.RowsAsync(session, "MATCH (n:N) RETURN n.p")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+        (await GraphStatements.RowsAsync(session, "MATCH ()-[r:T]->() RETURN r.p")).ShouldHaveSingleItem()[0].ShouldBe(1L);
         await session.ExecuteAsync("MATCH (n:N) DETACH DELETE n");
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH (n) RETURN n")).ShouldBeEmpty();
-        (await schema.GetConstraintsAsync()).Count.ShouldBe(4);
+        (await GraphStatements.RowsAsync(session, "MATCH (n) RETURN n")).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW CONSTRAINTS")).Count.ShouldBe(4);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Constraints: typed creates and stale Snapshot writes cannot bypass a new rule")]
@@ -99,11 +101,9 @@ public sealed class GraphSchemaConstraintTests
         var database = await engine.CreateDatabaseAsync("graph");
         await using var writer = await database.CreateSessionAsync();
         await using var stale = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, writer);
-        Guid id = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(id, "N"));
+        await GraphStatements.RunAsync(writer, "CREATE LABEL N");
         await using var transaction = await stale.BeginTransactionAsync(IsolationLevel.Snapshot);
-        await schema.CreateConstraintAsync(new(id, "required", "p"));
+        await GraphStatements.RunAsync(writer, "CREATE CONSTRAINT required FOR (n:N) REQUIRE n.p IS NOT NULL");
 
         // Act / Assert
         var conflict = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await database.CreateNodeAsync(stale, ["N"]));
@@ -112,9 +112,8 @@ public sealed class GraphSchemaConstraintTests
         var refused = await Should.ThrowAsync<DatabaseException>(async () => await database.CreateNodeAsync(writer, ["N"]));
         refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         var node = await database.CreateNodeAsync(writer, ["N"], new Dictionary<string, object?> { ["p"] = 1L });
-        await schema.SaveRelationshipTypeAsync(new(Guid.NewGuid(), "T"));
-        Guid type = (await schema.GetRelationshipTypesAsync()).ShouldHaveSingleItem().Id;
-        await schema.CreateConstraintAsync(new(type, "edge_required", "p"));
+        await GraphStatements.RunAsync(writer, "CREATE RELATIONSHIP TYPE T");
+        await GraphStatements.RunAsync(writer, "CREATE CONSTRAINT edge_required FOR ()-[n:T]-() REQUIRE n.p IS NOT NULL");
         var edgeFailure = await Should.ThrowAsync<DatabaseException>(async () => await database.CreateRelationshipAsync(writer, node.Id, node.Id, "T"));
         edgeFailure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         await database.CreateRelationshipAsync(writer, node.Id, node.Id, "T", new Dictionary<string, object?> { ["p"] = true });
@@ -130,12 +129,10 @@ public sealed class GraphSchemaConstraintTests
         var database = await engine.CreateDatabaseAsync("graph", timeout.Token);
         await using var writer = await database.CreateSessionAsync(timeout.Token);
         await using var ddl = await database.CreateSessionAsync(timeout.Token);
-        var schema = GraphSchema.Open(database, ddl);
-        Guid id = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(id, "N"), timeout.Token);
+        await GraphStatements.RunAsync(ddl, "CREATE LABEL N", timeout.Token);
         await using var transaction = await writer.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
         await database.CreateNodeAsync(writer, ["N"], cancellationToken: timeout.Token);
-        var queued = schema.CreateConstraintAsync(new(id, "required", "p"), timeout.Token).AsTask();
+        var queued = GraphStatements.RunAsync(ddl, "CREATE CONSTRAINT required FOR (n:N) REQUIRE n.p IS NOT NULL", timeout.Token).AsTask();
         queued.IsCompleted.ShouldBeFalse();
 
         // Act
@@ -144,8 +141,8 @@ public sealed class GraphSchemaConstraintTests
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
-        (await schema.GetConstraintsAsync(timeout.Token)).ShouldBeEmpty();
-        (await GraphCatalogIntrospectionTests.Rows(ddl, "MATCH (n:N) RETURN n")).Count.ShouldBe(1);
+        (await GraphStatements.RowsAsync(ddl, "SHOW CONSTRAINTS", timeout.Token)).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(ddl, "MATCH (n:N) RETURN n")).Count.ShouldBe(1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Constraints: named drops preserve other names and independent property rules")]
@@ -155,28 +152,29 @@ public sealed class GraphSchemaConstraintTests
         await using var engine = GraphDatabaseEngine.Create("constraints", new());
         var database = await engine.CreateDatabaseAsync("graph");
         await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
-        Guid label = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(label, "N"));
-        await schema.CreateConstraintAsync(new(label, "type", "p", DatabaseType.Int64));
-        await schema.CreateConstraintAsync(new(label, "exists", "p"));
+        await GraphStatements.RunAsync(session, "CREATE LABEL N");
+        await GraphStatements.RunAsync(session, "CREATE CONSTRAINT type FOR (n:N) REQUIRE n.p IS :: INT64");
+        await GraphStatements.RunAsync(session, "CREATE CONSTRAINT exists FOR (n:N) REQUIRE n.p IS NOT NULL");
         await session.ExecuteAsync("INSERT (:N {p:1})");
 
         // Act / Assert: dropping existence keeps the type rule, and dropping type keeps existence.
-        await schema.DropConstraintAsync("exists");
+        await GraphStatements.RunAsync(session, "DROP CONSTRAINT exists");
         await session.ExecuteAsync("MATCH (n:N) REMOVE n.p");
         await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MATCH (n:N) SET n.p='bad'"));
         await session.ExecuteAsync("MATCH (n:N) SET n.p=2");
-        await schema.CreateConstraintAsync(new(label, "exists", "p"));
-        await schema.DropConstraintAsync("type");
+        await GraphStatements.RunAsync(session, "CREATE CONSTRAINT exists FOR (n:N) REQUIRE n.p IS NOT NULL");
+        await GraphStatements.RunAsync(session, "DROP CONSTRAINT type");
         await session.ExecuteAsync("MATCH (n:N) SET n.p='valid'");
         await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MATCH (n:N) REMOVE n.p"));
-        await schema.SavePropertyKeyAsync(new(label, "p", DatabaseType.String, true));
-        await schema.DropConstraintAsync("exists");
-        (await schema.GetConstraintsAsync()).ShouldBeEmpty();
-        (await schema.GetPropertyKeysAsync(label)).ShouldHaveSingleItem().ShouldBe(new(label, "p", DatabaseType.String, true));
-        await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MATCH (n:N) REMOVE n.p"));
-        var missing = await Should.ThrowAsync<DatabaseException>(async () => await schema.DropConstraintAsync("exists"));
+        await session.ExecuteAsync("CREATE CONSTRAINT string_rule FOR (n:N) REQUIRE n.p IS :: STRING");
+        await GraphStatements.RunAsync(session, "DROP CONSTRAINT exists");
+        (await GraphStatements.RowsAsync(session, "SHOW CONSTRAINTS")).ShouldHaveSingleItem()[4].ShouldBe("string_rule");
+        var label = (await GraphStatements.RowsAsync(session, "SHOW LABELS")).ShouldHaveSingleItem()[1];
+        (await GraphStatements.RowsAsync(session, "SHOW PROPERTY KEYS")).ShouldHaveSingleItem()
+            .ShouldBe(new object?[] { "graph", "LABEL", label, "N", "p", "String", false });
+        await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MATCH (n:N) SET n.p=1"));
+        await session.ExecuteAsync("MATCH (n:N) REMOVE n.p");
+        var missing = await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, "DROP CONSTRAINT exists"));
         missing.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG01021");
     }
 
@@ -187,37 +185,37 @@ public sealed class GraphSchemaConstraintTests
         await using var engine = GraphDatabaseEngine.Create("names", new());
         var database = await engine.CreateDatabaseAsync("graph");
         await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
-        Guid a = Guid.NewGuid(), b = Guid.NewGuid(), t = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(a, "A"));
-        await schema.SaveLabelAsync(new(b, "B"));
-        await schema.SaveRelationshipTypeAsync(new(t, "T"));
-        await schema.CreateIndexAsync("A", "shared", "p");
+        await GraphStatements.RunAsync(session, "CREATE LABEL A");
+        await GraphStatements.RunAsync(session, "CREATE LABEL B");
+        await GraphStatements.RunAsync(session, "CREATE RELATIONSHIP TYPE T");
+        await GraphStatements.RunAsync(session, "CREATE INDEX shared FOR (n:A) ON (n.p)");
+        var b = (await GraphStatements.RowsAsync(session, "SHOW LABELS")).Single(row => Equals(row[2], "B"))[1];
+        var t = (await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES")).ShouldHaveSingleItem()[1];
 
         // Act / Assert
         foreach (Func<ValueTask> duplicate in new Func<ValueTask>[]
         {
-            () => schema.CreateIndexAsync("A", "shared", "p"),
-            () => schema.CreateIndexAsync("B", "shared", "p"),
-            () => schema.CreateConstraintAsync(new(t, "shared", "p")),
+            () => GraphStatements.RunAsync(session, "CREATE INDEX shared FOR (n:A) ON (n.p)"),
+            () => GraphStatements.RunAsync(session, "CREATE INDEX shared FOR (n:B) ON (n.p)"),
+            () => GraphStatements.RunAsync(session, "CREATE CONSTRAINT shared FOR ()-[n:T]-() REQUIRE n.p IS NOT NULL"),
         })
         {
             var error = await Should.ThrowAsync<DatabaseException>(async () => await duplicate());
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03008");
         }
-        await schema.DropIndexAsync("shared");
-        await schema.CreateConstraintAsync(new(t, "shared", "p"));
-        await schema.CreateConstraintAsync(new(a, "Shared", "p"));
-        var collision = await Should.ThrowAsync<DatabaseException>(async () => await schema.CreateIndexAsync("B", "shared", "q"));
+        await GraphStatements.RunAsync(session, "DROP INDEX shared");
+        await GraphStatements.RunAsync(session, "CREATE CONSTRAINT shared FOR ()-[n:T]-() REQUIRE n.p IS NOT NULL");
+        await GraphStatements.RunAsync(session, "CREATE CONSTRAINT Shared FOR (n:A) REQUIRE n.p IS NOT NULL");
+        var collision = await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, "CREATE INDEX shared FOR (n:B) ON (n.q)"));
         collision.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03008");
-        (await schema.FindIndexAsync("shared")).ShouldBeNull();
-        (await schema.FindConstraintAsync("shared")).ShouldNotBeNull().DefinitionId.ShouldBe(t);
-        await schema.DropConstraintAsync("shared");
-        await schema.CreateIndexAsync("B", "shared", "q");
-        (await schema.FindIndexAsync("shared")).ShouldNotBeNull().DefinitionIds.ShouldHaveSingleItem().ShouldBe(b);
-        (await schema.GetIndexesAsync()).ShouldHaveSingleItem();
-        await schema.DropIndexAsync("shared");
-        var missing = await Should.ThrowAsync<DatabaseException>(async () => await schema.DropIndexAsync("shared"));
+        ((await GraphStatements.RowsAsync(session, "SHOW INDEXES")).SingleOrDefault(row => Equals(row[3], "shared"))).ShouldBeNull();
+        ((await GraphStatements.RowsAsync(session, "SHOW CONSTRAINTS")).SingleOrDefault(row => Equals(row[4], "shared"))).ShouldNotBeNull()[2].ShouldBe(t);
+        await GraphStatements.RunAsync(session, "DROP CONSTRAINT shared");
+        await GraphStatements.RunAsync(session, "CREATE INDEX shared FOR (n:B) ON (n.q)");
+        ((await GraphStatements.RowsAsync(session, "SHOW INDEXES")).SingleOrDefault(row => Equals(row[3], "shared"))).ShouldNotBeNull()[1].ShouldBe(b);
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldHaveSingleItem();
+        await GraphStatements.RunAsync(session, "DROP INDEX shared");
+        var missing = await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, "DROP INDEX shared"));
         missing.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG01021");
     }
 
@@ -228,25 +226,19 @@ public sealed class GraphSchemaConstraintTests
         await using var engine = GraphDatabaseEngine.Create("constraints", new());
         var database = await engine.CreateDatabaseAsync("graph");
         await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
-        Guid id = Guid.NewGuid();
-        await schema.SaveLabelAsync(new(id, "N"));
-        await schema.CreateConstraintAsync(new(id, "type", "p", DatabaseType.Int64));
+        await GraphStatements.RunAsync(session, "CREATE LABEL N");
+        await GraphStatements.RunAsync(session, "CREATE CONSTRAINT type FOR (n:N) REQUIRE n.p IS :: INT64");
 
         // Act / Assert
-        var unsupported = await Should.ThrowAsync<DatabaseException>(async () => await schema.CreateConstraintAsync(new(id, "unsupported", "q", DatabaseType.Guid)));
-        unsupported.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         foreach (var type in new[] { DatabaseType.Int64, DatabaseType.String })
         {
-            var error = await Should.ThrowAsync<DatabaseException>(async () => await schema.CreateConstraintAsync(new(id, "other", "p", type)));
+            var error = await Should.ThrowAsync<DatabaseException>(async () =>
+                await session.ExecuteAsync($"CREATE CONSTRAINT other FOR (n:N) REQUIRE n.p IS :: {type.ToString().ToUpperInvariant()}"));
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03009");
         }
-        var property = await Should.ThrowAsync<DatabaseException>(async () => await schema.SavePropertyKeyAsync(new(id, "p", DatabaseType.String)));
-        property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03009");
+        (await GraphStatements.RowsAsync(session, "SHOW LABELS")).ShouldHaveSingleItem()[2].ShouldBe("N");
         await session.ExecuteAsync("INSERT (:N), (:N {p:NULL})");
-        await schema.SaveLabelAsync(new(id, "N", DatabaseObjectOwner.Schema, "managed"));
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await schema.DropConstraintAsync("type"));
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await schema.CreateConstraintAsync(new(id, "required", "p")));
+        (await GraphStatements.RowsAsync(session, "SHOW CONSTRAINTS")).ShouldHaveSingleItem()[4].ShouldBe("type");
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Schema names: a queued creator rechecks global reservations after commit or rollback")]
@@ -266,13 +258,11 @@ public sealed class GraphSchemaConstraintTests
         var database = await engine.CreateDatabaseAsync("graph", timeout.Token);
         await using var first = await database.CreateSessionAsync(timeout.Token);
         await using var second = await database.CreateSessionAsync(timeout.Token);
-        var one = GraphSchema.Open(database, first);
-        var two = GraphSchema.Open(database, second);
-        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
-        await one.SaveLabelAsync(new(a, "A"), timeout.Token);
-        await one.SaveLabelAsync(new(b, "B"), timeout.Token);
+        await GraphStatements.RunAsync(first, "CREATE LABEL A", timeout.Token);
+        await GraphStatements.RunAsync(first, "CREATE LABEL B", timeout.Token);
+        Guid a = (Guid)(await GraphStatements.RowsAsync(first, "SHOW LABELS", timeout.Token)).Single(row => Equals(row[2], "A"))[1]!;
         await using var transaction = await first.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
-        // Stage substrate metadata directly: public schema operations now require autocommit.
+        // Stage the reservation directly so the other session queues behind an uncommitted name.
         await database.LockWriterAsync(transaction.Context, timeout.Token);
         if (firstIndex)
         {
@@ -280,8 +270,8 @@ public sealed class GraphSchemaConstraintTests
             await database.Store.CreateIndexAsync("A", "p", transaction.Context, timeout.Token);
         }
         else { await database.Catalog.CreateConstraintAsync(new(a, "shared", "p"), transaction.Context, timeout.Token); }
-        var queued = (secondIndex ? two.CreateIndexAsync("B", "shared", "p", timeout.Token)
-            : two.CreateConstraintAsync(new(b, "shared", "p"), timeout.Token)).AsTask();
+        var queued = (secondIndex ? GraphStatements.RunAsync(second, "CREATE INDEX shared FOR (n:B) ON (n.p)", timeout.Token)
+            : GraphStatements.RunAsync(second, "CREATE CONSTRAINT shared FOR (n:B) REQUIRE n.p IS NOT NULL", timeout.Token)).AsTask();
         queued.IsCompleted.ShouldBeFalse();
 
         // Act
@@ -295,7 +285,7 @@ public sealed class GraphSchemaConstraintTests
 
         // Assert
         bool expectIndex = rollback ? secondIndex : firstIndex;
-        (await two.GetIndexesAsync(timeout.Token)).Count.ShouldBe(expectIndex ? 1 : 0);
-        (await two.GetConstraintsAsync(timeout.Token)).Count.ShouldBe(expectIndex ? 0 : 1);
+        (await GraphStatements.RowsAsync(second, "SHOW INDEXES", timeout.Token)).Count.ShouldBe(expectIndex ? 1 : 0);
+        (await GraphStatements.RowsAsync(second, "SHOW CONSTRAINTS", timeout.Token)).Count.ShouldBe(expectIndex ? 0 : 1);
     }
 }

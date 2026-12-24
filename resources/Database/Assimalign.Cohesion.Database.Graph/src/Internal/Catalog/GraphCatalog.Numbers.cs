@@ -30,7 +30,7 @@ internal sealed partial class GraphCatalog
         }
     }
 
-    internal void ProposeNumbers(TransactionContext context, GraphTypeDeclaration? previous, GraphTypeDeclaration? next)
+    internal void ProposeNumbers(TransactionContext context, GraphTypeDeclaration? previous, GraphTypeDeclaration next)
     {
         // The database writer lock serializes proposals. Build the new immutable
         // directory outside the catalog monitor, then check for session teardown.
@@ -52,7 +52,7 @@ internal sealed partial class GraphCatalog
 
     private void TrackPropertyRule(TransactionContext context, CatalogRecord record, bool add)
     {
-        if (record.PropertyRule is not { Type: { } type } property || !GraphNumberRules.Numeric(type)) { return; }
+        if (record.Constraint is not { Type: { } type } property || !GraphNumberRules.Numeric(type)) { return; }
         lock (_sync)
         {
             EnsureActive(context);
@@ -60,11 +60,11 @@ internal sealed partial class GraphCatalog
         }
     }
 
-    private GraphNumberRules ChangePropertyRule(GraphNumberRules rules, GraphPropertyKeyMetadata property, bool add)
+    private GraphNumberRules ChangePropertyRule(GraphNumberRules rules, GraphConstraintMetadata property, bool add)
     {
         if (!_definitions.TryGetValue(property.DefinitionId, out var keys)) { return rules; }
         // SaveDefinitionAsync enforces one immutable (kind, name) per identity.
         var owner = keys.First();
-        return rules.Change(owner.Kind == 2, owner.Name, property.Name, property.Type!.Value, add);
+        return rules.Change(owner.Kind == 2, owner.Name, property.PropertyKey, property.Type!.Value, add);
     }
 }

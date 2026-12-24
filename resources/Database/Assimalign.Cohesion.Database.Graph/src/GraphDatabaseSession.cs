@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Graph;
 
 /// <summary>
 /// A graph session: runs GQL statements, the database's typed node and relationship operations
-/// and <see cref="GraphSchema"/> operations one at a time, in autocommit or in its explicit
+/// and schema statements one at a time, in autocommit or in its explicit
 /// transaction.
 /// </summary>
 /// <remarks>
@@ -59,11 +59,14 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
     // one at a time, so there is at most one.
     private GraphOperation? _operation;
 
-    internal GraphDatabaseSession(GraphDatabase database)
+    internal GraphDatabaseSession(GraphDatabase database, DatabaseObjectOwner actingOwner = DatabaseObjectOwner.Adhoc)
         : base(database)
     {
         _database = database;
+        ActingOwner = actingOwner;
     }
+
+    internal DatabaseObjectOwner ActingOwner { get; }
 
     /// <summary>
     /// Gets the graph database this session is scoped to.
@@ -356,7 +359,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
             await AbortTransactionAsync(error).ConfigureAwait(false);
             throw error;
         }
-        return await GraphSchema.Open(_database, this).ExecuteDdlAsync(command, request.Parameters,
+        return await new GraphSchemaExecutor(this).ExecuteAsync(command, request.Parameters,
             request.Limits, request.Statement.GqlExpression.Location, token).ConfigureAwait(false);
     }
 
@@ -486,6 +489,8 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
         long work = limits?.WorkUnits ?? options.QueryWorkBudget;
         if (memory <= 0 || work <= 0 || memory > options.QueryMemoryBudget || work > options.QueryWorkBudget)
         { throw new GraphPlanningException("CG08021", ErrorMessages.QueryLimitsInvalid, location); }
+        // The build controls its own work. Conversions still have to fit the memory grant.
+        if (ActingOwner == DatabaseObjectOwner.Schema) { work = long.MaxValue; }
         return operation.QueryBudget = LastStatementMetrics = new GraphPlanExecutor.ExpansionBudget(work, memory, _queryMemoryPool);
     }
 

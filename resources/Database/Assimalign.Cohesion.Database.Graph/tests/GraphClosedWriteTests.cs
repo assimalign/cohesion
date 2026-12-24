@@ -55,7 +55,7 @@ public sealed class GraphClosedWriteTests
             // Act
             await using var snapshot = await BeginAsync();
             const string countNodes = "MATCH (n) RETURN count(n)";
-            await GraphCatalogIntrospectionTests.Rows(session, countNodes);
+            await GraphStatements.RowsAsync(session, countNodes);
             long baselineWork = session.LastStatementMetrics!.Consumed;
             int before = CatalogRecords(database);
             if (mode == "closed")
@@ -83,9 +83,9 @@ public sealed class GraphClosedWriteTests
                 metrics.Memory.ActiveLeases.ShouldBe(0);
                 metrics.Memory.RetainedBytes.ShouldBe(0);
                 CatalogRecords(database).ShouldBe(before);
-                (await GraphCatalogIntrospectionTests.Rows(session, countNodes)).ShouldHaveSingleItem()[0].ShouldBe(3L);
+                (await GraphStatements.RowsAsync(session, countNodes)).ShouldHaveSingleItem()[0].ShouldBe(3L);
                 session.LastStatementMetrics!.Consumed.ShouldBe(baselineWork);
-                (await GraphCatalogIntrospectionTests.Rows(session, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+                (await GraphStatements.RowsAsync(session, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
                 await using var valid = await BeginAsync();
                 await WriteAsync(twin);
                 if (valid is not null) { await valid.CommitAsync(token); }
@@ -202,8 +202,8 @@ public sealed class GraphClosedWriteTests
 
         // Assert
         CatalogRecords(database).ShouldBe(before);
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH (n) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        (await GraphStatements.RowsAsync(session, "MATCH (n) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        (await GraphStatements.RowsAsync(session, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Snapshot deletes across close and closed edits commit with the same work as OPEN")]
@@ -260,9 +260,9 @@ public sealed class GraphClosedWriteTests
 
             // Assert the committed deletion from a different session, including the detached self-loop.
             bool deletesRelationshipOnly = path is "typed relationship" or "MATCH ()-[r:R]->() DELETE r";
-            (await GraphCatalogIntrospectionTests.Rows(ddl, "MATCH (n) RETURN count(n)")).ShouldHaveSingleItem()[0]
+            (await GraphStatements.RowsAsync(ddl, "MATCH (n) RETURN count(n)")).ShouldHaveSingleItem()[0]
                 .ShouldBe(deletesRelationshipOnly ? 2L : 1L, scenario);
-            (await GraphCatalogIntrospectionTests.Rows(ddl, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0]
+            (await GraphStatements.RowsAsync(ddl, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0]
                 .ShouldBe(path == "MATCH (n:B) DELETE n" ? 1L : 0L, scenario);
             return (metrics?.Consumed, metrics?.Memory.PeakRetainedBytes, reads);
         }
@@ -311,8 +311,8 @@ public sealed class GraphClosedWriteTests
             // Assert
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(isolation == IsolationLevel.Snapshot ? "CG04007" : "CG03014");
             await transaction.RollbackAsync(token);
-            (await GraphCatalogIntrospectionTests.Rows(ddl, "MATCH (n) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
-            (await GraphCatalogIntrospectionTests.Rows(ddl, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
+            (await GraphStatements.RowsAsync(ddl, "MATCH (n) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+            (await GraphStatements.RowsAsync(ddl, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
         }
         finally { writing.Set(); database.Catalog.AfterGraphTypeMutation = null; }
     }
@@ -343,7 +343,7 @@ public sealed class GraphClosedWriteTests
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
-        (await GraphCatalogIntrospectionTests.Rows(ddl, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[1].ShouldBe("OPEN");
+        (await GraphStatements.RowsAsync(ddl, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[1].ShouldBe("OPEN");
         await writer.ExecuteAsync(query, cancellationToken: token);
     }
 
@@ -381,12 +381,10 @@ public sealed class GraphClosedWriteTests
         await using var engine = GraphDatabaseEngine.Create("closed-edge-budget", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
-        var properties = Enumerable.Range(0, 100).Select(i => GraphPropertyType.Create("property_" + i, DatabaseType.String)).ToArray();
-        await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("Node")],
-            [GraphEdgeType.Create("EDGE", "Node", "Node", properties)]), token);
+        string properties = string.Join(", ", Enumerable.Range(0, 100).Select(i => $"property_{i} :: STRING"));
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:Node =>), (:Node)-[:EDGE => {" + properties + "}]->(:Node)}", token);
         var node = await database.CreateNodeAsync(session, ["Node"], cancellationToken: token);
-        await schema.CloseGraphTypeAsync(token);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE CLOSED", token);
         engine.EngineOptions.QueryMemoryBudget = 16_384;
 
         // Act
@@ -411,12 +409,10 @@ public sealed class GraphClosedWriteTests
         await using var engine = GraphDatabaseEngine.Create("closed-key-spelling", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
-        var properties = new[] { GraphPropertyType.Create("p", DatabaseType.Int64, true), GraphPropertyType.Create("P", DatabaseType.Int64) };
-        await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("N", properties: properties)],
-            [GraphEdgeType.Create("R", "N", "N", properties)]), token);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:N => {p :: INT64 NOT NULL, P :: INT64}), " +
+            "(:N)-[:R => {p :: INT64 NOT NULL, P :: INT64}]->(:N)}", token);
         var node = await database.CreateNodeAsync(session, ["N"], new Dictionary<string, object?> { ["p"] = 1L }, token);
-        await schema.CloseGraphTypeAsync(token);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE CLOSED", token);
         var input = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { ["P"] = 1L };
 
         // Act

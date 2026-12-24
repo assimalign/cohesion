@@ -47,7 +47,7 @@ internal class GraphTypeDeclaration
     internal static IReadOnlyList<GraphPropertyTypeDeclaration> CopyProperties(IEnumerable<GraphPropertyTypeDeclaration>? properties)
         => CopyItems(properties, item => item.Name, nameof(properties));
 
-    internal static IReadOnlyList<T> CopyItems<T>(IEnumerable<T>? values, Func<T, string> name, string? paramName = null) where T : class
+    private static IReadOnlyList<T> CopyItems<T>(IEnumerable<T>? values, Func<T, string> name, string? paramName = null) where T : class
     {
         T[] items = (values ?? []).ToArray();
         if (items.Any(item => item is null) || items.Select(name).Distinct(StringComparer.Ordinal).Count() != items.Length)

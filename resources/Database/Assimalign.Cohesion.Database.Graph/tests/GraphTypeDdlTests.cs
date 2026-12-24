@@ -101,7 +101,7 @@ public sealed class GraphTypeDdlTests
             (await refusal!).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(isolation == IsolationLevel.Snapshot ? "CG04007" : "CG03013");
             validations.ShouldBe(1);
             await transaction.RollbackAsync(token);
-            (await GraphCatalogIntrospectionTests.Rows(ddl, "MATCH ()-[r:R]->() RETURN r.p")).ShouldBeEmpty();
+            (await GraphStatements.RowsAsync(ddl, "MATCH ()-[r:R]->() RETURN r.p")).ShouldBeEmpty();
         }
         finally { database.Catalog.BeforeGraphTypeValidation = null; }
     }
@@ -157,7 +157,7 @@ public sealed class GraphTypeDdlTests
         await session.ExecuteAsync(definition, cancellationToken: CancellationToken.None);
         if (!text.Contains("ON CREATE", StringComparison.Ordinal))
         { await session.ExecuteAsync("INSERT (:A)-[:R {p:1}]->(:B)", cancellationToken: CancellationToken.None); }
-        var previous = (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE"))[0][2];
+        var previous = (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE"))[0][2];
         var before = await Counts(session);
         int writes = 0;
         database.Store.AfterApply = () => writes++;
@@ -169,7 +169,7 @@ public sealed class GraphTypeDdlTests
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
         if (text == "INSERT (a:A)-[:R {p:1}]->(b:B) REMOVE a:A") { writes.ShouldBe(0); }
         (await Counts(session)).ShouldBe(before);
-        (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2].ShouldBe(previous);
+        (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2].ShouldBe(previous);
         await session.ExecuteAsync("INSERT (:A)-[:R {p:2,extra:TRUE}]->(:B)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT (a:Unknown)-[:UNKNOWN]->(a)", cancellationToken: CancellationToken.None);
     }
@@ -181,24 +181,25 @@ public sealed class GraphTypeDdlTests
         await using var engine = GraphDatabaseEngine.Create("edge-ddl", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE")).ShouldBeEmpty();
+
         // Act
         await session.ExecuteAsync(definition, cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE ADD {(:C => :I {name :: STRING})}", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE ALTER {(:A)-[:R => {p :: INT64}]->(:C)}", cancellationToken: CancellationToken.None);
-        var row = (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
+        var row = (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
         string canonical = (string)row[2]!;
         await session.ExecuteAsync(canonical, cancellationToken: CancellationToken.None);
         // Assert
         row[0].ShouldBe("graph"); row[1].ShouldBe("OPEN");
-        (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2].ShouldBe(canonical);
+        (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2].ShouldBe(canonical);
         var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE ALTER {(:New =>)}", cancellationToken: CancellationToken.None));
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03011");
         await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE DROP {(:A =>), ()-[:R =>]->()}", cancellationToken: CancellationToken.None);
-        var type = (await GraphSchema.Open(database, session).GetGraphTypeAsync(CancellationToken.None))!;
-        type.EdgeTypes.ShouldBeEmpty(); type.NodeTypes.Select(node => node.IdentifyingLabel).ShouldBe(["B", "C"]);
+        var type = (await GraphStatements.CurrentAsync(session, CancellationToken.None))!;
+        type.Edges.ShouldBeEmpty(); type.Nodes.Select(node => node.Label).ShouldBe(["B", "C"]);
         await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {}", cancellationToken: CancellationToken.None);
-        (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2].ShouldBe("ALTER CURRENT GRAPH TYPE SET {}");
+        (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2].ShouldBe("ALTER CURRENT GRAPH TYPE SET {}");
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - SHOW graph type: replaying the definition reproduces declarations and mode")]
@@ -213,13 +214,13 @@ public sealed class GraphTypeDdlTests
         await using var writer = await source.CreateSessionAsync(CancellationToken.None);
         await using var reader = await target.CreateSessionAsync(CancellationToken.None);
         await writer.ExecuteAsync(definition + " " + mode, cancellationToken: CancellationToken.None);
-        var original = (await GraphCatalogIntrospectionTests.Rows(writer, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
+        var original = (await GraphStatements.RowsAsync(writer, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
 
         // Act
         await reader.ExecuteAsync((string)original[2]!, cancellationToken: CancellationToken.None);
 
         // Assert
-        var copy = (await GraphCatalogIntrospectionTests.Rows(reader, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
+        var copy = (await GraphStatements.RowsAsync(reader, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
         original[1].ShouldBe(mode);
         copy[1].ShouldBe(mode);
         copy[2].ShouldBe(original[2]);
@@ -237,16 +238,16 @@ public sealed class GraphTypeDdlTests
         await session.ExecuteAsync("CREATE CONSTRAINT marker FOR (n:A) REQUIRE n.marker IS :: STRING", cancellationToken: token);
         await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE CLOSED", cancellationToken: token);
         const string show = "SHOW PROPERTY KEYS";
-        var baseline = (await GraphCatalogIntrospectionTests.Rows(session, show)).ShouldHaveSingleItem();
-        var labels = (await GraphCatalogIntrospectionTests.Rows(session, "SHOW LABELS")).ToDictionary(row => (string)row[2]!, row => (Guid)row[1]!);
+        var baseline = (await GraphStatements.RowsAsync(session, show)).ShouldHaveSingleItem();
+        var labels = (await GraphStatements.RowsAsync(session, "SHOW LABELS")).ToDictionary(row => (string)row[2]!, row => (Guid)row[1]!);
         baseline.ShouldBe(new object?[] { "graph", "LABEL", labels["A"], "A", "marker", "String", false });
 
         // Act
         await session.ExecuteAsync("INSERT (:A:B {p:1})", cancellationToken: token);
-        var closed = await GraphCatalogIntrospectionTests.Rows(session, show);
+        var closed = await GraphStatements.RowsAsync(session, show);
         await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE OPEN", cancellationToken: token);
         await session.ExecuteAsync("MATCH (n:A) SET n.p=2", cancellationToken: token);
-        var reopened = await GraphCatalogIntrospectionTests.Rows(session, show);
+        var reopened = await GraphStatements.RowsAsync(session, show);
 
         // Assert
         closed.ShouldHaveSingleItem().ShouldBe(baseline);
@@ -302,13 +303,14 @@ public sealed class GraphTypeDdlTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync(definition, cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT (:A)-[:R {p:1}]->(:B)", cancellationToken: CancellationToken.None);
-        string previous = (string)(await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE"))[0][2]!;
+        string previous = (string)(await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE"))[0][2]!;
+
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(text, cancellationToken: CancellationToken.None));
         var refusedMetrics = session.LastStatementMetrics!;
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
-        (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE"))[0][2].ShouldBe(previous);
+        (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE"))[0][2].ShouldBe(previous);
         await session.ExecuteAsync("INSERT (:A)-[:R {p:2}]->(:B)", cancellationToken: CancellationToken.None);
         refusedMetrics.Memory.ActiveLeases.ShouldBe(0);
     }
@@ -345,7 +347,7 @@ public sealed class GraphTypeDdlTests
         var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(GraphQueryRequest.FromGql(text, null, limits), CancellationToken.None));
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
-        (await GraphSchema.Open(database, session).GetGraphTypeAsync(CancellationToken.None))!.NodeTypes.Count.ShouldBe(2);
+        (await GraphStatements.CurrentAsync(session, CancellationToken.None))!.Nodes.Count.ShouldBe(2);
         session.LastStatementMetrics!.Memory.ActiveLeases.ShouldBe(0);
     }
 
@@ -377,7 +379,7 @@ public sealed class GraphTypeDdlTests
         var counts = new List<long>();
         foreach (string query in new[] { "MATCH (n) RETURN count(n)", "MATCH ()-[r]->() RETURN count(r)",
             "MATCH (n:A) RETURN count(n)", "MATCH (n:B) RETURN count(n)" })
-        { counts.Add((long)(await GraphCatalogIntrospectionTests.Rows(session, query)).ShouldHaveSingleItem()[0]!); }
+        { counts.Add((long)(await GraphStatements.RowsAsync(session, query)).ShouldHaveSingleItem()[0]!); }
         return counts.ToArray();
     }
 }

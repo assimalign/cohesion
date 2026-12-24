@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 using Shouldly;
@@ -362,7 +363,7 @@ public sealed class GqlLinearCompositionTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:P {k:1,name:'Alice'})-[:T {w:1}]->(:P {k:1,name:'Bob'}), (:P {k:2,name:'Cara'})-[:T {w:2}]->(:P {k:3,name:'Dan'})", cancellationToken: CancellationToken.None);
-        if (indexed) { await GraphSchema.Open(database, session).CreateIndexAsync("P", "by_k", "k", CancellationToken.None); }
+        if (indexed) { await GraphStatements.RunAsync(session, "CREATE INDEX by_k FOR (n:P) ON (n.k)", CancellationToken.None); }
         var cases = new (string Source, long Count)[] {
             ("MATCH (a:P {k:b.k}),(b:P)", 6),
             ("MATCH (b:P),(a:P {k:b.k})", 6),

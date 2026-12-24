@@ -85,7 +85,7 @@ public sealed class GraphPathWireTests
             cancellationToken: harness.Token);
         await using (var session = await harness.Database.CreateSessionAsync(harness.Token))
         {
-            await GraphSchema.Open(harness.Database, session).CreateIndexAsync("Vertex", "by_name", "name", harness.Token);
+            await session.ExecuteAsync("CREATE INDEX by_name FOR (n:Vertex) ON (n.name)", cancellationToken: harness.Token);
         }
 
         // Act

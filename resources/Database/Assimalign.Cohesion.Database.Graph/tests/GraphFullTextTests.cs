@@ -52,11 +52,11 @@ public sealed class GraphFullTextTests
         op[4].ShouldBe("ix");
         op[5]!.ToString()!.ShouldContain("analyzer=simple");
         op[5]!.ToString()!.ShouldContain("limit=2");
-        var metadata = (await GraphSchema.Open(db, session).FindIndexAsync("ix")).ShouldNotBeNull();
-        metadata.DefinitionIds.Count.ShouldBe(2);
-        metadata.Properties.ShouldBe(["p", "q"]);
-        metadata.Kind.ShouldBe(GraphIndexKind.FullText);
         var rows = await RowsAsync(session, "SHOW INDEXES");
+        var metadata = rows.Where(row => Equals(row[3], "ix")).ToArray();
+        metadata.Select(row => row[1]).Distinct().Count().ShouldBe(2);
+        metadata.Select(row => row[4]).Distinct().ShouldBe(["p", "q"]);
+        metadata.ShouldAllBe(row => Equals(row[6], "FULLTEXT"));
         rows.Select(row => row[6]).Distinct().Order().ShouldBe(["EXACT", "FULLTEXT", "TEXT"]);
         rows.Count(row => Equals(row[3], "ix")).ShouldBe(4);
         await session.ExecuteAsync("DROP INDEX ix");
@@ -140,20 +140,15 @@ public sealed class GraphFullTextTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Dropping a shared owner requires an explicit index drop")]
-    [InlineData(false, "A", false)]
-    [InlineData(false, "B", false)]
-    [InlineData(true, "A", false)]
-    [InlineData(true, "B", false)]
-    [InlineData(false, "A", true)]
-    [InlineData(false, "B", true)]
-    [InlineData(true, "A", true)]
-    [InlineData(true, "B", true)]
-    public async Task Execute_SharedOwnerDrop_ShouldPreserveEveryIndex(bool edge, string owner, bool typed)
+    [InlineData(false, "A")]
+    [InlineData(false, "B")]
+    [InlineData(true, "A")]
+    [InlineData(true, "B")]
+    public async Task Execute_SharedOwnerDrop_ShouldPreserveEveryIndex(bool edge, string owner)
     {
         await using var engine = GraphDatabaseEngine.Create("ownership", GraphTextIndexTests.Quiet());
         var db = await engine.CreateDatabaseAsync("graph");
         await using var session = await db.CreateSessionAsync();
-        var schema = GraphSchema.Open(db, session);
         string other = owner == "A" ? "B" : "A";
         string target = edge ? "()-[x:A|B]-()" : "(x:A|B)";
         string sole = edge ? $"()-[x:{owner}]-()" : $"(x:{owner})";
@@ -162,31 +157,26 @@ public sealed class GraphFullTextTests
         await session.ExecuteAsync(edge ? $"INSERT ()-[:{other} {{p:'red'}}]->()" : $"INSERT (:{other} {{p:'red'}})");
         await session.ExecuteAsync($"CREATE FULLTEXT INDEX alone FOR {sole} ON EACH [x.p]");
         await session.ExecuteAsync($"CREATE FULLTEXT INDEX ix FOR {target} ON EACH [x.p]");
-        var before = await schema.GetIndexesAsync();
+        var before = await GraphStatements.RowsAsync(session, "SHOW INDEXES");
 
         var error = await Should.ThrowAsync<DatabaseException>(Drop);
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         error.Message.ShouldContain("'ix'");
         error.Message.ShouldContain("Drop the index first");
-        (await schema.GetIndexesAsync()).ShouldBe(before);
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBe(before);
         (await RowsAsync(session, query)).ShouldHaveSingleItem()[0].ShouldBe("red");
         (await RowsAsync(session, $"MATCH {match} SEARCH x IN (FULLTEXT INDEX alone FOR 'red') RETURN x.p")).ShouldBeEmpty();
 
         await session.ExecuteAsync("DROP INDEX ix");
         await Drop();
-        (await schema.GetIndexesAsync()).ShouldBeEmpty();
-        if (edge) { (await schema.GetRelationshipTypesAsync()).ShouldHaveSingleItem().Name.ShouldBe(other); }
-        else { (await schema.GetLabelsAsync()).ShouldHaveSingleItem().Name.ShouldBe(other); }
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty();
+        if (edge) { (await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES")).ShouldHaveSingleItem()[2].ShouldBe(other); }
+        else { (await GraphStatements.RowsAsync(session, "SHOW LABELS")).ShouldHaveSingleItem()[2].ShouldBe(other); }
         var pin = await db.Coordinator.BeginSnapshotPinAsync();
         try { db.Store.FindPostings("alone", pin.Snapshot).ShouldBeNull(); }
         finally { await db.Coordinator.RollbackAsync(pin); }
 
-        async Task Drop()
-        {
-            if (!typed) { await session.ExecuteAsync((edge ? "DROP RELATIONSHIP TYPE " : "DROP LABEL ") + owner); }
-            else if (edge) { await schema.DropRelationshipTypeAsync(owner); }
-            else { await schema.DropLabelAsync(owner); }
-        }
+        async Task Drop() => await session.ExecuteAsync((edge ? "DROP RELATIONSHIP TYPE " : "DROP LABEL ") + owner);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Null, empty and unmatched queries have no search rows")]
@@ -274,7 +264,7 @@ public sealed class GraphFullTextTests
             error.Message.ShouldContain("UTF-16 offset");
         }
         await Refuse(session, "DROP LABEL M", "CG03003");
-        (await GraphSchema.Open(db, session).FindIndexAsync("ix")).ShouldNotBeNull();
+        (await RowsAsync(session, "SHOW INDEXES")).ShouldContain(row => Equals(row[3], "ix"));
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Statement failure after physical posting changes restores both terms and lengths")]
@@ -395,11 +385,11 @@ public sealed class GraphFullTextTests
         await using var session = await db.CreateSessionAsync();
         const string ddl = "CREATE FULLTEXT INDEX FOR (n:N) ON EACH [n.p] OPTIONS {analyzer:'english'}";
         await session.ExecuteAsync(ddl);
-        string name = (await GraphSchema.Open(db, session).GetIndexesAsync()).Single().Name;
+        string name = (string)(await RowsAsync(session, "SHOW INDEXES")).Single()[3]!;
         name.ShouldStartWith("index_");
         await session.ExecuteAsync("DROP INDEX " + name);
         await session.ExecuteAsync("CREATE FULLTEXT INDEX FOR (x:N) ON EACH [x.p] OPTIONS {analyzer:'english'}");
-        (await GraphSchema.Open(db, session).GetIndexesAsync()).Single().Name.ShouldBe(name);
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).Single()[3].ShouldBe(name);
         await session.ExecuteAsync("INSERT (:N {p:'running',k:1}),(:N {p:'the',k:2}),(:N {p:'',k:3})");
         string query = $"MATCH (n) SEARCH n IN (FULLTEXT INDEX {name} FOR $q) RETURN n.k";
         (await RowsAsync(session, query, new Dictionary<string, object?> { ["q"] = "run" })).Single()[0].ShouldBe(1L);

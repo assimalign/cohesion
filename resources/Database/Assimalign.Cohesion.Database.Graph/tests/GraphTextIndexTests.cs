@@ -213,8 +213,7 @@ public sealed class GraphTextIndexTests
         await writer.ExecuteAsync("CREATE INDEX exact_p FOR (n:N) ON (n.p)", cancellationToken: CancellationToken.None);
         await writer.ExecuteAsync("CREATE TEXT INDEX text_p FOR (n:N) ON (n.p)", cancellationToken: CancellationToken.None);
         (await writer.ExecuteAsync("CREATE TEXT INDEX other IF NOT EXISTS FOR (n:N) ON (n.p)", cancellationToken: CancellationToken.None)).AffectedCount.ShouldBe(0);
-        var schema = GraphSchema.Open(database, writer);
-        (await schema.GetIndexesAsync(CancellationToken.None)).Select(index => index.Kind == GraphIndexKind.Text).ShouldBe([false, true]);
+        (await GraphStatements.RowsAsync(writer, "SHOW INDEXES", CancellationToken.None)).Select(index => Equals(index[6], "TEXT")).ShouldBe([false, true]);
         await using var old = await database.CreateSessionAsync(CancellationToken.None);
         await using var snapshot = await old.BeginTransactionAsync(IsolationLevel.Snapshot, CancellationToken.None);
         ulong textId = database.Store.GetIndexIdentities(snapshot.Context.Snapshot).Single(index => index.Text).Id;
@@ -261,7 +260,7 @@ public sealed class GraphTextIndexTests
         session.LastStatementMetrics.Memory.RetainedBytes.ShouldBe(0);
         if (build)
         {
-            (await GraphSchema.Open(database, session).GetIndexesAsync(CancellationToken.None)).ShouldBeEmpty();
+            (await GraphStatements.RowsAsync(session, "SHOW INDEXES", CancellationToken.None)).ShouldBeEmpty();
             await session.ExecuteAsync("CREATE TEXT INDEX text_p FOR (n:N) ON (n.p)", cancellationToken: CancellationToken.None);
             (await RowsAsync(session, Query("CONTAINS"), value)).ShouldHaveSingleItem();
         }
@@ -290,7 +289,7 @@ public sealed class GraphTextIndexTests
         session.LastStatementMetrics!.Memory.ActiveLeases.ShouldBe(0);
         if (!update)
         {
-            (await GraphSchema.Open(database, session).GetIndexesAsync(CancellationToken.None)).ShouldBeEmpty();
+            (await GraphStatements.RowsAsync(session, "SHOW INDEXES", CancellationToken.None)).ShouldBeEmpty();
             await session.ExecuteAsync("CREATE TEXT INDEX text_p FOR (n:N) ON (n.p)", cancellationToken: CancellationToken.None);
         }
         (await RowsAsync(session, Query("="), value)).ShouldHaveSingleItem()[0].ShouldBe(1L);

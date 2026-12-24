@@ -67,7 +67,7 @@ public sealed class GraphEngineTests
         var a = await db.CreateNodeAsync(session, ["Person"], new Dictionary<string, object?> { ["name"] = "a" });
         var b = await db.CreateNodeAsync(session, ["Person"]);
         await db.CreateRelationshipAsync(session, a.Id, b.Id, "LINK");
-        await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_name", "name");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)");
         await using var tx = await session.BeginTransactionAsync();
         (await db.DeleteNodeAsync(session, a.Id)).ShouldBeTrue();
         (await db.GetNodeAsync(session, a.Id)).ShouldBeNull();
@@ -96,23 +96,38 @@ public sealed class GraphEngineTests
     [Fact]
     public async Task Definitions_are_discoverable_and_schema_owned_changes_name_object_schema_and_operation()
     {
-        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
-        var db = await engine.CreateDatabaseAsync("graph");
+        // Arrange
+        await using var engine = await GraphStatements.DeclaredAsync(
+            "CREATE INDEX by_name FOR (n:Person) ON (n.name)",
+            "CREATE CONSTRAINT since_required FOR ()-[r:KNOWS]-() REQUIRE r.since IS NOT NULL");
+        var db = await engine.OpenDatabaseAsync("graph");
         await using var session = await db.CreateSessionAsync();
-        var schema = GraphSchema.Open(db, session);
-        var label = new GraphLabelMetadata(Guid.NewGuid(), "Person", DatabaseObjectOwner.Schema, "PeopleSchema");
-        var type = new GraphRelationshipTypeMetadata(Guid.NewGuid(), "KNOWS", DatabaseObjectOwner.Schema, "PeopleSchema");
-        await schema.SaveLabelAsync(label);
-        await schema.SaveRelationshipTypeAsync(type);
-        (await schema.GetLabelsAsync()).ShouldHaveSingleItem().ShouldBe(label);
-        (await schema.GetRelationshipTypesAsync()).ShouldHaveSingleItem().ShouldBe(type);
-        var error = await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await schema.DropLabelAsync(label.Name));
-        error.Message.ShouldContain("Person"); error.Message.ShouldContain("PeopleSchema"); error.Message.ShouldContain("DROP LABEL");
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await schema.SaveLabelAsync(label));
-        error = await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await schema.DropRelationshipTypeAsync(type.Name));
-        error.Message.ShouldContain("KNOWS"); error.Message.ShouldContain("PeopleSchema"); error.Message.ShouldContain("DROP RELATIONSHIP TYPE");
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await schema.SaveRelationshipTypeAsync(type));
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await schema.CreateIndexAsync(label.Name, "by_name", "name"));
+
+        // Act
+        var label = (await GraphStatements.RowsAsync(session, "SHOW LABELS")).ShouldHaveSingleItem();
+        var type = (await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES")).ShouldHaveSingleItem();
+        var ownership = await GraphStatements.RowsAsync(session, "SHOW OBJECT OWNERSHIP");
+
+        // Assert
+        label.ShouldBe(new object?[] { "graph", ownership[0][2], "Person" });
+        type.ShouldBe(new object?[] { "graph", ownership[1][2], "KNOWS" });
+        ownership.Count.ShouldBe(2);
+        ownership.ShouldAllBe(row => Equals(row[6], "Schema") && Equals(row[7], "graph"));
+        foreach (var (statement, blocker) in new[]
+        {
+            ("DROP LABEL Person", "by_name"), ("DROP RELATIONSHIP TYPE KNOWS", "since_required"),
+            ("DROP INDEX by_name", "by_name"), ("DROP CONSTRAINT since_required", "since_required"),
+        })
+        {
+            var error = await Should.ThrowAsync<DatabaseObjectLockedException>(async () => await session.ExecuteAsync(statement));
+            error.ObjectName.ShouldBe(blocker);
+            error.OwningSchema.ShouldBe("graph");
+            error.Operation.ShouldBe(statement[..statement.LastIndexOf(' ')]);
+            error.Message.ShouldContain(blocker);
+            error.Message.ShouldContain("graph");
+            error.Message.ShouldContain(error.Operation);
+        }
+        (await session.ExecuteAsync("CREATE INDEX by_age FOR (n:Person) ON (n.age)")).AffectedCount.ShouldBe(1);
     }
 
     [Fact]
@@ -121,10 +136,8 @@ public sealed class GraphEngineTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var db = await engine.CreateDatabaseAsync("graph");
         await using var session = await db.CreateSessionAsync();
-        var schema = GraphSchema.Open(db, session);
-        var label = new GraphLabelMetadata(Guid.NewGuid(), "Person");
-        await schema.SaveLabelAsync(label);
-        await schema.SavePropertyKeyAsync(new(label.Id, "age", DatabaseType.Int64, true));
+        await session.ExecuteAsync("CREATE CONSTRAINT property_type FOR (n:Person) REQUIRE n.age IS :: INT64");
+        await session.ExecuteAsync("CREATE CONSTRAINT property_required FOR (n:Person) REQUIRE n.age IS NOT NULL");
         var error = await Should.ThrowAsync<DatabaseException>(async () => await db.CreateNodeAsync(session, ["Person"]));
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         error.Message.ShouldNotContain("CG03003", Case.Sensitive);
@@ -269,7 +282,7 @@ public sealed class GraphEngineTests
                 var db = await engine.CreateDatabaseAsync("legacy");
                 await using var session = await db.CreateSessionAsync();
                 await db.CreateNodeAsync(session, ["Person"], new Dictionary<string, object?> { ["name"] = "a" });
-                await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_name", "name");
+                await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)");
             }
 
             LegacyBTreePages.DowngradeDataFiles(root).ShouldBeGreaterThan(0);

@@ -233,10 +233,13 @@ public sealed class GraphIndexSecondFixTests
             failure.ShouldNotBeNull().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
             database.DataStorage.PageManager.PageCount.ShouldBe(pages);
             GraphIndexReclamationReviewTests.IndexOwners(database).Keys.Order().ShouldBe(owners);
-            (await GraphSchema.Open(database, session).GetIndexesAsync(CancellationToken.None)).ShouldBeEmpty();
         }
         session.LastStatementMetrics!.Physical.ShouldBe(work);
         (database.Store.LabelEntriesVisited - visited).ShouldBe(postings);
+        if (failure is not null)
+        {
+            (await GraphStatements.RowsAsync(session, "SHOW INDEXES", CancellationToken.None)).ShouldBeEmpty();
+        }
         _output.WriteLine($"oversized={oversized}; grant={grant}; code={failure?.Diagnostics[0].Code ?? "success"}; work={work}; label_postings={postings}; new_pages={(code is null ? "success" : (database.DataStorage.PageManager.PageCount - pages).ToString())}");
     }
 

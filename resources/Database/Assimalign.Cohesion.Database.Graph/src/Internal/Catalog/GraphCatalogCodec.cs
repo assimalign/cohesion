@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static class GraphCatalogCodec
 {
-    internal const byte FormatVersion = 9;
+    internal const byte FormatVersion = 11;
     internal const int MaxFullTextProperties = 127;
 
     private static readonly UTF8Encoding _utf8 = new(false, true);
@@ -29,17 +29,8 @@ internal static class GraphCatalogCodec
         binary.Write(FormatVersion);
         binary.Write(record.Id.ToByteArray());
         WriteString(binary, record.Name);
-        if (record.Kind <= 2)
-        {
-            binary.Write((byte)record.Owner);
-            WriteString(binary, record.OwningSchema);
-        }
-        else if (record.Property is { } property)
-        {
-            binary.Write(property.Type is { } type ? (byte)type : byte.MaxValue);
-            binary.Write(property.Required ? (byte)1 : (byte)0);
-        }
-        else if (record.Index is { } index)
+        if (HasOwner(record.Kind)) { binary.Write((byte)record.Owner); }
+        if (record.Index is { } index)
         {
             WriteString(binary, index.Properties[0]);
             binary.Write((byte)index.Kind);
@@ -135,36 +126,28 @@ internal static class GraphCatalogCodec
             }
             var id = new Guid(reader.ReadBytes(16));
             string name = ReadString(reader) ?? throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecDecodeGraphCatalog2);
+            var owner = HasOwner(kind) ? (DatabaseObjectOwner)reader.ReadByte() : DatabaseObjectOwner.Adhoc;
             CatalogRecord result;
             if (kind is 1 or 2)
             {
-                var owner = (DatabaseObjectOwner)reader.ReadByte();
-                string? schema = ReadString(reader);
                 result = kind == 1
-                    ? new CatalogRecord(label: new GraphLabelMetadata(id, name, owner, schema))
-                    : new CatalogRecord(relationshipType: new GraphRelationshipTypeMetadata(id, name, owner, schema));
+                    ? new CatalogRecord(label: new GraphLabelMetadata(id, name))
+                    : new CatalogRecord(relationshipType: new GraphRelationshipTypeMetadata(id, name));
             }
             else if (kind == 3)
             {
-                byte type = reader.ReadByte();
-                byte required = reader.ReadByte();
-                if (required > 1)
-                {
-                    throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecDecodeGraphCatalog3);
-                }
-                result = new CatalogRecord(property: new GraphPropertyKeyMetadata(id, name,
-                    type == byte.MaxValue ? null : (DatabaseType)type, required == 1));
+                result = new CatalogRecord(property: new GraphPropertyKeyMetadata(id, name));
             }
             else if (kind == 4)
             {
-                result = new CatalogRecord(index: ReadIndex(reader, id, name));
+                result = new CatalogRecord(index: ReadIndex(reader, id, name), owner: owner);
             }
             else if (kind == 5)
             {
                 string property = ReadString(reader) ?? throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecDecodeGraphCatalog4);
                 byte type = reader.ReadByte();
                 result = new CatalogRecord(constraint: new GraphConstraintMetadata(id, name, property,
-                    type == byte.MaxValue ? null : (DatabaseType)type));
+                    type == byte.MaxValue ? null : (DatabaseType)type), owner: owner);
             }
             else if (kind is 6 or 7 or 8)
             {
@@ -181,13 +164,13 @@ internal static class GraphCatalogCodec
                     int count = ReadCount(reader);
                     var labels = new string[count];
                     for (int i = 0; i < count; i++) { labels[i] = ReadString(reader)!; }
-                    result = new CatalogRecord(nodeType: GraphNodeTypeDeclaration.Create(name, labels, ReadProperties(reader)));
+                    result = new CatalogRecord(nodeType: GraphNodeTypeDeclaration.Create(name, labels, ReadProperties(reader)), owner: owner);
                 }
                 else
                 {
                     string source = ReadString(reader)!;
                     string target = ReadString(reader)!;
-                    result = new CatalogRecord(edgeType: GraphEdgeTypeDeclaration.Create(name, source, target, ReadProperties(reader)));
+                    result = new CatalogRecord(edgeType: GraphEdgeTypeDeclaration.Create(name, source, target, ReadProperties(reader)), owner: owner);
                 }
             }
             else
@@ -254,6 +237,8 @@ internal static class GraphCatalogCodec
         }
     }
 
+    private static bool HasOwner(byte kind) => kind is 4 or 5 or 7 or 8;
+
     internal static void Validate(CatalogRecord record)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(record.Name);
@@ -261,19 +246,13 @@ internal static class GraphCatalogCodec
         {
             throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument);
         }
-        if (record.Kind <= 2 && (record.Owner is not (DatabaseObjectOwner.Adhoc or DatabaseObjectOwner.Schema)
-            || (record.Owner == DatabaseObjectOwner.Schema && string.IsNullOrWhiteSpace(record.OwningSchema))
-            || (record.Owner == DatabaseObjectOwner.Adhoc && record.OwningSchema is not null)))
+        if (record.Owner != DatabaseObjectOwner.Adhoc && (record.Owner != DatabaseObjectOwner.Schema || !HasOwner(record.Kind)))
         {
             throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument2);
         }
-        if (record.Property?.Type == DatabaseType.Array || record.Constraint?.Type == DatabaseType.Array)
+        if (record.Constraint?.Type == DatabaseType.Array)
         {
             throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecValidateArgument3);
-        }
-        if (record.Property?.Type is { } type && (byte)type > (byte)DatabaseType.JsonBinary && type is not (DatabaseType.Vector or DatabaseType.Geometry))
-        {
-            throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument3);
         }
         if (record.Index is { } index)
         {
@@ -325,8 +304,7 @@ internal static class GraphCatalogCodec
     private static long EncodedSize(CatalogRecord record)
     {
         long size = 34L + StringSize(record.Name);
-        if (record.Kind <= 2) { return size + 1 + StringSize(record.OwningSchema); }
-        if (record.Property is not null) { return size + 2; }
+        if (HasOwner(record.Kind)) { size++; }
         if (record.Index is { } index)
         {
             size += StringSize(index.Properties[0]) + 1;

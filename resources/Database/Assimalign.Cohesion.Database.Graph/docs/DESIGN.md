@@ -71,12 +71,10 @@ The existing Graph event source reports each successful tightening exactly once:
 
 ## Point indexes
 
-Catalog format 9 assigns method 4 to a named point index on one label or type and
+Catalog format 11 assigns method 4 to a named point index on one label or type and
 one property. The physical kind-3 definition has revision 4, the index name in
 the label field and an empty property key. Its object ID identifies one B-tree
-generation with a kind-4 root registration. Graph entity format stays 6 and
-the B-tree stays at 3. Earlier catalogs fail with CG06019 on the recovered
-read-only view before any write. There is no migration or legacy reader.
+generation with a kind-4 root registration. Graph entities use format 6 and B-trees use format 3.
 Invalid bounds fail decoding with CG06006. SHOW INDEXES gives POINT and
 NULL for analyzer, dimension and similarity. It omits the extent.
 
@@ -190,7 +188,7 @@ queries without point indexes allocate no point planning or covering state.
 
 ## Vector indexes
 
-Catalog format 9 assigns method 3 to kind 4. One definition names a single label or
+Catalog format 11 assigns method 3 to kind 4. One definition names a single label or
 relationship type, a property, the dimension and the metric. The same owner and
 property can occur under several index names. A separate kind-3 physical definition
 has revision 3, the name in the label field, an empty key and a fresh unsigned owner
@@ -235,13 +233,13 @@ allocation repairs.
 
 Open checks the entity and registration formats and the positive tree, posting and
 vector roots, including the vector reference dictionary. The catalog gate requires
-format 9 (CG06019) before writes, using the recovered read-only view for a dirty
+format 11 (CG06019) before writes, using the recovered read-only view for a dirty
 file. The catalog decoder reports invalid dimension or metric bytes with CG06006.
 On open this diagnostic accompanies CK06003 and CG06018. Recovery scrubs uncommitted
 creators and restores uncommitted deletions, including vector entries through
 PurgeWritersAsync. Abandoned registrations and generations with no remaining
-visible definition enter normal owner retirement. Dropping the index or its single
-schema owner tombstones both definitions. Pinned readers can still resolve the
+visible definition enter normal owner retirement. Dropping the index or its
+label or relationship type tombstones both definitions. Pinned readers can still resolve the
 old generation after drop and name reuse. Snapshot writers maintain the union of
 their pinned generations and the current generations.
 
@@ -297,7 +295,7 @@ respectively. Data shape, predicates and page size affect these boundaries.
 A full-text index has one versioned kind-4 catalog definition under its first label or
 relationship type. Secondary owner IDs route to the same name. A lookup rechecks the
 visible definition and all its IDs, including after a name is reused. Before dropping
-a label or relationship type, both GQL and GraphSchema check all its visible indexes.
+a label or relationship type, the schema executor checks all its visible indexes.
 A shared full-text index blocks the drop (CG03003) until the caller drops the index.
 An index with a single owner retires with that owner.
 
@@ -351,7 +349,7 @@ including the final dictionary installation. Revision 2 identifies a posting ind
 slot holds its catalog name and the key is empty. The creator stamp of the definition
 and catalog controls first use. A root alone cannot make an index searchable.
 At open Graph checks the entity, registration, B-tree and posting formats and then
-catalog format 9 through the recovered read-only view when replay is needed.
+catalog format 11 through the recovered read-only view when replay is needed.
 Positive posting registrations attach to the same maintenance directory as the
 B-trees. Recovery scrubs uncommitted creators and restores uncommitted deletions.
 A failed publication, cancellation or interrupted build leaves committed owners
@@ -421,12 +419,11 @@ specified character count. Each test executes both adjacent sizes and checks rol
 CREATE TEXT INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property) shares schema
 autocommit, ordinal names and token discovery with exact indexes. GraphIndexMetadata.Kind
 and the kind-4 payload byte (0 exact, 1 text, 2 full-text, 3 vector, 4 point) identify the method. Malformed bytes use
-CG06006. Catalog v8 and earlier are refused with CG06019 through the recovered read-only gate, including
-WAL-only records, preserving every file. No legacy reader is present. The mutually exclusive catalog definition slot holds a shared
+CG06006. The recovered read-only gate checks the catalog version even when all records
+are in the journal. The catalog definition slot holds a shared
 boxed index description in memory, preserving ordinary CatalogRecord size. Physical kind-3 index
 definitions reuse their existing revision word as the immutable discriminator (0 exact,
-1 text, 2 full-text, 3 vector, 4 point). Their layout remains unchanged in entity format 6. The catalog fence admits the new
-semantics before writable open. The read-only gate validates the physical definition revision
+1 text, 2 full-text, 3 vector, 4 point) in entity format 6. The read-only gate validates the physical definition revision
 (0 exact, 1 text, 2 full-text, 3 vector, 4 point), the catalog kind byte and signed registration-root discriminators before
 AnalyzeAndScrub can append to the journal. Exact and text indexes on one pair have separate tree ids.
 
@@ -566,7 +563,7 @@ now yields before each candidate/page batch to size/interval checkpoints, pendin
 signals and admission pauses. Maintenance owns the coordinator apply gate already; the shared
 physical freeing helper does not recursively acquire it. The registry/rebuild lock order,
 read-only discriminator/liveness preflight and receipt validation remain unchanged.
-Graph catalog format 9, record format 6 and B-tree format 3 are current. Start/stop events 16/17 carry database, physical
+Graph catalog format 11, record format 6 and B-tree format 3 are current. Start/stop events 16/17 carry database, physical
 objectId and succeeded on stop; PagesReclaimed (18, #1842) reports each committed owner-page
 batch. No indexed value is emitted and no diagnostic identity is added.
 With 8 nodes each contributing 1,022 distinct trigrams (8,176 postings) and a 64 KiB checkpoint trigger, the controlled whole-bracket
@@ -608,46 +605,37 @@ Graph-type marker, node and edge publication and tombstones reuse the catalog Sa
 helpers. Each physical write enters the data coordinator's checkpoint interlock; its release
 services a deferred checkpoint before another write is admitted (#1283).
 
-GraphType, GraphNodeType, GraphEdgeType and GraphPropertyType are sealed, immutable public
-declarations beside GraphSchema in the Graph namespace. Their immutable internal catalog
-declarations own validation and persistence; the engine projects them into public API values.
-Catalog codecs and write validation retain those internal declarations, preserving the
-engine → Catalog dependency and the existing architecture guard. Collections are
-copied, read-only and ordinally ordered. Identifying labels, relationship types, implied labels
-and property names compare ordinally and case-sensitively. Property types use the existing graph
-scalar domain and TypeOf numeric promotion; Required defaults to false. Empty element and graph
-types are permitted. Null/repeated elements or properties, repeated implied labels and implying
-one's own identifying label are argument errors. Edge references use node identifying-label
+The schema executor builds immutable catalog declarations from the parsed command.
+The catalog keeps read-only collections in ordinal order. Identifying labels, relationship
+types, implied labels and property names compare ordinally and case-sensitively. Properties
+are optional unless marked NOT NULL. Empty element and graph types are permitted. Names in
+each collection must be distinct. An identifying label cannot imply itself. Edge references use node identifying-label
 strings and resolve against the complete resulting type, allowing ADD/ALTER fragments. An implied
 label cannot be any node type's identifying label (CG03011), matching Neo4j's
 labelIdentifyingAndImplied check in GraphType.scala:114-127 in the local clone cited below.
 
-GraphSchema supplies GetGraphTypeAsync, SetGraphTypeAsync, AddGraphTypeAsync,
-AlterGraphTypeAsync, DropGraphTypeAsync, CloseGraphTypeAsync, OpenGraphTypeAsync and GetGraphTypeModeAsync. An absent type reads as null; a set empty type is a non-null
-GraphType with empty collections. SET replaces the whole type. ADD introduces new element names
+SHOW CURRENT GRAPH TYPE returns no row for an absent type. A declared empty type has a row
+and a mode. SET replaces the whole type. ADD introduces new element names
 and refuses existing names. ALTER replaces complete declarations of existing elements and cannot
 introduce names. Unmentioned elements survive ADD/ALTER. Selective DROP requires existing names
 and refuses dangling edge references; node and referencing edge types can be dropped together.
-Dropping the complete absent type succeeds. Empty ADD, ALTER and selective DROP fragments preserve
+Empty ADD, ALTER and DROP fragments preserve
 the current state, including absence, without validating or rewriting unaffected members. All
 mutations preserve independent named constraints and property metadata, follow schema admission
 and budgets, and run through schema autocommit. They refuse explicit transactions
-with CG04025. Invalid constructor arguments precede admission; admitted failures retain the
+with CG04025. Admitted failures follow the
 ordinary transaction-abort policy. CG03011 identifies invalid element operations or references.
 Missing-name diagnostics quote at most 256 UTF-16 code units without splitting a surrogate pair.
-Ownership applies to the change set: new, changed and removed declarations check their identifying
-labels, implied labels and relationship types through RequireMutableDefinition and
-DatabaseObjectLockedException, as named constraints do. Removed implied labels are checked too.
-Removing a rule over a schema-owned definition is refused, including selective and full DROP or
-replacement SET; unrelated changes preserve unchanged declarations even after schema adoption.
-Independent property-type constraints and declared key types must agree with
+The catalog [checks ownership](#catalog-definition-ownership) before the statement
+discovers tokens. Changing the mode alone does not affect ownership.
+Independent property-type constraints must agree with
 the node declaration on the same label/property; both publication orders refuse conflicts with
 CG03009. This deliberately departs from Neo4j's assertNoConflictingGraphTypeDependence
 (`community/kernel/src/main/java/org/neo4j/kernel/impl/newapi/Operations.java:2442-2462`, local
 clone `54a7dcf7c25`): Neo4j refuses any designated independent constraint on a label with graph-type-dependent
 constraints, regardless of property or type, with IncompatibleGraphTypeDependenceException (22NB2).
-Cohesion permits agreeing independent rules and refuses only conflicting types (CG03009).
-Removing the type preserves those independent rules. Typed and text DROP LABEL and
+An independent rule must agree with any declared type and pass the ownership check.
+Dropping an element preserves those independent rules. DROP LABEL and
 DROP RELATIONSHIP TYPE refuse a token still declared by the current type with the existing
 CG03003 in-use condition, including identifying and implied labels without any member nodes.
 Token DROP uses keyed kind-8 relationship and kind-7 identifying-label lookups; only implied-label
@@ -671,7 +659,7 @@ one statement-local map selects declarations by identifying label and source/out
 direction. Each selected type receives one stale check per statement; each seek consumes one work unit, even
 when empty. Validation reads only that node/direction/type range and its corresponding created-edge
 incident list, then checks final endpoint labels. Each REMOVE stage first checks the current-type marker
-without a memory or work charge. Without a current type, including after DROP, it allocates no map or
+without a memory or work charge. Without a current type it allocates no map or
 write-index slot and lists or decodes no edge declarations. An open typed statement builds its deterministically
 charged map on the first removal under the writer lock. Only selected labels retain per-node removal
 state and its memory grant. Untyped removals preserve base memory; untyped and unrelated removals
@@ -679,12 +667,12 @@ preserve ordinary write work. Index probes test overlay entries rather than the 
 Untyped edges add no
 endpoint read or expansion work. Missing endpoint membership is CG03013, distinct from CG03010
 for existing data during schema validation; property violations retain CG03003. Independent
-relationship key/constraint types are checked in both publication orders with CG03009.
+relationship constraints and edge declarations must agree in both publication orders (CG03009).
 
 A type starts OPEN. Closing it requires an existing type, including a set empty type. Reopening
-reads only CURRENT and preserves absence. The public GraphType carries declarations. Typed SET,
-ADD, ALTER and selective DROP preserve the current mode, and whole-type DROP removes the marker.
-A private, fieldless subclass of GraphTypeDeclaration carries CLOSED so decoding an OPEN marker keeps its original allocation.
+reads only CURRENT and preserves absence. SET, ADD, ALTER and DROP preserve the current
+mode unless the statement specifies a mode. Dropping the last element leaves an empty type.
+A fieldless subclass of GraphTypeDeclaration carries CLOSED.
 A text body with an explicit mode publishes both changes under one schema writer lock.
 
 In CLOSED mode every node needs an identifying label. Each remaining label and each property
@@ -696,7 +684,7 @@ per-owner property discoveries. Explicit label, relationship type, index and con
 use ordinary schema admission. Tokens alone grant no membership. DELETE and DETACH DELETE
 remove entities and preserve the invariant on surviving elements.
 
-A close holds the database writer lock through commit. GraphSchema visits the store's retained
+A close holds the database writer lock through commit. The executor visits the store's retained
 label and relationship-type directories and seeks postings for undeclared names. An empty or
 historical range is harmless. An identity scan finds unlabeled nodes and checks each visible
 node's complete label and property union. Declared edge postings supply individual relationships
@@ -742,8 +730,8 @@ when previously validated typed owners have grown beyond the work budget, and av
 the writer lock over unaffected postings. Every node write continues to enforce the published
 rule. A violation stops at the first invalid node or edge
 with CG03010 and leaves the previous type in force. Empty owners decode no unrelated nodes.
-Compatibility and ownership checks cover only new, changed and removed declarations; compatibility
-reads keys/constraints only for new or changed node and edge types. Each compared key consumes one
+The catalog checks [ownership](#catalog-definition-ownership) before publication.
+Compatibility checks read constraints only for new or changed node and edge types. Each compared key consumes one
 work unit, and both publication orders reserve the kind-7/8 decode grant before decoding. Forward checks
 also reserve kind-3/5 candidate and decode buffers. Descriptor work and selected postings consume CG05004's engine work budget; descriptor containers
 and bounded posting cursors consume CG05020's memory grant. Each decoded node's labels and
@@ -754,24 +742,24 @@ each candidate's encoded length plus 512 bytes before decoding its strings, obje
 and mutation buffers. Invisible versions are charged too. Publication reuses this first load
 and its found references; each physical graph-type candidate is decoded and granted once per mutation.
 Debug assertions require ReadCommitted autocommit publication with the writer lock held.
-ADD/ALTER fragments reserve 512 bytes
-per element and preflight record sizes before allocating mutation maps and copied result arrays; resulting descriptors charge
-their names, implied labels and properties before retention. Each element must fit one catalog
+The executor charges for parsed elements and their names, then checks record sizes before
+allocating mutation maps and result arrays. The resulting descriptors charge for names,
+implied labels and properties before retention. Each element must fit one catalog
 record (CG02009). The codec measures strict UTF-8 lengths before allocating an exact-sized payload
-buffer, so an oversized declaration does not first allocate its encoded bytes. Ordinary catalog
-definitions and graph-type variants share one object slot, keeping property/index records from
-growing for the new variants. Allocation measurement children pin DOTNET_TieredCompilation=0
-to keep background tiering from shifting INSERT measurements by 144 bytes during injected controls.
-With packed undo, ordinary INSERT/SET/DELETE minima are 38,336/65,640/49,368 bytes per statement.
-Typed-label minima are 39,680/66,968/49,368 bytes. Exact index minima are
-42,048/71,136/53,072 bytes, or 43,552/72,672/53,912 with an unrelated text index.
+buffer, so an oversized declaration does not first allocate its encoded bytes. Catalog
+definitions and graph-type variants share one object slot. Allocation measurements disable
+tiered compilation to keep background work out of the samples. The label index sorts by
+identity, so the fixture selects a database in which Counter sorts before Temporary.
+Ordinary INSERT/SET/DELETE minima are 35,560/62,648/48,600 bytes per statement.
+Typed-label minima are 36,856/63,928/48,600 bytes. Exact index minima are
+39,272/68,144/52,304 bytes, or 40,776/69,680/53,144 with an unrelated text index.
 Each ceiling allows exactly 128 bytes above the measured minimum. The regression
 controls inject 129 bytes or 1 KiB. Closed-type INSERT and SET use exact equality
-at 38,984 and 66,312 bytes. The untyped MATCH (a:U) REMOVE a:Extra guard uses 62,880 bytes
+at 38,072 and 65,176 bytes. The untyped MATCH (a:U) REMOVE a:Extra guard uses 61,872 bytes
 plus the same 128 bytes, with injected 129-byte and 1-KiB regression controls.
 Typed, indexed and untyped label-removal measurement children reserve and verify a no-GC window so pool trimming cannot
 discard a single minimum sample; production execution retains its normal GC policy.
-The packed-undo minima were measured on win-arm64. Typed writes have their
+Typed writes have their
 own allocation guard and injected control. Child measurement processes use the testhost's
 runtime root and assert the matching architecture, including under --arch x64.
 
@@ -780,7 +768,7 @@ second session holds the writer lock with a SET. Each of 500 measured INSERTs mu
 incomplete before the holder commits and affect one entity after it resumes. The synchronous
 counter is thread-local. The suspended measurement uses the precise process-wide allocation
 counter across the wait and subtracts the holder's synchronous commit work on the calling
-thread. The observed minima are 38,336 and 40,864 bytes respectively, each with 128 bytes
+thread. The observed minima are 35,560 and 38,088 bytes respectively, each with 128 bytes
 of headroom.
 
 Publication reserves 512 bytes for the singleton type route and
@@ -789,13 +777,11 @@ directory and transaction-version entries. Each token lookup and selective DROP 
 existing tokens need no new-token memory grant. Property-token reservation runs inside catalog
 discovery after its final existence check, following the actual insertion decision.
 There is no graph-wide data materialization. Successful publication
-discovers label/type/property tokens in the same logical transaction; dropping a type retains
-those discoveries. Failed operations roll all new tokens back. The defaults remain 1,000,000
+discovers label, relationship type and property tokens in the same logical transaction.
+Dropping an element preserves those tokens. Failed operations roll all new tokens back. The defaults remain 1,000,000
 work units and 256 MiB retained memory. Every grant unwinds on success, cancellation or failure.
 
-Catalog v3 introduced kind 6 (current-type marker), 7 (node declaration) and 8 (edge declaration).
-Catalog v5 enforced kind-8 records. Catalog v6 added the mode on kind 6. Catalog v7 introduced full-text definitions.
-Catalog v8 introduced vector definitions. Catalog v9 adds point definitions and refuses earlier versions.
+The catalog checks the record version before interpreting the payload.
 The storage adapter captures an owner-zero record before deletion and notifies the catalog only
 after deletion succeeds, including when the last slot frees its page and clears the owner tag.
 Equal entity/catalog version numbers therefore cannot misclassify an entity rollback as a catalog mutation.
@@ -816,40 +802,41 @@ logical commit. Recovery scrubs every abandoned creator and restores its deleter
 replacement publishes the complete type. The marker and all changed declarations share this commit. Crash-image tests interrupt after tombstones, marker and each element publication,
 and check exact state on two successive reopens; the fault-injecting storage also supplies
 images at the logical commit record before flush confirmation and after confirmed replacement
-and drop. Catalog versions through 8, including journal-only images, refuse with CG06019 through the
-existing recovered read-only gate before any write. No upgrade or legacy reader is added.
+and selective DROP. The read-only format check refuses any catalog version other than 11 with
+CG06019 before writing, including when only the journal contains the version.
 
-GraphTypeTests and GraphTypeDdlTests cover typed and text schema changes, node and edge writes,
+GraphTypeTests and GraphTypeDdlTests cover schema statements, node and edge writes,
 rollback state and lease release. GraphTypeTextRecoveryTests interrupts same-name text edge ALTER
 at tombstones, edge publication and logical commit, checks exact state twice after reopen, and
 cancels edge validation. GraphTypeWireTests verifies node and edge refusals and continued session
-use over InMemory and TCP. Catalog-format tests pin v9 for every record kind and byte-preserving
-earlier-version refusal. The NativeAOT sample exercises all five schema verbs, text DDL, canonical
-SHOW, and node and edge enforcement. No new interface, assembly reference, wire message
-or EventSource is introduced. This follows the concrete-first Database rule (database-area.md).
+use over InMemory and TCP. Catalog-format tests pin v11 for every record kind and byte-preserving
+version refusal. The NativeAOT sample exercises graph type statements, canonical SHOW,
+and node and edge enforcement.
 Local Neo4j shapes consulted without copying code: GraphType.scala:277-343 under
 `C:/Source/repos/neo4j/neo4j/community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/`
-defines identifying and additional labels, property types and endpoint references. The typed
-fragment replacement/default rules above define Cohesion's typed API contract.
+defines identifying and additional labels, property types and endpoint references.
 
 | Code | Graph-type condition |
 | --- | --- |
 | CG03003 | A node or edge write violates a property-type or NOT NULL rule, or a declared token is still in use |
-| CG03009 | A node or edge declaration conflicts with an independent property-type constraint or declared key type |
+| CG03009 | A node or edge declaration conflicts with an independent property-type constraint |
 | CG03010 | Existing data violates a proposed graph type or the requirements for closing it |
 | CG03011 | ADD/ALTER/DROP names or edge node-type references are invalid, or identifying/implied labels overlap, or a close has no current type |
 | CG03012 | A node write omits a required implied label |
 | CG03013 | A relationship or endpoint-label write violates declared source/target membership |
 | CG03014 | A closed data write needs a new token, lacks a declared node or edge type, or leaves a label or property outside its matching declarations |
 | CG03015 | Unknown full-text analyzer |
+| CG03016 | Verify cannot open the declared database because it is missing or creation did not finish |
+| CG03017 | A script returned pending statements in Verify mode |
+| CG03018 | A script returned no list, a null or blank entry, or a statement left a transaction open |
 | CG04025 | A schema mutation is attempted inside an explicit transaction |
 | CG05004 / CG05020 | Schema work / retained-memory budget is exhausted |
-| CG06019 | A catalog record version differs from v9 |
+| CG06019 | A catalog record version differs from v11 |
 
 ## Refused opens preserve every file (#1744)
 
 GraphStore.EnsureIndexFormat and GraphCatalog.EnsureFormat read graph headers, physical index
-definition revisions, signed index registrations and roots, and catalog v9 records including
+definition revisions, signed index registrations and roots, and catalog v11 records including
 index-kind bytes. Receipt checks use read-only lifecycle classification to determine recovered liveness. The engine validates these through Storage's recovered read-only
 view before acquiring writable file handles.
 The graph entity/registration and B-tree gates precede the catalog gate. An image with both
@@ -883,10 +870,9 @@ The catalog maintains a property-name directory alongside its existing version d
 from catalog records and updated on publication, undo and version purge. Resolution checks snapshot-visible
 writer stamps in memory, without decoding catalog records or scanning labels, types or entities.
 Entity records currently embed string keys; there is no separate property-token identity to consult.
-In OPEN or untyped databases, unlabeled writes and undeclared keys on schema-owned definitions save untyped kind-3
-discovery records with private identities, using the same publication, visibility and undo path.
-They do not attach metadata to a definition or change its declared rules. Removal of a value retains
-its discovery across reopen. The existing record codec and format fence remain unchanged.
+Properties written on a label or relationship type register a key under that definition.
+Unlabeled writes use a private identity for discovery. Removing a value retains its key
+across reopen.
 Resolution and warning admission share one cached result per ordinal name across the statement.
 Known-only caches are borrowed during planning and returned on success or failure; diagnostic lists
 remain owned by their results. Only misses allocate diagnostic state and formatted messages.
@@ -980,58 +966,39 @@ lookup uses a version-aware name directory; it never scans every label. The data
 lock serializes reservations through commit or rollback. A stale Snapshot writer reports the
 existing CG04007 conflict; a current duplicate reports CG03008. Label/type names retain their
 separate namespaces. Equivalent type or existence constraints on one property refuse with
-CG03009, as do incompatible named and unnamed type rules. This follows Neo4j's global name
+CG03009, as do incompatible constraints and graph-type declarations. This follows Neo4j's global name
 checks and equivalent-rule refusal in
 `C:/Source/repos/neo4j/neo4j/community/kernel/src/main/java/org/neo4j/kernel/impl/newapi/Operations.java:2318-2349`.
 
-A named rule over an identical unnamed property declaration is accepted: the declarations are
-independent, and dropping the named constraint leaves the unnamed rule in force. Property-metadata
-saves check compatibility with named rules before scanning existing data, so an incompatible type
-reports structured CG03009 whether the owner is empty or populated.
+Subject to [ownership](#catalog-definition-ownership), a constraint and a graph-type declaration
+can require the same type. A conflicting type
+reports CG03009 before the executor scans the owner's data, even for an empty owner.
 
-GraphConstraintMetadata persists the owner GUID, name, property key and optional type. A null
+A constraint record stores the parent GUID, name, owner, property key and optional type. A null
 type denotes existence (a non-null property is required); a type rule permits absent/null values.
-CreateConstraintAsync streams the owner's label or relationship-type postings, including self-loops,
+CREATE CONSTRAINT streams the owner's label or relationship-type postings, including self-loops,
 under the writer lock and latest visibility. It retains only members that need new values,
 stops at the first violation with CG03010 and visits no nodes for an empty type.
-Validation on INSERT, SET, REMOVE and MERGE uses the same effective property metadata as unnamed rules.
-DELETE can remove constrained entities. Property validation now carries CG03003 in structured
-diagnostics with unprefixed message text; catalog caller-error translation preserves its actual
-code. The wire continues composing codes at its existing boundary. Dropping one named constraint preserves other constraints
-and persisted property metadata. Creating a constraint also discovers an untyped property key
-when none was declared, so dropping the last constraint retains the known key without its rule.
-A failed creation rolls back both the new key and constraint. Ownership always follows the parent and prevents child mutation on schema-owned
-definitions. Typed GetConstraintsAsync/FindConstraintAsync expose names; GetIndexesAsync and
-FindIndexAsync offer database-wide lookup. DropIndexAsync coordinates the physical and catalog
-tombstones. Dropping an absent named object reports CG01021.
+INSERT, SET, REMOVE and MERGE check the named constraints on every owner. DELETE can remove
+constrained entities. Property violations carry CG03003 in the diagnostics. The message
+omits the code until the wire boundary.
 
-SHOW PROPERTY KEYS reports effective type/required rules. SHOW OBJECT OWNERSHIP includes each
-named CONSTRAINT with its owning definition and inherited authority; existing columns stay fixed.
-SHOW INDEXES retains its label-then-name ordering. D2 adds SHOW CONSTRAINTS, text DDL and
-the explicit-transaction policy described below. D3 supplies property warnings.
+Creating a constraint registers a missing property key in the same transaction. Failure
+rolls back both records. Dropping a constraint leaves the key and the other constraints
+in place. A constraint has its own owner.
+SHOW PROPERTY KEYS derives DATA_TYPE and IS_REQUIRED from the visible constraints.
+SHOW CONSTRAINTS lists their names.
+SHOW INDEXES orders indexes by label then name. DROP INDEX writes both physical and catalog
+tombstones. Dropping an absent named object reports CG01021. Oversized encoded constraint
+metadata reports CG02009.
 
-GetPropertyKeysAsync returns declared metadata only; effective rules remain visible through SHOW
-PROPERTY KEYS and the constraint APIs. Reading and saving property metadata therefore cannot copy
-a named rule into an unnamed declaration. CreateConstraintAsync validates names, property keys,
-owner identities and supported types before statement admission, leaving an explicit transaction
-usable after a bad argument. D2 applies this order to the remaining schema mutations. Oversized encoded constraint metadata reports DatabaseException with CG02009.
+The [catalog format](#catalog-on-disk-format) identifies each constraint and its owner.
+The engine checks the recovered read-only view when replay is needed.
 
-The catalog record codec is v9 for every kind (1 label, 2 relationship type, 3 property, 4 index,
-5 constraint, 6 current-type marker, 7 node type, 8 edge type). Its prefix remains writer/deleter u64 stamps, kind byte, version byte, GUID and
-length-prefixed UTF-8 name. Constraint payload is a length-prefixed UTF-8 property key followed
-by one type byte (255 for existence). Kind 6 stores the current mode after its name. Earlier or future
-versions refuse with CG06019 before logical recovery scrub; no legacy reader or upgrade exists.
-When replay is needed, the refusal happens through Storage's recovered read-only view. With no
-applicable journal pages the writable open gates before any write (#1744). CG06019 names the database,
-including for uncheckpointed v1 images.
-
-The graph entity/tree format remains 6. Internal record variants reuse the existing payload
-slots, and constraint-free property reads skip constraint-list allocation. This keeps ordinary
-INSERT/SET/DELETE within the unchanged allocation guards. The NativeAOT guard checks named creation, discovery,
-enforcement and independent drops. Catalog SaveIndexAsync retains same-record upsert semantics;
-typed CreateIndexAsync refuses every existing schema name. Crash images cover committed and abandoned constraint
-creation/drop, independent identities and named-index drop. An empty catalog has no versioned
-records to refuse. No wire bytes, public interface or assembly boundary changes are needed.
+Constraint-free property reads skip constraint-list allocation. The NativeAOT sample checks
+named creation, discovery, enforcement and independent drops. CREATE INDEX checks the shared
+name before building. Crash images cover committed and abandoned constraint creation and
+drop, independent identities and named-index drop. An empty catalog has no versioned records.
 
 | Code | Condition |
 | --- | --- |
@@ -1041,30 +1008,27 @@ records to refuse. No wire bytes, public interface or assembly boundary changes 
 | CG03009 | Duplicate constraint kind or incompatible property type rules |
 | CG03010 | Existing data violates a new named constraint |
 | CG04025 | Schema DDL inside an explicit transaction (Cohesion policy) |
-| CG06019 | Unsupported catalog record format; only v9 is admitted |
+| CG06019 | Unsupported catalog record format; only v11 is admitted |
 
 ## Schema text coordination (#1738, GQ-D2; #1249)
 
 GqlSchemaCommand is a standalone semantic AST. The parser bypasses the graph-query capability
 scan for recognized DDL, so ON never becomes an unknown function. GraphDatabaseSession routes
-valid row requests to GraphSchema; invalid hand-built combinations and path requests use the
+valid row requests to GraphSchemaExecutor; invalid hand-built combinations and path requests use the
 existing CG05001 admission refusal. Schema commands normalize parameter-map keys through the
 same contract as SHOW, although the grammar takes no parameter operands. Ordinary queries
 retain the existing planner/executor path and operation layout.
 
 For index creation the session checks the target and options against `GqlSchemaCommand.Method`.
-GraphSchema maps that method to the corresponding `GraphIndexKind` when it writes the catalog.
+GraphSchemaExecutor maps that method to the corresponding `GraphIndexKind` when it writes the catalog.
 For DROP INDEX it resolves the stored kind by name. The catalog and storage layers remain
 independent of the language enum.
 
-GraphSchema shares private index/constraint cores between typed and text callers. WriteAsync
-admits one statement, refuses an explicit transaction with CG04025 before taking the writer
-lock, then serializes the complete auto-commit schema transaction. This is a behavior change:
-typed schema writes previously joined explicit transactions. The normal failed-statement path
-aborts such a transaction and preserves CG04025 in Diagnostics. SaveLabelAsync, relationship-type
-saves, property saves, index creates and named drops validate arguments before admission.
-Property saves and definition drops stream owner postings; empty owners decode no unrelated
-nodes, and validation/drop refusals stop at their first violating entity. Index backfill also
+The executor admits a single statement. It refuses an explicit transaction with CG04025
+before taking the writer lock. The failed statement aborts that transaction and preserves
+the code in Diagnostics. The lock serializes the complete autocommit transaction.
+Constraint validation and definition drops stream owner postings. Empty owners decode
+no unrelated nodes. A refusal stops at the first violating entity. Index backfill also
 uses the owning label's postings. Deterministic storage visit counters pin these bounds.
 
 Index creation saves a missing label and untyped property metadata in the operation that owns
@@ -1077,8 +1041,8 @@ Catalog-level staging tests preserve the lower layer's stale-snapshot and lock-h
 public-schema tests now assert the explicit-transaction refusal.
 
 Every admitted schema write starts and validates its statement budget inside the operation,
-after the explicit-transaction refusal and before writer-lock acquisition. Text requests use
-their lower GraphQueryLimits; typed writes use engine ceilings. Validation and definition-drop
+after the explicit-transaction refusal and before writer-lock acquisition. The request can
+lower the engine ceilings through GraphQueryLimits. Validation and definition-drop
 scans charge the same owner-posting work and cursor-memory callbacks as ordinary statements.
 Index backfill reserves growing entry-buffer capacity and owned keys before retaining them,
 stores only source references and keys, and charges both scans and tree insertions. Callbacks charge work and
@@ -1229,8 +1193,7 @@ to the original failed statement.
 
 The engine's catalog and storage components are internal. Both `src/Internal/Catalog/`
 and `src/Internal/Storage/` use the `Assimalign.Cohesion.Database.Graph.Internal` namespace.
-`GraphSchema` uses public label, relationship type, property key, index and constraint metadata
-in the model namespace. These definitions and the index enums live in `src/ValueObjects/`.
+Schema metadata and the index enums live in `src/Internal/Catalog/ValueObjects/`.
 
 The engine owns storage strategies, entry codecs and catalog-aware persistence in
 `src/Internal/Engine/Storage/`. Record spaces and physical location packing belong to
@@ -1288,11 +1251,8 @@ flowchart LR
 
 `GraphDatabase` takes an explicit `GraphDatabaseSession` for each data operation. Every entry point
 checks the session's database identity; sharing an engine or database name is insufficient.
-`GraphSchema.Open(database, session)` returns a `GraphSchema` bound to that exact database and
-session. Its operations join the session transaction. #1228 changed `GraphSchema.GetIndexesAsync`
-(a breaking change) to return `GraphSchemaResult<GraphIndexMetadata>`, a read-only list that also
-carries the read's warnings. Administrative database lifecycle remains on the engine; no GQL AST
-can select a server, another database, or another graph.
+Administrative database lifecycle belongs to the engine. GQL statements operate on the
+session's database and cannot select another server, database or graph.
 
 ## Physical records and adjacency
 
@@ -1472,7 +1432,9 @@ One `TransactionCoordinator` per database owns MVCC, logical undo, journal durab
 management and physical statement brackets. A conservative database writer lock serializes writers
 through their logical commit or rollback; readers use snapshots. Metadata and affected graph
 records are checked against the latest committed view after lock acquisition, so a stale writer
-cannot create an orphan endpoint or bypass a newer schema constraint. The engine's latest
+cannot create an orphan endpoint or bypass a newer schema constraint. A property key that another
+transaction added to the same label or type restricts nothing and does not abort the writer. Adding
+the same key in both transactions is a write conflict. The engine's latest
 snapshot excludes committed contexts still tracked between lock release and untracking
 (#1665), mirroring Documents' filter (db1a2e3bf) while preserving caller-owned writes and
 excluding every other tracked context; node/relationship metadata conflicts, label/type
@@ -1756,7 +1718,7 @@ continues to follow the existing Neo4j-style failure contract:
    `Database.Transactions` DESIGN.md, "Ending a transaction".)
 2. The transaction stays the session's `CurrentTransaction` and reports `TransactionState.Faulted`.
    Every later statement on the session fails with `CG04007`: GQL text or requests, typed
-   `GraphDatabase` operations, traversals and `GraphSchema` calls. `BeginTransactionAsync` fails
+   `GraphDatabase` operations, traversals and schema statements. `BeginTransactionAsync` fails
    with `CG04007` too. The error names the original failure in its message (`Cause: ...`) and
    carries it as `InnerException`. A refused statement does not change the transaction, and an
    aborted transaction refuses text before parsing it.
@@ -1794,7 +1756,7 @@ continues to follow the existing Neo4j-style failure contract:
    type, on the typed `GraphDatabase` writes; an invalid traversal specification, reported as
    `CG05001` before the traversal starts), a session of another database (`CG07005`), a token
    canceled before the statement starts, a non-GQL request, and the refusal of a second
-   concurrent operation on the session. GraphSchema validates caller arguments before admission; a valid schema write inside an explicit
+   concurrent operation on the session. A schema write inside an explicit
    transaction is an admitted CG04025 refusal and aborts it.
 6. Autocommit statements are unaffected: a failure ends only its own statement transaction.
 7. A rollback or commit observes its cancellation token only before it starts: a token canceled
@@ -1862,8 +1824,8 @@ from Neo4j in one case: Neo4j ignores a rollback of a committed transaction, and
 because a rollback that returns normally promises that none of the transaction's work persists.
 
 Reading a label or relationship type the database does not have is not a failed statement (#1228,
-following Neo4j). A read probe such as `MATCH (n:Missing) RETURN n` or
-`GraphSchema.GetIndexesAsync("Missing")` returns no rows and a `CG01010` or `CG01011` warning,
+following Neo4j). A read such as `MATCH (n:Missing) RETURN n` or `MATCH ()-[:Missing]->() RETURN 1`
+returns no rows and a `CG01010` or `CG01011` warning,
 and the explicit transaction stays active with its earlier writes, as
 [Unknown labels and relationship types in reads](#unknown-labels-and-relationship-types-in-reads-1228)
 describes.
@@ -3076,8 +3038,8 @@ yet keeps the caller's transaction and its earlier writes.
   succeeds having written nothing (an affected count of 0, or an empty row result for
   `INSERT ... RETURN`) and reports no warning, because Neo4j checks unresolved tokens only when
   `query.readOnly` (`CheckForUnresolvedTokens.scala:53`). Schema writes still
-  require the definition they change: `CreateIndexAsync`, `DropLabelAsync` and
-  `DropRelationshipTypeAsync` of an unknown name fail with `CG01002`, a failed statement.
+  require the definition they drop. DROP LABEL and DROP RELATIONSHIP TYPE report
+  `CG01002` for an unknown name unless the command specifies IF EXISTS.
 - **Snapshot.** Resolution uses the statement's snapshot, so a transaction sees the labels and types
   its own earlier statements or stages created, and another session sees them only after the commit. Earlier INSERT stages introduce names for planning, invalidating any earlier negative token-cache result.
 - **No wasted reads.** A pattern that requires an unknown name, a node conjunction (`:A`, `:A&B`,
@@ -3095,17 +3057,7 @@ yet keeps the caller's transaction and its earlier writes.
   its local flag, reads no candidates and binds its new variables to NULL. Its read-only warnings
   still travel with scalar and path completion; required names in a later mandatory clause may
   still empty the statement.
-- **Schema reads.** `GraphSchema.GetIndexesAsync(label)` returns `GraphSchemaResult<GraphIndexMetadata>`,
-  a read-only list with a `Diagnostics` list: for an unknown label, no indexes and the same
-  `CG01010` warning. Neo4j's schema API returns an empty list for a label token that does not exist
-  (`kernel/.../coreapi/schema/SchemaImpl.java:142-154`); its core API has no notification channel.
-  A null label is an `ArgumentNullException` before the read starts.
-  `GraphSchemaResult<T>.Diagnostics` is empty, never null, when the read reports nothing: it is a
-  new collection property, and .NET's design guidelines rule out a null collection.
-  `DatabaseResult.Diagnostics` follows the same empty-when-absent contract (#1264), so a caller
-  tests `Count` on both schema and statement results. The other schema reads take no name (`GetLabelsAsync`,
-  `GetRelationshipTypesAsync`) or a definition identity (`GetPropertyKeysAsync`, empty for an
-  unknown identity, unchanged).
+- **Diagnostics.** `DatabaseResult.Diagnostics` is empty when a read reports no warnings.
 - **Traversal.** `TraverseAsync` resolves `GraphTraversal.RelationshipType` through the catalog before its
   filtered adjacency lookup, so an unknown type visits nothing; its node stream has no diagnostics, so it reports no
   warning.
@@ -3149,11 +3101,8 @@ before path output. EXPLAIN ANALYZE and PROFILE are deferred and fail at parse t
 
 ## Catalog introspection (C2)
 
-`GraphSchema.Open(database, session)` already supplies in-process discovery of labels, relationship
-types, property keys and indexes. C2 preserves that API and makes the same catalog reachable
-through textual requests on `GraphDatabaseSession`, whose
-`DatabaseLanguageSession<GraphRequest>` base supplies the language capability. Dedicated
-`SHOW` statements are Cohesion GQL extensions, not ISO conformance claims. A catalog definition is
+`GraphDatabaseSession` exposes the catalog through dedicated `SHOW` statements.
+These statements are Cohesion GQL extensions. A catalog definition is
 not a graph node: exposing it through `MATCH` would invent graph identities and relationships and
 would reserve labels in the user graph. `SHOW` instead returns a typed result set with no fabricated
 graph elements or persisted system data.
@@ -3195,12 +3144,11 @@ are present only for vector indexes. Storage pages and physical index registrati
 names and their child names retain the catalog's ordinal ordering; label definitions precede
 relationship-type definitions. Definitions remain discoverable when the last graph element is gone.
 
-Ownership follows SQL's `COHESION_SCHEMA.OBJECT_OWNERSHIP` vocabulary: `OBJECT_TYPE`, `OBJECT_NAME`,
-`OWNER` (`Adhoc` or `Schema`) and nullable `OWNING_SCHEMA`. The owning schema is the compiled/schema
-authority, never a graph namespace. Label and relationship-type rows report their persisted owner.
-Property and index metadata has no independent ownership field: its rows report the parent
-definition's authority because catalog mutation enforcement checks that parent. `OBJECT_TYPE` is
-`LABEL`, `RELATIONSHIP TYPE`, `PROPERTY KEY`, `INDEX` or `CONSTRAINT`; the definition identity disambiguates children.
+`SHOW OBJECT OWNERSHIP` returns one row per `NODE TYPE`, `EDGE TYPE`, `CONSTRAINT` and `INDEX`.
+A node type appears under its identifying label and an edge type under its relationship type.
+An index spanning several tokens appears once under the first. `OWNER` is `Schema` for an
+object owned by the declaration, with the database name in `OWNING_SCHEMA`. Otherwise
+`OWNER` is `Adhoc` and `OWNING_SCHEMA` is NULL.
 
 The executor reads all definitions and children using the operation's existing pinned MVCC snapshot.
 Snapshot transactions retain their original visibility; ReadCommitted and auto-commit statements
@@ -3219,12 +3167,11 @@ are created, ordinary graph writes cannot address or change these result rows.
 ## Metadata and diagnostics
 
 Labels, relationship types and discovered property keys persist even when the last data object is
-deleted. Discovery sees the session snapshot. New data introduces ad-hoc definitions. A property definition
-can require a non-null value and a scalar type.
+deleted. Discovery sees the session snapshot. New data introduces ad-hoc definitions. A key records only that its owner knows the name.
 
 ### Numeric store assignment
 
-The catalog projects numeric rules from graph types, constraints and property keys by label
+The catalog projects numeric rules from graph types and named constraints by label
 or relationship type. It builds the directory from live records on open. The schema writer
 checks its proposal under the writer lock. The transaction's outcome determines which
 directory the next writer uses. Independent rules retain separate entries even when identical.
@@ -3246,10 +3193,8 @@ see their versions. A failed assignment rolls back the schema and data together.
 ### Property diagnostics
 
 Unsupported property types are refused. Dropping an unknown relationship type names it in
-the CG01002 diagnostic, as the unknown-label path does. Dropping an in-use label/type is refused. Schema ownership is
-enforced on drop and every alter/index/property-metadata path with `DatabaseObjectLockedException`,
-naming the object, owning schema and operation. An initial directly marked definition is supported
-to exercise that enforcement path; compiled provisioning is not included.
+the CG01002 diagnostic, as the unknown-label path does. Dropping an in-use label or relationship type is refused.
+The [catalog](#catalog-definition-ownership) enforces declaration ownership.
 
 | Code | Meaning |
 | --- | --- |
@@ -3261,7 +3206,7 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG00010` | Unknown function spelling; standalone parsing or deferred engine binding |
 | `CG00011` | SHORTEST selector count is missing or is not a positive Int64 literal |
 | `CG05001` | Invalid hand-built function arity or unbound argument; invalid pattern, variable binding, label expression, predicate or traversal specification, including an insertion that names `\|`, `!`, `%` or an either-direction edge, a binary `AND`, and a chain with fewer than two operands |
-| `CG01002` | Unknown label or relationship type in a schema write (`CreateIndexAsync`, `DropLabelAsync`, `DropRelationshipTypeAsync`), a failed statement. A read never reports it; see `CG01010` and `CG01011` |
+| `CG01002` | Unknown label or relationship type in a schema drop. For reads see `CG01010` and `CG01011` |
 | `CG03003` | Proven incompatible function argument kind; schema/data mismatch, restricted deletion or invalid graph mutation; deterministic catalog identity reuse/rename, identity mismatch, index retargeting or missing owner |
 | `CG03004` | MERGE equality is null, non-finite or non-scalar |
 | `CG03005` | Bound MERGE node is null, absent or incompatible with its node pattern |
@@ -3272,7 +3217,7 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG04024` | MERGE: retryable Snapshot match-or-create decision invalidated by a committed entity replacement/deletion or a new matching pattern |
 | `CG05008` | Statement too complex: parsing, planning or evaluating it needs more stack than the executing thread has left (ISO SQLSTATE 54001). The statement fails and the session stays open; Graph.Client retains the connection after a terminal rejection before path output |
 | `CG02009` | Element too large: catalog metadata or ordinary fields exceed the 8,092-byte slot, the logical record exceeds 16 MiB, or an indexed property value exceeds the 1,016-byte index key. Nothing is written for the element; the statement fails and the session stays open |
-| `CG01010` | **Warning**, not a failure: a read-only statement or `GetIndexesAsync` names a label the database does not have at the statement's snapshot. No node carries it, so the read returns the rows the expression still matches (none for a required label), reports this `DiagnosticSeverity.Warning` diagnostic in `DatabaseResult.Diagnostics` or `GraphSchemaResult<T>.Diagnostics`, and leaves an explicit transaction active. Neo4j's `UnknownLabelWarning`, GQLSTATUS 01N50 |
+| `CG01010` | **Warning**, not a failure: a read-only statement names a label the database does not have at the statement's snapshot. No node carries it, so the read returns the rows the expression still matches (none for a required label), reports this `DiagnosticSeverity.Warning` diagnostic in `DatabaseResult.Diagnostics`, and leaves an explicit transaction active. Neo4j's `UnknownLabelWarning`, GQLSTATUS 01N50 |
 | `CG01011` | **Warning**, not a failure: the same for a relationship type the database does not have; no relationship has it. Neo4j's `UnknownRelationshipTypeWarning`, GQLSTATUS 01N51 |
 | `CG06012` | Storage went offline during open or while the database was in use. `DatabaseOfflineException` carries the storage's `StorageOfflineException` (`CK06002`) and maps to `Unavailable` on the wire. |
 | `CG02013` | Value error including invalid point coordinates or CRS, invalid vectors, vector inequalities, non-Boolean conditions, invalid arithmetic, concatenation, container, index or field types, invalid paging counts, function/CAST kind or value failures, unsupported computed property values, zero divisor, overflow or non-finite result. Reused by #1142, #1146, #1147 and #1148; structured Diagnostic, code-free Message |
@@ -3355,7 +3300,7 @@ These are ArgumentException (ArgumentNullException for null) caller-contract fai
 leave an explicit transaction active. Session binding/null checks also precede admission.
 GQL never calls these public argument guards: its planner validates inserted label/type names,
 property keys, finite literals and parameter values before the executor uses the core methods.
-Invalid wire text therefore receives a located parse/planning diagnostic. `GraphSchema` and the internal catalog validate metadata identities, names, ownership and types.
+Invalid wire text receives a located parse or planning diagnostic. The executor and catalog check identities, names, ownership and types.
 
 ## Lifecycle and delivery
 
@@ -3516,7 +3461,7 @@ Names are single path components, directory lookup is case insensitive, and enum
 persisted databases not yet open in memory. Root-builder `AddGraphEngine` captures a deferred
 engine factory without Hosting dependencies. Engine packages ship in the App.Database framework;
 Graph.Client ships separately as a NuGet-only package, with all solution, CI and release-inventory
-entries. Model security policies, replication and compiled-schema provisioning remain out of scope. The graph server uses the shared authenticator rather than adding
+entries. Model security policies and replication are outside the engine. The graph server uses the shared authenticator rather than adding
 graph-specific authentication contracts.
 No reflection or runtime code generation is used.
 
@@ -3907,29 +3852,16 @@ sequenceDiagram
 ```
 
 
-## Phase 29: deferred hosting composition
+## Engine composition
 
-The owner-approved [Database hosting composition](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md)
-is implemented as `AddGraphEngine(name, engine => ...)` on
-`IDatabaseApplicationBuilder`. This replaces `AddGraphDatabase`. The engine name is the
-verb's first argument (owner decision 52 of 2026-10-09): the verb reserves it through the root
-seam's named `AddEngine(name, factory)`, so a duplicate fails at the call, and the builder
-created for it reports it as `Name`; no options type carries the name (B3 of the engine extensibility design). The model callback
-runs during application Build and receives the sealed `GraphDatabaseEngineBuilder`.
-It sets the engine's settings on `Options`, a `GraphDatabaseEngineOptions` with the complete
-option set, including `FileSystemPath? RootPath`, durability and worker intervals; it neither
-binds configuration nor accesses a service container. Since B3 the builder has the SQL builder's
-engine-level shape:
+`AddGraphEngine(name, configure)` reserves the engine name on the application builder.
+The configuration callback receives a `GraphDatabaseEngineBuilder` when the application
+builds. Standalone programs obtain the same builder from `GraphDatabaseEngine.CreateBuilder`.
 
-- `Options` is values only. `Build` copies it before anything is created and checks the copy, so a
-  change made after the build began never reaches the engine; the properties that mirrored the
-  options on the builder are gone.
-- `AddDatabase(name)` declares a database the engine owns. The build opens it, or creates it when
-  `OpenDatabaseAsync` throws the root's `DatabaseNotFoundException`, in declaration order, after the
-  workers and servers are attached; a failure disposes the engine. A second declaration of the same
-  name (ignoring case) is refused at the call, and the built engine refuses to drop a declared
-  database with `DatabaseObjectLockedException` (owner decision 56 of 2026-10-09), worded as the
-  SQL engine words it.
+- `Options` holds engine settings. Build checks a copy before creating anything.
+- `AddDatabase(name, configure)` reserves a database name before calling the optional
+  configuration callback. The call refuses invalid names and duplicates ignoring case.
+  A callback failure releases that declaration. The engine refuses to drop declared databases.
 - `AddServer(Action<GraphDatabaseServerOptions>)` creates a `GraphDatabaseServer` over the
   engine from options the callback configures, and disposes the listener the options carry when
   the server cannot be created. The server keeps its own copy of the options, as the engine does.
@@ -3954,11 +3886,39 @@ its options, and every option refusal names the engine and the option
 (`Graph engine '{name}': CheckpointJournalSize must not be negative.`).
 Application factory registrations are application-owned; instance registrations
 remain caller-owned, including their nested components. All four named database
-operations now take `DatabaseName`, with the existing implicit string conversion
-preserving ordinary literal call sites. Empty/default names are rejected.
+operations take `DatabaseName`. Empty and default names are rejected.
 
-The explicit requirement for StorageStrategy superseded the draft's statement
-that this model lacks a storage injection parameter. The internal
+### Provisioning declared databases
+
+[Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/DESIGN.md) registers
+a `Script` callback for a C# declaration. It reads the graph type, indexes and ownership
+and returns the GQL needed at that point in the build.
+
+After attaching the workers and stopped servers, the build opens each database in
+declaration order. Apply creates a missing database and can restart an unfinished creation.
+Verify requires an existing database. It refuses pending work with the number of statements
+and the start of the first one.
+
+For each `Script` registration the build passes a fresh ordinary session and the build token
+to the callback. The session closes on return. The build copies and checks the whole list
+before it runs any entry. Each entry is one GQL statement. The next callback sees all
+preceding commits. A failure disposes the engine. Earlier commits stand, and another build
+asks each callback again.
+
+Only the internal session that executes the list acts as the declaration. No request or
+wire option selects it. Its work counter uses the maximum signed 64-bit limit and checks
+the remaining range before addition. The memory limit still applies. Converting many stored
+numbers can exhaust that grant (CG05020). The runner drains and disposes every result set.
+It rolls back and refuses a statement that leaves a transaction open.
+
+Callback exceptions, cancellation, offline and unconfirmed commit failures propagate directly.
+For other database errors the runner preserves the diagnostics and cause, adding the engine,
+database, one-based position across callbacks and the start of the statement. A message quotes
+at most 200 UTF-16 code units and keeps surrogate pairs intact.
+
+### Storage strategy
+
+The internal
 `GraphStorageStrategy` provides create/open/drop, existence and discovery using
 the existing `GraphStorage` product. It overrides RootPath without allocating
 default files; returned storage is engine-owned and the strategy itself is
@@ -3990,7 +3950,6 @@ The `Open` factories construct the sealed `GraphCatalog` and `GraphStore`.
 | `GraphDatabaseServer` | `DatabaseServer` | a sealed `IDatabaseServer` |
 | `GraphDatabaseServerSession` (internal) | `DatabaseServerSession` | an internal `IDatabaseServerSession` |
 | `GraphDatabaseEngineBuilder` | none | `IGraphDatabaseEngineBuilder` and its internal implementation |
-| `GraphSchema` | none | `IGraphSchema`, the static `GraphSchema` and the internal `GraphSchemaSession` |
 | `GraphStorageStrategy` (internal abstract) | none | `IGraphStorageStrategy` |
 
 - **Typed surface without casts.** The engine re-exposes `CreateDatabaseAsync`,
@@ -4002,7 +3961,7 @@ The `Open` factories construct the sealed `GraphCatalog` and `GraphStore`.
   always run. `TryGetDatabase(DatabaseName, out GraphDatabase)` is a typed overload of the base's
   lookup, not a `new` member: an `out var` call binds it, and an explicitly typed
   `out DatabaseInstance` binds the base's. The typed operations (`CreateNodeAsync` and its
-  siblings) and `GraphSchema.Open` take a `GraphDatabaseSession` and a `GraphDatabase`.
+  siblings) take a `GraphDatabaseSession` belonging to that database.
 - **What the bases own now.** The engine base owns the name, the model, the workers' pumps (the
   model no longer compiles `shared/DatabaseEngineWorkerPump.cs`), the state fold, composition and
   the disposal order; the database base owns the disposed flag; the session base owns the session
@@ -4044,8 +4003,7 @@ The `Open` factories construct the sealed `GraphCatalog` and `GraphStore`.
   disposal when it is called; a blank engine name is refused by `Create` and
   `CreateBuilder` (`ArgumentException`, parameter `name`; it was the options' `EngineName` until B3); a worker whose name another worker of the engine
   has is refused (the model never checked names); each worker's pump thread is named for the
-  worker (it was `{engine}/{kind}`); and a null session or database given to a typed operation or
-  `GraphSchema.Open` is an `ArgumentNullException` (it was `CG07005`).
+  worker. A null session given to a typed data operation raises `ArgumentNullException`.
 
 ## Diagnostics
 
@@ -4082,6 +4040,7 @@ four servers.
 | 16 | `IndexBuildBegan` | Informational | — | `database`, `objectId` |
 | 17 | `IndexBuildEnded` | Informational | — | `database`, `objectId`, `succeeded` |
 | 18 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
+| 20 | `DatabaseProvisioned` | Informational | — | `engine`, `database`, `statements`. Once per successful declaration that ran statements. No statement text. |
 
 The source reports `SessionRejected` (2), `HandshakeRefused` (3), `HandshakeTimedOut` (4),
 `SessionProtocolViolation` (6) and `StatementParseFailed` (12)
@@ -4188,7 +4147,7 @@ Model statement, parameter-name and result-header strings use that same shared s
 
 ## Diagnostic completion (#1103 review)
 
-Typed catalog mutations carry CG00007 with the query location and an unprefixed message;
+Invalid catalog mutations carry CG00007 with the query location and an unprefixed message, and
 the server sends the code in Diagnostics. Invalid GraphPaths projections and SHOW
 compositions carry CG05001 with query.Location, including early executor rejections
 before GraphPlanner runs.
@@ -4255,19 +4214,29 @@ After acquiring that lock, each catalog mutation compares the snapshot's physica
 reference with the latest committed reference. A changed definition, property, or index
 raises a graph catalog write conflict; changing a child also checks its parent. Dropping a
 definition compares its entire child set, preventing a stale snapshot from leaving newly
-committed child metadata behind. Schema ownership is checked against the latest definition,
-so an older snapshot cannot bypass a newly applied ownership marker. Concurrent first writes
-of the same label therefore serialize and the stale writer must retry its transaction.
+committed child metadata behind. The graph-type writer refreshes its read-committed snapshot
+under the same lock. Its load supplies the latest records for the ownership check.
 
-An initial label or relationship-type definition may explicitly carry `Schema` ownership
-and a nonblank schema name. Once visible, every save or drop of that definition refuses with
-`DatabaseObjectLockedException`. Its operation is `ALTER LABEL`, `DROP LABEL`,
-`ALTER RELATIONSHIP TYPE`, or `DROP RELATIONSHIP TYPE`. Property and index mutations also
-consult the parent and use its ALTER operation. This is an enforcement seam, not compiled
-schema provisioning. Data writes that use a label do not alter its definition.
+Node types, edge types, indexes and constraints have individual owners. Labels,
+relationship types, property keys and the graph mode carry no owner. Ownership persists
+when an engine opens the database without declaring it.
 
-Property metadata supports an optional shared `DatabaseType` and a required flag. The engine
-uses these declarations for schema checks; the catalog does not inspect node content.
+- A live session can create labels, relationship types and indexes, add elements and change
+  mode. It cannot add a constraint on the identifying or implied label of an owned node
+  type or on the relationship type of an owned edge type.
+- A live session cannot alter or remove an owned element, or drop an owned index or
+  constraint. A token named in the graph type is in use. Otherwise a cascading drop
+  checks every affected index and constraint before retiring any physical tree.
+- A declaration can change any object. It owns what it creates or changes. SET preserves
+  the owners of unchanged elements. An explicit ALTER by the declaration also takes over
+  unchanged elements listed in that ALTER without checking their data again. Taking over
+  an index or constraint requires dropping it and creating it again.
+
+The catalog refuses a change before writing. `DatabaseObjectLockedException` names the
+protected object, the database and the GQL operation. A cascading drop names the blocking
+index or constraint.
+
+The executor checks stored entities against proposed constraints and graph-type declarations.
 Indexes are nonunique. Exact and trigram indexes name one label and one property.
 Full-text indexes name one or more labels or relationship types and one or more properties.
 Vector indexes name one label or type and one property, with a fixed dimension and metric.
@@ -4287,19 +4256,19 @@ The payload begins at byte 16:
 | Offset / order | Encoding | Meaning |
 | --- | --- | --- |
 | 16 | byte | Kind: 1 label, 2 relationship type, 3 property key, 4 named index, 5 named constraint, 6 current graph type, 7 node type, 8 edge type |
-| 17 | byte | Format version 9 for every kind; earlier versions refuse with CG06019 before any write |
+| 17 | byte | Format version 11 for every kind. A mismatch reports CG06019 before any write |
 | 18 | 16 bytes | CLR `Guid.ToByteArray()` representation: definition ID for kinds 1/2, parent ID for kinds 3/4/5, private current-type GUID for kinds 6/7/8 |
-| 34 | string | Definition name, property key, or index name |
-| Following name, kinds 1/2 | byte, string | `DatabaseObjectOwner` value and owning schema |
-| Following name, kind 3 | byte, byte | Shared `DatabaseType` value (255 means unconstrained), required flag (0 or 1) |
-| Following name, kind 4 | string + byte | First property key, then kind (0 exact, 1 text, 2 full-text, 3 vector, 4 point) |
+| 34 | string | Token, object name or CURRENT |
+| Following name, kinds 1/2/3 | empty | Label, relationship type or property key |
+| Following name, kinds 4/5/7/8 | byte | `DatabaseObjectOwner` (0 Adhoc, 1 Schema). Any other value is corruption (CG06006) |
+| Following owner, kind 4 | string + byte | First property key, then kind (0 exact, 1 text, 2 full-text, 3 vector, 4 point) |
 | Following kind 4 method 2 | byte, string, int32, GUIDs, int32, strings | Element kind (0 node, 1 relationship), analyzer, additional owner count and IDs, additional property count and keys |
 | Following kind 4 method 3 | byte, int32, byte | Element kind (0 node, 1 relationship), dimension (1–2,000), similarity (1 cosine, 2 euclidean) |
 | Following kind 4 method 4 | byte, four binary64 values | Element kind (0 node, 1 relationship), Cartesian min X, min Y, max X, max Y |
-| Following name, kind 5 | string, byte | Constrained property key and type (255 means existence) |
+| Following owner, kind 5 | string, byte | Constrained property key and type (255 means existence) |
 | Following name, kind 6 | empty or byte 1 | CURRENT with no payload means OPEN. Exactly one byte 1 means CLOSED. An absent marker means no type |
-| Following name, kind 7 | int32, strings, properties | Implied-label count and labels, then property declarations |
-| Following name, kind 8 | string, string, properties | Source and target node identifying labels, then property declarations |
+| Following owner, kind 7 | int32, strings, properties | Implied-label count and labels, then property declarations |
+| Following owner, kind 8 | string, string, properties | Source and target node identifying labels, then property declarations |
 | Properties in kinds 7/8 | int32, repeated (string, byte, byte) | Property count, then name, DatabaseType and NOT NULL flag (0 or 1) |
 
 For kind 4, the parent ID and first key count toward the index totals. Both additional
@@ -4308,17 +4277,15 @@ kinds or analyzers, empty or repeated owner IDs, blank or repeated keys, and mor
 127 properties as catalog corruption (CG06006). Vector records require a valid element kind, dimension and similarity and have no additional owners or properties.
 
 Point records require one owner, one property and a finite, strictly increasing extent on each axis (CG06006).
-The v9 decoder rejects any other CURRENT payload with CG06006. The recovered read-only gate
-refuses earlier format versions with CG06019 before any write. There is no upgrade path. Graph entity format remains 6.
+The v11 decoder rejects any other CURRENT payload with CG06006. The recovered read-only gate
+refuses a different format with CG06019 before any write. Graph entity format is 6.
 
 All fixed-width numeric values are little-endian. Strings use a signed 32-bit little-endian
-UTF-8 byte length followed by exactly that many strict UTF-8 bytes. Length -1 represents
-null, accepted only for owning schema. Definition IDs must be nonempty; names and index keys
-must be nonblank. Only schema-owned definitions may carry a schema name, and they must carry
-one. Unknown kinds, versions, enum values, invalid lengths, malformed UTF-8, and trailing bytes
-are rejected with `GraphCatalogException`. Encoding checks the complete UTF-8 record size against
-SlottedPage.MaxRecordSize before any physical apply; oversized names, schema names and index keys
-throw GraphElementTooLargeException, reported by the engine as CG02009. Exact-fit records are
+UTF-8 byte length followed by exactly that many strict UTF-8 bytes. Definition IDs must
+be nonempty. Names and index keys must be nonblank. Unknown kinds, versions, enum values,
+invalid lengths, malformed UTF-8 and trailing bytes raise `GraphCatalogException`.
+The complete record must fit in `SlottedPage.MaxRecordSize` bytes before physical apply.
+An oversized record raises `GraphElementTooLargeException` (CG02009). Exact-fit records are
 accepted. Decoding has no reflection or dynamic serialization.
 
 #### Catalog: MVCC, mutation, and recovery
@@ -4368,8 +4335,8 @@ Catalog disposal and flushing remain owned by the engine and its shared storage/
 
 #### Catalog: Scope
 
-The catalog supplies no server-scope names, security checks, wire client, replication, or
-compiled schema provisioning. Graph index create/drop must coordinate catalog metadata with
+The catalog supplies no server-scope names, security checks, wire client or replication.
+Graph index create/drop must coordinate catalog metadata with
 the corresponding physical store change; publishing only one side is not an engine operation.
 
 
@@ -4536,7 +4503,7 @@ duplicate identities are refused. Reserving identities before insertion lets the
 changes before first publication. Formats 1 through 5 are refused before logical recovery scrub with CG06017
 and the remedy to recreate the database; no legacy reader or upgrade path exists. The existing
 StorageCorruptionException retains the code in its internal format-refusal cause's Diagnostics; the engine retains it in DatabaseCorruptionException.Diagnostics beside CK06003 and CG06018.
-Graph uses record and tree-registration version 6, catalog version 9 and B-tree page format 3.
+Graph uses record and tree-registration version 6, catalog version 11 and B-tree page format 3.
 GraphRecordCodec.FormatVersion is the single fence used by pre-recovery validation and open.
 Format 3 shipped with #1532's typed adjacency and entity revisions. Format 4 (#1534) adds a
 catalog GUID after each node label and a label-postings tree. Format 5 (#1633) requires

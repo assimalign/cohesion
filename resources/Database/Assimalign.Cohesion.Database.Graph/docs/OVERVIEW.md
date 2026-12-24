@@ -24,7 +24,7 @@ await using var engine = GraphDatabaseEngine.Create("people-graph", new() { Root
 var graph = await engine.CreateDatabaseAsync("people");
 await using var session = await graph.CreateSessionAsync();
 await session.ExecuteAsync("INSERT (a:Person {name:'Ada'})-[r:KNOWS]->(b:Person {name:'Grace'})");
-await GraphSchema.Open(graph, session).CreateIndexAsync("Person", "by_name", "name");
+await session.ExecuteAsync("CREATE INDEX by_name FOR (n:Person) ON (n.name)");
 await using var result = await session.ExecuteAsync(
     "MATCH (a:Person {name:'Ada'})-[r:KNOWS]->(b) RETURN a,r,b");
 ```
@@ -63,20 +63,20 @@ See [full-text indexing](DESIGN.md#full-text-indexes).
 CREATE TEXT INDEX builds ordinal, case-sensitive Unicode trigram postings for string equality,
 CONTAINS, STARTS WITH and ENDS WITH. Every seek rechecks the stored value; patterns shorter
 than three code points use a label scan. EXPLAIN reports the choice for bound parameters.
-Catalog v9 refuses earlier catalogs without writing. Entity format remains 6. See
+See
 [the text-index design](DESIGN.md#trigram-text-indexes-1644-ix-r1).
 
-`GraphSchema.Open` supplies session-bound label/type discovery, property metadata, ownership
-enforcement, database-wide node-property index names and independently named type/existence
-constraints. Named constraints validate existing data and share enforcement with property metadata;
-index/constraint drops preserve snapshot visibility. Its immutable GraphType model supports
-typed set/add/alter/drop/get, text ALTER CURRENT GRAPH TYPE, canonical SHOW CURRENT GRAPH TYPE,
-and node/edge rules for implied labels, scalar types, NOT NULL and directed endpoints. A type
+Use SHOW to discover labels, relationship types, property keys, indexes, constraints
+and ownership. Indexes and constraints share a database-wide namespace. A constraint
+checks existing data and subsequent writes. Drops preserve snapshot visibility.
+ALTER CURRENT GRAPH TYPE sets the node and edge rules for implied labels, scalar types,
+NOT NULL and directed endpoints. SHOW CURRENT GRAPH TYPE returns the canonical declaration.
+A type
 starts OPEN. Closing it validates all stored elements and then refuses undeclared data and token
-discovery. Reopening takes effect without a data scan. A refused close leaves the type OPEN. Catalog v9 refuses earlier catalogs. `AddGraphEngine(name, graph => ...)` captures
+discovery. Reopening takes effect without a data scan. A refused close leaves the type OPEN. The catalog accepts format 11. `AddGraphEngine(name, graph => ...)` captures
 construction through `IDatabaseApplicationBuilder` and returns that builder. At Build the callback
 configures the sealed `GraphDatabaseEngineBuilder`: its `Options` (copied at build), the databases
-it declares (`AddDatabase(name)`: opened or created by the build, never dropped while declared), a
+it declares with `AddDatabase`, a
 server from options (`AddServer(options => ...)`), and deferred worker and server factories typed
 over `GraphDatabaseEngine`. The built engine owns their products. Creating the engine starts its
 four built-in maintenance workers; application Start starts the nested servers.
@@ -101,8 +101,8 @@ live in the same assembly and compose the shared kernel. It is `net11.0`, AOT co
 reflection nor `Microsoft.Extensions.*`. `GraphDatabaseServer` dispatches scalar GQL, mutations,
 catalog `SHOW`, and path queries to the same engine. The separate NuGet-only
 [Graph.Client](../../Assimalign.Cohesion.Database.Graph.Client/docs/OVERVIEW.md) package supplies
-pooled value execution with composite encoding and path streaming. Security policy integration, replication and
-compiled-schema provisioning remain outside this phase. See [DESIGN.md](DESIGN.md) for lifecycle,
+pooled value execution with composite encoding and path streaming. Security policy integration
+and replication are outside the engine. See [DESIGN.md](DESIGN.md) for lifecycle,
 isolation, traversal bounds and the disk format.
 
 For real path results, pass `GraphPathsQueryRequest.FromGql(...)` to the existing session
@@ -134,27 +134,55 @@ on `DatabaseSession`.
 
 GQL linear composition executes LET, FILTER, FOR/UNWIND, RETURN ... NEXT and Cypher WITH over streaming owned slot bindings for reads and bounded materialized mutation-target tables. Projection boundaries retain only carried columns, including entity kinds and aggregate types; statements observe their own source-ordered writes. See [planning and bounds](DESIGN.md#planning-execution-and-bounds).
 
+## Declare a database
+
+Use [Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md) to declare
+nodes, edges and indexes in C# with `database.Schema(...)`. The build compares the
+declaration with the live database at the callback's place in the script order.
+
+The build opens `shop` or creates it, then asks the callback for work. This example checks
+the index name in the fourth column of `SHOW INDEXES`.
+
+```csharp
+using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Graph;
+
+var builder = GraphDatabaseEngine.CreateBuilder("inventory");
+builder.AddDatabase("shop", database => database.Script(async (session, token) =>
+{
+    await using var indexes = (DatabaseResultSet)await session.ExecuteAsync(
+        "SHOW INDEXES", cancellationToken: token);
+    await foreach (var row in indexes.GetRowsAsync(token))
+    {
+        if (row.GetValue(3) is "prices") { return []; }
+    }
+    return ["CREATE INDEX prices FOR (n:Item) ON (n.price)"];
+}));
+await using var engine = await builder.BuildAsync();
+```
+
+By default the build applies each statement before asking the next callback. Set
+`database.Provisioning = GraphProvisioningMode.Verify` to require the database to exist
+and every callback to return an empty list. A declared database cannot be dropped through
+its engine. See [database provisioning](DESIGN.md#provisioning-declared-databases).
 
 ## Catalog component
 
 The [internal catalog](DESIGN.md#model-component-boundaries) lives in `src/Internal/Catalog/`.
-`GraphSchema` uses public label, relationship type, property key, index and constraint metadata
-in the model namespace. These definitions and the index enums live in `src/ValueObjects/`.
+The engine keeps schema metadata and index enums in `src/Internal/Catalog/ValueObjects/`.
 
 `GraphCatalog` stores discovery and definition metadata
 for one logical graph database. It records node labels, relationship types, property keys, and
-named exact and trigram node indexes and full-text, vector and point indexes over labels or relationship types. Labels and relationship types carry `DatabaseObjectOwner` and
-an optional owning schema.
+named exact and trigram node indexes and full-text, vector and point indexes over labels or relationship types. The declaration
+can own node types, edge types, indexes and constraints. `SHOW OBJECT OWNERSHIP` lists them.
 
 The engine opens the catalog after the shared coordinator
 has analyzed and scrubbed recovery. Reads take a `TransactionSnapshot`; writes take an active
 `TransactionContext` and join that transaction without committing it. The engine holds the
 definition lock and coordinates changes to graph data and physical indexes.
 
-An initial definition can be marked schema-owned to exercise ownership enforcement.
-Subsequent alteration, drop, property change, or index change throws
-`DatabaseObjectLockedException` naming the definition, schema, and operation. Compiled graph
-schema provisioning remains a separate feature.
+A live statement that would change a protected definition raises
+`DatabaseObjectLockedException` with the object name, database name and operation.
 
 The implementation depends on the Database root for ownership contracts, `GraphStorage` for
 the file-set facade, and the shared Storage, Transactions, and Types packages. It has no

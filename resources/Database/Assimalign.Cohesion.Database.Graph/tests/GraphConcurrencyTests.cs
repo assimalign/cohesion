@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -34,12 +35,12 @@ public sealed class GraphConcurrencyTests
         var first = await database.CreateNodeAsync(session, ["Person"], relationship ? null : properties);
         var second = relationship ? await database.CreateNodeAsync(session, ["Person"]) : first;
         if (relationship) { await database.CreateRelationshipAsync(session, first.Id, second.Id, "FRIEND", properties); }
-        var schema = GraphSchema.Open(database, session);
-        Guid id = relationship ? (await schema.GetRelationshipTypesAsync())[0].Id : (await schema.GetLabelsAsync())[0].Id;
-        await schema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(id, "small", DatabaseType.Int16, true));
-        await schema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(id, "medium", DatabaseType.Int32, true));
-        await schema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(id, "large", DatabaseType.Int64, true));
-        await schema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(id, "largest", DatabaseType.Decimal, true));
+        string target = relationship ? "()-[n:FRIEND]-()" : "(n:Person)";
+        foreach (var (key, type) in new[] { ("small", "INT16"), ("medium", "INT32"), ("large", "INT64"), ("largest", "DECIMAL") })
+        {
+            await session.ExecuteAsync($"CREATE CONSTRAINT type_{key} FOR {target} REQUIRE n.{key} IS :: {type}");
+            await session.ExecuteAsync($"CREATE CONSTRAINT required_{key} FOR {target} REQUIRE n.{key} IS NOT NULL");
+        }
         IReadOnlyDictionary<string, object?> actual;
         if (relationship)
         {
@@ -51,36 +52,6 @@ public sealed class GraphConcurrencyTests
             actual = (await database.GetNodeAsync(session, created.Id)).ShouldNotBeNull().Properties;
         }
         foreach (var item in properties) { actual[item.Key].ShouldBe(item.Value); }
-    }
-
-    [Theory]
-    [InlineData(DatabaseType.Null)]
-    [InlineData(DatabaseType.Binary)]
-    [InlineData(DatabaseType.Date)]
-    [InlineData(DatabaseType.Time)]
-    [InlineData(DatabaseType.DateTime)]
-    [InlineData(DatabaseType.DateTimeOffset)]
-    [InlineData(DatabaseType.TimeSpan)]
-    [InlineData(DatabaseType.Guid)]
-    [InlineData(DatabaseType.Json)]
-    [InlineData(DatabaseType.JsonBinary)]
-    [InlineData(DatabaseType.Geography)]
-    [InlineData(DatabaseType.Array)]
-    public async Task UnsupportedSchemaScalar_ShouldBeRejectedWithoutPublishingMetadata(DatabaseType unsupported)
-    {
-        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
-        var database = await engine.CreateDatabaseAsync("graph");
-        await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
-        var label = new GraphLabelMetadata(Guid.NewGuid(), "Person");
-        await schema.SaveLabelAsync(label);
-        var error = await Should.ThrowAsync<DatabaseException>(async () =>
-            await schema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(label.Id, "value", unsupported)));
-        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-        error.Message.ShouldNotContain("CG03003:");
-        error.Message.ShouldContain(unsupported.ToString());
-        (await schema.GetPropertyKeysAsync(label.Id)).ShouldBeEmpty();
-        await database.CreateNodeAsync(session, ["Person"]);
     }
 
     [Fact]
@@ -134,11 +105,10 @@ public sealed class GraphConcurrencyTests
         var database = await engine.CreateDatabaseAsync("graph");
         await using var stale = await database.CreateSessionAsync();
         await using var writer = await database.CreateSessionAsync();
-        var label = new GraphLabelMetadata(Guid.NewGuid(), "Person");
-        var schema = GraphSchema.Open(database, writer);
-        await schema.SaveLabelAsync(label);
+        await writer.ExecuteAsync("CREATE LABEL Person");
         await using var transaction = await stale.BeginTransactionAsync();
-        await schema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(label.Id, "age", DatabaseType.Int64, true));
+        await writer.ExecuteAsync("CREATE CONSTRAINT property_type FOR (n:Person) REQUIRE n.age IS :: INT64");
+        await writer.ExecuteAsync("CREATE CONSTRAINT property_required FOR (n:Person) REQUIRE n.age IS NOT NULL");
         var conflict = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await database.CreateNodeAsync(stale, ["Person"]));
         // The engine aborted the explicit transaction: it stays Faulted and refuses work until the caller rolls back (#1188).
         transaction.State.ShouldBe(TransactionState.Faulted);
@@ -147,6 +117,52 @@ public sealed class GraphConcurrencyTests
         await transaction.RollbackAsync();
         transaction.State.ShouldBe(TransactionState.RolledBack);
         (await database.CreateNodeAsync(writer, ["Person"], new Dictionary<string, object?> { ["age"] = 42L })).Properties["age"].ShouldBe(42L);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - Snapshot write: a property key that another session added does not abort it")]
+    [InlineData("INSERT (:Person {age: 42})", "INSERT (:Person)")]
+    [InlineData("INSERT (:Person {age: 42})", "INSERT (:Person {name: 'Ada'})")]
+    [InlineData("CREATE INDEX by_age FOR (n:Person) ON (n.age)", "MATCH (n:Person) SET n.name = 'Ada'")]
+    public async Task StaleSnapshot_ShouldWriteAfterAnotherSessionAddedAPropertyKey(string addition, string write)
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
+        var database = await engine.CreateDatabaseAsync("graph");
+        await using var stale = await database.CreateSessionAsync();
+        await using var writer = await database.CreateSessionAsync();
+        await writer.ExecuteAsync("INSERT (:Person)");
+        await using var transaction = await stale.BeginTransactionAsync();
+        await writer.ExecuteAsync(addition);
+
+        // Act
+        await stale.ExecuteAsync(write);
+        await transaction.CommitAsync();
+
+        // Assert
+        transaction.State.ShouldBe(TransactionState.Committed);
+        (await GraphStatements.RowsAsync(writer, "SHOW PROPERTY KEYS")).ShouldContain(row => Equals(row[4], "age"));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph] - Snapshot write: adding the property key that another session added is a write conflict")]
+    public async Task StaleSnapshot_ShouldRejectThePropertyKeyThatAnotherSessionAdded()
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
+        var database = await engine.CreateDatabaseAsync("graph");
+        await using var stale = await database.CreateSessionAsync();
+        await using var writer = await database.CreateSessionAsync();
+        await writer.ExecuteAsync("INSERT (:Person)");
+        await using var transaction = await stale.BeginTransactionAsync();
+        await writer.ExecuteAsync("INSERT (:Person {age: 42})");
+
+        // Act
+        var conflict = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await stale.ExecuteAsync("INSERT (:Person {age: 43})"));
+
+        // Assert
+        conflict.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04007");
+        transaction.State.ShouldBe(TransactionState.Faulted);
+        await transaction.RollbackAsync();
+        (await GraphStatements.RowsAsync(writer, "MATCH (n:Person) RETURN n.age")).Select(row => row[0]).ShouldBe([null, 42L], ignoreOrder: true);
     }
 
     [Theory]
@@ -158,9 +174,8 @@ public sealed class GraphConcurrencyTests
         var database = await engine.CreateDatabaseAsync("graph");
         await using var stale = await database.CreateSessionAsync();
         await using var writer = await database.CreateSessionAsync();
-        var writerSchema = GraphSchema.Open(database, writer);
-        await writerSchema.SaveLabelAsync(new GraphLabelMetadata(Guid.NewGuid(), "Person"));
-        await writerSchema.SaveRelationshipTypeAsync(new GraphRelationshipTypeMetadata(Guid.NewGuid(), "FRIEND"));
+        await GraphStatements.RunAsync(writer, "CREATE LABEL Person");
+        await GraphStatements.RunAsync(writer, "CREATE RELATIONSHIP TYPE FRIEND");
         await using var transaction = await stale.BeginTransactionAsync();
         var first = await database.CreateNodeAsync(writer, ["Person"]);
         if (relationship)
@@ -168,11 +183,10 @@ public sealed class GraphConcurrencyTests
             var second = await database.CreateNodeAsync(writer, ["Person"]);
             await database.CreateRelationshipAsync(writer, first.Id, second.Id, "FRIEND");
         }
-        var schema = GraphSchema.Open(database, stale);
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
         {
-            if (relationship) { await schema.DropRelationshipTypeAsync("FRIEND"); }
-            else { await schema.DropLabelAsync("Person"); }
+            if (relationship) { await GraphStatements.RunAsync(stale, "DROP RELATIONSHIP TYPE FRIEND"); }
+            else { await GraphStatements.RunAsync(stale, "DROP LABEL Person"); }
         });
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04025");
         transaction.State.ShouldBe(TransactionState.Faulted);
@@ -180,12 +194,12 @@ public sealed class GraphConcurrencyTests
         transaction.State.ShouldBe(TransactionState.RolledBack);
         var inUse = await Should.ThrowAsync<DatabaseException>(async () =>
         {
-            if (relationship) { await schema.DropRelationshipTypeAsync("FRIEND"); }
-            else { await schema.DropLabelAsync("Person"); }
+            if (relationship) { await GraphStatements.RunAsync(stale, "DROP RELATIONSHIP TYPE FRIEND"); }
+            else { await GraphStatements.RunAsync(stale, "DROP LABEL Person"); }
         });
         inUse.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-        (await writerSchema.GetLabelsAsync()).ShouldHaveSingleItem().Name.ShouldBe("Person");
-        (await writerSchema.GetRelationshipTypesAsync()).ShouldHaveSingleItem().Name.ShouldBe("FRIEND");
+        (await GraphStatements.RowsAsync(writer, "SHOW LABELS")).ShouldHaveSingleItem()[2].ShouldBe("Person");
+        (await GraphStatements.RowsAsync(writer, "SHOW RELATIONSHIP TYPES")).ShouldHaveSingleItem()[2].ShouldBe("FRIEND");
     }
 
     [Theory]
@@ -202,15 +216,13 @@ public sealed class GraphConcurrencyTests
         {
             await database.CreateRelationshipAsync(session, first.Id, second.Id, "FRIEND", new Dictionary<string, object?> { ["age"] = "unknown" });
         }
-        var schema = GraphSchema.Open(database, session);
-        Guid definitionId = relationship
-            ? (await schema.GetRelationshipTypesAsync())[0].Id
-            : (await schema.GetLabelsAsync())[0].Id;
+        string target = relationship ? "()-[n:FRIEND]-()" : "(n:Person)";
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
-            await schema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(definitionId, "age", DatabaseType.Int64, true)));
-        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-        error.Message.ShouldNotContain("CG03003:");
-        (await schema.GetPropertyKeysAsync(definitionId)).ShouldHaveSingleItem().Type.ShouldBeNull();
+            await session.ExecuteAsync($"CREATE CONSTRAINT typed FOR {target} REQUIRE n.age IS :: INT64"));
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03010");
+        error.Message.ShouldNotContain("CG03010:");
+        (await GraphStatements.RowsAsync(session, "SHOW PROPERTY KEYS"))
+            .Single(row => Equals(row[3], relationship ? "FRIEND" : "Person"))[5].ShouldBeNull();
         (await database.GetNodeAsync(session, first.Id)).ShouldNotBeNull().Properties["age"].ShouldBe("unknown");
     }
 

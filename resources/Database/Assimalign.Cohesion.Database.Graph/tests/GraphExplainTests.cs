@@ -11,6 +11,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -26,7 +27,8 @@ public sealed class GraphExplainTests
         var database = await engine.CreateDatabaseAsync("explain", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (a:Person {name:'Ada'})-[:KNOWS]->(b:Person {name:'Bob'})-[:KNOWS]->(c:Person {name:'Cy'})", cancellationToken: CancellationToken.None);
-        if (index) { await GraphSchema.Open(database, session).CreateIndexAsync("Person", "by_name", "name", CancellationToken.None); }
+        if (index) { await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)", CancellationToken.None); }
+
         // Act
         var rows = await RowsAsync(session, "EXPLAIN MATCH (a:Person {name:'Ada'})-[:KNOWS]->(b)-[:KNOWS]->(c) RETURN a");
         // Assert

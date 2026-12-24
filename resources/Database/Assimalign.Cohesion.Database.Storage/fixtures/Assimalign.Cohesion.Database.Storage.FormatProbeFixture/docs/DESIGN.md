@@ -6,7 +6,7 @@ Environment.Exit skips unwinding the live brackets. Engine tests invoke this pro
 all refused files byte for byte, or tear journal-covered pages and verify exact recovery.
 Graph cases include format-4 entities and physical registrations (CG06017), catalog versions
 (CG06019) and B-tree root stamps (CK06101).
-Graph catalog seeds use v9 as current and v3 as legacy. Graph entity format remains 6.
+The Graph probe uses catalog format 11 for recovery and format 3 for refusal. Graph entities use format 6.
 SQL and KeyValuePair tests prepare an image before launching the child. They checkpoint the sentinel,
 capture any marker change in both the page and committed journal and pass the registered
 primary root to the child. The child journals that root and exits with one live uncommitted

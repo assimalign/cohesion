@@ -48,6 +48,19 @@ internal sealed class GraphDatabaseEventSource : EventSource
     private void EngineRootPermissionsTightened(string path, string oldMode, string newMode)
         => WriteEvent(19, path, oldMode, newMode);
 
+    [NonEvent]
+    internal void DatabaseProvisioned(string engine, DatabaseName database, int statements)
+    {
+        if (IsEnabled(EventLevel.Informational, EventKeywords.None))
+        {
+            DatabaseProvisioned(engine, database.ToString(), statements);
+        }
+    }
+
+    [Event(20, Level = EventLevel.Informational, Message = "Engine '{0}' provisioned database '{1}' with {2} statements.")]
+    private void DatabaseProvisioned(string engine, string database, int statements)
+        => WriteEvent(20, engine, database, statements);
+
     public static readonly GraphDatabaseEventSource Log = new();
 
     private long _pathExecuteCalls;

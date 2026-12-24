@@ -22,7 +22,7 @@ public sealed class GraphPathModeWireTests
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         await connection.ExecuteAsync("INSERT (a:V {k:0})-[:T]->(b:V:Pivot {k:1})-[:T]->(:V {k:2})-[:T]->(a)", cancellationToken: harness.Token);
         await using (var session = await harness.Database.CreateSessionAsync(harness.Token))
-        { await GraphSchema.Open(harness.Database, session).CreateIndexAsync("Pivot", "by_k", "k", harness.Token); }
+        { await session.ExecuteAsync("CREATE INDEX by_k FOR (n:Pivot) ON (n.k)", cancellationToken: harness.Token); }
         var sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
 
         // Act / Assert

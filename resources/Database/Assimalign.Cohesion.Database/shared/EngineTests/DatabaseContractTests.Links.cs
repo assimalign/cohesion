@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,7 +17,7 @@ public sealed partial class DatabaseContractTests
     /// </summary>
     /// <param name="operation">The operation attempted with an inaccessible database directory.</param>
     /// <returns>The asynchronous test.</returns>
-    [LinkTheory(DisplayName = "Cohesion Test [Database] - A failed lookup through the root preserves every file and allows retry")]
+    [Theory(DisplayName = "Cohesion Test [Database] - A failed lookup through the root preserves every file and allows retry")]
     [InlineData("open")]
     [InlineData("create")]
     [InlineData("drop")]
@@ -28,7 +29,7 @@ public sealed partial class DatabaseContractTests
         {
             string root = Path.Combine(parent, "root");
             string target = Directory.CreateDirectory(Path.Combine(parent, "target")).FullName;
-            Directory.CreateSymbolicLink(root, target);
+            CreateDirectoryLink(root, target);
             await CreateFilesAsync(root);
             string directory = Path.Combine(target, "sales");
             var before = Snapshot(directory);
@@ -36,7 +37,7 @@ public sealed partial class DatabaseContractTests
             builder.Options.RootPath = root;
             await using var engine = await builder.BuildAsync(CancellationToken.None);
             Directory.Delete(root);
-            Directory.CreateSymbolicLink(root, root);
+            CreateDirectoryLink(root, root);
 
             // Act
             DatabaseException failure;
@@ -57,7 +58,7 @@ public sealed partial class DatabaseContractTests
                 // On Unix an unresolvable directory link is still a file-system entry.
                 if (System.OperatingSystem.IsWindows()) { Directory.Delete(root); }
                 else { File.Delete(root); }
-                Directory.CreateSymbolicLink(root, target);
+                CreateDirectoryLink(root, target);
             }
 
             // Assert
@@ -76,7 +77,7 @@ public sealed partial class DatabaseContractTests
     /// </summary>
     /// <param name="operation">The operation attempted while the database link loops.</param>
     /// <returns>The asynchronous test.</returns>
-    [LinkTheory(DisplayName = "Cohesion Test [Database] - A looping database directory refuses inspection and preserves the target")]
+    [Theory(DisplayName = "Cohesion Test [Database] - A looping database directory refuses inspection and preserves the target")]
     [InlineData("open")]
     [InlineData("create")]
     [InlineData("drop-closed")]
@@ -98,7 +99,8 @@ public sealed partial class DatabaseContractTests
 
             string directory = Path.Combine(root, "sales");
             string target = Path.Combine(parent, "target");
-            MoveToTarget(directory, "directory", target);
+            Directory.Move(directory, target);
+            CreateDirectoryLink(directory, target);
             var builder = CreateBuilder();
             builder.Options.RootPath = root;
             await using (var engine = await builder.BuildAsync(CancellationToken.None))
@@ -106,7 +108,7 @@ public sealed partial class DatabaseContractTests
                 if (operation == "drop-open") { await engine.OpenDatabaseAsync("sales", CancellationToken.None); }
                 var before = Snapshot(target);
                 Directory.Delete(directory);
-                Directory.CreateSymbolicLink(directory, directory);
+                CreateDirectoryLink(directory, directory);
                 try
                 {
                     // Act
@@ -140,7 +142,7 @@ public sealed partial class DatabaseContractTests
                 {
                     if (System.OperatingSystem.IsWindows()) { Directory.Delete(directory); }
                     else { File.Delete(directory); }
-                    Directory.CreateSymbolicLink(directory, target);
+                    CreateDirectoryLink(directory, target);
                 }
             }
 
@@ -318,6 +320,17 @@ public sealed partial class DatabaseContractTests
             await AssertDropRefusedAsync(root, directory, link, target);
         }
         finally { Directory.Delete(parent, recursive: true); }
+    }
+
+    private static void CreateDirectoryLink(string link, string target)
+    {
+        try { Directory.CreateSymbolicLink(link, target); }
+        catch (IOException error) when (LinkTheoryAttribute.LacksLinkPrivilege(error))
+        {
+            using var process = Process.Start("cmd.exe", $"/d /c mklink /J \"{link}\" \"{target}\"")!;
+            process.WaitForExit();
+            process.ExitCode.ShouldBe(0);
+        }
     }
 
     private static FileSystemInfo MoveToTarget(string directory, string entry, string target)

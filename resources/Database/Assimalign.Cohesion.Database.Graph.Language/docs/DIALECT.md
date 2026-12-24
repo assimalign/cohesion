@@ -40,16 +40,23 @@ conformance corpora. The named tests include injected undo failure, lock-wait wa
 counter-driven non-parallel races against root rollback/disposal; adapter tests cover copied
 live crash images with and without the enclosing commit.
 
-Typed GraphSchema manages database-wide index/constraint names (#1738, GQ-D1). Named type
-and existence constraints are independently droppable; creation checks existing data and all
-entity writes enforce the effective rules. SHOW PROPERTY KEYS reports their combined type and
-required state; SHOW OBJECT OWNERSHIP includes named CONSTRAINT rows with parent ownership.
-The existing column contracts remain fixed. D2 adds the schema commands and transaction policy below. Duplicate names use CG03008, conflicting rules CG03009,
-invalid existing data CG03010 and an absent named drop CG01021. Graph catalogs before v9 refuse with CG06019.
+Indexes and constraints share a database-wide namespace. A type constraint permits NULL.
+An existence constraint requires a non-null value. Each checks existing data and every
+subsequent write. Dropping one leaves the others in force. SHOW PROPERTY KEYS reports
+the type and required state from named constraints. Duplicate names use CG03008, conflicting rules
+CG03009, invalid existing data CG03010 and an absent named drop CG01021.
 
-A named constraint may repeat an identical unnamed property rule. The declarations are
-independent: dropping that constraint preserves the unnamed rule. Typed GetPropertyKeysAsync
-returns declared metadata only; SHOW PROPERTY KEYS continues to report effective rules.
+### Ownership of graph definitions
+
+`SHOW OBJECT OWNERSHIP` lists each `NODE TYPE`, `EDGE TYPE`, `INDEX` and `CONSTRAINT` once.
+For objects owned by the database declaration, OWNER is `Schema` and OWNING_SCHEMA is the
+database name. For other objects these columns hold `Adhoc` and NULL.
+
+A live session can create indexes, labels and relationship types. It can add graph elements
+and change the OPEN or CLOSED mode. SET can repeat an owned element unchanged. Changing or
+dropping an owned element, index or constraint is refused, including a cascading drop.
+A live constraint cannot restrict an owned node type through its identifying or implied
+labels, or an owned edge type through its relationship type.
 
 ## Schema DDL (#1738, GQ-D2; #1249)
 
@@ -124,7 +131,7 @@ the validation work budget (CG05004) or memory grant (CG05020) cannot be closed 
 limits. A failed close preserves both declarations and mode, so the prior writes remain
 available. Reopening skips data validation. With no type set, CLOSED refuses with CG03011 and
 OPEN preserves absence. A set empty CLOSED type permits no node or relationship creation.
-Dropping the whole type removes its mode as well.
+Dropping the last element leaves an empty graph type with its mode.
 
 While CLOSED, removing an element, property declaration or implied label validates the complete
 result against stored data before publication. Other declaration changes validate new and
@@ -149,10 +156,8 @@ the CLOSED suffix when applicable. Executing DEFINITION on an empty database rep
 declarations and mode. OPEN definitions omit the suffix. SHOW uses existing row framing on
 InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with CK00001.
 This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
-Only the typed `DropGraphTypeAsync()` can restore absence; no text command does so. Explicit-transaction DDL
-remains CG04025. GraphTypeDdlTests, GraphTypeWireTests and GqlGraphTypeParserTests extend the
-conformance corpus. Catalog format 9 records the graph-type mode. Other catalog versions refuse
-with CG06019 before any write, without an upgrade path. Graph entities use format 6.
+Dropping the last element leaves a declared empty type. The catalog stores the mode in
+format 11 and refuses other formats with CG06019 before any write. Graph entities use format 6.
 
 Standalone commands run on the session's database:
 
@@ -182,20 +187,18 @@ UNIQUE, composite constraints, composite or relationship exact and trigram index
 unsupported constraint types refuse with CK00001 naming the form. A mismatched FOR variable is CG01022.
 No DDL parameters, query composition or EXPLAIN are admitted; identifiers retain ordinary quoting.
 
-Cohesion refuses every schema write inside an explicit transaction with structured CG04025,
-including typed GraphSchema writes and conditional no-ops. This is a Cohesion policy: Neo4j
-only forbids mixing schema and data writes in one transaction. A refused admitted statement
-aborts the explicit transaction; rollback restores session use. Typed argument checks precede
-admission and leave an explicit transaction usable. Auto-commit DDL owns one transaction,
+Cohesion refuses schema writes inside an explicit transaction with CG04025, including
+conditional no-ops. Neo4j only forbids mixing schema and data writes in one transaction.
+A refused admitted statement aborts the explicit transaction. Rollback restores session use.
+Each DDL statement owns one autocommit transaction,
 including token discovery, validation, physical indexes and catalog publication.
 
 Schema statements validate GraphQueryLimits inside their admitted operation (CG08021 for
 invalid limits). Owner validation scans and index backfill consume the statement work budget
 (CG05004); cursor buffers and retained backfill entries share its memory budget (CG05020).
-Exhaustion rolls back the rule, name reservation and every newly discovered token. Typed
-schema writes use the engine's statement limits.
+Exhaustion rolls back the rule, name reservation and every newly discovered token.
 
-Indexes discover missing label/property tokens. Text constraints discover missing label/type/property
+Indexes discover missing label/property tokens. Constraints discover missing label/type/property
 tokens. A refused or failed creation leaves none of its new tokens. Discovered properties are
 untyped metadata and remain known after dropping the last rule. No graph entity is inserted.
 For exact and text indexes and constraints, IF NOT EXISTS suppresses an existing rule of the same kind with that name, or an equivalent
@@ -218,13 +221,13 @@ remain ordinal and case-sensitive across the shared database-wide namespace.
 
 SHOW CONSTRAINTS returns DATABASE_NAME, DEFINITION_TYPE, DEFINITION_ID, DEFINITION_NAME,
 CONSTRAINT_NAME, PROPERTY_KEY, DATA_TYPE and IS_REQUIRED, ordered by label name then constraint
-name, followed by relationship type name then constraint name. SHOW INDEXES includes method, element kind, analyzer, dimension and similarity as described below. Graph catalog uses v9 and graph entities use format 6.
+name, followed by relationship type name then constraint name. SHOW INDEXES includes method, element kind, analyzer, dimension and similarity as described below.
 
 Read-only statements warn with structured CG01023 for each distinct, ordinal, statically named
 entity property unknown database-wide (#1249, GQ-D3). This includes MATCH node/relationship
 property-map keys and entity fields in RETURN, WHERE and ORDER BY, including aliases, lexical
 collections, correlated patterns, NEXT and composite operands. A name known on any label or
-relationship type, or stored by an unlabeled entity or on a schema-owned definition, suppresses the
+relationship type, or stored by an unlabeled entity, suppresses the
 warning, even when absent on the entity being read. Parenthesized and typed member accesses in
 ORDER BY use the projected alias's type, including when it shadows an incoming binding. Missing map
 fields, dynamic subscripts (`n[$key]` or `n['key']`) and writing statements do not warn. Values,
@@ -254,14 +257,14 @@ language profile. `<-[r]-` and `<-` are incoming; `<-[r]->` and `<->` are left-o
 Double-quoted identifiers double an embedded `"`: `"a""b"` names `a"b` in variables,
 labels, relationship types, property keys and aliases. Rendered label expressions and
 source-free projection names use the same escape. A missing closing quote is CG00003.
-Catalog metadata must fit one 8,092-byte encoded record; an oversized name or schema name
+Catalog metadata must fit one 8,092-byte encoded record. An oversized definition
 fails with CG02009 and preserves the session (#1235).
 
 ### Numeric store assignment
 
-Graph types, named constraints and typed property keys use store assignment for numbers
+Graph types and named constraints use store assignment for numbers
 (ISO/IEC 39075, 22.10). Neo4j property type constraints check the supplied type without
-converting the value. In Cohesion, INSERT, SET, MERGE and the typed API store a number in
+converting the value. In Cohesion, INSERT, SET, MERGE and typed data methods store a number in
 its declared type. Adding a label applies its rules to the node's properties.
 Later stages and RETURN see the assigned value. Assigning the same stored value counts no change.
 All declarations on the entity must agree.
@@ -1427,7 +1430,7 @@ trigrams, with no case folding or Unicode normalization. Exact and text indexes 
 on the same pair; each kind permits one physical index. IF NOT EXISTS suppresses an existing
 index name; otherwise equivalence compares the kind as well as label/property. Names retain the shared
 ordinal schema-rule namespace. Omitted names are deterministic and distinguish text indexes.
-DROP INDEX name drops a named index of any method. GraphIndexMetadata.Kind identifies the method.
+DROP INDEX drops a named index of any method. SHOW INDEXES identifies the method.
 
 A direct n.property string equality, CONTAINS, ENDS WITH or STARTS WITH on a required label in a MATCH AND
 chain can seek the text index; inline {p:'x'} equalities and MERGE use the same selection.
@@ -1484,8 +1487,6 @@ Retirement yields to size/interval checkpoints and pending checkpoint requests. 
 build grants remain statement-owned; direct GraphStore callers retain caller-owned accounting.
 Exact-key workspace is reserved only by builds, through their high-water mark. No text index
 adds exact-key workspace charges to ordinary INSERT, SET or DELETE, including one on the same label and property.
-Catalog v9 admits this index kind and refuses earlier versions with CG06019 before writing. Graph
-entities use format 6.
 
 A real text seek shares exact seeks' candidate-dependent error evaluation. For example,
 MATCH (n:N) WHERE n.p CONTAINS 'abc' AND n.q + 1 > 0 RETURN n.k can avoid CG02013 on

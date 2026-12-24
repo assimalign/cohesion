@@ -60,6 +60,13 @@ document. The SQL engine runs declared scripts in order during Build. Each state
 commits independently. After interruption, supply the same declaration to resume
 after the committed prefix. Verify checks the recorded state without executing scripts.
 
+[Database.Graph.Schema](Assimalign.Cohesion.Database.Graph.Schema/docs/OVERVIEW.md)
+turns C# declarations of nodes, edges and indexes into GQL statements. It has no
+compiled document and does not reference the Graph engine.
+[Database.Graph.Schema.Migrations](Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
+compares the declaration with the graph type, indexes and ownership at startup.
+It registers one Graph script callback and stores no history.
+
 `DatabaseObjectOwner` distinguishes `Schema` objects from `Adhoc` objects. SQL
 uses `Schema` for objects created by static and supplied scripts, including scripts
 from the add-on. SQL refuses direct ad-hoc changes to those definitions. The [system-view matrix](Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1)
@@ -76,8 +83,6 @@ flowchart LR
     P2["Database.Client"]
     P3["Database.Hosting — runtime module"]
     P4["Database.Testing"]
-    GRAPH["Database.Graph"]
-    GRAPHCLI["Database.Graph.Client — NuGet-only"]
     HOSTFAM["Assimalign.Cohesion.Hosting family — L2"]
     PRIV["other areas, referenced privately"]
     P0 -->|"private"| PRIV
@@ -86,10 +91,6 @@ flowchart LR
     Spatial --> Types
     P2 --> Wire["Database.Protocol"]
     P2 --> Types
-    GRAPH --> P0
-    GRAPHCLI --> GraphWire["Database.Graph.Protocol"]
-    GRAPH --> GraphWire
-    GRAPHCLI --> P2
     P3 --> P0
     P3 --> HOSTFAM
     P3 -->|"private"| PRIV
@@ -116,6 +117,27 @@ The diagram is the area's **spine** — the root, the runtime module, the hostin
 integrations, and the client and test packages. The area has more
 projects than one readable diagram holds; the table below and `docs/DEPENDENCIES.md` carry
 them all.
+
+The Graph engine, client and schema library share the wire types. The engine and the
+schema library also share the language. The migrations library depends on both
+the engine and the declaration library.
+
+```mermaid
+flowchart LR
+    Schema["Database.Graph.Schema"] --> Root["Database"]
+    Schema --> Lang["Database.Graph.Language"]
+    Schema --> Wire["Database.Graph.Protocol"]
+    Schema --> Types["Database.Types"]
+    Migrations["Database.Graph.Schema.Migrations"] --> Schema
+    Migrations --> Engine["Database.Graph"]
+    Engine --> Root
+    Engine --> Lang
+    Engine --> Wire
+    Engine --> Types
+    Client["Database.Graph.Client"] --> Wire
+    Client --> Types
+    Client --> Base["Database.Client"]
+```
 
 The full reference graph for every Cohesion assembly, including the exact external dependencies
 collapsed above, is in [docs/DEPENDENCIES.md](../../docs/DEPENDENCIES.md).
@@ -150,10 +172,10 @@ with an internal wire parser, and Blob has no execute member.
 All five engines keep the catalog in `src/Internal/Catalog/` and the storage component in
 `src/Internal/Storage/`. Both are internal.
 The model namespaces expose `SqlCatalogException`, `KeyValueCatalogException` and
-`DocumentConstraintViolationException`. Graph exposes its schema definitions through `GraphSchema`.
+`DocumentConstraintViolationException`. Graph exposes schema definitions through GQL `SHOW` statements.
 Each model's Roslyn architecture test enforces engine → Catalog → Storage → shared kernel.
-`.Language` (where implemented), `.Protocol`, `.Client`, SQL `.Schema` and optional
-`.Tcp` are separate projects.
+`.Language` (where implemented), `.Protocol`, `.Client`, the SQL and Graph
+`.Schema` libraries and the optional `.Tcp` transport are separate projects.
 
 `src/Internal/Engine/Storage/` holds engine persistence composition: storage strategies,
 catalog-aware glue, and engine row/entry codecs. These types may use Catalog and engine types.
@@ -185,6 +207,8 @@ architecture test is deferred until implementation.
 | Graph | `Assimalign.Cohesion.Database.Graph` | Durable graph engine, bounded traversal and path execution, database-bound sessions, transport-neutral `GraphDatabaseServer`, and root-builder composition; includes its Catalog and Storage components |
 | Graph client | `Assimalign.Cohesion.Database.Graph.Client` | [NuGet-only typed client](Assimalign.Cohesion.Database.Graph.Client/docs/OVERVIEW.md) referencing only Database.Client, Graph.Protocol, Database.Types, Database.Protocol and Connections; scalar GQL results, graph mutations, `SHOW`, and streams of complete graph paths |
 | Graph language | `Assimalign.Cohesion.Database.Graph.Language` | Executable [ISO/IEC 39075 GQL subset](Assimalign.Cohesion.Database.Graph.Language/docs/DESIGN.md#standard-decision-193), pattern AST, diagnostics and conformance corpus |
+| Graph schema | `Assimalign.Cohesion.Database.Graph.Schema` | [C# declarations](Assimalign.Cohesion.Database.Graph.Schema/docs/OVERVIEW.md) of nodes, edges and indexes as ordered GQL statements |
+| Graph schema migrations | `Assimalign.Cohesion.Database.Graph.Schema.Migrations` | [Startup comparison](Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md) of a declaration with live graph definitions and owners |
 | Blob | `Assimalign.Cohesion.Database.Blob` | Streaming blob and container API, database-bound sessions, transport-neutral `BlobDatabaseServer`, engine lifecycle, and ownership enforcement over the shared kernel; no `.Language` project; includes its Catalog and Storage components |
 | Blob client | `Assimalign.Cohesion.Database.Blob.Client` | [Typed streaming client](Assimalign.Cohesion.Database.Blob.Client/docs/OVERVIEW.md) over shared connection pooling and handshake; bounded upload/download, delete, properties, and prefix listing |
 | Blob streaming fixture | `Assimalign.Cohesion.Database.Blob.StreamingFixture` | Non-packable process fixture under `Blob/fixtures/`, exercised by Blob tests to verify bounded-memory streams and crash recovery |

@@ -244,6 +244,8 @@ $script:CohesionReleaseLibrary = @(
     'resources/Database/Assimalign.Cohesion.Database.Graph.Client'
     'resources/Database/Assimalign.Cohesion.Database.Graph.Language'
     'resources/Database/Assimalign.Cohesion.Database.Graph.Protocol'
+    'resources/Database/Assimalign.Cohesion.Database.Graph.Schema'
+    'resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations'
     'resources/Database/Assimalign.Cohesion.Database.Hosting'
     'resources/Database/Assimalign.Cohesion.Database.Indexing'
     'resources/Database/Assimalign.Cohesion.Database.KeyValuePair'

@@ -59,11 +59,9 @@ public sealed class GraphMergeFixTests
         await using var engine = GraphDatabaseEngine.Create("fix", new());
         var db = await engine.CreateDatabaseAsync("patterns");
         await using var session = await db.CreateSessionAsync();
-        var schema = GraphSchema.Open(db, session);
-        var definition = Guid.NewGuid();
-        if (relationship) { await schema.SaveRelationshipTypeAsync(new(definition, "Person")); }
-        else { await schema.SaveLabelAsync(new(definition, "Person")); }
-        await schema.SavePropertyKeyAsync(new(definition, "name", DatabaseType.String, true));
+        string target = relationship ? "()-[n:Person]-()" : "(n:Person)";
+        await session.ExecuteAsync($"CREATE CONSTRAINT property_type FOR {target} REQUIRE n.name IS :: STRING");
+        await session.ExecuteAsync($"CREATE CONSTRAINT property_required FOR {target} REQUIRE n.name IS NOT NULL");
         await using var transaction = explicitTransaction ? await session.BeginTransactionAsync() : null;
         string pattern = relationship ? "()-[n:Person {id:1}]->()" : "(n:Person {id:1})";
 
@@ -161,8 +159,7 @@ public sealed class GraphMergeFixTests
         await using var engine = GraphDatabaseEngine.Create("fix", new());
         var db = await engine.CreateDatabaseAsync("patterns", token);
         await using var session = await db.CreateSessionAsync(cancellationToken: token);
-        var schema = GraphSchema.Open(db, session);
-        await schema.SaveLabelAsync(new(Guid.NewGuid(), "Person"), token);
+        await GraphStatements.RunAsync(session, "CREATE LABEL Person", token);
         await db.RunAsync(session, async operation =>
         {
             await db.LockWriterAsync(operation, token);
@@ -175,7 +172,7 @@ public sealed class GraphMergeFixTests
             }
             return true;
         }, token);
-        await schema.CreateIndexAsync("Person", "by_id", "id", token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_id FOR (n:Person) ON (n.id)", token);
         await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, token);
         var budget = new GraphPlanExecutor.ExpansionBudget();
         var parameters = new Dictionary<string, object?> { ["rows"] = Enumerable.Range(0, 10_000).Select(i => new Dictionary<string, object?> { ["id"] = (long)(i * 10) }).ToArray() };
