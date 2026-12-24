@@ -320,7 +320,7 @@ internal sealed partial class SqlPlanExecutor
                 evaluator, statement, cancellationToken, where).ConfigureAwait(false);
         }
         using var input = matches.GetEnumerator();
-        if (!input.MoveNext()) { return FinishOutput(projections, []); }
+        if (!input.MoveNext()) { return MaterializeProjected(projections, []); }
         var slots = OrderingOutputSlots(orderBy, input.Current.Length);
         var candidates = SequenceRows(input);
         return !OrderingUsesSequence(projections, slots)
@@ -336,34 +336,17 @@ internal sealed partial class SqlPlanExecutor
         SqlBoundExpression? where = null)
     {
         using var collected = new SqlRowCollector(orderBy, _subqueryValues,
-            distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, OutputBudget(projections, orderBy, distinct));
+            distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget);
         Collation[]? projectionCollations = null;
-        if (collected.IsComplete) { return FinishOutput(projections, []); }
+        if (collected.IsComplete) { return MaterializeProjected(projections, []); }
         foreach (var source in matches)
         {
             cancellationToken.ThrowIfCancellationRequested();
             await PrepareSubqueriesAsync(where, source, statement, cancellationToken).ConfigureAwait(false);
             if (!evaluator.Matches(where, source)) { continue; }
             using var rowScope = SqlSequenceExecution.Current?.BeginRow();
-            var output = new object?[projections.Count];
-            for (int i = 0; i < output.Length; i++)
-            {
-                var projection = projections[i];
-                await PrepareSubqueriesAsync(projection.Value, source, statement, cancellationToken).ConfigureAwait(false);
-                output[i] = projection.ColumnOrdinal is int ordinal ? SqlBinaryValue.CopyShared(source[ordinal])
-                    : NormalizeGroupValue(evaluator.Evaluate(projection.Value!, source, copySharedBinary: true), projection.Type);
-                if (output[i] is byte[])
-                {
-                    for (int previous = 0; previous < i; previous++)
-                    {
-                        if (ReferenceEquals(output[previous], output[i]))
-                        {
-                            output[i] = SqlBinaryValue.CopyShared(output[i]);
-                            break;
-                        }
-                    }
-                }
-            }
+            var output = await ProjectCorrelatedRowAsync(source, projections, evaluator, statement, sequences: false,
+                cancellationToken).ConfigureAwait(false);
             if (distinct)
             {
                 projectionCollations = CaptureProjectionCollations(projections, evaluator, projectionCollations, cancellationToken);
@@ -404,38 +387,22 @@ internal sealed partial class SqlPlanExecutor
             var returned = new List<object?[]>();
             long skip = offset?.Count ?? 0;
             long remaining = limit?.Count ?? long.MaxValue;
-            if (remaining == 0) { return FinishOutput(projections, returned); }
+            if (remaining == 0) { return MaterializeProjected(projections, returned); }
             foreach (var source in matches)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 using var rowScope = SqlSequenceExecution.Current?.BeginRow();
                 await PrepareSubqueriesAsync(where, source, statement, cancellationToken).ConfigureAwait(false);
                 if (!evaluator.Matches(where, source)) { continue; }
-                var output = new object?[projections.Count];
-                for (int index = 0; index < output.Length; index++)
-                {
-                    var projection = projections[index];
-                    await PrepareSubqueriesAsync(projection.Value, source, statement, cancellationToken).ConfigureAwait(false);
-                    output[index] = projection.ColumnOrdinal is int ordinal ? evaluator.DeliverColumn(source, ordinal)
-                        : NormalizeGroupValue(evaluator.Evaluate(projection.Value!, source, copySharedBinary: true), projection.Type);
-                    if (output[index] is byte[])
-                    {
-                        for (int previous = 0; previous < index; previous++)
-                        {
-                            if (ReferenceEquals(output[previous], output[index])) { output[index] = SqlBinaryValue.CopyShared(output[index]); break; }
-                        }
-                    }
-                }
+                var output = await ProjectCorrelatedRowAsync(source, projections, evaluator, statement, sequences: true,
+                    cancellationToken).ConfigureAwait(false);
                 if (skip > 0) { skip--; continue; }
-                if (!IsInsertOutput(projections))
-                {
-                    SqlWindowMemory.For(statement.Metrics)?.Retain(output);
-                    RetainSelectRow(ref retainedBytes, output);
-                }
+                SqlWindowMemory.For(statement.Metrics)?.Retain(output);
+                RetainSelectRow(ref retainedBytes, output);
                 returned.Add(output);
                 if (--remaining == 0) { break; }
             }
-            return FinishOutput(projections, returned);
+            return MaterializeProjected(projections, returned);
         }
         finally { ReleaseSelectMemory(ref retainedBytes); }
     }
@@ -470,10 +437,10 @@ internal sealed partial class SqlPlanExecutor
         long selectedBytes = 0;
         try
         {
-            if (limit?.Count == 0) { return FinishOutput(projections, []); }
+            if (limit?.Count == 0) { return MaterializeProjected(projections, []); }
             using var collected = new SqlRowCollector(orderBy, _subqueryValues, limit,
                 offset, cancellationToken, statement.Metrics, SelectBufferBudget);
-            if (collected.IsComplete) { return FinishOutput(projections, []); }
+            if (collected.IsComplete) { return MaterializeProjected(projections, []); }
             foreach (var source in matches)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -523,15 +490,34 @@ internal sealed partial class SqlPlanExecutor
                         }
                     }
                 }
-                if (!IsInsertOutput(projections))
-                {
-                    SqlWindowMemory.For(statement.Metrics)?.Retain(output);
-                    RetainSelectRow(ref retainedBytes, output);
-                }
+                SqlWindowMemory.For(statement.Metrics)?.Retain(output);
+                RetainSelectRow(ref retainedBytes, output);
                 returned.Add(output);
             }
-            return FinishOutput(projections, ApplyRowWindow(returned, limit, offset));
+            return MaterializeProjected(projections, ApplyRowWindow(returned, limit, offset));
         }
         finally { ReleaseSelectMemory(ref selectedBytes); ReleaseSelectMemory(ref retainedBytes); }
+    }
+
+    private async ValueTask<object?[]> ProjectCorrelatedRowAsync(object?[] source, IReadOnlyList<SqlProjection> projections,
+        SqlExpressionEvaluator evaluator, SqlStatementContext statement, bool sequences, CancellationToken cancellationToken)
+    {
+        var output = new object?[projections.Count];
+        for (int index = 0; index < output.Length; index++)
+        {
+            var projection = projections[index];
+            await PrepareSubqueriesAsync(projection.Value, source, statement, cancellationToken).ConfigureAwait(false);
+            output[index] = projection.ColumnOrdinal is int ordinal
+                ? sequences ? evaluator.DeliverColumn(source, ordinal) : SqlBinaryValue.CopyShared(source[ordinal])
+                : NormalizeGroupValue(evaluator.Evaluate(projection.Value!, source, copySharedBinary: true), projection.Type);
+            if (output[index] is byte[])
+            {
+                for (int previous = 0; previous < index; previous++)
+                {
+                    if (ReferenceEquals(output[previous], output[index])) { output[index] = SqlBinaryValue.CopyShared(output[index]); break; }
+                }
+            }
+        }
+        return output;
     }
 }

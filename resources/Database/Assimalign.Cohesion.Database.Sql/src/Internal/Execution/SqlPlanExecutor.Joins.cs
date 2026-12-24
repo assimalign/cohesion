@@ -54,7 +54,7 @@ internal sealed partial class SqlPlanExecutor
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, sharedColumns);
             var sourceOwner = spillOwner is not null && plan.OrderBy is not SqlDistinctOnOrdering && plan.OrderBy.Count > 0 && HasSequenceProjection(plan.Projections) && !OrderingUsesSequence(plan.Projections, plan.OrderByProjections?.Values)
                 ? null : spillOwner;
-            if (plan.Limit?.Count == 0 && HasStreamingFunction(plan)) { return FinishOutput(plan.Projections, []); }
+            if (plan.Limit?.Count == 0 && HasStreamingFunction(plan)) { return MaterializeProjected(plan.Projections, []); }
             matches = new List<object?[]>();
             await foreach (var row in EnumerateJoinRowsAsync(plan, statement, sharedColumns, cancellationToken, derivedRows, spillOwner: spillOwner).ConfigureAwait(false))
             {

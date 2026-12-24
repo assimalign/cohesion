@@ -53,13 +53,6 @@ internal sealed partial class SqlPlanExecutor
     private static bool IsJoinTempCleanupFailure(Exception failure)
         => failure is AggregateException aggregate && aggregate.Flatten().InnerExceptions.All(error => error is StorageTempException);
 
-    private static SqlExecutionException CloseJoinFailure(SqlStatementMetrics metrics, SqlExecutionException failure,
-        bool statementRoot, Location? location)
-    {
-        if (statementRoot) { CloseJoinTemp(metrics, failure, location); }
-        return failure;
-    }
-
     private static void CloseJoinTemp(SqlStatementMetrics metrics, object? outcome, Location? location)
     {
         SqlMembershipVector.CloseStatement(metrics);

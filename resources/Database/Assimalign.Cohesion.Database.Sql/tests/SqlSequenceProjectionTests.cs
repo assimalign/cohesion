@@ -59,7 +59,7 @@ public sealed partial class SqlSequenceProjectionTests
             {
                 await Exec(session, "INSERT INTO dim(id,k) SELECT nextval('s'), t.k" + clauses);
                 var insertMetrics = session.LastStatementMetrics!;
-                insertMetrics.PeakHashMemoryBytes.ShouldBe(ordered ? 63_488L : 28_672L);
+                insertMetrics.PeakHashMemoryBytes.ShouldBe(ordered ? 72_704L : 46_080L);
                 insertMetrics.PlainSelectMemoryBytes.ShouldBe(0);
                 insertMetrics.HashMemoryBytes.ShouldBe(0);
                 _output.WriteLine($"INSERT SELECT peak={insertMetrics.PeakHashMemoryBytes}");

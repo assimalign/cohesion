@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -5,184 +6,167 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    private Task<DatabaseResult> ExecuteInsertSelectAsync(SqlInsertSelectPlan plan, SqlStatementContext statement,
+    // Test seam outside the apply bracket, with the source still open.
+    internal static Func<Task>? BetweenInsertBatches { get; set; }
+
+    // The source of an INSERT may use every SELECT operator. The other writes keep their own.
+    private const byte insertSource = 64;
+    private bool CanPipelineSource => !_isDml || (_expressionFlags & insertSource) != 0;
+
+    private async Task<DatabaseResult> ExecuteInsertSelectAsync(SqlInsertSelectPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken)
-        => plan.StreamSource ? ExecuteStreamingInsertAsync(plan, statement, cancellationToken)
-            : ExecuteMaterializedInsertAsync(plan, statement, cancellationToken);
-
-    // Keep DML definition checks and locks even when the source can use SELECT
-    // operators. Projection identity survives costing and LIMIT initialization.
-    private bool CanPipelineSource => !_isDml || _metrics?.Spill?.Insert is not null;
-
-    private bool IsInsertOutput(IReadOnlyList<SqlProjection> projections)
-        => _metrics?.Spill?.Insert is { } insert && RecursiveState is null &&
-            ReferenceEquals(insert.Output, projections);
-
-    private long OutputBudget(IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> ordering, bool distinct)
-        => !distinct && ordering.Count == 0 && IsInsertOutput(projections) ? 0 : SelectBufferBudget;
-
-    // A fitting operator transfers its list to the writer. No client result set,
-    // column descriptors or second set of row arrays crosses this boundary.
-    private sealed class InsertRows(List<object?[]> rows) : SqlQueryResult(DatabaseResultStatus.Success, rows.Count)
     {
-        internal List<object?[]> Rows => rows;
-    }
-
-    private DatabaseResult FinishOutput(IReadOnlyList<SqlProjection> projections, List<object?[]> rows)
-        => IsInsertOutput(projections) ? new InsertRows(rows) : MaterializeProjected(projections, rows);
-
-    private InsertRows ReadInsertInput(IEnumerable<object?[]> matches, IReadOnlyList<SqlProjection> projections,
-        SqlExpressionEvaluator evaluator, SqlRowCount? limit, SqlRowCount? offset, CancellationToken token)
-    {
-        var rows = InsertInput(_metrics!.Spill!.Insert!.Plan);
-        long skip = offset?.Count ?? 0;
-        long remaining = limit?.Count ?? long.MaxValue;
-        token.ThrowIfCancellationRequested();
-        if (remaining == 0) { return new InsertRows(rows); }
-        foreach (var source in matches)
+        using var batch = new SqlInsertBatch(plan, KeepsEveryRow(plan, statement), statement.Metrics,
+            _definitions.StatementMemoryBudget);
+        try
         {
-            // Evaluate skipped rows too, including their sequence calls.
-            var row = ProjectRow(source, projections, evaluator, token);
-            if (skip > 0) { skip--; continue; }
-            rows.Add(row);
-            if (--remaining == 0) { break; }
+            await WriteFullBatchesAsync(plan, batch, statement, cancellationToken).ConfigureAwait(false);
+            var result = await WriteInsertBatchAsync(plan, batch, statement, cancellationToken).ConfigureAwait(false);
+            if (batch.Savepoint is { } savepoint)
+            {
+                await statement.Coordinator.ReleaseSavepointAsync(statement.Transaction, savepoint,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+            return result;
         }
-        return new InsertRows(rows);
+        catch when (batch.Savepoint is not null && !_storage.IsOffline)
+        {
+            await UndoInsertBatchesAsync(statement, batch.Savepoint).ConfigureAwait(false);
+            throw;
+        }
     }
 
-    private async Task<DatabaseResult> ExecuteStreamingInsertAsync(SqlInsertSelectPlan plan, SqlStatementContext statement,
+    // Reads the source to its end and writes every batch but the last one.
+    private async Task WriteFullBatchesAsync(SqlInsertSelectPlan plan, SqlInsertBatch batch, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
         var metrics = statement.Metrics;
-        var output = (SqlRelationPlan)StatementInput(plan.Source);
-        var scope = metrics.BeginSpill();
-        scope.Insert = new(plan, output.OutputProjections);
+        var statementValues = _subqueryValues;
         metrics.BeginInternalResult();
-        IReadOnlyList<object?[]> rows;
+        _expressionFlags |= insertSource;
+        var source = ReadInsertSourceAsync(plan, batch, statement, cancellationToken).GetAsyncEnumerator(cancellationToken);
         try
         {
-            if (RecursiveState is not null)
+            while (await source.MoveNextAsync().ConfigureAwait(false))
             {
-                var input = InsertInput(plan);
-                await foreach (var row in ReadRecursiveQueryAsync(plan.Source, _subqueryValues, statement, cancellationToken).ConfigureAwait(false))
+                if (batch.TryAdd(source.Current)) { continue; }
+
+                // The first row that does not fit proves we need more than one bracket.
+                batch.Savepoint ??= await statement.Coordinator.CreateSavepointAsync(statement.Transaction,
+                    cancellationToken).ConfigureAwait(false);
+                batch.HasMore = true;
+                // RETURNING binds to the statement frame even while the source has child frames.
+                var sourceValues = _subqueryValues;
+                _subqueryValues = statementValues;
+                try { await WriteInsertBatchAsync(plan, batch, statement, cancellationToken).ConfigureAwait(false); }
+                finally { _subqueryValues = sourceValues; }
+
+                batch.HasMore = false;
+                batch.Complete();
+                if (_preparedIndexRows.TryGetValue(this, out var partial))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    input.Add(row);
+                    foreach (var membership in partial.Values) { membership.Rows.Clear(); }
                 }
-                rows = input;
+                _storage.ConfirmPendingCommits();
+                if (BetweenInsertBatches is { } between) { await between().ConfigureAwait(false); }
+                batch.TryAdd(source.Current);
             }
-            else
-            {
-                var result = await ExecuteRootAsync(plan.Source, statement, cancellationToken, statement.ExecutionSession).ConfigureAwait(false);
-                if (result is SqlSpilledResultSet spilled)
-                {
-                    await using var reader = spilled;
-                    // The reader belongs to a blocking operator (for example an
-                    // external sort). Drain and close it before taking write locks.
-                    var input = InsertInput(plan);
-                    foreach (var row in spilled.ReadValues(metrics, _definitions.StatementMemoryBudget, cancellationToken, rawValues: true))
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        input.Add(row);
-                    }
-                    rows = input;
-                }
-                else
-                {
-                    rows = ((InsertRows)result).Rows;
-                    if (plan.Overriding != Language.SqlIdentityOverride.None && rows is not SqlSequenceInsertValues)
-                    {
-                        var identity = new SqlSequenceInsertValues(rows.Count, plan.Overriding);
-                        identity.AddRange(rows);
-                        rows = identity;
-                    }
-                }
-            }
-            // Preserve the old typed handoff after all source expressions have
-            // run, before any coercion, identity reservation or target default.
-            for (int index = 0; index < rows.Count; index++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var row = rows[index];
-                for (int i = 0; i < row.Length; i++)
-                { row[i] = SqlMaterializedRow.ReadValue(row[i], output.OutputProjections[i].Type); }
-            }
+            await source.DisposeAsync().ConfigureAwait(false);
         }
-        catch (System.Exception failure)
+        catch (Exception failure)
         {
-            CloseJoinTemp(metrics, failure, null);
+            try { await source.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception cleanup) { failure.Data[nameof(SqlInsertBatch)] = cleanup; }
+            var translated = TranslateSpillFailure(metrics, failure, null);
+            CloseJoinTemp(metrics, translated, null);
+            if (!ReferenceEquals(translated, failure)) { throw translated; }
             throw;
         }
         finally
         {
+            _expressionFlags = (byte)(_expressionFlags & ~insertSource);
             metrics.EndInternalResult();
-            scope.Insert = null;
         }
         CloseJoinTemp(metrics, null, null);
-        return await ExecuteInsertRowsAsync(plan.Table, plan.TargetOrdinals, rows, statement, cancellationToken, plan.Returning,
-            onConflict: plan.OnConflict).ConfigureAwait(false);
     }
 
-    private static List<object?[]> InsertInput(SqlInsertSelectPlan plan)
-        => SqlSequenceExecution.Current is not null || plan.Overriding != Language.SqlIdentityOverride.None
-            ? new SqlSequenceInsertValues(0, plan.Overriding) : [];
-
-    // Preserve both admissions and their order for sources that may read the destination.
-    private async Task<DatabaseResult> ExecuteMaterializedInsertAsync(SqlInsertSelectPlan plan, SqlStatementContext statement,
-        CancellationToken cancellationToken)
+    private Task<DatabaseResult> WriteInsertBatchAsync(SqlInsertSelectPlan plan, SqlInsertBatch batch,
+        SqlStatementContext statement, CancellationToken cancellationToken)
     {
-        await using var source = (DatabaseResultSet)await ExecuteAsync(plan.Source, statement, cancellationToken).ConfigureAwait(false);
-        if (source.Columns.Count != plan.TargetOrdinals.Count)
+        var projections = ((SqlRelationPlan)StatementInput(plan.Source)).OutputProjections;
+        foreach (var row in batch)
         {
-            throw new SqlExecutionException(SqlExecutionException.InternalErrorCode,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.InsertSelectWidth, source.Columns.Count, plan.TargetOrdinals.Count));
+            cancellationToken.ThrowIfCancellationRequested();
+            for (int i = 0; i < row.Length; i++) { row[i] = SqlMaterializedRow.ReadValue(row[i], projections[i].Type); }
         }
-        List<object?[]> rows = SqlSequenceExecution.Current is not null || plan.Overriding != Language.SqlIdentityOverride.None
-            ? new SqlSequenceInsertValues(0, plan.Overriding) : new List<object?[]>();
-        SqlSelectMemory retained = default;
-        try
+        return ExecuteInsertRowsAsync(plan.Table, plan.TargetOrdinals, batch, statement, cancellationToken, plan.Returning,
+            onConflict: plan.OnConflict);
+    }
+
+    private static async Task UndoInsertBatchesAsync(SqlStatementContext statement, TransactionSavepoint savepoint)
+    {
+        var transaction = statement.Transaction;
+        if (transaction.State != TransactionState.Active)
         {
-            // The child (including a recursive or window child) released its output at
-            // handoff. Both live lists now belong to INSERT, sharing wide cells by identity.
-            var materialized = source as SqlMaterializedResultSet;
-            bool admitResult = materialized is not null && !SkipsDmlReservation("result");
-            if (admitResult)
-            {
-                for (int i = 0; i < materialized!.Rows.Count; i++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    ReserveSelectRow(ref retained, materialized.Rows[i]);
-                }
-            }
-            await foreach (var sourceRow in source.GetRowsAsync(cancellationToken).ConfigureAwait(false))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var row = new object?[sourceRow.FieldCount];
-                for (int i = 0; i < row.Length; i++)
-                {
-                    row[i] = SqlMaterializedRow.ReadValue(sourceRow, i, source.Columns[i].Type);
-                }
-                if (!SkipsDmlReservation("copy")) { ReserveSelectRow(ref retained, row); }
-                rows.Add(row);
-            }
-            if (admitResult) { ReleaseSelectRows(ref retained, materialized!.Rows); }
-            materialized?.ClearRows();
-            return await ExecuteInsertRowsAsync(plan.Table, plan.TargetOrdinals, rows, statement, cancellationToken, plan.Returning,
-                onConflict: plan.OnConflict).ConfigureAwait(false);
+            // A host rollback may have ended the transaction during a lock wait.
+            statement.Coordinator.LockManager.ReleaseAll(transaction.Sequence);
+            return;
         }
-        finally { ReleaseSelectMemory(ref retained); }
+        await statement.Coordinator.RollbackToSavepointAsync(transaction, savepoint, CancellationToken.None)
+            .ConfigureAwait(false);
+        await statement.Coordinator.ReleaseSavepointAsync(transaction, savepoint, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    // ON CONFLICT may touch a row once, a row may refer to a later one of its own table, and
+    // RETURNING draws from a sequence after every default. Each needs all rows in one bracket.
+    private static bool KeepsEveryRow(SqlInsertSelectPlan plan, SqlStatementContext statement)
+        => plan.OnConflict is not null || HasSequenceProjection(plan.Returning) || plan.Table.Constraints.Any(constraint =>
+            constraint.Kind == SqlCatalogConstraintKind.Reference && !statement.IsDeferred(constraint) &&
+            string.Equals(constraint.ReferencedSchema, plan.Table.Schema, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(constraint.ReferencedTable, plan.Table.Name, StringComparison.OrdinalIgnoreCase));
+
+    // Sequence calls of the source come before those of the target's defaults.
+    private static bool DrawsFromSequence(SqlCatalogTable table)
+        => table.Columns.Any(column => column.Identity is not null ||
+            column.DefaultFunctionCalls.Any(call => call.StartsWith("S:", StringComparison.Ordinal)));
+
+    // Literal rows may also carry sequence captures. A SELECT batch needs only the override.
+    private static SqlIdentityOverride IdentityOverride(IReadOnlyList<object?[]> rows)
+        => rows switch
+        {
+            SqlSequenceInsertValues values => values.Overriding,
+            SqlInsertBatch batch => batch.Overriding,
+            _ => SqlIdentityOverride.None,
+        };
+
+    private static List<object?[]>? ReturnedRows(IReadOnlyList<object?[]> sourceRows, IReadOnlyList<SqlProjection>? returning, int count)
+        => returning is null ? null : sourceRows is SqlInsertBatch batch ? batch.Returned ??= [] : new List<object?[]>(count);
+
+    private static void AddReturned(SqlInsertBatch? batch, List<object?[]> returned, object?[] row)
+    {
+        batch?.ReserveReturned(row);
+        returned.Add(row);
+    }
+
+    private static DatabaseResult InsertResult(IReadOnlyList<object?[]> sourceRows, int count, List<object?[]>? returned,
+        IReadOnlyList<SqlProjection>? returning)
+    {
+        long affected = count + (sourceRows is SqlInsertBatch batch ? batch.Written : 0);
+        return returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, affected)
+            : MaterializeProjected(returning!, returned, affected);
     }
 
     /// <summary>
     /// The shared literal/query insertion path: coerce values, apply omitted
     /// defaults, validate all row constraints, acquire reference and unique locks,
-    /// then publish the complete write set within one transactional statement.
+    /// then apply the batch in one physical bracket.
     /// </summary>
     private async Task<DatabaseResult> ExecuteInsertRowsAsync(SqlCatalogTable table, IReadOnlyList<int> targetOrdinals,
         IReadOnlyList<object?[]> sourceRows, SqlStatementContext statement, CancellationToken cancellationToken,
@@ -204,7 +188,8 @@ internal sealed partial class SqlPlanExecutor
                 if (table.Columns[ordinal].Identity is null && defaults[ordinal] is not SqlBoundDefault { RequiresSourceOrder: true }) { continue; }
                 int target = -1;
                 for (int i = 0; i < targetOrdinals.Count; i++) { if (targetOrdinals[i] == ordinal) { target = i; break; } }
-                orderedDefaults = target < 0 || table.Columns[ordinal].Identity is not null && sourceRows is SqlSequenceInsertValues { Overriding: Language.SqlIdentityOverride.User };
+                orderedDefaults = target < 0 || table.Columns[ordinal].Identity is not null &&
+                    IdentityOverride(sourceRows) == SqlIdentityOverride.User;
                 if (!orderedDefaults && valueRows is not null)
                 {
                     for (int i = 0; i < valueRows.Count; i++)
@@ -233,7 +218,7 @@ internal sealed partial class SqlPlanExecutor
         if (onConflict is not null)
         {
             return await ExecuteUpsertRowsAsync(table, indexes, generated, onConflict, returning, statement,
-                orderedDefaults, cancellationToken).ConfigureAwait(false);
+                orderedDefaults, sourceRows as SqlInsertBatch, cancellationToken).ConfigureAwait(false);
         }
         rows.AddRange(generated.Select(values => (SqlRowCodec.Encode(table, values, statement.Transaction.Sequence), values)));
 
@@ -253,8 +238,9 @@ internal sealed partial class SqlPlanExecutor
                 // Reserve a requested identity before any column's NOT NULL/default validation,
                 // including when ALTER appended it after another required column. A failed row
                 // consumes its generated value; explicit BY DEFAULT assignments never allocate.
-                if (identityOrdinal >= 0 && (identityTargetIndex < 0 || sourceRows is SqlSequenceInsertValues { Overriding: Language.SqlIdentityOverride.User } || valueRows is not null &&
-                    valueRows[rowIndex][identityTargetIndex].Kind == SqlBoundExpressionKind.DefaultItem))
+                if (identityOrdinal >= 0 && (identityTargetIndex < 0 ||
+                    IdentityOverride(sourceRows) == SqlIdentityOverride.User ||
+                    valueRows is not null && valueRows[rowIndex][identityTargetIndex].Kind == SqlBoundExpressionKind.DefaultItem))
                 {
                     values[identityOrdinal] = ResolveColumnDefault(table, identityOrdinal, defaults[identityOrdinal], statement, cancellationToken);
                     assigned[identityOrdinal] = true;
@@ -266,8 +252,8 @@ internal sealed partial class SqlPlanExecutor
                         continue;
                     }
                     int ordinal = targetOrdinals[i];
-                    if (table.Columns[ordinal].Identity is not null && sourceRows is SqlSequenceInsertValues { Overriding: Language.SqlIdentityOverride.User }) { continue; }
-                    if (table.Columns[ordinal].Identity is { IsAlways: true } && sourceRows is not SqlSequenceInsertValues { Overriding: Language.SqlIdentityOverride.System })
+                    if (table.Columns[ordinal].Identity is not null && IdentityOverride(sourceRows) == SqlIdentityOverride.User) { continue; }
+                    if (table.Columns[ordinal].Identity is { IsAlways: true } && IdentityOverride(sourceRows) != SqlIdentityOverride.System)
                     {
                         throw SqlPlanningException.IdentityViolation(table.Columns[ordinal].Name, ErrorMessages.IdentityInsertForbidden);
                     }
@@ -299,7 +285,7 @@ internal sealed partial class SqlPlanExecutor
         }
 
         // As with literal INSERT, acquire reference locks and unique-key locks
-        // before the apply gate. Every row is validated before the first write.
+        // before the apply gate. Validate the whole batch before its first write.
         var references = new List<SqlParentReference>();
         ValidateRows(table, rows.Select(row => row.Values).ToList(), statement, cancellationToken, references: references);
         await AcquireParentRowLocksAsync(references, statement, cancellationToken).ConfigureAwait(false);
@@ -309,11 +295,15 @@ internal sealed partial class SqlPlanExecutor
             ValidateIndexKeysAndCollectUniqueHashes(indexes, table, values, uniqueKeyHashes, cancellationToken);
         }
         await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, uniqueKeyHashes, cancellationToken).ConfigureAwait(false);
-        var returned = returning is null ? null : new List<object?[]>(rows.Count);
+        var returned = ReturnedRows(sourceRows, returning, rows.Count);
         var returningEvaluator = returning is null ? null : ExecutionEvaluator(_subqueryValues, cancellationToken);
         if (HasSequenceProjection(returning))
         {
-            foreach (var row in rows) { returned!.Add(ProjectRow(row.Values, returning!, returningEvaluator!, cancellationToken)); }
+            foreach (var row in rows)
+            {
+                AddReturned(sourceRows as SqlInsertBatch, returned!,
+                    ProjectRow(row.Values, returning!, returningEvaluator!, cancellationToken));
+            }
         }
         try
         {
@@ -326,11 +316,19 @@ internal sealed partial class SqlPlanExecutor
                     statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, pageId, slotIndex);
                     await InsertIndexEntriesAsync(statement, bracket, indexes, table, values,
                         SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken).ConfigureAwait(false);
-                    if (returned is not null && !HasSequenceProjection(returning)) { returned.Add(ProjectRow(values, returning!, returningEvaluator!, cancellationToken)); }
+                    if (returned is not null && !HasSequenceProjection(returning))
+                    {
+                        AddReturned(sourceRows as SqlInsertBatch, returned,
+                            ProjectRow(values, returning!, returningEvaluator!, cancellationToken));
+                    }
                 }
                 AfterInsertApplied?.Invoke();
-                return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, rows.Count)
-                    : MaterializeProjected(returning!, returned, rows.Count), cancellationToken).ConfigureAwait(false);
+                if (sourceRows is SqlInsertBatch { HasMore: true })
+                {
+                    return new SqlQueryResult(DatabaseResultStatus.Success, rows.Count);
+                }
+                return await statement.PrepareResultAsync(InsertResult(sourceRows, rows.Count, returned, returning),
+                    cancellationToken).ConfigureAwait(false);
             }, durable: false, cancellationToken).ConfigureAwait(false);
         }
         catch (IndexUniqueViolationException exception)
@@ -339,7 +337,9 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    /// <summary>One default-resolution path for omitted INSERT columns and explicit DEFAULT assignments.</summary>
+    /// <summary>
+    /// One default-resolution path for omitted INSERT columns and explicit DEFAULT assignments.
+    /// </summary>
     private object? ResolveColumnDefault(SqlCatalogTable table, int ordinal, SqlBoundExpression? boundDefault, SqlStatementContext statement,
         CancellationToken cancellationToken, bool upsert = false)
     {

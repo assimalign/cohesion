@@ -75,11 +75,14 @@ public sealed partial class SqlSortSpillConformanceTests
             if (record is not null) { continue; }
             if (shape == "insert")
             {
-                // INSERT SELECT holds each source row and its copy under the grant and cannot spill.
-                // Both quotas refuse below 3,878,400 bytes. The first fitting sweep grant is 4,194,304.
-                const long insertPeak = 3_878_400;
-                actual.Code.ShouldBe(grant >= insertPeak ? "ok" : "CS05067");
-                if (actual.Code == "ok") { actual.Peak.ShouldBe(insertPeak); }
+                // At 4 KiB even a spool reader cannot fit. At 4 MiB the source fits.
+                actual.Code.ShouldBe(grant == 4096 ? "CS05067" : quotaZero && grant < 4194304 ? "CK05002" : "ok");
+                if (grant >= 4194304)
+                {
+                    // Each move replaces a 2,280-byte source row with a 2,424-byte batch row.
+                    actual.Peak.ShouldBe(1600L * 2280 + (grant / 64 / 2424) * 144);
+                }
+                else if (actual.Code == "ok") { actual.Runs.ShouldBe(1); }
                 continue;
             }
             if (!quotaZero && grant >= (shape == "group" ? 196608 : 262144))
@@ -136,7 +139,8 @@ public sealed partial class SqlSortSpillConformanceTests
                 finally
                 {
                     BeforeWrite(space, null);
-                    pagesWritten.ShouldBe(0);
+                    if (quota == 0 || grant >= 4194304) { pagesWritten.ShouldBe(0); }
+                    else if (result is not null) { pagesWritten.ShouldBeGreaterThan(0); }
                     Statements(space).ShouldBeEmpty();
                 }
             }
@@ -161,7 +165,7 @@ public sealed partial class SqlSortSpillConformanceTests
         finally { if (result is DatabaseResultSet disposable) { await disposable.DisposeAsync(); } }
         if (shape == "insert")
         {
-            runs.ShouldBe(0);
+            if (quota == 0 || grant >= 4194304) { runs.ShouldBe(0); }
             if (code != "ok")
             {
                 // A successful read on the same session also verifies that refusal left no target rows.

@@ -1811,7 +1811,7 @@ yet.
 
 **The engines' checkpoint workers never wait for the semaphore (#1254 review).**
 `Checkpoint(CancellationToken)` waits for the statement applying now, and one statement can run
-for minutes (an index build or an `INSERT ... SELECT` applies in one bracket). Each engine has
+for minutes (an index build or an `UPDATE` applies in one bracket). Each engine has
 one checkpoint worker that visits its databases in turn, so that wait stopped every other
 database's checkpoints for as long as the statement ran; a review probe grew a second database's
 journal to 130 times a 4 MiB size in six seconds. The workers call

@@ -21,21 +21,29 @@ internal sealed partial class SqlPlanExecutor
         _subqueryValues = frame;
         try
         {
-            foreach (var query in queries)
-            {
-                if (query.IsCorrelated || query.IsDeferred || query.IsRowCount) { continue; }
-                if (!frame.StatementValues.TryGetValue(query.Slot, out var values))
-                {
-                    values = await MaterializeSubqueryAsync(query, statement, cancellationToken).ConfigureAwait(false);
-                    values = AdmitSubqueryValues(frame, query, values, statement, cancellationToken);
-                    frame.StatementValues.Add(query.Slot, values);
-                }
-                frame.Set(query.Slot, values);
-            }
+            await FillSubqueryFrameAsync(frame, queries, statement, false, cancellationToken).ConfigureAwait(false);
             return await (frame.HasRowCounts ? ExecuteCountedAsync(input, statement, cancellationToken)
                 : ExecuteAsync(input, statement, cancellationToken)).ConfigureAwait(false);
         }
         finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(RecursiveState?.Memory ?? SqlWindowMemory.For(statement.Metrics)); _subqueryValues = parent; }
+    }
+
+    private async ValueTask FillSubqueryFrameAsync(SqlSubqueryValues frame, IReadOnlyList<SqlSubqueryBinding> queries,
+        SqlStatementContext statement, bool spillRoot, CancellationToken cancellationToken)
+    {
+        foreach (var query in queries)
+        {
+            if (query.IsCorrelated || query.IsDeferred || query.IsRowCount) { continue; }
+            if (!frame.StatementValues.TryGetValue(query.Slot, out var values))
+            {
+                var child = spillRoot && query.Kind is not (SqlSubqueryKind.Scalar or SqlSubqueryKind.Exists)
+                    ? statement.WithoutSession() : statement;
+                values = await MaterializeSubqueryAsync(query, child, cancellationToken).ConfigureAwait(false);
+                values = AdmitSubqueryValues(frame, query, values, statement, cancellationToken);
+                frame.StatementValues.Add(query.Slot, values);
+            }
+            frame.Set(query.Slot, values);
+        }
     }
 
     private SqlSubqueryValues CreateSubqueryFrame(IReadOnlyList<SqlSubqueryBinding> queries, bool deferred)

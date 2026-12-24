@@ -212,8 +212,8 @@ volatile calls, sequence values, the first expression error and RecordsExamined 
 unchanged. File engines use their configured temporary space; in-memory engines require
 an explicit TempDirectory. Membership vectors can spill at child or vector admission. Recursive CTE working rows, shared results
 and UNION duplicate state can spill at their existing memory boundary. Excluded window and joined-DML owners retain their existing paths.
-INSERT SELECT charges its source against StatementMemoryBudget and keeps it in memory (#1828).
-CREATE TABLE AS is the only table-writing statement whose source spools.
+INSERT SELECT and CREATE TABLE AS can spool eligible SELECT sources. INSERT SELECT shares
+StatementMemoryBudget between its source, write batch and RETURNING rows (#1828).
 
 | Retained output | Capacity |
 | --- | --- |
@@ -359,12 +359,12 @@ during CTAS assignment (a conservative exclusion using a private expression scop
 ordered aggregates, ordered sequence deferral, and
 buffers belonging to operators preceding the root sort that have no handoff.
 Window and SQL/JSON owners keep their specific grant codes when they fill first.
-DML sources gain no spill permission. INSERT SELECT and subquery sources in DML can
-refuse CS05067 when their retained rows exhaust the statement grant. Spill also refuses CS05067 without temp space,
-for a nonfixed ordering collation, an unsupported
-row/key family, a binary value returned by an application function (including through CASE
-or a projected cell), or insufficient reader and merge workspace. Binary columns, binary parameters and
-built-in binary results remain eligible. Fitting statements keep their existing results.
+INSERT SELECT can spill its source. Other DML sources stay in memory. A retained buffer
+that exceeds the statement grant can refuse with CS05067. Spill also refuses CS05067 without
+temp space, for a nonfixed ordering collation, an unsupported row/key family, a binary value
+returned by an application function (including through CASE or a projected cell), or
+insufficient reader and merge workspace. Binary columns, binary parameters and built-in
+binary results remain eligible. Fitting statements keep their existing results.
 A statement also refuses before publication if one reader and its maximum decoded row,
 including decoding overlap, would exceed the grant.
 
@@ -1046,7 +1046,7 @@ Compatible groups carry their saved keys; their functions still execute group by
 Observed unordered order, peer ties, DISTINCT's first representative, LIMIT, volatile calls,
 sequence values, expression errors and RecordsExamined retain the fitting path's behavior.
 Eligible hash-aggregation output may feed a window. Unsupported grouped state retains its
-existing refusal. CTAS uses the same source path. INSERT SELECT uses the in-memory window path.
+existing refusal. CTAS and INSERT SELECT use the same source path.
 
 | Window state | Capacity |
 | --- | --- |
@@ -1507,7 +1507,8 @@ following Microsoft's cited contract. Each remaining projected or VALUES row own
 disposable cache scope; nested executions save and restore the outer cache. INSERT SELECT
 assigns a distinct value to each row while sharing repeated standard occurrences within it.
 RETURNING lists containing sequence calls evaluate before the global apply gate, keeping
-durable reservation and setval commits outside that gate. Sequence effects remain nontransactional.
+durable reservation and setval commits outside that gate. INSERT SELECT keeps one batch for
+such a list so all target defaults run first. Sequence effects remain nontransactional.
 
 ## Generated columns
 
@@ -1664,9 +1665,11 @@ remain CS03074, as do CHECK, domain, view, index and SQL-function sequence expre
 Declared provisioning scripts continue to refuse standalone sequence DDL. VALUES expressions
 materialize in written tuple/expression order before omitted column defaults are assigned.
 NEXT VALUE FOR shares repeated default/VALUES occurrences for each inserted row; INSERT SELECT source
-projection and subsequent default evaluation use their respective row scopes. Adding a
-nonidentity sequence-default column to populated storage retains the existing volatile-default
-backfill refusal (CS03027); populated identity additions use the rewrite described above.
+projection and subsequent default evaluation use their respective row scopes. If the statement
+calls a sequence and the target has an identity or sequence default, the source finishes
+before the target draws its first value. Adding a nonidentity sequence-default column to
+populated storage refuses volatile backfill (CS03027). Populated identity additions use the
+rewrite described above.
 
 INFORMATION_SCHEMA.COLUMNS retains existing ordinals and reports effective owned-sequence
 START, INCREMENT, MINIMUM, MAXIMUM and CYCLE options; COLUMN_DEFAULT remains NULL for an
@@ -4496,9 +4499,17 @@ column count and declared type compatibility even when the source returns no
 rows. Destination coercion and the literal-insert path enforce defaults for
 omitted columns, nullability, CHECK, primary/unique keys, and foreign keys for
 every selected row. Any failure leaves none of the statement's rows inserted.
-Reading from the destination table is supported: the entire source is
-materialized under the statement snapshot before inserts begin, so newly
-inserted rows cannot feed back into the source query.
+A source that can read the destination finishes under the statement snapshot before the
+first write. Newly inserted rows cannot feed back into the query. An independent scan can
+continue across batches. A constraint in an early batch can fail before a later source error.
+A failed statement can consume identity and sequence values.
+
+Each batch takes up to 1,024 rows and aims for 1/64 of the statement memory budget. It can
+always take its first row. Key locks are ordered per batch. Overlapping inserts can deadlock.
+Roll back the victim transaction and retry. ON CONFLICT, an immediate self-reference and a
+RETURNING list with a sequence call each require one batch for the whole statement. Such a
+batch must fit the grant. All RETURNING rows share one result and count against the grant
+until delivery. Either limit can refuse the statement with CS05067.
 
 Names resolve in the innermost FROM/JOIN scope first, then through enclosing
 query scopes, including references two or more levels out. Local names and aliases

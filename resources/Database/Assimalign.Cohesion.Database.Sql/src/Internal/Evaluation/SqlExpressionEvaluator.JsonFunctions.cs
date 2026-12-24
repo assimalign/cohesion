@@ -35,7 +35,7 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindJsonFunction(SqlJsonFunctionExpression json, out SqlCollationCandidate collation, bool statisticsInput)
     {
-        SqlWindowBinding.Include(SqlWindowUsage.KeepBase);
+        SqlWindowBinding.Include(SqlWindowUsage.Json);
         var path = BindJsonPath(json, _parameters);
         var types = new Dictionary<SqlExpression, DatabaseType>();
         var contextType = JsonOperandType(json.Context, types: types);

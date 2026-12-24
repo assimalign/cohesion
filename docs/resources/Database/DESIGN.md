@@ -458,8 +458,10 @@ DISTINCT and joins spill after their original admission refuses. Every eligible 
 output has a spill owner: final-result spools, unordered CTAS sources, primary-key scans, nested
 SELECTs and hash-aggregation output. Window stages process one partition at a time and spool its rows when it exceeds the remaining grant.
 A window without PARTITION BY treats its entire input as one partition. Set operations and nested-loop inners spool in input order.
-INSERT SELECT and subqueries read by DML reserve the same statement grant. Their retained rows stay
-in memory, so a source that exceeds the grant can now refuse with CS05067 before the write (#1828).
+INSERT SELECT and DML subqueries share the statement grant (#1828). Subqueries of other DML keep
+their rows in memory. INSERT SELECT can spool eligible SELECT sources. Batches release their row
+charges after each write. RETURNING retains one result across batches. A retained source, write
+set or result can exhaust the grant (CS05067).
 Temporary files share engine and statement quotas; in-memory
 engines need an explicit temp directory. Delivery owns bounded readers and no database locks.
 Membership equality probes use a partitioned temp hash index. Ordered quantified comparisons reduce

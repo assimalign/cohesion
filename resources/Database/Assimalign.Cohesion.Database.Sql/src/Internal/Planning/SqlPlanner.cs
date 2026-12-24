@@ -124,8 +124,13 @@ internal sealed partial class SqlPlanner
                     expression is SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression)
                 {
                     var write = SqlPlanExecutor.StatementInput(plan is SqlSequenceScopePlan sequence ? sequence.Input : plan);
+                    // A target default, generated column or check is not a read by the source.
+                    if (write is SqlInsertSelectPlan insert)
+                    {
+                        insert.StreamSource = window.CanStream(insert);
+                        insert.CallsSequences = plan.SequenceUsage?.HasCalls == true;
+                    }
                     SqlWindowBinding.Write(write, definitions, _catalog);
-                    if (write is SqlInsertSelectPlan insert) { insert.StreamSource = window.CanStream(insert); }
                 }
                 if (_catalog.BindingGeneration == generation)
                 {

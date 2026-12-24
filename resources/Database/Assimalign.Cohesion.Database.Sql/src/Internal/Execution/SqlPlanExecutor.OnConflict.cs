@@ -33,7 +33,7 @@ internal sealed partial class SqlPlanExecutor
 
     private async Task<DatabaseResult> ExecuteUpsertRowsAsync(SqlCatalogTable table, List<SqlLiveIndex> indexes,
         IEnumerable<object?[]> proposals, SqlOnConflictPlan plan, IReadOnlyList<SqlProjection>? returning,
-        SqlStatementContext statement, bool orderedDefaults, CancellationToken cancellationToken)
+        SqlStatementContext statement, bool orderedDefaults, SqlInsertBatch? batch, CancellationToken cancellationToken)
     {
         var locks = statement.Coordinator.LockManager;
         var owner = statement.Transaction.Sequence;
@@ -220,7 +220,8 @@ internal sealed partial class SqlPlanExecutor
                 try
                 {
                     applyStarted = true;
-                    return await ExecuteReferentialUpsertAsync(table, writes, plan, returning, statement, cancellationToken, statementMark).ConfigureAwait(false);
+                    return await ExecuteReferentialUpsertAsync(table, writes, plan, returning, statement, batch,
+                        cancellationToken, statementMark).ConfigureAwait(false);
                 }
                 catch (SqlCascadeLockRetry refused)
                 {
@@ -280,7 +281,10 @@ internal sealed partial class SqlPlanExecutor
             var returned = returning is null ? null : new List<object?[]>(writes.Count);
             if (HasSequenceProjection(returning))
             {
-                foreach (var write in writes) { returned!.Add(ProjectRow(write.Values, returning!, evaluator, cancellationToken)); }
+                foreach (var write in writes)
+                {
+                    AddReturned(batch, returned!, ProjectRow(write.Values, returning!, evaluator, cancellationToken));
+                }
             }
             applyStarted = true;
             return await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
@@ -307,8 +311,12 @@ internal sealed partial class SqlPlanExecutor
                     statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, location.PageId, location.SlotIndex);
                     await InsertIndexEntriesAsync(statement, bracket, indexes, table, write.Values,
                         SqlRecordLocation.Pack(location.PageId, location.SlotIndex), cancellationToken).ConfigureAwait(false);
-                    if (returned is not null && !HasSequenceProjection(returning)) { returned.Add(ProjectRow(write.Values, returning!, evaluator, cancellationToken)); }
+                    if (returned is not null && !HasSequenceProjection(returning))
+                    {
+                        AddReturned(batch, returned, ProjectRow(write.Values, returning!, evaluator, cancellationToken));
+                    }
                 }
+                AfterInsertApplied?.Invoke();
                 return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, writes.Count)
                     : MaterializeProjected(returning!, returned, writes.Count), cancellationToken).ConfigureAwait(false);
             }, durable: false, cancellationToken).ConfigureAwait(false);

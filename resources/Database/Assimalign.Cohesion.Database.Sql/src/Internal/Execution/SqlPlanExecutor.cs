@@ -37,7 +37,7 @@ internal sealed partial class SqlPlanExecutor
         (SqlBoundExpression Predicate, SqlExpressionEvaluator Evaluator, Dictionary<object?[], bool> Rows)>> _preparedIndexRows = new();
     private static readonly ConditionalWeakTable<BTreeIndex, BTreeIndex> _nullKeyDeleteIndexes = new();
 
-    // Test seam: after the final INSERT effect, while its statement apply is still admitted.
+    // Test seam: after the last row of each INSERT batch, inside its apply bracket.
     internal static Action? AfterInsertApplied { get; set; }
     internal static Action? AfterSelfCommit { get; set; }
 
@@ -311,18 +311,27 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    // Resolve once before omitting the sort. A detached/replaced tree falls back to
+    // a heap scan with the original ordering. The statement's reclamation horizon
+    // retains a successfully resolved handle's pages even if DROP detaches it later.
+    private bool TryResolveOrderedTree(SqlSelectPlan plan, SqlOrderedIndexPath path, SqlStatementContext statement,
+        out BTreeIndex tree)
+    {
+        if (plan.Access is SqlCoveredIndexPath covered) { tree = covered.Tree; }
+        else if (!TryResolveSeekTree(plan.Table, path.Index, out tree)) { return false; }
+        statement.Metrics.AccessPath = "ordered:" + path.Index.Name + (path.Reverse ? ":backward" : ":forward");
+        return true;
+    }
+
     private DatabaseResult ExecuteOrderedSelect(SqlSelectPlan plan, SqlOrderedIndexPath path,
         SqlStatementContext statement, CancellationToken cancellationToken, SqlPlan? retentionPlan = null, SqlDatabaseSession? spillOwner = null, SqlGroupPlan? hashInput = null)
     {
-        // Resolve once before omitting the sort. A detached/replaced tree falls back to
-        // a heap scan with the original ordering. The statement's reclamation horizon
-        // retains a successfully resolved handle's pages even if DROP detaches it later.
-        BTreeIndex tree;
-        if (plan.Access is SqlCoveredIndexPath covered) { tree = covered.Tree; }
-        else if (!TryResolveSeekTree(plan.Table, path.Index, out tree))
-        { return ExecuteSelect(plan with { Access = SqlScanPath.Instance }, statement, cancellationToken, retainRows: null, retentionPlan: retentionPlan ?? plan, spillOwner: spillOwner, hashInput: hashInput); }
+        if (!TryResolveOrderedTree(plan, path, statement, out var tree))
+        {
+            return ExecuteSelect(plan with { Access = SqlScanPath.Instance }, statement, cancellationToken, retainRows: null,
+                retentionPlan: retentionPlan ?? plan, spillOwner: spillOwner, hashInput: hashInput);
+        }
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
-        statement.Metrics.AccessPath = "ordered:" + path.Index.Name + (path.Reverse ? ":backward" : ":forward");
         return MaterializeSelect(Matches(), plan.Projections, [], plan.Limit, plan.Offset,
             plan.IsDistinct, evaluator, plan.OrderByProjections, cancellationToken,
             incrementalDistinct: CanPipelineOrderedDistinct(retentionPlan ?? plan), spillOwner: spillOwner, hashInput: hashInput);
@@ -345,8 +354,6 @@ internal sealed partial class SqlPlanExecutor
     {
         if (isDistinct && incrementalDistinct)
         { return ProjectUnorderedDistinct(matches, projections, limit, offset, evaluator, cancellationToken, spillOwner); }
-        if (!isDistinct && orderBy.Count == 0 && IsInsertOutput(projections))
-        { return ReadInsertInput(matches, projections, evaluator, limit, offset, cancellationToken); }
         var projected = ProjectAndSortRows(matches, projections, orderBy, evaluator, orderByProjections, cancellationToken,
             out var spilled, isDistinct ? null : limit, isDistinct ? null : offset, retainRows, spillOwner, isDistinct, limit, offset, hashInput);
         if (spilled is not null) { return spilled; }
@@ -366,7 +373,7 @@ internal sealed partial class SqlPlanExecutor
                 projected = Deduplicate(projected, projections, evaluator, cancellationToken, projectionCollations);
             }
 
-            return FinishOutput(projections, isDistinct ? ApplyRowWindow(projected, limit, offset) : projected);
+            return MaterializeProjected(projections, isDistinct ? ApplyRowWindow(projected, limit, offset) : projected);
         }
         finally { ReleaseSelectMemory(ref retainedBytes); }
     }
@@ -509,11 +516,8 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var output = ProjectRow(source, projections, evaluator, cancellationToken, completed,
                         completed is { Count: > 0 } ? source.Length - projections.Count : 0);
-                    if (isDistinct || !IsInsertOutput(projections))
-                    {
-                        SqlWindowMemory.For(_metrics)?.Retain(output);
-                        RetainSelectRow(ref outputBytes, output);
-                    }
+                    SqlWindowMemory.For(_metrics)?.Retain(output);
+                    RetainSelectRow(ref outputBytes, output);
                     projected.Add(output);
                 }
                 return ApplyRowWindow(projected, limit, offset);
@@ -548,7 +552,6 @@ internal sealed partial class SqlPlanExecutor
                         foreach (var source in sorted)
                         {
                             var output = ProjectRow(source, projections, evaluator, cancellationToken);
-                            if (!isDistinct && IsInsertOutput(projections)) { projected.Add(output); continue; }
                             SqlWindowMemory.For(_metrics)?.Retain(output);
                             if (RetainStagedSortSource(projected, output, ref outputBytes, orderBy, spillOwner, cancellationToken, includeWindow: false)) { projected.Add(output); }
                         }
