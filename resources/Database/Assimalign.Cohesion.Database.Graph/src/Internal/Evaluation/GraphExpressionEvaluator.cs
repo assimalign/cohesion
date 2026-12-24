@@ -1,12 +1,13 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using Assimalign.Cohesion.Database.Graph.Language;
-using Assimalign.Cohesion.Database.Types;
 
+using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
@@ -63,7 +64,11 @@ internal static partial class GraphExpressionEvaluator
                 operation.QueryBudget?.CallEffects is { } effects && GraphCompositeValues.IsComposite(result))
             { effects.RetainParameter(result!, operation.FunctionCancellation); }
             result = context.Current(result);
-            if (result is string || GraphCompositeValues.IsComposite(result))
+            // Constructors (including literals), parameter capture and storage check their own values.
+            // A repeated path can bind a list directly. The list itself counts as one value.
+            if (PassesOn(expression)
+                ? result is IList { Count: >= GraphValueCodec.MaxValueCount } and not byte[]
+                : result is string || GraphCompositeValues.IsComposite(result))
             {
                 try { GraphCompositeEncoding.Measure(result); }
                 catch (DatabaseTypeException error)
@@ -82,6 +87,10 @@ internal static partial class GraphExpressionEvaluator
             throw new GraphPlanningException("CG02013", ErrorMessages.ArithmeticFailure, expression.Location, error);
         }
     }
+
+    private static bool PassesOn(GqlExpression expression)
+        => expression is GqlVariableExpression or GqlParameterExpression or GqlPropertyExpression or GqlMemberExpression or
+            GqlSubscriptExpression or GqlCaseExpression or GqlCoalesceExpression or GqlNullIfExpression;
 
     internal static object? PropertyScalar(GqlExpression expression, IReadOnlyDictionary<string, object?> bindings, GraphEvaluationContext context,
         IReadOnlyDictionary<string, object?>? parameters)

@@ -1355,12 +1355,12 @@ the existing ResultComplete frame. EXPLAIN
 describes update stages and their targets without executing them.
 
 Autocommit runs at ReadCommitted and pins its statement snapshot. Every mutation entry point,
-including typed creates/deletes and catalog/schema writes, retakes a ReadCommitted snapshot
-after taking the writer lock. A GQL write then replans against it using the
-already normalized, captured parameter bindings, so queued
-increments serialize. Refresh replaces only the statement view and retains the existing
-snapshot pin: its earlier horizon still protects the newer view from pruning, without writing
-another transaction begin or rollback to the journal. Explicit Snapshot writers retain first-updater-wins. Relationship insertion
+including typed creates/deletes and catalog/schema writes, retakes a ReadCommitted snapshot after
+taking the writer lock. A GQL write replans against that snapshot so queued increments serialize.
+Both plans use the same parameter values, even if the caller changes a list during the wait.
+Refresh replaces only the statement view. The earlier pin still protects the newer view from
+pruning without another transaction begin or rollback in the journal. Explicit Snapshot writers
+retain first-updater-wins. Relationship insertion
 checks latest endpoint existence, so a concurrent endpoint property replacement does not abort it.
 
 Behavior references (consulted, no code copied), relative to C:/Source/repos/neo4j/neo4j:
@@ -2058,13 +2058,13 @@ GQ-E1/OQ-Q1 invariant. Fanout tests prove exactly N+1 advances and one disposal 
 
 ### Composite query planning and execution (#1737, GQ-Q1/Q2)
 
-`GraphCompositePlan` retains the binary syntax tree, indexed binary nodes and source-ordered leaf plans. A prewalk
-rejects writes and mixed UNION modes; every leaf is then planned by its own GraphPlanner against
-the same GraphOperation snapshot. Parameter normalization occurs once. The existing 65,536-visit reduce planning cap is shared
-across all operands and correlated passes. Binding scopes, native
-expression caches and correlated registries stay per operand, including reused source-free AST
-occurrences. The ordinary planner optionally reports result shapes to the composite reconciler;
-ordinary statements acquire no new plan/planner fields or shape allocations.
+`GraphCompositePlan` retains the binary syntax tree, indexed binary nodes and source-ordered leaf
+plans. A prewalk rejects writes and mixed UNION modes. Each leaf has its own `GraphPlanner` and
+uses the same `GraphOperation` snapshot. The operands share the statement's parameter snapshots
+and the answers to shape questions at each access depth. The 65,536-visit reduce planning cap
+covers all operands and correlated passes. Binding scopes, native expression caches and correlated
+registries stay per operand, including reused source-free AST occurrences. The planner reports
+result shapes to the composite reconciler only when requested.
 NEXT binds above composites: GqlCompositeStage carries a nested GraphCompositeStagePlan. Each
 operand plans against the same incoming projected shapes and binding kinds, including named paths,
 with isolated lexical registries. Displayed result names remain distinct from decoded binding names;
@@ -2237,13 +2237,16 @@ reversed directions. Bound variables from earlier comma-separated paths or earli
 OPTIONAL MATCH clauses take precedence over a fresh scan or index seek. Every selected candidate
 still passes labels, property predicates and bindings.
 
-Named scalar parameters (#1138) bind through #1102's shared `ParameterBindings` helper.
-Each execution copies the request map and matches normalized bare names ordinally, before any
-data read or writer lock. CG05001 names an unbound reference, CG03003 rejects unsupported
-or non-finite values, and CG01014 rejects normalized-key collisions, including unused ones.
-Map values are literal/parameter expressions evaluated before creation and property matching;
-WHERE threads the same bindings through its scalar evaluator. All references are validated even
-on empty matches or skipped branches. EXPLAIN runs the same binder and planner without writes.
+Named parameters (#1138) bind through #1102's shared `ParameterBindings` helper. Before any data
+read or writer lock, `GraphParameters` normalizes the request map once and matches bare names
+ordinally. Normalization checks types even for unused entries. The first expression that names a
+parameter captures its value. Only named lists and maps are copied. Byte arrays stay shared.
+Every query body, including CALL and EXISTS, uses the same bindings. Planning caches whether a
+captured container can yield a composite or is known to yield a scalar, by name and access depth.
+CG05001 names an unbound reference, CG03003 rejects unsupported or non-finite values, and CG01014
+rejects normalized-key collisions, including unused ones. Inline property maps and WHERE use the
+same bindings. All references are validated even on empty matches or skipped branches. EXPLAIN
+runs the same binder and planner without writes.
 The [language dialect](../../Assimalign.Cohesion.Database.Graph.Language/docs/DIALECT.md#named-scalar-parameters)
 records sigils, case rules, runtime type preservation and the remaining syntax boundaries.
 Typed and query parameters follow the same [numeric store assignment](#numeric-store-assignment)
@@ -2588,20 +2591,24 @@ surface; Execute wire payloads and capabilities do not change. Remote statements
 server engine's safe defaults. Plain EXPLAIN stays nonexecuting and reports the effective work
 ceiling in Expand details, with null actual counts.
 
-Each FOR and MATCH operator owns one reusable slot row, borrowed only until its consumer requests the next
-row. Retaining operators copy values or acquire value ownership before that move. Mutation tables
-release/reacquire their value ownership when INSERT, SET/REMOVE or DELETE changes a binding.
+Each FOR and MATCH operator owns one reusable slot row, borrowed until its consumer requests the
+next row. Retaining operators copy values or acquire ownership before that move. Mutation tables
+release and reacquire ownership when INSERT, SET/REMOVE or DELETE changes a binding.
 
-Accounting is deterministic and statement-local: owned row/slot containers, group/aggregate and
-DISTINCT state, ordered results, writer overlays, scan identity arrays, bounded cursor batches,
-merge heads and DFS state all consume the same grant. Constructed FOR lists and projected values
-remain charged while a downstream iterator holds them. Parameter/variable input lists are borrowed
-from their existing input scope. Reference-counted ownership charges containers and supported immutable leaves once across operators,
-including small strings, byte arrays and boxed scalars. Nested boxed scalars use a 48-byte identity
-entry; a root scalar acquires the combined 96-byte grant, including owner bookkeeping, once.
-Containers use that same 96-byte combined identity/root-owner grant;
-operators do not add a second 64-byte owner-entry grant for each retained container. Typed entity collections
-are traversed by index without boxing each node/relationship.
+Accounting is deterministic and statement-local. Owned row and slot containers, group and
+aggregate state, DISTINCT state, ordered results, writer overlays, scan identity arrays, bounded
+cursor batches, merge heads and DFS state consume the same grant. Constructed FOR lists and
+projected values remain charged while a downstream iterator holds them. Operators borrow input
+lists from their parameter or variable scope. When an operator first keeps a list or map parameter,
+the statement takes a reference too. Later rows find the same entry without walking its children
+again. The last lease releases the statement's references. If a walk fails, its undo journal
+returns both references.
+
+The ledger charges containers and supported immutable leaves once across operators, including
+small strings, byte arrays and boxed scalars. Nested boxed scalars use a 48-byte identity entry.
+A root scalar acquires the combined 96-byte grant, including owner bookkeeping, once. Containers
+use the same combined grant. Operators need no separate 64-byte owner entry for each retained
+container. Typed entity collections are traversed by index without boxing each node/relationship.
 Decoded anchors have lexical grants; each incident cursor owns one decoded target grant until
 that child's complete subtree finishes. Backtracking and iterator disposal release those grants.
 Scalar property sizes are measured once per decoded node, while retaining operators use the
@@ -3560,13 +3567,19 @@ CLR types and Decimal bits, including scale. Their header markers are learned fr
 rows before ResultHeader; earlier rows are revalidated if a marker changes their framing.
 The underlying query metadata remains DatabaseType.Null.
 
-Constructed values enforce depth, aggregate count and real encoded-byte bounds during evaluation,
-inside the statement transaction, with CG02013. Parameters enforce the same bounds while
-planning with CG03003. Header byte sizes are checked before writer locking; row byte sizes are checked during materialization before commit. Thus
-bounds cannot first refuse a write in wire encoding; the same authenticated session stays reusable.
-Untagged scalar results have no encoding preflight pass, per-row stream or per-value writer. One reusable
-tuple writer allocates only the outgoing row array. Composite results reuse one stream and binary
-writer across rows, and the same tuple scratch writer across scalar components.
+A value is checked where it is made. Parameter capture checks depth, total value count and encoded
+bytes during planning (CG03003). Storage checks properties on write. Evaluation checks literals,
+constructed lists and maps, slices, comprehensions, function calls and string operations inside
+the statement transaction (CG02013). Reading a binding, property, member or subscript and choosing
+a value with CASE, COALESCE or NULLIF pass the checked value on. A repeated path can bind a group
+list directly. A list with 65,536 elements already exceeds the limit because its root counts too.
+COLLECT_LIST counts the root as it accumulates elements.
+
+Header sizes are checked before writer locking and row sizes during materialization before commit.
+Wire encoding cannot be the first place a size limit refuses a write. The authenticated session
+stays usable. Untagged scalar results have no encoding preflight pass, per-row stream or per-value
+writer. One reusable tuple writer allocates only the outgoing row array. Composite results reuse
+one stream and binary writer across rows and the same tuple scratch writer across scalar components.
 
 Component tags: 0 = scalar (i32 byte length, then exactly one DatabaseValueCodec component),
 1 = list (i32 item count, then recursive components), 2 = map (i32 entry count, then each

@@ -18,7 +18,13 @@ internal static class GraphCompositeEncoding
     internal static void AppendScalar(DatabaseKeyWriter writer, object? value)
         => GraphValueEncoding.AppendScalar<GraphEncodingMessages>(writer, value);
 
-    internal static int Measure(object? value) => GraphValueEncoding.Measure<GraphEncodingMessages>(value);
+    internal static int Measure(object? value)
+    {
+        int bytes = GraphValueEncoding.Measure<GraphEncodingMessages>(value);
+        // A successful measurement visits every descendant of this root in the shared codec.
+        if (value is not null) { GraphQueryMemory.CallContainerTestHook?.Invoke(value, "measure"); }
+        return bytes;
+    }
     internal static int ScalarLength(object? value) => GraphValueEncoding.ScalarLength<GraphEncodingMessages>(value);
     internal static void Write(BinaryWriter writer, object? value, int depth, ref int count, DatabaseKeyWriter scalarWriter)
         => GraphValueEncoding.Write<GraphEncodingMessages>(writer, value, depth, ref count, scalarWriter);

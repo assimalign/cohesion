@@ -26,7 +26,7 @@ internal static partial class GraphValueExpressions
         => IsGroup(expression.Projection, (name, access) => PatternBinding(expression, name) is { } binding
             ? binding.Group && access == 0 : outer(name, access), depth, native, analysis);
 
-    private static bool PatternMayReturn(GqlPatternComprehensionExpression expression, IReadOnlyDictionary<string, object?>? parameters,
+    private static bool PatternMayReturn(GqlPatternComprehensionExpression expression, GraphParameters? parameters,
         bool entity, Func<string, int, bool, bool>? outer, int depth, Func<GqlNamedFunctionCallExpression, GraphFunctionType>? functions,
         Func<GqlNamedFunctionCallExpression, GqlExpression?>? native, GraphReductionAnalysis? analysis)
         => MayReturn(expression.Projection, parameters, entity, (name, access, entities) => PatternBinding(expression, name) is { } binding
@@ -40,7 +40,7 @@ internal static partial class GraphValueExpressions
             ? !binding.Empty && access == (binding.Group ? 1 : 0) ? new GraphEntityShape(binding.Kind, false) : default
             : outer(name, access), depth, token, functions, native, analysis);
 
-    private static bool PatternScalar(GqlPatternComprehensionExpression expression, IReadOnlyDictionary<string, object?>? parameters,
+    private static bool PatternScalar(GqlPatternComprehensionExpression expression, GraphParameters? parameters,
         Func<string, int, bool> outer, int depth, Func<GqlNamedFunctionCallExpression, GraphFunctionType>? functions,
         Func<GqlNamedFunctionCallExpression, GqlExpression?>? native, GraphReductionAnalysis? analysis)
         => IsKnownScalar(expression.Projection, parameters, (name, access) => PatternBinding(expression, name) is { } binding

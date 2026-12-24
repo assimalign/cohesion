@@ -22,8 +22,10 @@ internal sealed record GraphPlan(GqlQueryExpression Query, IReadOnlyList<GraphMa
     /// <summary>Gets whether any mandatory MATCH stage is statically unsatisfiable. Execution uses the per-clause flags.</summary>
     internal bool MatchesNothing { get; init; }
 
-    /// <summary>The normalized, execution-local snapshot of named scalar bindings.</summary>
-    internal IReadOnlyDictionary<string, object?>? Parameters { get; init; }
+    /// <summary>
+    /// The named bindings shared by the statement's query bodies.
+    /// </summary>
+    internal GraphParameters? Parameters { get; init; }
 
     /// <summary>
     /// Gets the <c>CG01010</c>/<c>CG01011</c> warnings of a read-only statement that names a

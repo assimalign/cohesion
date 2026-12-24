@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using Assimalign.Cohesion.Database.Execution.Internal;
+
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Types;
 
@@ -11,13 +11,21 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal sealed partial class GraphPlanner
 {
     internal GraphCompositePlan PlanComposite(GqlQueryExpression query, IReadOnlyDictionary<string, object?>? parameters,
-        bool paths, CancellationToken token, IReadOnlyDictionary<string, GraphBindingShape>? inputShapes = null, GraphReductionWork? sharedWork = null, GraphTokenResolver? tokens = null, IReadOnlyDictionary<string, GraphBindingShape>? callImports = null)
+        bool paths, CancellationToken token)
     {
-        ValidateCompositeReadOnly(query, token, insideCall: callImports is not null);
+        ValidateCompositeReadOnly(query, token, insideCall: false);
+        return PlanCompositeBody(query, GraphParameters.Normalize(parameters, query.Location), paths, token);
+    }
+
+    private GraphCompositePlan PlanCompositeBody(GqlQueryExpression query, GraphParameters? parameters,
+        bool paths, CancellationToken token, IReadOnlyDictionary<string, GraphBindingShape>? inputShapes = null,
+        GraphReductionWork? sharedWork = null, GraphTokenResolver? tokens = null,
+        IReadOnlyDictionary<string, GraphBindingShape>? callImports = null)
+    {
+        // The root was checked before binding. A nested composite arrives with its input scope.
+        if (inputShapes is not null) { ValidateCompositeReadOnly(query, token, insideCall: callImports is not null); }
         using var ownedTokens = tokens is null ? new GraphTokenResolver(_database.Catalog, _snapshot) : null;
         tokens ??= ownedTokens!;
-        var normalized = inputShapes is not null ? parameters : ParameterBindings.Normalize(parameters, name => new GraphPlanningException("CG01014",
-            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), query.Location), GraphCompositeValues.ValidateParameterTypes);
         var operation = query.Composite!.Operator;
         var pending = new Stack<(GqlQueryExpression Query, int Parent, bool Right)>();
         var nodes = new List<GraphCompositeNode>();
@@ -74,8 +82,8 @@ internal sealed partial class GraphPlanner
             var planner = new GraphPlanner(_database, _snapshot)
             { _parsed = query.Text is not null || _parsed,
                 _nativeExpressions = new ReductionPlanningState(null) { SharedWork = reductionWork } };
-            var plan = planner.Plan(operand, normalized, paths, token,
-                normalizedParameters: true, resultShapes: shapes, inputShapes: inputShapes, tokens: tokens, callImports: callImports);
+            var plan = planner.PlanBody(operand, parameters, paths, token,
+                resultShapes: shapes, inputShapes: inputShapes, tokens: tokens, callImports: callImports);
             if (plan.Projections.Count == 0)
             { throw new GraphPlanningException("CG05001", ErrorMessages.UnionOperandMalformed, operand.Location); }
             if (plans.Count == 0)

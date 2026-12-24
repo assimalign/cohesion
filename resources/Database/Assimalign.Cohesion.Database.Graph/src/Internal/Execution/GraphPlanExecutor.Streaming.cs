@@ -22,6 +22,7 @@ internal static partial class GraphPlanExecutor
     {
         var budget = operation.QueryBudget ??= new ExpansionBudget();
         using var executionMemory = budget.Memory.Reserve(512);
+        budget.Memory.Bind(plan.Parameters);
         using var layoutMemory = new GraphMemoryOwner(budget.Memory);
         var layout = new GraphBindingLayout(layoutMemory);
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> source = SeedBindingAsync(layout, budget, token);
