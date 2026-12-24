@@ -178,9 +178,9 @@ public sealed partial class SqlSelectRetentionTests
     [Fact(DisplayName = "Cohesion Test [Sql] - SELECT retention: 262144-row inputs retain constant intermediate rows and do the same work (#1776)")]
     public async Task ExecuteAsync_LargeInput_ShouldBoundIntermediateRetention()
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_LargeInput_ShouldBoundIntermediateRetention);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_LargeInput_ShouldBoundIntermediateRetention);
             return;
         }
 

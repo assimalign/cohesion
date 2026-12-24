@@ -586,6 +586,16 @@ gauge but contributes no begin, commit or rollback rate and emits no Verbose ker
 events, including during disposal. Read-only pins append no lifecycle records (#1280).
 Statement-snapshot registration without kernel contexts remains a follow-up.
 
+## Parse memory limit
+
+Before splitting the command, the parser counts the same white-space-delimited words as
+`String.Split`. Each word costs two strings for the word and a temporary parameter name,
+plus two references for the split array and bound arguments. A one-character word costs
+64 bytes. Longer words cost less per character, so the scan can be skipped when even
+64 bytes per character fits. Exceeding 64 MiB gives `CV05005`. Argument count has no separate
+limit. The decoder checks that the frame has room for both lengths of every parameter
+before reserving its dictionary.
+
 ## Typed execution and the wire command grammar
 
 Keys and values are binary. Scalar functions accept `byte[]` and compatible

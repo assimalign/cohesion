@@ -38,9 +38,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("CHAR")]
     public Task HashJoinEntries_TwoPopulations_ShouldBoundLiveHeap(string family)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            return SqlHeapProcess.RunAsync(_output, HashJoinEntries_TwoPopulations_ShouldBoundLiveHeap, family);
+            return HeapProcess.RunAsync(_output, HashJoinEntries_TwoPopulations_ShouldBoundLiveHeap, family);
         }
 
         // Arrange / Act
@@ -107,9 +107,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true)]
     public async Task HashJoinReplay_TwoPopulations_ShouldRejectRetainingMutant(bool full)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, HashJoinReplay_TwoPopulations_ShouldRejectRetainingMutant, full);
+            await HeapProcess.RunAsync(_output, HashJoinReplay_TwoPopulations_ShouldRejectRetainingMutant, full);
             return;
         }
 

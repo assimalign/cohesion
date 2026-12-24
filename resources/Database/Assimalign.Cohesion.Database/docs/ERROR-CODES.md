@@ -651,6 +651,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05031 | Internal statement lookup unexpectedly lacks its key; original cause is retained |
 | CG05032 | EXCEPT or INTERSECT retained frames/rows/hash state exceeds the statement memory budget |
 | CG05033 | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
+| CG05034 | Estimated GQL parse memory exceeds the configured byte limit |
 | CG06006 | Storage/durability — storage or index failure, including denied access and storage going offline during creation. Also reports malformed catalog records, including unknown owner bytes, invalid point extents and invalid vector dimensions or similarities |
 | CG06012 | Storage/durability — storage went offline during open or while the database was in use |
 | CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
@@ -771,6 +772,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CD05021 | Statement planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open (#1803) | — |
 | CD05023 | Multiple MERGE INSERT actions select the same destination key (#1804) | — |
 | CD05024 | Replaying frames for registered aggregates or volatile aggregate arguments visits more than 1,000,000 members across the statement (#1805) | — |
+| CD05025 | Estimated OQL parse memory exceeds the configured byte limit | — |
 | CD07001 | Session belongs to another database | — |
 | CD09001 | Collection handle is stale | — |
 | CB01001 | Container is absent | — |
@@ -807,6 +809,7 @@ failures use the binding category; return-type failures use the value category.
 | CV02017 | A key-value parameter, function argument or declaration uses a dense vector, spatial value or SQL array | — |
 | CV05003 | Key-value application function callback failed | — |
 | CV05004 | An entry would exceed the transaction undo ledger limit of 64 MiB. Commit in smaller transactions | — |
+| CV05005 | Estimated command parse memory exceeds 64 MiB | — |
 
 ## Planar operations
 

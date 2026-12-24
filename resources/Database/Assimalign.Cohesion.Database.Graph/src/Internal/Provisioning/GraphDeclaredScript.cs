@@ -26,5 +26,6 @@ internal sealed class GraphDeclaredScript
     internal GraphScriptRecord? Record { get; }
     internal GraphQueryRequest? Request { get; private set; }
 
-    internal GraphQueryRequest Parse() => Request = GraphQueryRequest.FromGql(Text!);
+    internal GraphQueryRequest Parse(GraphDatabaseEngineOptions options)
+        => Request = GraphQueryRequest.FromGql(options.CreateParserOptions(), Text!, null);
 }

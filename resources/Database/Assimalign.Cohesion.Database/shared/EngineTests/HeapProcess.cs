@@ -9,9 +9,10 @@ using Shouldly;
 using Xunit.Abstractions;
 using Xunit.Sdk;
 
-namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+// Shared source uses the Database namespace so each model can run its own test assembly.
+namespace Assimalign.Cohesion.Database;
 
-internal static class SqlHeapProcess
+internal static class HeapProcess
 {
     internal static bool IsChild { get; private set; }
 
@@ -30,7 +31,7 @@ internal static class SqlHeapProcess
         using var row = new XunitTestCase(diagnostics, TestMethodDisplay.ClassAndMethod, TestMethodDisplayOptions.None,
             testMethod, arguments);
 
-        var directory = Directory.CreateTempSubdirectory("sql-heap-");
+        var directory = Directory.CreateTempSubdirectory("heap-");
         try
         {
             string request = Path.Combine(directory.FullName, "case");
@@ -41,8 +42,8 @@ internal static class SqlHeapProcess
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                ArgumentList = { Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Sql.Tests.dll"),
-                    "--sql-heap-case", request, result },
+                ArgumentList = { Path.Combine(AppContext.BaseDirectory, typeof(HeapProcess).Assembly.GetName().Name + ".dll"),
+                    "--heap-case", request, result },
             };
             if (heapLimitBytes > 0)
             {
@@ -76,7 +77,7 @@ internal static class SqlHeapProcess
     private static async Task<int> Main(string[] args)
     {
         if (args.Length == 0) { return 0; }
-        if (args is not ["--sql-heap-case", var request, var result]) { return 1; }
+        if (args is not ["--heap-case", var request, var result]) { return 1; }
         IsChild = true;
         using var row = SerializationHelper.Deserialize<XunitTestCase>(File.ReadAllText(request));
         var diagnostics = new NullMessageSink();

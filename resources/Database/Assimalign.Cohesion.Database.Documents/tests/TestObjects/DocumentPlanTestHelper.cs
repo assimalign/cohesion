@@ -15,6 +15,7 @@ internal static class DocumentPlanTestHelper
         await using var session = await database.CreateSessionAsync(cancellationToken);
         return await database.RunAsync(session, operation => ValueTask.FromResult(new DocumentPlanner(database.Catalog,
             operation.Context.Snapshot, parameters, cancellationToken).Plan(
-                DocumentQueryRequest.FromOql(statement, parameters).Statement.OqlExpression)), cancellationToken);
+                DocumentQueryRequest.FromOql(database.Engine.ParserOptions,
+                    statement, parameters).Statement.OqlExpression)), cancellationToken);
     }
 }

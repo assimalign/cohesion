@@ -1298,9 +1298,9 @@ output (the rule is in [DIALECT.md](DIALECT.md#persisted-definitions-are-canonic
 
 ## Parse memory limit
 
-`SqlQueryParser` captures the positive `ParseMemoryLimit` in bytes (default 64 MiB)
-and starts a fresh allowance for each statement. The estimate models retained x64
-storage. It includes the UTF-16 source copy, a fixed root cost and token-based costs
+`SqlQueryParser` captures the positive `QueryParserOptions.ParseMemoryLimit` in bytes
+(default 64 MiB) and starts a fresh allowance for each statement. The estimate models
+retained x64 storage. It includes the UTF-16 source copy, a fixed root cost and token-based costs
 for nodes, locations and strings. Expression and row lists charge growth in published
 array capacity and any wrappers around their items, such as an ORDER BY key.
 Short lists charge an exact array. Nested queries and SQL/JSON rewrites also

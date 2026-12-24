@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+
 using Assimalign.Cohesion.Database.Execution.Internal;
 using Assimalign.Cohesion.Database.Language;
 
@@ -34,7 +35,7 @@ public sealed partial class GqlQueryParser
             left = ParseExpression(0);
             Expect(TokenType.RightParen, "')'");
             if (!Failed && _lineComments.TryGetValue(Previous.End, out var arrowComment) &&
-                (arrowComment.Text.StartsWith("-->", StringComparison.Ordinal) || arrowComment.Text.StartsWith("--(", StringComparison.Ordinal)))
+                arrowComment.End - arrowComment.Start >= 3 && _source[arrowComment.Start + 2] is '>' or '(')
             { Unsupported("BARE PATTERN PREDICATE", arrowComment); }
             if (!Failed && (Current.Type == TokenType.RightArrow || Current.Type == TokenType.LeftArrow &&
                 (_tokens[_position + 1].Type == TokenType.LeftBracket || _tokens[_position + 1].Type == TokenType.Minus &&
@@ -230,7 +231,7 @@ public sealed partial class GqlQueryParser
                 Advance();
             }
             _parameterFormPositions.Add(start.Start);
-            _diagnostics.Add(QueryDiagnostics.UnsupportedParameterForm("CG00002", Span(start, end)));
+            AddDiagnostic(QueryDiagnostics.UnsupportedParameterForm("CG00002", Span(start, end)));
             return new GqlLiteralExpression(null, Span(start, end));
         }
         object? value = null;

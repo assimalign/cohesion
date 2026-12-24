@@ -413,8 +413,9 @@ public sealed class GraphCompositeWireTests
             }
         }
         // The server parses on a thread pool thread whose stack is 8 MB on Linux against 1 to 1.5 MB
-        // on Windows, so the depth must defeat 8 MB (GraphLabelChainWireTests uses the same depth).
-        const int depth = 500_000;
+        // on Windows. The depth must defeat 8 MB and still fit in the server's parse memory limit
+        // (GraphLabelChainWireTests explains both).
+        const int depth = 50_000;
         var deep = "RETURN " + string.Concat(Enumerable.Repeat("0[", depth)) + "0" + new string(']', depth);
         var nesting = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(deep, cancellationToken: harness.Token));
         nesting.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);

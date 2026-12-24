@@ -80,4 +80,7 @@
   <data name="FullTextDuplicate" xml:space="preserve"><value>An index target or property occurs more than once.</value></data>
   <data name="VectorOptions" xml:space="preserve"><value>A vector index requires one integer dimension from 1 through 2000 and accepts one optional similarity of cosine or euclidean.</value></data>
   <data name="PointOptions" xml:space="preserve"><value>Specify cartesianMin and cartesianMax together as pairs of finite numbers with each minimum below its maximum.</value></data>
+  <data name="ParseMemoryLimit" xml:space="preserve">
+    <value>Estimated GQL parse memory exceeds the limit of {0} bytes.</value>
+  </data>
 </root>

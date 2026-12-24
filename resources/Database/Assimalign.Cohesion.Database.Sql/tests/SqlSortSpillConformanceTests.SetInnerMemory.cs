@@ -65,9 +65,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(2, 0)] [InlineData(2, 1)] [InlineData(3, 0)] [InlineData(3, 1)]
     public async Task ExecuteAsync_SetInnerLiveHeap_ShouldRejectRetentionMutant(int shape, int mutant)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_SetInnerLiveHeap_ShouldRejectRetentionMutant, shape, mutant);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_SetInnerLiveHeap_ShouldRejectRetentionMutant, shape, mutant);
             return;
         }
 

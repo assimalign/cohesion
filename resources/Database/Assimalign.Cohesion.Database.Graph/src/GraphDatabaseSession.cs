@@ -505,7 +505,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
     /// <see cref="ExecuteStatementAsync"/>.
     /// </remarks>
     protected override ValueTask<DatabaseResult> ExecuteCoreAsync(string statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
-        => ExecuteStatementAsync(() => GraphQueryRequest.FromGql(statement, parameters), cancellationToken);
+        => ExecuteStatementAsync(() => GraphQueryRequest.FromGql(_database.Engine.ParserOptions, statement, parameters), cancellationToken);
 
     /// <inheritdoc />
     /// <remarks>

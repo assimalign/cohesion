@@ -40,9 +40,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [MemberData(nameof(WideHashStates))]
     public async Task ExecuteAsync_WideNativeStates_ShouldStayWithinGrant(long grant, string function, string type, int shard)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_WideNativeStates_ShouldStayWithinGrant,
+            await HeapProcess.RunAsync(_output, ExecuteAsync_WideNativeStates_ShouldStayWithinGrant,
                 grant, function, type, shard);
             return;
         }

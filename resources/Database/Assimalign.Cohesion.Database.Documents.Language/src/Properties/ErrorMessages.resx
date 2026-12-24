@@ -82,4 +82,7 @@
   <data name="SearchOption" xml:space="preserve"><value>Expected an object with only the string option '{0}'.</value></data>
   <data name="VectorDefinition" xml:space="preserve"><value>CREATE VECTOR INDEX requires one path marked VECTOR and forbids UNIQUE, INCLUDE, PARTITION, WHERE and USING.</value></data>
   <data name="VectorOptions" xml:space="preserve"><value>WITH requires dimension from 1 through 2000 and accepts only the optional similarity COSINE, DOT, L2, EUCLIDEAN, L2_SQUARED or EUCLIDEAN_SQUARED.</value></data>
+  <data name="ParseMemoryLimit" xml:space="preserve">
+    <value>Estimated OQL parse memory exceeds the limit of {0} bytes.</value>
+  </data>
 </root>

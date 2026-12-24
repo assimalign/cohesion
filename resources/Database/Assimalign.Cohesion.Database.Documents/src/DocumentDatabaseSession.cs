@@ -539,7 +539,7 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
     /// statement that fails to parse aborts an explicit transaction as an execution failure does.
     /// </remarks>
     protected override ValueTask<DatabaseResult> ExecuteCoreAsync(string statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
-        => ExecuteStatementAsync(() => DocumentQueryRequest.FromOql(statement, parameters), cancellationToken);
+        => ExecuteStatementAsync(() => DocumentQueryRequest.FromOql(_database.Engine.ParserOptions, statement, parameters), cancellationToken);
 
     /// <inheritdoc />
     /// <remarks>

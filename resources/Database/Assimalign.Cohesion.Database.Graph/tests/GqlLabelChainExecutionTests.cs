@@ -257,7 +257,8 @@ public sealed class GqlLabelChainExecutionTests
     public async Task Execute_NestingPastTheStack_ShouldFailWithCohdbg008Async(string template, string open, string leaf)
     {
         // Arrange
-        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
+        // The parser needs a 256 MiB allowance to reach the stack guard on every shape.
+        await using var engine = GraphDatabaseEngine.Create("graph-engine", new() { QueryMemoryBudget = 1L << 30 });
         await using var session = await SeedAsync(engine);
         const int depth = 100_000;
         string gql = string.Format(CultureInfo.InvariantCulture, template,

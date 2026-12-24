@@ -191,9 +191,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true)]
     public async Task Add_OutputLiveHeap_ShouldRejectKeptPrefixAndPerRowRetention(bool mutant)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, Add_OutputLiveHeap_ShouldRejectKeptPrefixAndPerRowRetention, mutant);
+            await HeapProcess.RunAsync(_output, Add_OutputLiveHeap_ShouldRejectKeptPrefixAndPerRowRetention, mutant);
             return;
         }
 

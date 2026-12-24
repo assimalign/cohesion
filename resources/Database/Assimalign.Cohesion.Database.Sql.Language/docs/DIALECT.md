@@ -4770,7 +4770,7 @@ follows `parse_relation.c:3759-3789`.
 ## Parse memory limit
 
 One statement has **64 MiB** of estimated parse memory by default.
-`SqlQueryParserOptions.ParseMemoryLimit` takes a positive byte count. It covers
+`QueryParserOptions.ParseMemoryLimit` takes a positive byte count. It covers
 the retained text, syntax tree and working collections across all clauses.
 `CS05114` names the limit and marks the token that would exceed it. The session
 remains usable.

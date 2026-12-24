@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph.Language;
 
@@ -153,7 +155,7 @@ public sealed partial class GqlQueryParser
             if (token.Type == TokenType.QuotedIdentifier && token.Text.Length <= 2)
             { Error("CG00002", ErrorMessages.GqlQueryParserIdentifierVoid, token); }
             else if (token.Type is TokenType.Identifier or TokenType.Keyword or TokenType.Function or TokenType.QuotedIdentifier)
-            { Unsupported(construct + " " + token.Text, token); }
+            { Unsupported(construct + " " + ParseMemory.Preview(token.Text), token); }
             else { Error("CG00002", ErrorMessages.GqlQueryParserIdentifierVoid2, token); }
         }
         else { Advance(); }

@@ -2,9 +2,9 @@ using System;
 using System.IO;
 
 using Assimalign.Cohesion.Database.Documents.Internal;
-using Assimalign.Cohesion.Database.Storage;
-
 using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Documents;
 
@@ -32,9 +32,16 @@ public sealed class DocumentDatabaseEngineOptions
     /// preserved whole-document bytes. A lone star retains one clone and one raw image;
     /// each representation is charged once. JSON measurement allocates no text copy.
     /// Catalog identities, source row staging, group keys/membership, native accumulator state, DISTINCT sets and ARRAY_AGG additionally charge retained storage. Scratch arrays and sort keys release when their lifetimes end.
-    /// Exhaustion fails the statement and rolls back its writes with CD05018.
+    /// Exhausting the execution budget rolls back the statement's writes with <c>CD05018</c>.
+    /// OQL parsing has a separate allowance of this size, with a floor of 1 MiB.
+    /// Exceeding the parse limit gives <c>CD05025</c>.
     /// </summary>
     public long StatementMemoryBudget { get; set; } = 64L * 1024 * 1024;
+
+    internal QueryParserOptions CreateParserOptions() => new()
+    {
+        ParseMemoryLimit = Math.Max(1024 * 1024, StatementMemoryBudget),
+    };
 
     /// <summary>
     /// Gets or sets the maximum work across all query depths. Defaults to ten million and must be positive.

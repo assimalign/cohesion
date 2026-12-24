@@ -3,6 +3,7 @@
 		<RootNamespace>Assimalign.Cohesion.Database.Sql.Language</RootNamespace>
 	</PropertyGroup>
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Language" Module="ParseMemory" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Execution" Module="Parameters" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Types" />
 	</ItemGroup>

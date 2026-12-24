@@ -107,7 +107,7 @@ public sealed partial class OqlQueryParser
             { Error("CD03029", ErrorMessages.VectorDefinition, token); break; }
             if (Is("ALL"))
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("ALL array index key", Profile.Language, Span(token, token)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause("ALL array index key", Profile.Language, Span(token, token)));
                 break;
             }
             if (Take("DISTINCT"))

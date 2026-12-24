@@ -128,7 +128,7 @@ public sealed partial class OqlQueryParser
                 !long.TryParse(Current.Text, NumberStyles.None, CultureInfo.InvariantCulture, out long integer))
             {
                 if (unit == OqlWindowFrameUnit.Groups) { Error("CD01056", ErrorMessages.WindowGroupsOffset, start); }
-                else { _diagnostics.Add(QueryDiagnostics.UnsupportedClause("window ROWS offset", Profile.Language, Span(start, start))); }
+                else { AddDiagnostic(QueryDiagnostics.UnsupportedClause("window ROWS offset", Profile.Language, Span(start, start))); }
                 return null;
             }
             else { offset = integer; }
@@ -248,7 +248,7 @@ public sealed partial class OqlQueryParser
     private void WindowError(string code, string message, OqlExpression expression)
     {
         var location = expression.Location ?? Span(Current, Current);
-        _diagnostics.Add(new Diagnostic(code, message, location.Start, location.End, DiagnosticSeverity.Error)
+        AddDiagnostic(new Diagnostic(code, message, location.Start, location.End, DiagnosticSeverity.Error)
         { Line = location.StartLine, Location = DiagnosticLocation.Absolute });
     }
 

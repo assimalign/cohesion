@@ -67,7 +67,7 @@ public sealed partial class OqlQueryParser
                 bool nest = Take("NEST");
                 if (!nest) { Expect("JOIN"); }
                 string capability = nest ? left ? OqlClauses.LeftNest : OqlClauses.Nest : left ? OqlClauses.LeftJoin : OqlClauses.Join;
-                if (!Supports(capability)) { _diagnostics.Add(QueryDiagnostics.UnsupportedClause(capability, Profile.Language, Span(joinToken, joinToken))); break; }
+                if (!Supports(capability)) { AddDiagnostic(QueryDiagnostics.UnsupportedClause(capability, Profile.Language, Span(joinToken, joinToken))); break; }
                 if (Current.Type is not (TokenType.Identifier or TokenType.QuotedIdentifier or TokenType.Function))
                 { UnsupportedKeyJoin(joinToken, " right-hand expression source"); break; }
                 string name = CollectionName();
@@ -118,7 +118,7 @@ public sealed partial class OqlQueryParser
 
         if (refusedJoins is not null) { foreach (var refused in refusedJoins) { UnsupportedKeyJoin(refused); } }
         if (!Failed && Current.Type == TokenType.Comma)
-        { _diagnostics.Add(QueryDiagnostics.UnsupportedClause("comma-separated JOIN", Profile.Language, Span(Current, Current))); }
+        { AddDiagnostic(QueryDiagnostics.UnsupportedClause("comma-separated JOIN", Profile.Language, Span(Current, Current))); }
         OqlExpression? predicate = Take("WHERE") ? ParseExpression() : null;
         List<OqlExpression> groups = [];
         List<string?>? groupAliases = null;
@@ -151,7 +151,7 @@ public sealed partial class OqlQueryParser
     }
 
     private void UnsupportedKeyJoin(Lexeme token, string suffix = " general ON predicate")
-        => _diagnostics.Add(QueryDiagnostics.UnsupportedClause(token.Text.ToUpperInvariant() + suffix, Profile.Language, Span(token, token)));
+        => AddDiagnostic(QueryDiagnostics.UnsupportedClause(token.Text.ToUpperInvariant() + suffix, Profile.Language, Span(token, token)));
 
     private bool IsSourceBindingClause() => IsUnnestClause() || IsJoinClause(_position);
 
