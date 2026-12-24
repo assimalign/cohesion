@@ -24,7 +24,7 @@ public sealed partial class DatabaseContractTests
     private static long UnfinishedGeneration => 0;
     private static int PagesAtFirstCommit => 0;
     private static string CreationRefusalCode(bool absent, bool restartable)
-        => "CD06103";
+        => absent && !restartable ? "CK06004" : "CD06103";
 
     private static ProtocolMessageFamily Family => DocumentProtocol.Family;
     private static DocumentDatabaseEngineBuilder CreateBuilder() => DocumentDatabaseEngine.CreateBuilder("contracts");

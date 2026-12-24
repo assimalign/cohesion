@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -177,8 +176,6 @@ internal sealed class SqlHashJoinTable : IDisposable
                 long bytes = ProbeBytes(_keys, probe);
                 if (bytes <= _budget && bytes > _metrics.RemainingHashMemory(_budget, bytes))
                 {
-                    if (owner.Database.Engine.TempSpace is null)
-                    { throw new SqlExecutionException(StorageTempException.StatementQuotaCode, ErrorMessages.ComputedJoinTempUnavailable); }
                     Spill(owner, null, token, probeBytes: bytes);
                     if (_metrics.IsAnalyzing && step is not null) { _metrics.RecordHashSpillStatus(step, true); }
                 }

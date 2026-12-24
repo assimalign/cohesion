@@ -330,7 +330,7 @@ public sealed partial class SqlSortSpillConformanceTests
             $"SELECT a.id,b.id FROM a {kind} JOIN b ON a.id+0=b.id+0"));
 
         // Assert
-        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK05002");
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(configured ? "CK05002" : "CS05067");
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
         if (configured)
         {

@@ -572,4 +572,20 @@ public sealed class SqlDatabaseNameTests : IDisposable
         diagnostic.End.ShouldBeNull();
         failure.Message.StartsWith(code + ": ", StringComparison.Ordinal).ShouldBeFalse();
     }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - The orphan directory message gives the full storage path (#2275)")]
+    public void CreateStorage_RootWithDotSegment_ShouldReportResolvedDirectory()
+    {
+        // Arrange
+        var strategy = new FileSystemSqlStorageStrategy(Path.Combine(_rootPath, "."));
+        string directory = Directory.CreateDirectory(Path.Combine(_rootPath, "sales")).FullName;
+
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => strategy.CreateStorage("sales"));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06004");
+        failure.Message.ShouldBe($"Database 'sales' has a directory without a database in it at '{directory}'. " +
+            "Call DropDatabaseAsync, then CreateDatabaseAsync.");
+    }
 }

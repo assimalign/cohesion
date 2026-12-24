@@ -277,7 +277,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS02098 | A JSON object constructor or aggregate with UNIQUE KEYS received a duplicate coerced key (22030) |
 | CS02099 | ARRAY_POSITION requires a non-NULL initial position when the search reaches its start argument (22004) |
 | CS02100 | Values/types — Conflicting explicit COLLATE clauses (42P21). Names both collations and locates the second operand. |
-| CS02101 | Values/types — A comparison or ordering requires a collation and the implicit inputs disagree (42P22). Names both collations and locates the second operand. Use COLLATE on either side. |
+| CS02101 | Values/types — Implicit collations disagree (42P22). Use COLLATE on either operand. For USING or NATURAL, write ON with COLLATE on either side. The diagnostic names the join column. |
 | CS02110 | An enum label exceeds 63 UTF-8 bytes or contains a zero byte (42602). |
 | CS02111 | No enum order key fits between the neighbors within 32 bytes (54000). |
 | CS02112 | ALTER TYPE names a missing neighbor or a missing label to rename (22023). |
@@ -345,7 +345,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03306 | Replacement changes an input type within the same storage signature |
 | CS03307 | An IMMUTABLE function has a scalar query body or reads a table, view or system relation in a set-returning body |
 | CS03308 | Replacing a function would change partial-index membership for a live row |
-| CS03401 | Schema/constraints — SQL creation did not finish, a sidecar is missing or the creation evidence is inconsistent. For an unfinished creation declare the database or drop and create it again. For missing or inconsistent state preserve all files and restore from backup |
+| CS03401 | Schema/constraints — For unfinished creation declare the database in Apply mode. For missing sidecars or inconsistent creation evidence preserve the files and restore a complete backup. |
 | CS04001 | Transactions/locking |
 | CS04002 | Transactions/locking |
 | CS04003 | Transactions/locking |
@@ -625,7 +625,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG03013 | Constraints — a relationship or endpoint-label write violates its edge type's source/target node-type membership |
 | CG03014 | Constraints — a data write under a CLOSED graph type requires a new token, leaves a node without a matching node type, or leaves an undeclared label, relationship type or property on an element |
 | CG03015 | Unknown full-text analyzer |
-| CG03016 | Verify cannot open the declared database because it is missing or creation did not finish |
+| CG03016 | Verify found a missing database, an unfinished creation or files that prevent opening the database. |
 | CG03017 | Verify found a pending named script or a callback returned statements |
 | CG03018 | A named script controls a transaction or savepoint, a callback returned no list or a null or blank entry, or a statement left a transaction open |
 | CG03019 | A named Graph script already ran with different text. Register the new statement under a new name |
@@ -748,7 +748,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04012 | Savepoint control requires an explicit transaction with an owned kernel binding (#1726) | — |
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
 | CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL metadata lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
-| CK06004 | Database path lookup failed, directory unsafe, or exclusive access for automatic restart unproven. SQL and KeyValuePair also report this for sidecar bytes or foreign entries without a data file. An empty directory or only empty sidecars gives CS03401 or CV06106 respectively. | — |
+| CK06004 | Database path lookup failed, the directory is unsafe, automatic restart cannot prove exclusive access, or sidecar bytes or foreign entries remain without a data file. | — |
 | CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
 | CK06008 | Another engine or process is using or creating the database. Close it there and retry. | — |

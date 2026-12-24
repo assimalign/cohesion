@@ -137,7 +137,11 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
             {
                 foreach (var database in GetOpenDatabasesCore())
                 {
-                    if (!database.IsClosing) { result.Add(database); }
+                    if (!database.IsClosing)
+                    {
+                        database.MarkExposed();
+                        result.Add(database);
+                    }
                 }
                 if (IsDisposed) { result.Clear(); }
             }
@@ -717,6 +721,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
         ThrowIfDisposed();
         if (TryGetDatabaseCore(name, out database) && !database.IsClosing)
         {
+            database.MarkExposed();
             return true;
         }
 
@@ -1128,7 +1133,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
         finally
         {
             ForgetWorkerFailures(database.Name);
-            DatabaseEventSource.Log.DatabaseClosed(this, database.Name);
+            if (database.WasExposed) { DatabaseEventSource.Log.DatabaseClosed(this, database.Name); }
         }
     }
 
@@ -1619,8 +1624,10 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
                 // an incomplete/faulted operation needs an async integrity-translation boundary.
                 var pending = CreateDatabaseCoreAsync(name, creationState, cancellationToken);
                 if (!pending.IsCompletedSuccessfully) { return CompleteCreateCheckedAsync(pending, name); }
+                var database = pending.Result;
                 CompleteSuccessfulOpen(name);
-                return pending;
+                database.MarkExposed();
+                return new ValueTask<DatabaseInstance>(database);
             }
             catch (Exception error) when (error is not DatabaseCorruptionException && StorageCorruptionException.Find(error) is { } corruption)
             { throw DatabaseCorruptionException.Create(name, corruption, GetCorruptionDiagnostics(error)); }
@@ -1642,7 +1649,11 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
                 if (pending.IsCompletedSuccessfully)
                 {
                     var database = pending.Result;
-                    if (!database.IsClosing) { CompleteSuccessfulOpen(name); }
+                    if (!database.IsClosing)
+                    {
+                        CompleteSuccessfulOpen(name);
+                        database.MarkExposed();
+                    }
                     return new ValueTask<DatabaseInstance>(database);
                 }
                 var attempt = new OpenAttempt(name);
@@ -1684,6 +1695,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
             var database = await CompleteCheckedAsync(pending, name).ConfigureAwait(false);
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             lock (_openSync) { CompleteSuccessfulOpen(name); }
+            database.MarkExposed();
             return database;
         }
         catch (DatabaseNotFoundException)
@@ -1711,7 +1723,11 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
             lock (_openSync)
             {
                 _pendingOpens!.Remove(attempt);
-                if (!database.IsClosing) { CompleteSuccessfulOpen(attempt.Name); }
+                if (!database.IsClosing)
+                {
+                    CompleteSuccessfulOpen(attempt.Name);
+                    database.MarkExposed();
+                }
             }
             return database;
         }

@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Storage.FormatProbeFixture;
 
 internal static class DatabaseLeaseProbe
 {
-    private const string noLocks = "Database 'sales' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync, then create the database again with CreateDatabaseAsync.";
+    private const string noLocks = "Database 'sales' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync on an engine that does not declare the database, then start this engine again.";
 
     internal static async Task OpenAsync(string root, string model, bool declare)
     {

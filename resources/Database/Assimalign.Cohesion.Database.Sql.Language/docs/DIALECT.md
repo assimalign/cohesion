@@ -250,8 +250,8 @@ equal under the resolved collation share a hash. NULL keys never match.
 The build is sorted once by unsigned composed hash and insertion ordinal into an indexed
 run. The merge allowance grows to fit the largest original encoded row plus 48 bytes.
 Stored operands count toward memory and temp limits and can span chained pages.
-An exhausted statement temp quota raises CK05002. An eligible computed join
-also reports CK05002 if it needs to spill without a configured temp directory.
+An exhausted statement temp quota raises CK05002. Without a temp directory, a hash join
+that exceeds its memory grant raises CS05067 for column keys and computed keys alike.
 Each decoded build record and its 152 bytes of chunk overhead must fit one quarter
 of the grant. Probes read only the chunks for their hash through the cache and
 decode only records with that hash and a valid key. Each candidate passes the same
@@ -3106,9 +3106,11 @@ Following PostgreSQL 16 [`parse_collate.c`](https://github.com/postgres/postgres
 (#1660), different explicit collations conflict as soon as the operands
 combine (`CS02100`, SQLSTATE 42P21). Different declared collations leave the
 result indeterminate. A comparison or ordering that needs that collation
-reports `CS02101` (42P22). Both errors name the collations and locate the
-second input. An explicit `COLLATE` on either operand or on an indeterminate
-result supplies the missing choice.
+reports `CS02101` (42P22). Both errors name the collations and locate the second
+input of a comparison. An explicit `COLLATE` on either operand or on an indeterminate
+result supplies the missing choice. For `USING`, the diagnostic marks the name in
+the list. For `NATURAL`, it marks the join clause. Both messages name the column.
+Write the comparison with `ON` and apply `COLLATE` to either side.
 
 For example, projecting `a.n || b.n`, `COALESCE(a.n, b.n)` or a `CASE` with
 those alternatives is valid even when the columns disagree. Ordering,

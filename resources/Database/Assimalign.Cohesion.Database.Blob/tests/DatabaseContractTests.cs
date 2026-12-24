@@ -21,7 +21,7 @@ public sealed partial class DatabaseContractTests
     private static long UnfinishedGeneration => 0;
     private static int PagesAtFirstCommit => 0;
     private static string CreationRefusalCode(bool absent, bool restartable)
-        => "CB06004";
+        => absent && !restartable ? "CK06004" : "CB06004";
 
     private static ProtocolMessageFamily Family => BlobProtocol.Family;
     private static BlobDatabaseEngineBuilder CreateBuilder() => BlobDatabaseEngine.CreateBuilder("contracts");

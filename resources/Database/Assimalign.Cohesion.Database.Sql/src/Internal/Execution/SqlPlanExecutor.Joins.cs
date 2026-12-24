@@ -301,14 +301,12 @@ internal sealed partial class SqlPlanExecutor
                                         if (statement.Metrics.IsStageResult || !CanSpillJoinRows(plan, spillOwner)) { SqlOperatorSpillRefusal.Record(statement.Metrics, error); }
                                         table.Spill(spillOwner!, build, cancellationToken, error);
                                     }
-                                    catch (SqlExecutionException error) when (MissingJoinTemp(plan, statement, build, error))
-                                    { throw JoinTempUnavailable(error); }
                                 }
                                 if (statement.Metrics.IsAnalyzing)
                                 { statement.Metrics.RecordHashSpillStatus(plan.Steps[level], table.IsSpilled); }
                             }
                             candidates = hashes[level]!.Probe(outer, cancellationToken,
-                                hashKeys.OuterExpressions is null ? null : ProbeSpillOwner(plan, statement, spillOwner), plan.Steps[level]);
+                                hashKeys.OuterExpressions is null ? null : ProbeSpillOwner(plan, spillOwner), plan.Steps[level]);
                         }
                         else if (inner.Source.Derived?.Query is SqlRowScanPlan { StreamsRows: true })
                         { candidates = ReadInput(innerBinding); }

@@ -97,7 +97,7 @@ internal readonly struct SqlCollationCandidate
 
     // The parser locates COLLATE at its suffix. Form the full operand
     // span only when issuing a diagnostic.
-    internal static Location? OperandLocation(SqlExpression expression)
+    private static Location? OperandLocation(SqlExpression expression)
         => expression is SqlCollateExpression { Location: { } suffix, Operand.Location: { } start }
             ? Location.Create(start.StartLine, suffix.EndLine, start.Start, suffix.End) : expression.Location;
 

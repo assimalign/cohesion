@@ -826,7 +826,7 @@ defines identifying and additional labels, property types and endpoint reference
 | CG03013 | A relationship or endpoint-label write violates declared source/target membership |
 | CG03014 | A closed data write needs a new token, lacks a declared node or edge type, or leaves a label or property outside its matching declarations |
 | CG03015 | Unknown full-text analyzer |
-| CG03016 | Verify cannot open the declared database because it is missing or creation did not finish |
+| CG03016 | Verify found a missing database, an unfinished creation or files that prevent opening the database. |
 | CG03017 | Verify found a pending named script or a callback returned statements |
 | CG03018 | A named script controls a transaction or savepoint, a callback returned no list or a null or blank entry, or a statement left a transaction open |
 | CG03019 | A named Graph script already ran with different text. Register the new statement under a new name |
@@ -1405,19 +1405,20 @@ authentication. An invalid name gets `DatabaseNotFound` with the same reason as
 
 ### Interrupted creation (#1421)
 
-Missing journals and backups are refused with CG06018 in DatabaseException.Diagnostics,
-including the DatabaseNotFoundException for a directory without its data file. A complete
-header proves sidecars existed at creation; their absence can mean an interrupted drop or
-lost acknowledged commits. No sidecar is silently recreated, even beside an empty closed
-database. Preserve ambiguous files and restore a complete backup. This follows Neo4j's
+A missing journal or backup beside an established data file gives `CG06018` in
+`DatabaseException.Diagnostics`. A complete header proves the sidecars existed at creation.
+Their absence can mean an interrupted drop or lost acknowledged commits. The engine never
+silently recreates a sidecar, even beside an empty closed database. Preserve ambiguous
+files and restore a complete backup. This follows Neo4j's
 missing-log refusal (community/configuration/src/main/java/org/neo4j/configuration/GraphDatabaseSettings.java:697-698;
 community/kernel/src/main/java/org/neo4j/kernel/recovery/Recovery.java:1146-1153).
 Before any header slot verifies, only a declared create can start over, subject to
 the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create).
-Explicit open and create name `DropDatabaseAsync` then `CreateDatabaseAsync`.
-With surviving sidecar bytes and no data file, finish a known drop or preserve all
-files and restore the complete set from backup. A clean-close journal beside a
-truncated header also requires preservation.
+An empty directory or only empty sidecars give `CG06018` on ordinary open or create.
+With no data file, sidecar bytes or foreign entries give `CK06004`. Finish a known drop
+with `DropDatabaseAsync` on an engine that does not declare the database. Otherwise
+preserve all files and restore the complete set from backup. A clean-close journal
+beside a truncated header also requires preservation.
 
 See [file ownership](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership)
 for open conflicts, unrelated entries and the behavior when exclusive locks are unavailable.
@@ -3253,7 +3254,7 @@ The [catalog](#catalog-definition-ownership) enforces declaration ownership.
 | `CG02018` | Unsupported or malformed Lucene query string with a UTF-16 offset |
 | `CG02019` | Full-text prefix expansion exceeded its dictionary bound |
 | `CG06017` | Unsupported graph record or tree-registration format, including formats 1–5: opening is refused before logical recovery scrub with the remedy to recreate the database. `GraphStorage` retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
-| `CG06018` | Unfinished creation or missing or unrecoverable database files. Follow the remedy in the diagnostic. |
+| `CG06018` | Unfinished creation, a missing sidecar or unrecoverable data. |
 | `CG09019` | The database or a resource used by a statement was disposed. ExecutionFailure on the wire; the session remains ready. Pre-statement direct-API lifetime guards retain ObjectDisposedException |
 | `CG05020` | Accounted retained execution memory exceeds the statement limit; no partial result escapes and every owned cursor/lease is released |
 | `CG05022` | A selected shortest-path node or relationship is absent from the statement snapshot while the operation remains active; reconstruction fails without a partial path |
@@ -3909,7 +3910,8 @@ The options phase parses every named script of every database. One name identifi
 one GQL statement. Transaction control and savepoints are refused (CG03018).
 After attaching workers and stopped servers, the build opens each database in order.
 Apply creates a missing database and can restart an unfinished creation. Verify
-requires an existing database.
+requires an existing database. For missing or unfinished databases it recommends Apply.
+For other files preventing open, it passes on the remedy from the open refusal.
 
 The catalog identifies a script by its ordinal, case-sensitive name within the database.
 It stores the SHA-256 of the statement's UTF-8 text. CR LF and lone CR become LF
