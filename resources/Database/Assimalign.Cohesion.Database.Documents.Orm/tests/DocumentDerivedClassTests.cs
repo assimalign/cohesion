@@ -151,6 +151,88 @@ public class DocumentDerivedClassTests : IAsyncLifetime
         (await context.Set<PetEntity>().Where(p => p.Kind == PetKind.Dog).ToListAsync()).ShouldHaveSingleItem().ShouldBeSameAs(pets[0]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Save derived classes: Should store what tells the class of each new entity, and give it to the entity")]
+    public async Task SaveChangesAsync_NewEntities_StoresTheirClass()
+    {
+        await using AlertContext context = new(_database.Client);
+        MailAlertEntity mail = new() { Id = 20, Address = "ada@example.org", Inbox = await context.Inboxes.FindAsync([1]) };
+        TextAlertEntity text = new() { Id = 21, Kind = "email", Phone = "555-0199" };
+        context.Alerts.Add(mail);
+        context.Texts.Add(text);
+
+        (await context.SaveChangesAsync()).ShouldBe(2);
+
+        (await ReadAsync("notifications", 20)).ShouldBe("""{"id":20,"kind":"email","address":"ada@example.org","inboxId":"1"}""");
+        (await ReadAsync("notifications", 21)).ShouldBe("""{"id":21,"kind":"sms","phone":"555-0199"}""");
+        (mail.Kind, text.Kind).ShouldBe(("email", "sms"), "the class decides");
+        await using AlertContext other = new(_database.Client);
+        (await other.Alerts.Where(a => a.Id >= 20).OrderBy(a => a.Id).ToListAsync()).Select(Describe)
+            .ShouldBe(["20 MailAlertEntity ada@example.org", "21 TextAlertEntity 555-0199"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Save derived classes: Should store the class when the entity has no property for it")]
+    public async Task SaveChangesAsync_ClassWithoutProperty_StoresIt()
+    {
+        await _database.StoreAsync("""{ "shop": {} }""");
+        await using CounterContext context = new(_database.Client);
+        context.Set<ShopCustomerEntity>().Add(new ShopCustomerEntity(1, "Ada"));
+        context.Set<ShopOrderEntity>().Add(new ShopOrderEntity(2, null));
+        await context.SaveChangesAsync();
+
+        (await ReadAsync("shop", 1)).ShouldBe("""{"id":1,"name":"Ada","kind":"customer"}""");
+        (await ReadAsync("shop", 2)).ShouldBe("""{"id":2,"kind":"order"}""");
+        context.Set<ShopOrderEntity>().Add(new ShopOrderEntity(1, null));
+        (await Should.ThrowAsync<OrmException>(async () => await context.SaveChangesAsync())).Code.ShouldBe(OrmErrorCode.AlreadyExists, "the classes share their ids");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Save derived classes: Should not change or remove a document that got another class")]
+    public async Task SaveChangesAsync_DocumentOfAnotherClass_IsNotFound()
+    {
+        await using AlertContext context = new(_database.Client);
+        MailAlertEntity mail = (await context.Mails.FindAsync([10]))!;
+        await _database.StoreAsync("""{ "notifications": { "10": { "id": 10, "kind": "sms", "phone": "555-0111" } } }""");
+        mail.Address = "ada@example.com";
+        _database.Statements.Clear();
+
+        (await Should.ThrowAsync<OrmException>(async () => await context.SaveChangesAsync())).Code.ShouldBe(OrmErrorCode.NotFound);
+
+        _database.Statements.ShouldBe(["""
+            MERGE INTO "notifications" AS t USING @p0 AS s ON META(t).id = s[0] WHEN MATCHED THEN UPDATE SET t."address" = s[1] WHERE t."kind" = @p1
+            """]);
+        context.Mails.Remove(mail);
+        (await Should.ThrowAsync<OrmException>(async () => await context.SaveChangesAsync())).Code.ShouldBe(OrmErrorCode.NotFound);
+        (await ReadAsync("notifications", 10)).ShouldBe("""{"id":10,"kind":"sms","phone":"555-0111"}""");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Save derived classes: Should refuse a class that the model does not have")]
+    public async Task Add_ClassOutsideTheModel_IsRefused()
+    {
+        await using AlertContext context = new(_database.Client);
+
+        Should.Throw<InvalidOperationException>(() => context.Alerts.Add(new LetterAlertEntity { Id = 20 })).Message.ShouldBe(
+            "A LetterAlertEntity cannot be saved as AlertEntity, because it is not stored with it. Declare its collection in ConfigureModel, and use the set or a relationship "
+            + "of its own class.");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Save derived classes: Should save the entities of a list as the class that each one has")]
+    public async Task SaveChangesAsync_MixedList_StoresEachClass()
+    {
+        await using AlertContext context = new(_database.Client);
+        InboxEntity inbox = (await context.Inboxes.Where(i => i.Id == 1).Include(i => i.Alerts).FirstOrDefaultAsync())!;
+        context.Alerts.Remove(inbox.Alerts!.Single(alert => alert.Id == 11));
+        inbox.Alerts!.OfType<MailAlertEntity>().Single().Address = null;
+        inbox.Alerts!.Add(new TextAlertEntity { Id = 20, Phone = "555-0133" });
+
+        (await context.SaveChangesAsync()).ShouldBe(3);
+
+        (await _database.ExecuteAsync("SELECT RAW n FROM notifications AS n WHERE n.inboxId = '1' AND n.kind <> 'push' ORDER BY n.id"))
+            .ShouldBe(["""{"id":10,"kind":"email","inboxId":"1"}""", """{"id":20,"kind":"sms","phone":"555-0133","inboxId":"1"}"""]);
+        inbox.Alerts!.Select(Describe).ShouldBe(["10 MailAlertEntity ", "20 TextAlertEntity 555-0133"]);
+    }
+
+    private async Task<string> ReadAsync(string collection, int id)
+        => (await _database.ExecuteAsync($"SELECT RAW d FROM {collection} AS d WHERE META(d).id = '{id}'")).ShouldHaveSingleItem();
+
     private static string Describe(AlertEntity alert)
         => $"{alert.Id} {alert.GetType().Name} {(alert is MailAlertEntity mail ? mail.Address : ((TextAlertEntity)alert).Phone)}";
 
@@ -182,3 +264,6 @@ public class DocumentDerivedClassTests : IAsyncLifetime
         }
     }
 }
+
+// The model does not have it.
+internal sealed class LetterAlertEntity : AlertEntity;
