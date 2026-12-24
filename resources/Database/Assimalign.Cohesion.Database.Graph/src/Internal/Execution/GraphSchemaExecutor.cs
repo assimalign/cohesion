@@ -102,7 +102,7 @@ internal sealed partial class GraphSchemaExecutor
                     if (command.IfExists) { return 0; }
                     throw Missing("Constraint", name);
                 }
-                await _database.Catalog.DeleteConstraintAsync(name, op.Context, token, _session.ActingOwner).ConfigureAwait(false);
+                await _database.Catalog.DeleteConstraintAsync(name, op.Context, token, _session.Actor).ConfigureAwait(false);
             }
             return 1;
         }
@@ -166,8 +166,8 @@ internal sealed partial class GraphSchemaExecutor
             throw DatabaseException.CreateGraphFailure("CG03003", relationship
                 ? ErrorMessages.RelationshipTypeInUse : ErrorMessages.LabelInUse);
         }
-        if (relationship) { await _database.Catalog.DeleteRelationshipTypeAsync(id, op.Context, token, _session.ActingOwner).ConfigureAwait(false); }
-        else { await _database.Catalog.DeleteLabelAsync(id, op.Context, token, _session.ActingOwner).ConfigureAwait(false); }
+        if (relationship) { await _database.Catalog.DeleteRelationshipTypeAsync(id, op.Context, token, _session.Actor).ConfigureAwait(false); }
+        else { await _database.Catalog.DeleteLabelAsync(id, op.Context, token, _session.Actor).ConfigureAwait(false); }
         foreach (var index in indexes)
         {
             await DropPhysicalIndexAsync(op, index, token, name).ConfigureAwait(false);
@@ -254,7 +254,7 @@ internal sealed partial class GraphSchemaExecutor
                 extent: GraphPointExtent.From(command.CartesianMin, command.CartesianMax))
             : new GraphIndexMetadata(name, GraphIndexKind.Vector, element, [id], [command.Property!], null,
                 command.Dimension, command.Similarity == "euclidean" ? GraphVectorSimilarity.Euclidean : GraphVectorSimilarity.Cosine);
-        await _database.Catalog.SaveIndexAsync(metadata, op.Context, token, _session.ActingOwner).ConfigureAwait(false);
+        await _database.Catalog.SaveIndexAsync(metadata, op.Context, token, _session.Actor).ConfigureAwait(false);
         _database.Store.AfterTextIndexMutation?.Invoke("catalog");
         budget.Consume();
         if (!_database.Catalog.HasPropertyKey(id, command.Property!, op.Context.Snapshot))
@@ -289,7 +289,7 @@ internal sealed partial class GraphSchemaExecutor
         }
         var metadata = new GraphIndexMetadata(name, GraphIndexKind.FullText,
             relationship ? GraphIndexElementKind.Relationship : GraphIndexElementKind.Node, ids, target.Properties.ToArray(), analyzer.Descriptor.Name);
-        await _database.Catalog.SaveIndexAsync(metadata, op.Context, token, _session.ActingOwner).ConfigureAwait(false);
+        await _database.Catalog.SaveIndexAsync(metadata, op.Context, token, _session.Actor).ConfigureAwait(false);
         _database.Store.AfterTextIndexMutation?.Invoke("catalog");
         foreach (var id in ids)
         {
@@ -310,7 +310,7 @@ internal sealed partial class GraphSchemaExecutor
     {
         bool text = kind == GraphIndexKind.Text;
         if (text) { _database.Store.AfterTextIndexMutation?.Invoke("label"); }
-        await _database.Catalog.SaveIndexAsync(new GraphIndexMetadata(id, name, propertyKey, kind), op.Context, cancellationToken, _session.ActingOwner).ConfigureAwait(false);
+        await _database.Catalog.SaveIndexAsync(new GraphIndexMetadata(id, name, propertyKey, kind), op.Context, cancellationToken, _session.Actor).ConfigureAwait(false);
         if (text) { _database.Store.AfterTextIndexMutation?.Invoke("catalog"); }
         if (!_database.Catalog.HasPropertyKey(id, propertyKey, op.Context.Snapshot))
         { await _database.Catalog.SavePropertyKeyAsync(new(id, propertyKey), op.Context, cancellationToken).ConfigureAwait(false); }
@@ -324,7 +324,7 @@ internal sealed partial class GraphSchemaExecutor
         bool relationship, CancellationToken token)
     {
         using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
-        await _database.Catalog.CreateConstraintAsync(constraint, op.Context, token, op.QueryBudget.Consume, memory.Add, _session.ActingOwner).ConfigureAwait(false);
+        await _database.Catalog.CreateConstraintAsync(constraint, op.Context, token, op.QueryBudget.Consume, memory.Add, _session.Actor).ConfigureAwait(false);
         var latest = _database.LatestSnapshot(op.Context);
         var budget = op.QueryBudget!;
         if (relationship)
@@ -361,7 +361,7 @@ internal sealed partial class GraphSchemaExecutor
     private async ValueTask DropIndexAsync(GraphOperation op, GraphIndexMetadata index, CancellationToken cancellationToken)
     {
         // Catalog performs ownership and stale-snapshot checks before the physical drop.
-        await _database.Catalog.DeleteIndexAsync(index.DefinitionIds[0], index.Name, op.Context, cancellationToken, _session.ActingOwner).ConfigureAwait(false);
+        await _database.Catalog.DeleteIndexAsync(index.DefinitionIds[0], index.Name, op.Context, cancellationToken, _session.Actor).ConfigureAwait(false);
         if (index.Kind != GraphIndexKind.Exact) { _database.Store.AfterTextIndexMutation?.Invoke("drop-catalog"); }
         await DropPhysicalIndexAsync(op, index, cancellationToken).ConfigureAwait(false);
         if (index.Kind != GraphIndexKind.Exact) { _database.Store.AfterTextIndexMutation?.Invoke("drop-tree"); }

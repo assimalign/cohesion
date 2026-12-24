@@ -68,6 +68,12 @@ public sealed partial class GraphDatabase
                 try { operation.Updates.Dispose(); }
                 finally { operation.ReleaseMerge(); }
             }
+            if (session.Script is not null)
+            {
+                // Even a read-only statement writes its record. Both changes use this autocommit context.
+                await LockWriterAsync(operation.Context, token).ConfigureAwait(false);
+                await Catalog.SaveScriptAsync(session.Script, operation.Context, token).ConfigureAwait(false);
+            }
             await operation.CompleteAsync().ConfigureAwait(false);
             return result;
         }

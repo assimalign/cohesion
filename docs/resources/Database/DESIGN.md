@@ -431,9 +431,12 @@ distinguish a direct index drop from the effects of changing its table.
 
 `Database.Graph.Schema` turns a C# declaration of node types, edge types and indexes
 into GQL commands. [Database.Graph.Schema.Migrations](../../../resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
-registers one script callback. At each start it compares those commands with the graph
+registers one callback. At each start it compares those commands with the graph
 type, indexes and owners exposed by SHOW. The engine runs the differences in Apply
 mode or refuses pending work in Verify mode. The comparison needs no stored history.
+A named Graph script runs once in its place among the callbacks. Its name and text
+digest commit with its single statement. A script can change owned definitions and
+creates ad hoc objects. The declaration owns the objects its callback creates.
 
 The internal `DatabaseAdminEndpointService` uses private Web routes for health, readiness and
 liveness. `DatabaseApplicationContext.GetHealthAsync` reports on engines, databases and the

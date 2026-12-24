@@ -86,7 +86,7 @@ public sealed class GraphDatabaseBuilderTests : IDisposable
                 calls.Add("data");
                 start = reader.Database.DataStorage.WriteAheadJournal.LastLsn;
                 first = reader;
-                reader.ActingOwner.ShouldBe(DatabaseObjectOwner.Adhoc);
+                reader.Actor.ShouldBe(GraphSchemaActor.Session);
                 var rows = await GraphStatements.RowsAsync(reader, "SHOW LABELS", cancellation);
                 if (rows.Count != 0) { return []; }
                 reader.Database.BeforeSnapshotPinRelease = _ => statements[1] = "DROP LABEL Missing";

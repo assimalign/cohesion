@@ -626,8 +626,9 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG03014 | Constraints — a data write under a CLOSED graph type requires a new token, leaves a node without a matching node type, or leaves an undeclared label, relationship type or property on an element |
 | CG03015 | Unknown full-text analyzer |
 | CG03016 | Verify cannot open the declared database because it is missing or creation did not finish |
-| CG03017 | A script returned pending statements in Verify mode |
-| CG03018 | A script returned no list, a null or blank entry, or a statement left a transaction open |
+| CG03017 | Verify found a pending named script or a callback returned statements |
+| CG03018 | A named script controls a transaction or savepoint, a callback returned no list or a null or blank entry, or a statement left a transaction open |
+| CG03019 | A named Graph script already ran with different text. Register the new statement under a new name |
 | CG03101 | Graph schema declaration — duplicate node label, relationship type or index name, missing edge endpoint, or unsupported property type |
 | CG04007 | Transactions/locking |
 | CG04022 | Transactions/locking |
@@ -654,7 +655,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG06012 | Storage/durability — storage went offline during open or while the database was in use |
 | CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
 | CG06018 | Storage/durability |
-| CG06019 | Format — the graph catalog record version differs from 11. Recreate the database. |
+| CG06019 | Format — the graph catalog record version differs from 12. Recreate the database. |
 | CG07005 | Protocol or transport error including malformed typed values and invalid result headers |
 | CG08021 | Configuration |
 | CG09019 | Lifecycle |

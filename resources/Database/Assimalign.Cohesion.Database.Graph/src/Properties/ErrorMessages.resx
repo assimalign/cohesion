@@ -32,7 +32,7 @@
   <data name="ClosedPropertyToken" xml:space="preserve"><value>A closed graph type forbids discovery of property key token '{0}'.</value></data>
   <data name="GraphEdgeEndpointViolation" xml:space="preserve"><value>Edge type '{0}' requires source node type '{1}' and target node type '{2}'.</value></data>
   <data name="TextIndexKindInvalid" xml:space="preserve"><value>Invalid graph index kind.</value></data>
-  <data name="CatalogFormatUnsupported" xml:space="preserve"><value>This engine supports only format 11 of the Graph catalog. Found format {0}. Recreate the database.</value></data>
+  <data name="CatalogFormatUnsupported" xml:space="preserve"><value>This engine supports only format 12 of the Graph catalog. Found format {0}. Recreate the database.</value></data>
   <data name="CatalogIndexPropertyMismatch" xml:space="preserve"><value>Index '{0}' already identifies property '{1}' with a fixed index kind.</value></data>
   <data name="CatalogIdentityMismatch" xml:space="preserve"><value>Definition '{0}' already has a different identity.</value></data>
   <data name="CatalogIdentityReused" xml:space="preserve"><value>A definition identity cannot be reused or renamed. After a drop, wait for version purge before reusing the identity.</value></data>
@@ -390,6 +390,12 @@
   <data name="DatabaseServerEngineUnavailable" xml:space="preserve"><value>The Graph engine is {0}.</value></data>
   <data name="VerifyUnavailable" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. {2} Declare the database in Apply mode to complete creation.</value></data>
   <data name="VerifyPending" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. A script returned {2} pending statement(s). The first is '{3}'.</value></data>
+  <data name="ScriptNameInvalid" xml:space="preserve"><value>Script '{0}' needs a unique name of at most 128 characters.</value></data>
+  <data name="ScriptTextBlank" xml:space="preserve"><value>Script '{0}' needs a GQL statement.</value></data>
+  <data name="ScriptTransactionControl" xml:space="preserve"><value>A named script must commit by itself. It cannot control a transaction or use a savepoint.</value></data>
+  <data name="NamedScriptFailure" xml:space="preserve"><value>Graph engine '{0}', database '{1}', script '{2}' failed. {3} Statement: {4}</value></data>
+  <data name="ScriptTextChanged" xml:space="preserve"><value>Graph engine '{0}', database '{1}', script '{2}' already ran with different text. Register the new statement under a new name.</value></data>
+  <data name="VerifyPendingScript" xml:space="preserve"><value>Graph engine '{0}', database '{1}' cannot be verified because script '{2}' has not run.</value></data>
   <data name="ScriptMissing" xml:space="preserve"><value>Graph engine '{0}', database '{1}': a script returned no statement list.</value></data>
   <data name="ScriptBlank" xml:space="preserve"><value>Graph engine '{0}', database '{1}': statement {2} is null or blank.</value></data>
   <data name="ScriptOpenTransaction" xml:space="preserve"><value>The statement left a transaction open. It was rolled back. Each statement must commit independently.</value></data>

@@ -65,7 +65,9 @@ turns C# declarations of nodes, edges and indexes into GQL statements. It has no
 compiled document and does not reference the Graph engine.
 [Database.Graph.Schema.Migrations](Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
 compares the declaration with the graph type, indexes and ownership at startup.
-It registers one Graph script callback and stores no history.
+It registers one callback and stores no schema history. A named Graph script runs
+once, in order with callbacks. Its name and statement digest commit with its changes.
+Put a repair before `Schema` so the declaration sees the updated data.
 
 `DatabaseObjectOwner` distinguishes `Schema` objects from `Adhoc` objects. SQL
 uses `Schema` for objects created by static and supplied scripts, including scripts
