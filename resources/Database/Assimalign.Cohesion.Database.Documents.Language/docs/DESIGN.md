@@ -889,6 +889,9 @@ Index creation retains its target as an `OqlPathExpression`, rather than flatten
 parsing, so the planner receives the
 same segment model used by query predicates.
 
+The lists in a parsed statement are read-only. If a caller casts a list to a mutable interface,
+attempts to replace, add or remove an item throw `NotSupportedException`.
+
 Keywords and function names are case-insensitive. Collection and property names preserve case.
 Double quotes delimit identifiers; single quotes delimit strings, with a doubled single quote
 representing one quote. Property names after a dot may use a reserved word; bracket strings

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 
 using Assimalign.Cohesion.Database.Language;
 
@@ -123,11 +124,11 @@ public sealed partial class GqlQueryParser
             var nameToken = colon ? Current : alias is null ? open : aliasToken;
             string? label = colon ? Name() : null;
             bool implies = Implies(required: false);
-            var labels = new List<string>();
+            List<string>? labels = null;
             if (!Failed && bodyOperation == GqlGraphTypeOperation.Drop && Current.Type is TokenType.Colon or TokenType.LeftBrace)
             {
                 Unsupported("GRAPH TYPE DROP BODY", Current);
-                return (alias, aliasToken, label, nameToken, implies, labels, []);
+                return (alias, aliasToken, label, nameToken, implies, ReadOnlyCollection<string>.Empty, []);
             }
             var names = new HashSet<string>(StringComparer.Ordinal);
             if (label is not null) { names.Add(label); }
@@ -138,13 +139,14 @@ public sealed partial class GqlQueryParser
                     var token = Current;
                     string implied = Name();
                     if (!Failed && !names.Add(implied)) { Error("CG03011", ErrorMessages.GraphTypeDuplicate, token); }
-                    labels.Add(implied);
+                    (labels ??= []).Add(implied);
                 } while (!Failed && Take(TokenType.Ampersand));
             }
-            if (Failed) { return (alias, aliasToken, label, nameToken, implies, labels, []); }
+            var impliedLabels = labels?.AsReadOnly() ?? ReadOnlyCollection<string>.Empty;
+            if (Failed) { return (alias, aliasToken, label, nameToken, implies, impliedLabels, []); }
             var properties = Properties();
             Expect(TokenType.RightParen, "')'");
-            return (alias, aliasToken, label, nameToken, implies, labels.AsReadOnly(), properties);
+            return (alias, aliasToken, label, nameToken, implies, impliedLabels, properties);
         }
         string Name()
         {
