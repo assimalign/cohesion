@@ -140,7 +140,10 @@ internal sealed partial class SqlPlanner
                 }
                 else { previous.Dependencies?.Add(relation); }
             }
-            return new SqlWithPlan(input, ordered.Where(reachable.Contains).ToArray());
+            var relations = ordered.Where(reachable.Contains).ToArray();
+            // Keep WITH outside the source when ON CONFLICT may also read its relations.
+            return input is SqlInsertSelectPlan { OnConflict: null } insert
+                ? insert with { Source = new SqlWithPlan(insert.Source, relations) } : new SqlWithPlan(input, relations);
         }
         finally
         {

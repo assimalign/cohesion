@@ -3,8 +3,8 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// Binding can prove that the source and inserted expressions cannot read the
-/// target. Both paths finish their input before applying any destination write.
+/// StreamSource means the source cannot read the target. Such a source can
+/// stay open across writes when sequence calls permit interleaving.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlInsertSelectPlan")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlInsertSelectPlan.DebugView))]
@@ -14,6 +14,7 @@ internal record SqlInsertSelectPlan(
     SqlPlan Source) : SqlPlan
 {
     internal bool StreamSource { get; set; }
+    internal bool CallsSequences { get; set; }
     internal Assimalign.Cohesion.Database.Sql.Language.SqlIdentityOverride Overriding
         => this is SqlIdentityInsertSelectPlan identity ? identity.IdentityOverride : default;
     public IReadOnlyList<SqlProjection>? Returning { get; init; }

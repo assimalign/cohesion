@@ -63,14 +63,38 @@ public sealed class SqlDatabaseEngineOptions
     /// Parsing and execution each have a separate allowance of this size, and the parse allowance
     /// is never below 1 MiB. Parsing reports <c>CS05114</c> if its estimate exceeds the limit.
     /// </summary>
-    /// <remarks>Defaults to 64 MiB. Must be positive. Joined DML charges retained inputs, associations and selected writes. CREATE TABLE AS charges retained query output and batch buffers. Grouping sets charge group and aggregate state. Plain SELECT charges nested-loop and normalized join buffers, staged matches, group keys and aggregate state, sorting and top-N entries, output rows, DISTINCT state, relation and subquery caches, and set operands and state. Each buffer reserves before retaining a row and releases when consumed or its owning scope ends. Consumers re-admit materialized results after child execution releases its charge. Charges follow retained rows, never collection capacity. A cell of at least 256 bytes charges its payload once per buffer owner by reference identity plus a fixed 64-byte entry; further references pay only array slots. Smaller cells pay per reference. Two live buffers each charge their retained wide identities, so payload overcharge is bounded by live buffers rather than row count. Hash builds still charge each reference. Ordered sequence deferral retains its source buffers. CTAS sources charge like any SELECT; CTAS itself admits only output rows kept after pagination. Window buffers outside its ledger also charge, while ledger-owned rows and subquery vectors retain that owner. Independent caches created in a window remain charged for the statement. When plain bytes fill the grant first, refusal reports CS05067, even where the earlier ledger would later refuse with CS05079 or CS05094. Without plain bytes live, those grants retain their specific diagnostic. INSERT SELECT and DML subquery sources reserve the same grant in memory. An INSERT SELECT also reserves its materialized result and the input rows copied for insertion. Unordered sequence projection streams without retaining inputs.
-    /// A plain INSERT SELECT of two non-null INT columns charges about 272 bytes per source row (about 246,700 rows at the default grant),
-    /// while a grouped or scalar aggregate that materializes the same input charges about 136 bytes per source row (about 493,400 rows before group and output state).
+    /// <remarks>Defaults to 64 MiB. Must be positive. Joined DML charges retained inputs,
+    /// associations and selected writes. CREATE TABLE AS charges retained query output and batch
+    /// buffers. Grouping sets charge group and aggregate state. Plain SELECT charges nested-loop
+    /// and normalized join buffers, staged matches, group keys and aggregate state, sorting and
+    /// top-N entries, output rows, DISTINCT state, relation and subquery caches, and set operands
+    /// and state. Each buffer reserves before retaining a row and releases when consumed or its
+    /// owning scope ends. Consumers re-admit materialized results after child execution releases
+    /// its charge. Charges follow retained rows, never collection capacity. A cell of at least 256
+    /// bytes charges its payload once per buffer owner by reference identity plus a fixed 64-byte
+    /// entry; further references pay only array slots. Smaller cells pay per reference. Two live
+    /// buffers each charge their retained wide identities, so payload overcharge is bounded by live
+    /// buffers rather than row count. Hash builds still charge each reference. Ordered sequence
+    /// deferral retains its source buffers. CTAS sources charge like any SELECT; CTAS itself admits
+    /// only output rows kept after pagination. Window buffers outside its ledger also charge, while
+    /// ledger-owned rows and subquery vectors retain that owner. Independent caches created in a
+    /// window remain charged for the statement. When plain bytes fill the grant first, refusal
+    /// reports CS05067, even where the earlier ledger would later refuse with CS05079 or CS05094.
+    /// Without plain bytes live, those grants retain their specific diagnostic.
+    /// Subquery sources of UPDATE, DELETE and MERGE keep their rows in memory under the same grant.
+    /// INSERT SELECT shares the grant with its SELECT source and retained RETURNING rows.
+    /// Eligible source operators can spill to temporary space. Batches take up to 1,024 rows,
+    /// targeting 1/64 of this budget. The first row charges at most the remaining grant.
+    /// Two non-null INTs cost 272 bytes per batch row (input and write) or about 136 bytes
+    /// per materialized aggregate input before group and output state. ON CONFLICT, immediate
+    /// self-references and RETURNING sequence calls require the full input to fit in one batch.
+    /// A retained batch or RETURNING result that exceeds the grant fails with CS05067.
+    /// Unordered sequence projection streams without retaining inputs.
     /// Plain ON DELETE CASCADE closures charge about 840 bytes per two-column row: the default
     /// 64 MiB grant caps such a closure at about 79,900 rows, less when other work retains memory.
     /// A 100,000-row chain needs about 84 MB and a larger StatementMemoryBudget.
     /// Budget exhaustion refuses the statement unless an eligible root hash join, ORDER BY, DISTINCT or fixed-state GROUP BY, including a permitted CTAS source root, hands off to configured temporary space.
-    /// Nested plans, window/recursive/DML sources, grouping sets and ordered sequence deferral retain their current memory policy.
+    /// Nested plans, window and recursive sources, the sources of UPDATE, DELETE and MERGE, grouping sets and ordered sequence deferral retain their current memory policy.
     /// Spill requires fixed ordering collations, supported codecs and enough memory for complete logical records.
     /// Each merge head uses one page plus the largest framed record. A sort can reduce fan-in to two.
     /// Hash joins require at least 262144 bytes. Their merge allowance includes 48 bytes of framing per build row,
@@ -139,7 +163,7 @@ public sealed class SqlDatabaseEngineOptions
     /// 128 MB <c>shared_buffers</c>). Cohesion keeps that ratio to its 32 MiB pool, and its sharp
     /// checkpoint truncates at once rather than spreading over the next cycle, so the size is close
     /// to the journal's bound: writes that land before the checkpoint runs overshoot it, and a
-    /// single statement that journals more than the size overshoots it by that much. A recovery
+    /// single bracket can overshoot it. A checkpoint can run between INSERT SELECT batches. A recovery
     /// replays 5 to 8 ms per MB from a warm file cache in storage format 3 (Storage DESIGN.md,
     /// "Measurements (#1253)"), about two seconds at the bound. An in-memory database holds its
     /// journal in memory: up to the size, and briefly up to twice the size while the in-memory

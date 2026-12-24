@@ -115,38 +115,32 @@ public sealed class SqlRecursiveBlockingLimitContextTests
         actual.ShouldBe(expected);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Recursive INSERT refuses an oversized frontier and writes the fitting series")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Recursive INSERT writes the groups of its SELECT at a small grant, also when it reads its target")]
     [InlineData(16777216L)]
     [InlineData(262144L)]
-    public async Task ExecuteAsync_RecursiveInsertAtSmallGrant_ShouldWriteOnlyFromTheFittingSource(long grant)
+    public async Task ExecuteAsync_RecursiveInsertAtSmallGrant_ShouldWriteTheGroupsOfItsSelect(long grant)
     {
         // Arrange
         await using var fixture = await SqlRecursiveLimitFixture.CreateAsync(100000, grant);
         await fixture.Session.ExecuteAsync("CREATE TABLE chosen(k BIGINT, c BIGINT)", cancellationToken: CancellationToken.None);
         const string query = "SELECT n % 10, COUNT(*) FROM r GROUP BY n % 10 ORDER BY 1 LIMIT 3 OFFSET 2";
         const string narrow = "WITH RECURSIVE r(n) AS (SELECT CAST(1 AS BIGINT) UNION ALL SELECT n+1 FROM r WHERE n < 100000) ";
+        // This source reads the table it fills, so it ends before the first write.
+        string dependent = query.Replace("FROM r", "FROM r WHERE NOT EXISTS (SELECT 1 FROM chosen)");
         var expected = await fixture.ReadAsync(query);
+        expected.Length.ShouldBe(3);
 
-        // Act
-        // The self-read preserves the DML refusal. The same independent frontier
-        // can spill under the SELECT rules and deliver its three groups to INSERT.
-        var guarded = query.Replace("FROM r", "FROM r WHERE NOT EXISTS (SELECT 1 FROM chosen)");
-        var failure = await Should.ThrowAsync<DatabaseException>(() =>
-            fixture.Session.ExecuteAsync("INSERT INTO chosen " + fixture.Recursive + guarded, cancellationToken: CancellationToken.None).AsTask());
-        var afterRefusal = await fixture.ReadAsync("SELECT k, c FROM chosen");
-        var insert = await fixture.Session.ExecuteAsync("INSERT INTO chosen " + narrow + query, cancellationToken: CancellationToken.None);
-        var actual = await fixture.ReadAsync("SELECT k, c FROM chosen ORDER BY k");
+        foreach (string source in new[] { fixture.Recursive + dependent, narrow + query, fixture.Recursive + query })
+        {
+            // Act
+            var insert = await fixture.Session.ExecuteAsync("INSERT INTO chosen " + source, cancellationToken: CancellationToken.None);
+            var actual = await fixture.ReadAsync("SELECT k, c FROM chosen ORDER BY k");
 
-        // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05067");
-        afterRefusal.ShouldBeEmpty();
-        insert.AffectedCount.ShouldBe(3L);
-        actual.ShouldBe(expected);
-        await fixture.Session.ExecuteAsync("TRUNCATE TABLE chosen", cancellationToken: CancellationToken.None);
-        var spilled = await fixture.Session.ExecuteAsync("INSERT INTO chosen " + fixture.Recursive + query,
-            cancellationToken: CancellationToken.None);
-        spilled.AffectedCount.ShouldBe(3L);
-        (await fixture.ReadAsync("SELECT k, c FROM chosen ORDER BY k")).ShouldBe(expected);
+            // Assert
+            insert.AffectedCount.ShouldBe(3L);
+            actual.ShouldBe(expected);
+            await fixture.Session.ExecuteAsync("TRUNCATE TABLE chosen", cancellationToken: CancellationToken.None);
+        }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - EXPLAIN ANALYZE executes a recursive group count once")]

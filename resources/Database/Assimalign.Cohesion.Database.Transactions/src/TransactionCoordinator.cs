@@ -1060,7 +1060,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// Without the gate, a checkpoint under sustained writes found a bracket open nearly
     /// every time, was refused as busy, and the journal grew without bound. Taking
     /// the gate waits for the statement already applying, however long it runs (an index build
-    /// or an <c>INSERT ... SELECT</c> applies in one bracket); a caller that checkpoints several
+    /// or an <c>UPDATE</c> applies in one bracket); a caller that checkpoints several
     /// databases in turn uses <see cref="TryCheckpoint"/>, so one long statement does not hold
     /// up the others (#1254).
     /// </remarks>
@@ -1102,7 +1102,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <para>
     /// The engines' checkpoint workers visit every database of an engine in turn on one thread.
     /// Waiting for the gate without a bound let one database's long statement (a large
-    /// <c>CREATE INDEX</c>, <c>UPDATE</c> or <c>INSERT ... SELECT</c>) park that thread, and every
+    /// <c>CREATE INDEX</c> or <c>UPDATE</c>) park that thread, and every
     /// other database's journal grew past its size meanwhile (#1254 review: 130 times a 4 MiB
     /// size in six seconds). Any bounded wait fixes that, but trades the busy database against
     /// the others: a short one rarely catches the end of a long statement, a long one lets the

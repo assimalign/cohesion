@@ -20,7 +20,7 @@ public sealed partial class SqlInsertSelectStreamingTests
     // Each triple is the identity, sequence default and projected value in delivery order.
     private const string scan = "1,10,2|2,11,1|3,12,3";
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Both INSERT readers preserve the archived order, counts and effects (#1880)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Small and large INSERT batches preserve the archived order, counts and effects (#1880)")]
     [InlineData("SELECT i FROM src WHERE #", scan)]
     [InlineData("SELECT i FROM src WHERE i>1 AND #", "1,10,2|2,11,3")]
     [InlineData("SELECT a.i FROM src a JOIN src b ON a.i=b.i WHERE #", scan)]
@@ -36,41 +36,44 @@ public sealed partial class SqlInsertSelectStreamingTests
     [InlineData("SELECT nextval('seq') FROM src WHERE #", "1,13,10|2,14,11|3,15,12")]
     public async Task ExecuteAsync_BothInsertPaths_ShouldMatchArchive(string query, string expected)
     {
-        foreach (bool self in new[] { false, true })
+        foreach (long budget in new[] { 4096L, 67108864L })
         {
-            // Arrange
-            await using var engine = SqlDatabaseEngine.Create("insert-corpus", new());
-            await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
-            await SetupAsync(session, "CREATE TABLE src(i INT,k INT)", "INSERT INTO src VALUES(2,1),(1,1),(3,2)",
-                "CREATE SEQUENCE seq START 10", "CREATE TABLE dst(id INT GENERATED ALWAYS AS IDENTITY,n BIGINT DEFAULT nextval('seq'),v BIGINT)");
-            var source = query.Replace("#", self ? "NOT EXISTS (SELECT 1 FROM dst WHERE id<0)" : "TRUE");
-            int copies = 0;
-            SqlPlanExecutor.SkipDmlSourceReservation = (site, _) => { if (site == "copy") { copies++; } return false; };
-
-            // Act
-            var returned = new List<string>();
-            try
+            foreach (bool self in new[] { false, true })
             {
-                await using var result = (DatabaseResultSet)await session.ExecuteAsync(
-                    $"INSERT INTO dst(v) {source} RETURNING id,n,v", cancellationToken: CancellationToken.None);
-                await foreach (var row in result.GetRowsAsync(CancellationToken.None))
-                { returned.Add($"{row.GetValue(0)},{row.GetValue(1)},{row.GetValue(2)}"); }
-                result.Status.ShouldBe(DatabaseResultStatus.Success);
-                result.Diagnostics.ShouldBeEmpty();
-                result.AffectedCount.ShouldBe(returned.Count);
-            }
-            finally { SqlPlanExecutor.SkipDmlSourceReservation = null; }
+                // Arrange
+                await using var engine = SqlDatabaseEngine.Create("insert-corpus", new() { StatementMemoryBudget = budget });
+                await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+                await SetupAsync(session, "CREATE TABLE src(i INT,k INT)", "INSERT INTO src VALUES(2,1),(1,1),(3,2)",
+                    "CREATE SEQUENCE seq START 10", "CREATE TABLE dst(id INT GENERATED ALWAYS AS IDENTITY,n BIGINT DEFAULT nextval('seq'),v BIGINT)");
+                var source = query.Replace("#", self ? "NOT EXISTS (SELECT 1 FROM dst WHERE id<0)" : "TRUE");
+                int batches = 0;
+                SqlPlanExecutor.AfterInsertApplied = () => batches++;
 
-            // Assert
-            copies.ShouldBe(self ? returned.Count : 0, source);
-            string.Join('|', returned).ShouldBe(expected);
-            session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
-            var stored = await SqlDmlSourceMemoryFixture.ReadAsync(session, "SELECT id,n,v FROM dst ORDER BY id");
-            string.Join('|', stored.Select(row => string.Join(',', row))).ShouldBe(expected);
+                // Act
+                var returned = new List<string>();
+                try
+                {
+                    await using var result = (DatabaseResultSet)await session.ExecuteAsync(
+                        $"INSERT INTO dst(v) {source} RETURNING id,n,v", cancellationToken: CancellationToken.None);
+                    await foreach (var row in result.GetRowsAsync(CancellationToken.None))
+                    { returned.Add($"{row.GetValue(0)},{row.GetValue(1)},{row.GetValue(2)}"); }
+                    result.Status.ShouldBe(DatabaseResultStatus.Success);
+                    result.Diagnostics.ShouldBeEmpty();
+                    result.AffectedCount.ShouldBe(returned.Count);
+                }
+                finally { SqlPlanExecutor.AfterInsertApplied = null; }
+
+                // Assert
+                batches.ShouldBe(budget == 4096 ? returned.Count : 1, source);
+                string.Join('|', returned).ShouldBe(expected);
+                session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+                var stored = await SqlDmlSourceMemoryFixture.ReadAsync(session, "SELECT id,n,v FROM dst ORDER BY id");
+                string.Join('|', stored.Select(row => string.Join(',', row))).ShouldBe(expected);
+            }
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Target reads and opaque callbacks keep both INSERT reservations (#1880)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Only source dependencies prevent a lazy INSERT scan (#1880)")]
     [InlineData("SELECT k FROM dst")]
     [InlineData("SELECT k FROM v", "CREATE VIEW v AS SELECT k FROM dst")]
     [InlineData("SELECT k FROM w", "CREATE VIEW v AS SELECT k FROM dst", "CREATE VIEW w AS SELECT k FROM v")]
@@ -97,25 +100,38 @@ public sealed partial class SqlInsertSelectStreamingTests
     [InlineData("SELECT k FROM src RETURNING probe(k)")]
     public async Task ExecuteAsync_TargetDependency_ShouldMaterialize(string source, params string[] setup)
     {
-        // Arrange
-        var builder = SqlDatabaseEngine.CreateBuilder("insert-dependencies");
-        builder.Functions.Add(SqlScalarFunction.Create("probe", static (int value) => value, SqlFunctionVolatility.Immutable));
-        builder.Functions.Add(SqlAggregateFunction.Create<int, int, int>("aggregate_probe", static () => 0,
-            static (sum, value) => sum + value, static sum => sum));
-        builder.Types.AddCast(SqlCast.Create<bool, int>(SqlType.Boolean, SqlType.Integer,
-            static value => value ? 1 : 0, SqlCastContext.Assignment));
-        builder.Types.Add(SqlType.CreateDomain("guarded", SqlType.Integer,
-            SqlScalarFunction.Create("guard", static (int value) => value > 0, SqlFunctionVolatility.Immutable)));
-        await using var engine = await builder.BuildAsync(CancellationToken.None);
-        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
-        await SetupAsync(session, "CREATE TABLE src(k INT)", "INSERT INTO src VALUES(1)");
-        if (!setup.Any(s => s.StartsWith("CREATE TABLE dst", StringComparison.Ordinal)))
-        { await SetupAsync(session, "CREATE TABLE dst(k INT)"); }
-        await SetupAsync(session, setup);
-        await SetupAsync(session, "INSERT INTO dst(k) VALUES(2)");
+        // Arrange / Act
+        var single = await RunAsync(67108864);
+        var batched = await RunAsync(4096);
 
-        // Act and assert
-        await AssertPathAsync(session, "INSERT INTO dst(k) " + source, stream: false);
+        // Assert
+        batched.ShouldBe(single);
+
+        async Task<int[][]> RunAsync(long budget)
+        {
+            var builder = SqlDatabaseEngine.CreateBuilder("insert-dependencies");
+            builder.Options.StatementMemoryBudget = budget;
+            builder.Functions.Add(SqlScalarFunction.Create("probe", static (int value) => value, SqlFunctionVolatility.Immutable));
+            builder.Functions.Add(SqlAggregateFunction.Create<int, int, int>("aggregate_probe", static () => 0,
+                static (sum, value) => sum + value, static sum => sum));
+            builder.Types.AddCast(SqlCast.Create<bool, int>(SqlType.Boolean, SqlType.Integer,
+                static value => value ? 1 : 0, SqlCastContext.Assignment));
+            builder.Types.Add(SqlType.CreateDomain("guarded", SqlType.Integer,
+                SqlScalarFunction.Create("guard", static (int value) => value > 0, SqlFunctionVolatility.Immutable)));
+            await using var engine = await builder.BuildAsync(CancellationToken.None);
+            await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            await SetupAsync(session, "CREATE TABLE src(k INT)", "INSERT INTO src VALUES(1)");
+            if (!setup.Any(s => s.StartsWith("CREATE TABLE dst", StringComparison.Ordinal)))
+            { await SetupAsync(session, "CREATE TABLE dst(k INT)"); }
+            await SetupAsync(session, setup);
+            await SetupAsync(session, "INSERT INTO dst(k) VALUES(2)");
+
+            // A second row distinguishes a live scan from a snapshot drained before the first write.
+            await SetupAsync(session, "INSERT INTO src VALUES(3)");
+            bool targetDefinition = source == "SELECT k FROM src";
+            await AssertPathAsync(session, "INSERT INTO dst(k) " + source, stream: targetDefinition);
+            return await SqlDmlSourceMemoryFixture.ReadAsync(session, "SELECT k FROM dst ORDER BY k");
+        }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Nested SQL scalar bodies carry their read dependencies (#1880)")]
@@ -175,23 +191,19 @@ public sealed partial class SqlInsertSelectStreamingTests
 
     private static async Task AssertPathAsync(SqlDatabaseSession session, string sql, bool stream)
     {
-        int copies = 0;
         SqlInsertSelectPlan? bound = null;
         SqlQueryExecutor.AfterPlan = (_, plan) => bound = (SqlInsertSelectPlan)SqlPlanExecutor.StatementInput(
             plan is SqlSequenceScopePlan sequence ? sequence.Input : plan);
-        SqlPlanExecutor.SkipDmlSourceReservation = (site, _) => { if (site == "copy") { copies++; } return false; };
         try
         {
             var result = await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None);
             if (result is DatabaseResultSet returned) { await returned.DisposeAsync(); }
             result.AffectedCount.ShouldBeGreaterThan(0, sql);
             bound.ShouldNotBeNull().StreamSource.ShouldBe(stream, sql);
-            copies.ShouldBe(stream ? 0 : (int)result.AffectedCount, sql);
         }
         finally
         {
             SqlQueryExecutor.AfterPlan = null;
-            SqlPlanExecutor.SkipDmlSourceReservation = null;
         }
     }
 

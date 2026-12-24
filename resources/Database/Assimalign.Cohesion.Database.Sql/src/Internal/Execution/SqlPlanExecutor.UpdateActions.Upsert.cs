@@ -13,7 +13,7 @@ internal sealed partial class SqlPlanExecutor
 {
     private async Task<DatabaseResult> ExecuteReferentialUpsertAsync(SqlCatalogTable table, List<SqlUpsertWrite> writes,
         SqlOnConflictPlan plan, IReadOnlyList<SqlProjection>? returning, SqlStatementContext statement,
-        CancellationToken cancellationToken, LockStatementMark initialMark)
+        SqlInsertBatch? batch, CancellationToken cancellationToken, LockStatementMark initialMark)
     {
         bool applying = false;
         try
@@ -41,11 +41,17 @@ internal sealed partial class SqlPlanExecutor
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
             var returned = returning is null ? null : new List<object?[]>(direct.Count);
             if (returned is not null)
-            { foreach (var write in writes) { returned.Add(ProjectRow(write.Values, returning!, evaluator, cancellationToken)); } }
+            {
+                foreach (var write in writes)
+                {
+                    AddReturned(batch, returned, ProjectRow(write.Values, returning!, evaluator, cancellationToken));
+                }
+            }
             return await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
                 applying = true;
                 await ApplyConstraintUpdatesAsync(pending, statement, bracket, cancellationToken).ConfigureAwait(false);
+                AfterInsertApplied?.Invoke();
                 return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, direct.Count)
                     : MaterializeProjected(returning!, returned, direct.Count), cancellationToken).ConfigureAwait(false);
             }, durable: false, cancellationToken).ConfigureAwait(false);

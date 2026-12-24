@@ -35,12 +35,14 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
         0 => "SELECT id,tag,n,RPAD(CAST(id AS TEXT),256,'x') AS wide FROM (SELECT DISTINCT id,tag,ROW_NUMBER() OVER(PARTITION BY id%32 ORDER BY tag,id) AS n FROM (SELECT tap(t.id) AS id,nextval('s') AS tag FROM o CROSS JOIN t UNION ALL SELECT tap(id),nextval('s') AS tag FROM t) u) w ORDER BY id DESC,tag LIMIT 2700",
         1 => "WITH c AS (SELECT tap(id) AS id FROM t UNION ALL SELECT tap(id) FROM t) SELECT c.id,o.id AS tag,ROW_NUMBER() OVER(PARTITION BY c.id%32 ORDER BY c.id,o.id) AS n FROM o CROSS JOIN c UNION ALL SELECT id,3 AS tag,ROW_NUMBER() OVER(PARTITION BY id%32 ORDER BY id) AS n FROM c",
         2 => "CREATE TABLE copied AS SELECT id,ROW_NUMBER() OVER(PARTITION BY id%32 ORDER BY id) AS n,tap(id) AS v,nextval('s') AS seq FROM (SELECT id FROM t UNION ALL SELECT id FROM t) u",
-        3 => "INSERT INTO sink SELECT tap(id),nextval('s') FROM t UNION ALL SELECT tap(id),nextval('s') FROM t",
-        4 => "INSERT INTO sink SELECT tap(t.id),nextval('s') FROM o CROSS JOIN t",
+        3 => "INSERT INTO sink " + Query(5),
+        4 => "INSERT INTO sink " + Query(6),
+        5 => "SELECT tap(id),nextval('s') FROM t UNION ALL SELECT tap(id),nextval('s') FROM t",
+        6 => "SELECT tap(t.id),nextval('s') FROM o CROSS JOIN t",
         _ => throw new ArgumentOutOfRangeException(nameof(shape)),
     };
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Combined spill chains preserve archived results and oversized INSERT sources refuse (#1789, #1828)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Combined spill chains preserve archived results and an INSERT spills and refuses as its SELECT (#1789, #2255)")]
     [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)]
     public async Task ExecuteAsync_CombinedSpillSweep_ShouldKeepArchivedCapability(int shape)
     {
@@ -56,7 +58,11 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
                 string key = $"sweep-{shape}-{zeroQuota}-{grant}";
                 if (shape is 3 or 4 && grant < fitting.PeakMemory)
                 {
-                    actual.Code.ShouldBe("CS05067", key);
+                    // The application function could read the target, so the source ends before
+                    // the first write. It uses memory and temp space as the SELECT does alone.
+                    var source = await ExecuteAsync(shape + 2, grant, zeroQuota, "");
+                    actual.Code.ShouldBe(source.Code, key);
+                    actual.SpillBytes.ShouldBe(source.SpillBytes, key);
                 }
                 else
                 {
@@ -70,8 +76,8 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
                     actual.ResultType.ShouldBe(nameof(SqlSpilledResultSet));
                     actual.SpillBytes.ShouldBeGreaterThan(0);
                 }
-                if (!zeroQuota && shape == 2 && grant == 1048576) { actual.SpillBytes.ShouldBeGreaterThan(0); }
-                if (shape is 3 or 4) { actual.SpillBytes.ShouldBe(0); }
+                if (!zeroQuota && (shape == 2 && grant == 1048576 || shape is 3 or 4 && grant == 262144))
+                { actual.SpillBytes.ShouldBeGreaterThan(0); }
                 _output.WriteLine($"BATCH06|{key}|{actual.Code}|{actual.Semantics}|spill={actual.SpillBytes}|result={actual.ResultType}");
             }
         }
@@ -134,7 +140,7 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
         // This read has no SELECT grant, so even a one-byte DML grant can be compared.
         if (prefix.Length == 0 && code != "ok" && shape == 2)
         { database.Catalog.TryGetTable("dbo", "copied", out _).ShouldBeFalse(); }
-        if (prefix.Length == 0 && code == "ok" && shape >= 2)
+        if (prefix.Length == 0 && code == "ok" && shape is >= 2 and <= 4)
         {
             database.Catalog.TryGetTable("dbo", shape == 2 ? "copied" : "sink", out var table).ShouldBeTrue();
             metadata = string.Join(';', table.Columns.Select((c, i) => $"{i}:{c.Name}:{c.Type.Type}:{c.Type.MaxLength}:{c.IsNullable}"));

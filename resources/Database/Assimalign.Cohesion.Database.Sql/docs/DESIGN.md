@@ -605,8 +605,8 @@ declarations remain visible through COHESION_SCHEMA.FUNCTIONS.
 
 The combined window/set/join, shared-CTE, CTAS and INSERT SELECT corpus pins an independently
 built batch-5 reference (`ed48f2f61`), including fitting EXPLAIN text, grant/quota sweeps,
-evaluation order, sequence state and storage visits. Fitting INSERT SELECT statements preserve
-those results. Since #1828 a DML source can refuse CS05067 when its SELECT buffers fill the grant.
+evaluation order, sequence state and storage visits. INSERT SELECT charges its batches and retained
+results to the statement grant. An exhausted grant can refuse a DML source with CS05067 (#1828).
 Only a returned spilled result consumes one of the eight session slots. Relation caches,
 scalar/EXISTS bodies and CTAS source results remain registered for cleanup without consuming client slots; their
 internal-consumer flag is separate from shared-stage quota and refusal provenance. EXPLAIN
@@ -846,9 +846,9 @@ A correlated subquery over a spilled CTE re-reads and decodes its run for each o
 Each rescan opens a reader workspace; CHAR and binary conversion repeats on each read.
 Root completion, error and cancellation close cached runs. Excluded window stages, joined DML
 and correlated inputs outside membership evaluation keep their existing operator paths.
-A target-independent INSERT SELECT consumes its source directly (#1880). Its SELECT operators
-may spool. Other INSERT SELECT statements retain their in-memory handoff. CREATE TABLE AS
-can spool a retained source result.
+INSERT SELECT can consume a target-independent scan directly (#1880). Eligible SELECT operators
+can spool for any INSERT source, including one that reads the target. CREATE TABLE AS can spool
+a retained source result.
 The context's unused UTC-tick sign bit suppresses inherited permission for excluded
 owners without enlarging the context or cloning a provisioning name pair. Reading the
 transaction timestamp masks that bit; schema, database identity and lock timeout survive
@@ -1488,7 +1488,7 @@ input path. Callers can specify a final unique tie-breaker to select a particula
 A root plain SELECT may spill ORDER BY, its bounded OFFSET + LIMIT heap, and ordered
 DISTINCT when the existing reservation refuses CS05067. A fitting collector keeps its existing representation; application-binary provenance
 accounting is described below. Permission starts with an explicit root argument and independent nested SELECT bodies inherit it. Grouping sets and non-membership correlated/deferred frames retain their existing operator paths. CTAS grants permission to its source as described below.
-Proven independent INSERT SELECT sources use SELECT operator spill (#1880). Other DML sources
+INSERT SELECT sources use SELECT operator spill (#1880). Other DML sources
 reserve the statement grant for sort entries and retained output. They execute in memory,
 including when temporary space is available (#1828).
 An ordered index scan omits sorting and can spool its output through retained SELECT output spooling.
@@ -2698,7 +2698,7 @@ An ordinary memory/quota/floor fallback
 which cannot complete preserves the original memory refusal and message, with the temp cause
 in exception data. No diagnostic, persistent format, journal or MVCC contract changes.
 Non-membership correlated/deferred frames and SQL/JSON keep their existing paths.
-An independent INSERT SELECT can use SELECT window spill (#1880). Other DML sources use
+An INSERT SELECT can use SELECT window spill (#1880). Other DML sources use
 the in-memory window path and charge additional SELECT buffers to the same grant.
 Grouped input uses hash aggregation's existing eligibility; grouping sets, ordered or opaque
 group state and unproved hash expressions keep refusing rather than replaying expressions.
@@ -3271,9 +3271,10 @@ successful-statement allocation behavior is unchanged.
 `Assimalign.Cohesion.Database.Sql.Protocol` owns this model's wire messages, codecs, family singleton and transferred value shapes (5 public types). Both engine and remote client reference that one assembly. Its public namespace and RootNamespace equal its project name. Engine requests, planning, catalog, storage and server lifecycle stay in `Assimalign.Cohesion.Database.Sql`. This extraction preserves wire bytes and validation; moved public types intentionally change namespace and assembly identity with no forwarders.
 
 Wire result preparation is scoped to writing statements (#1651). SqlResultPreparation encodes
-and size-checks the header and every row inside DML's ApplyStatementAsync, before its physical
-undo bracket closes, autocommit CommitAsync or explicit EndStatement. This includes INSERT SELECT,
-upsert, UPDATE, DELETE and RETURNING. Enumeration and disposal also finish there. DDL and
+and size-checks the header and every row inside DML's final ApplyStatementAsync, before its
+physical undo bracket closes, autocommit CommitAsync or explicit EndStatement. INSERT SELECT
+prepares one result for all batches there. This also covers upsert, UPDATE, DELETE and
+RETURNING. Enumeration and disposal finish inside the bracket. DDL and
 transaction control have a fixed zero-count completion, prepared before invoking their execution
 or commit. An encoding or size failure therefore precedes any write commit and result frame;
 DML rolls back only this statement, preserving earlier explicit-transaction work. A committed
@@ -4418,8 +4419,8 @@ and string collations cross the materialization boundary. Nested system-relation
 relation resolver as outer system sources. INSERT sources use that resolver too.
 
 `SqlInsertSelectPlan` holds the destination binding and a query source. Its
-executor reads the entire source before staging any destination writes, so
-self-inserts read the original statement snapshot exactly once. Source width and
+executor finishes a source that can read the target before staging any writes. A self-insert
+reads the statement snapshot exactly once. Source width and
 declared type compatibility are validated before execution, including empty
 sources; value conversions use the literal insert rules. Both insert forms call
 the same preparation, default/nullability/CHECK/FK/UNIQUE validation, locking,
@@ -6685,8 +6686,8 @@ Cohesion discards the whole unapplied batch; PostgreSQL retries its current tupl
 **Plain INSERT lock order (#1668).** ExecuteInsertRowsAsync takes shared FK parent-row
 locks before unique keys, so a parent key-changing UPDATE can finish while INSERT waits;
 the gated self-referencing case ends with the existing latest-parent serialization abort,
-without a deadlock victim. No plain INSERT change is needed; general referential cycles
-and locks from earlier transaction work keep their existing deadlock semantics.
+without a deadlock victim. For INSERT SELECT, this order holds within each batch.
+Locks from earlier batches and other transaction work can participate in deadlocks.
 
 A live conflict newer than Snapshot visibility fails retryably for either action, including
 autocommit Snapshot. ReadCommitted skips it for DO NOTHING or updates the latest committed
@@ -7776,17 +7777,19 @@ description + exported registrations), the engine binds them.
   sorted by (object, entry)** for the outgoing foreign keys the statement takes
   on and for the ones it releases, then
   **unique-index key locks sorted by key hash** (`IndexKey.Hash`, the same FNV-1a
-  identity the B+Tree locks internally). Object-grain locks are intent-only
-  across classes one and two, and intent modes are mutually compatible, so only
-  the entry-grain classes can conflict. Inside the apply gate the B+Tree
+  identity the B+Tree locks internally). INSERT SELECT follows this order for each batch.
+  A later batch can request a lower key while the transaction holds a higher one.
+  Object-grain locks are intent-only across classes one and two. Intent modes are
+  mutually compatible, so only the entry-grain classes can conflict.
+  Inside the apply gate the B+Tree
   re-acquires the key lock as a same-owner re-grant that completes synchronously
   — **no lock wait can ever occur while the gate is held** (a wait there would be
   invisible to deadlock detection; since #1390 the coordinator's lock manager refuses a
   request that would wait there, so a statement that missed a pre-acquisition fails
   instead of stalling every writer of the database). Non-unique indexes take no key locks. Key
   locks and row locks share the `LockResource.Entry` space; a hash/location
-  collision only over-locks, and the class ordering keeps acquisition globally
-  consistent. **The first deliberate exception is the cascade walk**, which locks
+  collision only over-locks. Each batch follows the same class order.
+  **The first deliberate exception is the cascade walk**, which locks
   rows in discovery order because the closure it is discovering is what
   determines the lock set. D2 / #1420 makes that whole unapplied preparation release new
   grants before waiting and restart afterward; see "Cascade lock retries" below. The second is ON CONFLICT: proposal unique keys precede nonblocking row arbitration, and a contended row releases new grants before waiting and restarting; see INSERT ... ON CONFLICT execution above.
@@ -7798,11 +7801,11 @@ description + exported registrations), the engine binds them.
   Unconditional unique keys treat NULL as a value (stricter than ANSI); partial unique keys retain NULL-distinct semantics. An ORDER BY sorts in
   memory after its access path unless a matching directed index supplies the order through an ordered scan (SQ-K3, #1631). Physical SQL index order matches SqlValueComparer, including NaN and signed zero; NULL placement must agree only for keys that can contain NULL.
 - **A failed statement's pages are restored where no seek sees them half done** (#1371).
-  A multi-row `INSERT` (or `INSERT ... SELECT`, `ExecuteInsertRowsAsync` in
-  `src/Internal/Execution/SqlPlanExecutor.InsertSelect.cs`) inserts every earlier row and its entries, splitting
-  leaves as it goes, before a later row fails the unique check; the coordinator then
-  rolls the statement bracket back, which rewrites each touched page in place from
-  its pre-image. Until #1371 that rewrite took no tree latch, and a concurrent seek
+  Within a batch, a multi-row `INSERT` (or `INSERT ... SELECT`, `ExecuteInsertRowsAsync` in
+  `src/Internal/Execution/SqlPlanExecutor.InsertSelect.cs`) can insert rows and split leaves
+  before a later row fails a unique check. The coordinator rolls back the physical bracket
+  of that batch. It rewrites each touched page in place from its pre-image.
+  Until #1371 that rewrite took no tree latch, and a concurrent seek
   read cleared leaves: it failed with `StorageIOException` "Page 0 is the file header"
   (a zeroed entry, visible to every snapshot, whose reference unpacks to page 0),
   returned no row for a committed key, or reported the root as `IndexCorruptionException`.
@@ -8922,9 +8925,10 @@ unique parent key. A child insert adds its new row location. A child update remo
 location and records the replacement. A delete removes its old location. A parent NO ACTION
 delete or key change records committed children that reference the departing key, including
 the writer's own children. Duplicate locations add no entry. These updates run with heap and
-index mutations under the physical statement bracket, including INSERT SELECT, conflict
-updates, UPDATE FROM, MERGE and cascaded writes. The bracket's memory undo restores the
-previous locations if result preparation or any later effect fails.
+index mutations in the same physical bracket for each INSERT SELECT batch, conflict update,
+UPDATE FROM, MERGE or cascaded write. Memory undo restores the previous locations if result
+preparation or a later effect fails. Rolling back the insert's savepoint also undoes pending
+keys from completed batches.
 
 At COMMIT or SET CONSTRAINTS IMMEDIATE, each distinct pending key needs one exact probe of
 the unique parent index unless a concurrent update or delete retires the matched version.
@@ -12955,58 +12959,53 @@ buffer reserves before adding its next row. Recursive state, window state and jo
 keep their own reservation owners. A grouped or scalar aggregate that materializes two
 non-null INT input columns charges about 136 bytes per input row before group and output state.
 
-INSERT SELECT can skip the finished source result (#1880). Synchronous binding extends the
-window dependency summary with qualified table identities. It includes reachable CTEs,
-views, derived and lateral inputs, set operands, subqueries, SQL scalar and table functions,
-conversions, RETURNING and the inserted rows' applicable defaults, generated columns and
-checks. The binder records calls before constant folding. Cached bodies contribute their
-summaries on reuse. A function can survive TRUNCATE, so its table identities use the
-catalog's case-insensitive schema and table names. The decision belongs to the bound INSERT
-plan and follows its binding generation. Replacing a view or function forces a fresh decision.
+**INSERT SELECT batches (#1880, #2255).** The binder follows the tables a source can read
+through reachable CTEs, views, joins, subqueries, set operands and SQL functions. It records
+calls before folding and includes the dependencies of cached bodies. A function can survive
+TRUNCATE, so the test uses case-insensitive schema and table names. Rebinding repeats it.
+The binder decides before adding the target's defaults, generated columns and checks.
 
-The binder requires a supported relational source with no path to the target. Direct and
-indirect target reads retain the #1828 handoff. So do application functions, aggregates
-and casts, checked or unresolved domains, deferred or failed bindings, unresolved projections
-and unknown conversions. The existing conservative callback rules also cover nonstandard
-functions with reference or pseudo-type parameters, checks on parameters or results,
-unprepared or collation-dependent SQL bodies, scalar SQL queries through replaceable views
-and SQL/JSON path evaluation. Stored expressions with unproved dependencies, cold definitions
-that could run a default, generation or check, partial indexes, ON CONFLICT branches,
-row-locking queries and unrecognized operators stay on the materialized path.
+A source that may read the destination finishes before any insert. The binder assumes such a
+read where it cannot follow the code: application functions, aggregates and casts, checked or
+unresolved domains, nonstandard functions with reference or pseudo-type parameters or with
+checks on parameters or results, unprepared or collation-dependent SQL bodies, SQL function
+queries over replaceable views, deferred or failed bindings, unresolved projections and unknown
+conversions. The same order holds if the statement calls a sequence and the target has an
+identity or sequence default. All source calls must precede the target draws.
 
-For an independent source the executor reads the outer projection directly into the insert
-input, takes ownership of fitting operator output or drains the operator's reader. The
-finished source gets no separate result buffer, grant reservation or temp run. Intermediate
-relations, recursive frontiers, ORDER BY, hash joins, grouping, DISTINCT, sets and windows
-retain their SELECT accounting and spill eligibility. The source finishes before the writer
-takes reference and unique locks or assigns destination identities and defaults. The writer
-still validates all rows and publishes one write set. A failed statement preserves earlier
-work in an explicit transaction.
+Otherwise the executor can keep a recursive query, plain or correlated scan, ordered or covered
+index scan or pipelined join open across batches. Other sources run as SELECT roots. Eligible
+operators can use temporary space. The writer takes one row at a time from the result and
+releases its source reservation. WITH relations belong to the source unless ON CONFLICT can use
+them too. SQL/JSON excludes value runs but permits a lazy scan.
 
-The materialized path admits the child result and the copied input in that order. It charges
-row arrays separately and shared wide cells once. A failed reservation reports CS05067
-before the target changes, preserving any earlier source sequence effects. Temporary space
-does not extend the #1828 handoff in this implementation.
+Each batch takes at most 1,024 rows and aims to fit in 1/64 of StatementMemoryBudget. It
+closes earlier if the remaining grant cannot admit the next row. The first row always fits.
+Its charge is capped at the remaining grant. Each row counts once as input and once as a
+write, with one charge per distinct wide value in the batch. For two non-null INT columns
+each row costs 272 bytes (two arrays of 40 bytes, two allowances of 32 bytes and four values
+of 32 bytes). Encoded records, lock state and transaction undo have their own lifetimes
+outside this estimate. RETURNING charges each output row once until the combined result
+passes to its consumer. Exhausting the grant for these rows refuses the statement with CS05067.
 
-Release measurements used a plain scan with LIMIT, non-null INT values and a separate
-1,024-character TEXT value per row from RPAD(CAST(i AS TEXT),1024,'x'). The default grant
-is 67,108,864 bytes. Each old maximum succeeded and one more row refused CS05067.
-Peaks in parentheses are bytes at the largest successful old source. Direct self-reads
-reproduced all six limits, refusal codes, peaks and scan counts on both builds.
+Three cases keep the full input in one batch. ON CONFLICT needs to arbitrate the complete
+set of proposals. An immediate self-reference may name a later row. A RETURNING sequence
+call must follow every target default. These batches charge the full row estimate against
+the statement grant and refuse with CS05067 if it does not fit. A deferred self-reference
+allows separate batches.
 
-| Source columns | Old bytes/row | Old peak at 1,600 rows, default | Old rows at default (peak) | Old rows at 262,144 (peak) | Largest tested independent source at each grant |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| INT, INT | 272 | 435,200 | 246,723 (67,108,656) | 963 (261,936) | 500,000 |
-| INT, TEXT | 2,344 | 3,750,400 | 28,630 (67,108,720) | 111 (260,184) | 64,000 |
-| INT, INT, TEXT | 2,424 | 3,878,400 | 27,685 (67,108,440) | 108 (261,792) | 64,000 |
+The first row beyond a batch establishes that the statement needs a savepoint. The executor
+takes it before writing the first batch and releases it after the last. Failure rolls back
+the current bracket and undoes completed batches to that savepoint. The same rule applies
+in autocommit and in an explicit transaction. Earlier work survives. An interrupted undo
+blocks commit. Offline storage leaves recovery to the next open. A single batch needs only
+its own physical bracket.
 
-The independent scans charged **0 bytes per source row** and peaked at **0 bytes** at
-both grants. Temp page writes totaled **0 bytes** before and after. The final column gives
-tested lower bounds. The source grant no longer sets a row ceiling for these scans.
-INSERT still holds all input rows, coerced values, encoded records, constraint and lock
-state and any RETURNING rows. These allocations grow with the batch outside the source
-grant. Available memory, transaction undo capacity and any source operator limits still
-bound a large insert.
+Each bracket finishes before the next begins. A checkpoint or another writer can run in
+between. The executor discards partial-index predicate results for the completed batch.
+Key locks follow key order within each batch and stay until transaction end. Overlapping
+inserts can deadlock across batches. The victim can roll back and retry. An early constraint
+failure can precede a later source error. Identity and sequence draws survive a failed insert.
 
 Parameterized LATERAL frames and retained rows use the loop reservations described above.
 Planning, traversal stacks, ordinary current row/evaluated frames, collation arrays and storage-level

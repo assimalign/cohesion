@@ -700,11 +700,10 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             return await ExecuteTransactionControlAsync(control, request.Parameters, cancellationToken).ConfigureAwait(false);
         }
 
-        // Inside an explicit transaction, the statement rides its context. A statement is
-        // statement-atomic: its writes share one physical bracket that a failure rolls back, so a
-        // failed statement writes nothing and the transaction stays active. Only a transaction that
-        // is ending, or that the kernel ended under its caller, refuses statements, so a statement
-        // never runs in a half-rolled-back transaction or silently autocommits (#1225).
+        // A failed statement undoes its bracket. An INSERT SELECT with more than one
+        // bracket also rolls back its private savepoint. The transaction keeps prior work.
+        // A transaction that is ending or fenced by partial undo cannot accept a statement
+        // or silently fall through to autocommit (#1225).
         if (CurrentTransaction is { } transaction)
         {
             if (request.Statement.SqlExpression is SqlCopyToExpression)
