@@ -27,9 +27,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("result")]
     public async Task ExecuteAsync_MembershipRecursiveHeap_ShouldBoundBothPopulations(string operation)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_MembershipRecursiveHeap_ShouldBoundBothPopulations, operation);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_MembershipRecursiveHeap_ShouldBoundBothPopulations, operation);
             return;
         }
 

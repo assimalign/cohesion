@@ -30,7 +30,7 @@ public enum SqlClientErrorKind
     /// <summary>A frame violated the wire protocol; the connection is broken.</summary>
     ProtocolViolation,
 
-    /// <summary>The server is shutting down or over capacity.</summary>
+    /// <summary>The server is shutting down or over capacity, or the database is offline or cannot open.</summary>
     Unavailable,
 
     /// <summary>A typed row value could not be read as the requested type (client-local).</summary>

@@ -48,7 +48,8 @@ Register one schema per database.
 
 ## What happens at startup
 
-The engine asks for work in registration order. At its turn, `Schema` reads
+A named `Script(name, gql)` runs once. A callback runs at every start. Both
+share the same registration order. At its turn, `Schema` reads
 the current graph type, indexes and ownership. It returns the GQL that will
 bring them into agreement with the declaration. A matching database needs
 no statements. Live sessions can still insert and query data. They cannot
@@ -70,8 +71,9 @@ property. A matching owned POINT index keeps its extent. The graph stays
 OPEN or CLOSED. Named constraints stay in force.
 
 Set `database.Provisioning = GraphProvisioningMode.Verify` to check a deployment.
-The database must exist. If work is pending, the engine refuses the start
-with the number of statements and the first statement. It runs none of them.
+The database must exist. A pending named script stops the build with its name.
+A pending declaration stops it with the number of statements and the first one.
+Verify runs none of them.
 
 ## When a start stops
 
@@ -91,19 +93,113 @@ comparison reads the database afresh.
 
 ### Fill a property before requiring it
 
-Register a `Script` callback **before** `Schema`. Have it return the repair
-statement, for example `MATCH (p:Person) WHERE p.Email IS NULL SET p.Email = 'unknown'`
-if that value is valid for the application. Return an empty list when no
-nodes need repair. The comparison sees the committed repair. A later callback
-cannot help a type change that already failed.
+Put a named script before `Schema`. The script fills the missing values once.
+The declaration then checks the stored nodes. Use each example in place of
+the `graph.AddDatabase` call above. Use these records after the top-level statements.
+
+```csharp
+sealed record Person(string? Name);
+sealed record Place(string Name);
+sealed record Resident(long Age);
+```
+
+```csharp
+graph.AddDatabase("people", database =>
+{
+    database.Script("fill-names", "MATCH (n:Person) WHERE n.Name IS NULL SET n.Name = 'unknown'");
+    database.Schema(schema => schema.Node<Person>("Person", node => node.Required(person => person.Name)));
+});
+```
+
+One script is one GQL statement. Its name and text digest commit with the data.
+A failed script leaves no record. Correct it and retry under the same name.
+After it commits, give a different statement a new name. A new database runs
+every named script on an empty graph too. Use `DROP INDEX prices IF EXISTS`
+when an index might be absent.
+
+A script must fit in `graph.Options.QueryMemoryBudget`. The default is 256 MiB.
+A repair that exceeds the limit fails with CG05020 and changes nothing. Raise
+the option for that start. The required memory depends on the data and the query.
 
 ### Rename a label
 
-For an OPEN graph, declare Town in place of Place. A following script can
-move the data with `MATCH (n:Place) SET n:Town REMOVE n:Place`. This retains
-node identities. Check the endpoint rules before moving labels. If the graph
-must accept both labels during the move, declare both first. Retire the old
-type only after all affected nodes and relationships satisfy the new rules.
+Suppose a VISITS edge goes from Person to Place. Its rule would reject the
+change to Town. Release the graph type, move the label on each node, then
+declare the new endpoint. The nodes and their relationships keep their identities.
+The C# record `Place` has the label `Town`.
+
+```csharp
+graph.AddDatabase("people", database =>
+{
+    database.Script("release-place", "ALTER CURRENT GRAPH TYPE SET {}");
+    database.Script("rename-place", "MATCH (n:Place) SET n:Town REMOVE n:Place");
+    database.Schema(schema =>
+    {
+        schema.Node<Person>("Person", node => node.Required(person => person.Name));
+        schema.Node<Place>("Town", node => node.Required(place => place.Name));
+        schema.Edge("VISITS", "Person", "Town");
+    });
+});
+```
+
+**Cost of `SET {}`.** It clears every rule in the current graph type, including
+ad hoc rules that the declaration will not put back. The declaration checks
+the whole graph when it installs its rules. Named constraints remain in force.
+Each step commits separately. If a later step fails, the earlier steps stand.
+The empty type also works on a fresh database, where dropping a specific
+missing type would fail.
+
+### Change a property's type
+
+For a change from STRING to INT64, release the type before casting Age.
+The declaration uses a `Resident` record with a `long Age` property, so every
+Person needs an Age that converts. The cost of `SET {}` applies here too.
+
+```csharp
+graph.AddDatabase("people", database =>
+{
+    database.Script("release-age", "ALTER CURRENT GRAPH TYPE SET {}");
+    database.Script("convert-age", "MATCH (n:Person) SET n.Age = CAST(n.Age AS INT64)");
+    database.Schema(schema => schema.Node<Resident>("Person", node => node.Property(person => person.Age)));
+});
+```
+
+### Repair a CLOSED graph
+
+Open the graph before the repair and close it after `Schema`. Closing validates
+the resulting graph. Use a separate name for each step. If a repair fails
+after OPEN commits, the graph stays open until the close step succeeds.
+
+For missing names, keep the graph type in place.
+
+```csharp
+graph.AddDatabase("people", database =>
+{
+    database.Script("open-names", "ALTER CURRENT GRAPH TYPE OPEN");
+    database.Script("fill-names", "MATCH (n:Person) WHERE n.Name IS NULL SET n.Name = 'unknown'");
+    database.Schema(schema => schema.Node<Person>("Person", node => node.Required(person => person.Name)));
+    database.Script("close-names", "ALTER CURRENT GRAPH TYPE CLOSED");
+});
+```
+
+For a rename, release the graph type while the graph is open. As above,
+`SET {}` also clears ad hoc rules.
+
+```csharp
+graph.AddDatabase("people", database =>
+{
+    database.Script("open-places", "ALTER CURRENT GRAPH TYPE OPEN");
+    database.Script("release-place", "ALTER CURRENT GRAPH TYPE SET {}");
+    database.Script("rename-place", "MATCH (n:Place) SET n:Town REMOVE n:Place");
+    database.Schema(schema =>
+    {
+        schema.Node<Person>("Person", node => node.Required(person => person.Name));
+        schema.Node<Place>("Town", node => node.Required(place => place.Name));
+        schema.Edge("VISITS", "Person", "Town");
+    });
+    database.Script("close-places", "ALTER CURRENT GRAPH TYPE CLOSED");
+});
+```
 
 ### Give up a declaration
 

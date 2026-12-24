@@ -23,7 +23,8 @@ namespace Assimalign.Cohesion.Database.Graph;
 /// </para>
 /// <para>
 /// <b>The build runs fixed phases</b>, each seeing only what earlier phases produced: (1) the options
-/// are copied and the copy checked, before anything is created; (2) the engine is created and its
+/// are copied and checked and all named scripts are parsed before anything is created;
+/// (2) the engine is created and its
 /// built-in workers start; (3) the <see cref="AddWorker"/> products are attached, then the
 /// <see cref="AddServer(Action{GraphDatabaseServerOptions})"/> and
 /// <see cref="AddServer(Func{GraphDatabaseEngine, DatabaseServer})"/> products (servers are created
@@ -250,6 +251,10 @@ public sealed class GraphDatabaseEngineBuilder
         GraphDatabaseEngineOptions options = _options.Snapshot();
         GraphDatabaseEngine.ValidateOptions(Name, options);
         cancellationToken.ThrowIfCancellationRequested();
+        foreach (var database in _databases)
+        {
+            GraphDeclaredDatabase.ParseScripts(Name, database, options, cancellationToken);
+        }
 
         // Phases 2 and 3: the engine and its built-in workers, then the factories' products. A
         // failure here disposes what the engine and the composition hold.

@@ -3065,13 +3065,15 @@ MaxSessions (100), AuthenticationTimeout (10 seconds), IdleTimeout (30 minutes),
 ShutdownDrainTimeout (30 seconds) and TerminalDrainLinger (two seconds). Authentication and idle
 timers may be infinite; the drain budget and linger must be positive and finite in the runtime timer range. Stop cancels accepts and idle/handshake reads, drains active operations,
 then aborts them when the drain budget expires. Rejected-peer cleanup is tracked through Stop.
-An unset authenticator selects `DatabaseAuthenticator.AllowAll` on loopback or a listener without
-an IP endpoint. A non-loopback TCP listener requires an explicit authenticator at creation (`CK07103`).
+An unset authenticator selects `DatabaseAuthenticator.AllowAll` on loopback or listeners without
+a network address (in-memory, named pipe, Unix domain socket).
+A non-loopback TCP listener requires an explicit authenticator at creation (`CK07103`).
 Readiness is the shared DatabaseServer state after a successful bind. The engine remains owned
 by the composition root; an engine-built server is disposed by that engine.
 
 Each connection binds one database at the shared handshake (A5/R1). Authentication precedes
-opening its engine session. Unknown databases, refused authentication, incompatible shared
+opening its engine session. Only an authenticated peer gets `Unavailable` with the reason an
+existing database cannot open. Unknown databases, refused authentication, incompatible shared
 versions and malformed requests receive coded shared Error frames and close. Ping/Pong and
 Terminate use the shared protocol. Requests cannot select another database or model.
 
@@ -3208,8 +3210,8 @@ JsonElement values. Whole-document results retain JSON values in `DocumentResult
 A lone SELECT * and Put/Get retain exact stored bytes; constructed and other projected values may change whitespace and escape spelling.
 The [client design](../../Assimalign.Cohesion.Database.Documents.Client/docs/DESIGN.md) shows the
 full exchange diagram, API ownership, pool evidence and telemetry. Real server/client tests run
-all advertised clauses and commands on both InMemory and TCP; the NativeAOT consumer and Studio
-smoke independently exercise the transport surface.
+all advertised clauses and commands on both InMemory and TCP; the NativeAOT consumer
+independently exercises the transport surface.
 
 
 ## Phase 29: deferred hosting composition
@@ -3316,7 +3318,7 @@ The engine, database, session and transaction are sealed leaves of the root base
   transaction, so a caller that awaited it before ending the transaction waited until its token
   was canceled. Decision 32 removed them: the session is the one entry point, a collection handle
   is always bound to the session that produced it, and the self-wait, its caveat and its test are
-  gone. Studio already used the session's operations.
+  gone.
 - **Typed surface without casts.** The engine re-exposes `CreateDatabaseAsync`,
   `OpenDatabaseAsync` and `GetDatabasesAsync` typed (`DocumentDatabase`) with `new` members over
   the base's public members; a database re-exposes its `Engine` and `CreateSessionAsync`
@@ -3401,7 +3403,7 @@ The model raises its own events through one internal event source, named for the
 | 2 | `IndexRecoveryStop` | Informational | `database`, `status` (`Success`, or `Error` for a recovery that threw), `durationMilliseconds` (written when the recovery ends, whatever ended it) |
 | 3 | `SessionAccepted` | Verbose, Sessions | engineName, sessionId, activeSessions |
 | 4 | `SessionRejected` | Warning | engineName, reason, activeSessions, maxSessions, suppressedCount |
-| 5 | `HandshakeRefused` | Warning | sessionId, database, principal, code, detail, suppressedCount |
+| 5 | `HandshakeRefused` | Warning | sessionId, database, principal, code, detail (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), suppressedCount |
 | 6 | `HandshakeTimedOut` | Warning | sessionId, timeoutMilliseconds, suppressedCount |
 | 7 | `SessionClosed` | Verbose, Sessions | sessionId, reason, durationMilliseconds |
 | 8 | `SessionProtocolViolation` | Warning | sessionId, exceptionMessage, suppressedCount |

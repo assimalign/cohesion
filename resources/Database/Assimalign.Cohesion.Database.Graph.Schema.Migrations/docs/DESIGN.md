@@ -24,7 +24,7 @@ flowchart LR
 
 A weak table keyed by database builder prevents a second registration.
 `Schema` registers a single `Script` callback. It sees all statements committed
-by earlier callbacks, including data repairs. The engine supplies the ordinary
+by earlier callbacks and named scripts, including data repairs. The engine supplies the ordinary
 session for reading, disposes it, and either applies the list as the declaration
 or refuses pending work in Verify mode.
 
@@ -38,7 +38,7 @@ kind. Constraints never enter the comparison.
 The live definitions and their owners describe all the work that remains.
 Schema statements never delete a node or edge. Even an older program can ask
 for its own declaration again, subject to the data and rules now present.
-There is no version, hash, saved declaration or history table. If the build
+The comparison stores no schema version, hash, declaration or history table. If the build
 stops between commits, the next start compares what actually committed.
 
 ## One change of the graph type
@@ -74,8 +74,13 @@ creates so those names and slots are free. Creates follow declaration order.
 Ad hoc elements and named constraints can still prevent a type change. The
 engine reports the offending rule to the caller.
 
-**Scripts share the database's owner.** A separate `Script` that creates a
-node type, edge type or index outside the declaration makes an owned object.
-The next comparison drops it. A script before `Schema` can therefore lose
-such an object in the same build. Use a live session for an independent
-ad hoc definition.
+**Callback statements act for the declaration.** A separate callback that
+creates a node type, edge type or index beside `Schema` creates an owned
+object. The next comparison drops it if the declaration omits it. That
+comparison can happen in the same build.
+
+A named script also has authority to change owned objects. It preserves
+the owner of a type it changes and creates ad hoc objects. An independent
+index it creates stays unless it conflicts with a declared index. The engine
+records a named script with its statement. That record has no role in the
+schema comparison.

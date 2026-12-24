@@ -147,7 +147,7 @@ internal sealed partial class GraphSchemaExecutor
         var newNodes = type.NodeTypes.ToDictionary(item => item.IdentifyingLabel, StringComparer.Ordinal);
         var newEdges = type.EdgeTypes.ToDictionary(item => item.RelationshipType, StringComparer.Ordinal);
         op.AssertGraphTypePublication();
-        var publication = _database.Catalog.PrepareGraphTypeChange(declaration, records, _session.ActingOwner, alter);
+        var publication = _database.Catalog.PrepareGraphTypeChange(declaration, records, _session.Actor, alter);
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in type.NodeTypes)
         {

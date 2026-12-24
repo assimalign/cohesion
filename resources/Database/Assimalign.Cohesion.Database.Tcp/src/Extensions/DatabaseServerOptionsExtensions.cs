@@ -22,7 +22,7 @@ public static partial class DatabaseServerOptionsExtensions
         /// </exception>
         /// <exception cref="ArgumentException">Thrown when <paramref name="endpoint"/> is not an endpoint URI.</exception>
         /// <exception cref="InvalidOperationException">
-        /// Thrown when the endpoint host is not a literal IP address, <c>localhost</c>, or a wildcard.
+        /// Thrown when the endpoint host is not a literal IP address or <c>localhost</c>.
         /// </exception>
         /// <remarks>
         /// The socket-facing host uses <see cref="Uri.IdnHost"/> by convention, which removes IPv6
@@ -50,7 +50,7 @@ public static partial class DatabaseServerOptionsExtensions
         /// The URI is not an endpoint or the TLS options supply no server certificate (CK07104).
         /// </exception>
         /// <exception cref="InvalidOperationException">
-        /// The host is not a literal IP address, <c>localhost</c> or a wildcard.
+        /// The host is not a literal IP address or <c>localhost</c>.
         /// </exception>
         /// <remarks>
         /// Clients must also use TLS. <see cref="TlsServerOptions.HandshakeTimeout"/> and

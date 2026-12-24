@@ -146,7 +146,7 @@ shared with vector indexes. Nullable coordinate pairs `CartesianMin` and
 `CartesianMax` retain explicit options. Canonical text uses invariant round-trip
 numbers, minimum first, an undirected edge and a parenthesized property.
 The engine supplies defaults, hashes the effective coordinates, validates
-programmatic trees and owns catalog format 11. The [point dialect](DIALECT.md#point-indexes)
+programmatic trees and owns catalog format 12. The [point dialect](DIALECT.md#point-indexes)
 lists refusals and access paths. No reserved word or SEARCH variant is added.
 
 ## Text index grammar (#1644)
@@ -158,7 +158,7 @@ node-only, single-property grammar, name and conditional rules. Unsupported comp
 relationship forms keep CK00001. CreateTextIndex is advertised beside CreateIndex and has
 parser, profile execution, Unicode differential and InMemory/TCP conformance cases. No
 ordinary query-expression layout, lexer keyword or wire encoding changes. Graph DESIGN owns
-posting maintenance, runtime parameter selection and the format 11 catalog check. Text access preserves
+posting maintenance, runtime parameter selection and the format 12 catalog check. Text access preserves
 the anchor node and label selected without text indexes, substituting only an eligible
 label scan after exact and relationship candidates compete. DIALECT records the tie rule.
 
@@ -187,7 +187,7 @@ the typed model contract, deliberately broader than Neo4j's nonempty-node semant
 GraphTypeDdlTests, GqlGraphTypeParserTests and the InMemory/TCP GraphTypeWireTests pin execution,
 canonical reparse, refusal and availability. SHOW renders the complete SET definition with a
 CLOSED suffix for a closed type. DIALECT defines the three SHOW columns, write rules and defaults.
-Catalog format 11 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
+Catalog format 12 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
 with CG06019 before writing. Graph entities use format 6 and SHOW uses existing wire row framing.
 
 Reference grammar: local Neo4j Cypher25Parser.g4:1280-1410 under
@@ -228,6 +228,23 @@ full-text index DDL accept the same four direction spellings with empty endpoint
 and render the undirected pattern. Neo4j's constraint
 grammar is documented at
 `C:/Source/repos/neo4j/neo4j/community/cypher/front-end/parser/v25/parser/src/main/antlr4/org/neo4j/cypher/internal/parser/v25/Cypher25Parser.g4:1202`.
+
+## Parse memory limit
+
+The parser collects all tokens before building the tree. Both stay live together. The token
+loop can therefore reserve space for each token and its share of the tree before copying
+its text. This covers every grammar path, including attempts the parser abandons.
+
+The estimate starts with 256 bytes and the aligned UTF-16 source copy. The first stored
+token reserves 3 KiB for the root, parser tables and initial arrays. Each stored token
+costs two 24-byte slots at list growth and its string. The token kind accounts for the
+nodes, locations and child references it can produce. List slots count twice because a
+growing list can be half empty. Strings and quoted names include their decoded values.
+The estimate includes pattern elements, property maps and clause lists. A `--` comment
+keeps an entry with its start, end and line. Its text stays in the source.
+
+The first charge beyond the allowance ends parsing. The parser releases the token array
+and reports one error. A source that cannot fit is located at the first non-comment token.
 
 ## Parser and expression tree
 

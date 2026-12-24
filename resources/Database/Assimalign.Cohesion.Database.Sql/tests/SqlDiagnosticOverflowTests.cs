@@ -43,8 +43,10 @@ public sealed class SqlDiagnosticOverflowTests
         // One target keeps the 4,097 independent syntax errors below the target-list guard.
         string sql = "SELECT 1 WHERE 1 IN (" + string.Join(",", Enumerable.Repeat("CURRENT_DATE()", 4097)) + ");";
         var expected = new SqlQueryParser().Parse(sql).Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error).ToArray();
+
         // Act
         var parse = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(sql, cancellationToken: TestTimeout.Token()));
+
         // Assert: the original statement error is unchanged; the notice identifies the retained prefix.
         expected.Length.ShouldBe(4097);
         parse.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
@@ -55,7 +57,7 @@ public sealed class SqlDiagnosticOverflowTests
         parse.Diagnostics[^1].Message!.ShouldContain("first 4095 of 4097", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
 
-        // Arrange: an oversized warning sits after a small warning and before another small one.
+        // Arrange: full-length warnings sit between two small ones.
         // Keeping a prefix means the small trailing entry must also be reported as omitted.
         await using var execution = await database.CreateSessionAsync(TestTimeout.Token());
         await execution.ExecuteAsync("CREATE TABLE numbers (id INT);", cancellationToken: TestTimeout.Token());
@@ -64,33 +66,38 @@ public sealed class SqlDiagnosticOverflowTests
         Diagnostic[] warnings =
         [
             new() { Code = "SQLTEST001", Message = "survives", Severity = DiagnosticSeverity.Warning },
-            new() { Code = "SQLTEST002", Message = new string('x', ProtocolDiagnosticsMessage.MaxPayloadLength), Severity = DiagnosticSeverity.Warning },
+            .. Enumerable.Repeat(new Diagnostic { Code = "SQLTEST002", Message = new string('x', 4096), Severity = DiagnosticSeverity.Warning }, 256),
             new() { Code = "SQLTEST003", Message = "omitted", Severity = DiagnosticSeverity.Warning },
         ];
         session.ExecuteResultOverride = () => new DiagnosticOverflowResult(rows, warnings);
+
         // Act
         var success = await connection.QueryAsync("SELECT 7;", cancellationToken: TestTimeout.Token());
+
         // Assert
         success.Count.ShouldBe(1);
         success[0].GetInt32(0).ShouldBe(7);
-        success.Diagnostics.Count.ShouldBe(2);
+        success.Diagnostics.Count.ShouldBe(256);
         success.Diagnostics[0].Code.ShouldBe("SQLTEST001");
         success.Diagnostics[^1].Code.ShouldBe("CK07001");
-        success.Diagnostics[^1].Message!.ShouldContain("first 1 of 3", Case.Sensitive);
+        success.Diagnostics[^1].Message!.ShouldContain("first 255 of 258", Case.Sensitive);
         new ProtocolDiagnosticsMessage(success.Diagnostics).Encode().Length.ShouldBeLessThanOrEqualTo(ProtocolDiagnosticsMessage.MaxPayloadLength);
 
-        // Act: a single 1 MiB warning leaves only the bounded notice.
+        // Act: a single long warning fits with its truncation marker.
         var singleRows = (DatabaseResultSet)await execution.ExecuteAsync("SELECT id FROM numbers;", cancellationToken: TestTimeout.Token());
-        session.ExecuteResultOverride = () => new DiagnosticOverflowResult(singleRows, [warnings[1]]);
+        session.ExecuteResultOverride = () => new DiagnosticOverflowResult(singleRows,
+            [new Diagnostic { Code = "SQLTEST002", Message = new string('x', ProtocolDiagnosticsMessage.MaxPayloadLength), Severity = DiagnosticSeverity.Warning }]);
         var single = await connection.QueryAsync("SELECT 7;", cancellationToken: TestTimeout.Token());
+
         // Assert
         single.Count.ShouldBe(1);
-        single.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK07001");
-        single.Diagnostics[0].Message!.ShouldContain("first 0 of 1", Case.Sensitive);
+        single.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("SQLTEST002");
+        single.Diagnostics[0].Message.ShouldBe(new string('x', 4096) + " [truncated]");
 
         // Act: oversized failure diagnostics must keep the original error code and message, too.
         session.ExecuteResultOverride = () => throw new DatabaseException("Original failure", warnings);
         var failure = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync("SELECT 7;", cancellationToken: TestTimeout.Token()));
+
         // Assert
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.Message.ShouldBe("Original failure");

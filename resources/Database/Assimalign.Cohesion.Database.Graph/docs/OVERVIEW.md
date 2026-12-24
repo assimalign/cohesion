@@ -73,7 +73,7 @@ ALTER CURRENT GRAPH TYPE sets the node and edge rules for implied labels, scalar
 NOT NULL and directed endpoints. SHOW CURRENT GRAPH TYPE returns the canonical declaration.
 A type
 starts OPEN. Closing it validates all stored elements and then refuses undeclared data and token
-discovery. Reopening takes effect without a data scan. A refused close leaves the type OPEN. The catalog accepts format 11. `AddGraphEngine(name, graph => ...)` captures
+discovery. Reopening takes effect without a data scan. A refused close leaves the type OPEN. The catalog accepts format 12. `AddGraphEngine(name, graph => ...)` captures
 construction through `IDatabaseApplicationBuilder` and returns that builder. At Build the callback
 configures the sealed `GraphDatabaseEngineBuilder`: its `Options` (copied at build), the databases
 it declares with `AddDatabase`, a
@@ -136,35 +136,51 @@ GQL linear composition executes LET, FILTER, FOR/UNWIND, RETURN ... NEXT and Cyp
 
 ## Declare a database
 
-Use [Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md) to declare
-nodes, edges and indexes in C# with `database.Schema(...)`. The build compares the
-declaration with the live database at the callback's place in the script order.
-
-The build opens `shop` or creates it, then asks the callback for work. This example checks
-the index name in the fourth column of `SHOW INDEXES`.
+Use `Script(name, gql)` for a data change that belongs to one version of a program.
+Use `Script(callback)` to compute work from the live graph at every start. The build
+runs both in registration order. Here the callback sees the repaired prices. It checks
+the index name in the fourth column of `SHOW INDEXES`. Pass the root directory as the
+first argument.
 
 ```csharp
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph;
 
 var builder = GraphDatabaseEngine.CreateBuilder("inventory");
-builder.AddDatabase("shop", database => database.Script(async (session, token) =>
+builder.Options.RootPath = args[0];
+builder.AddDatabase("shop", database =>
 {
-    await using var indexes = (DatabaseResultSet)await session.ExecuteAsync(
-        "SHOW INDEXES", cancellationToken: token);
-    await foreach (var row in indexes.GetRowsAsync(token))
+    database.Script("fill-prices", "MATCH (n:Item) WHERE n.price IS NULL SET n.price = 0");
+    database.Script(async (session, token) =>
     {
-        if (row.GetValue(3) is "prices") { return []; }
-    }
-    return ["CREATE INDEX prices FOR (n:Item) ON (n.price)"];
-}));
+        await using var indexes = (DatabaseResultSet)await session.ExecuteAsync(
+            "SHOW INDEXES", cancellationToken: token);
+        await foreach (var row in indexes.GetRowsAsync(token))
+        {
+            if (row.GetValue(3) is "prices") { return []; }
+        }
+        return ["CREATE INDEX prices FOR (n:Item) ON (n.price)"];
+    });
+});
 await using var engine = await builder.BuildAsync();
 ```
 
-By default the build applies each statement before asking the next callback. Set
-`database.Provisioning = GraphProvisioningMode.Verify` to require the database to exist
-and every callback to return an empty list. A declared database cannot be dropped through
-its engine. See [database provisioning](DESIGN.md#provisioning-declared-databases).
+Each name identifies one statement in this database. Names are case-sensitive and
+at most 128 characters long. A successful script commits with its record. It stays
+recorded even if you omit it from a build. To change the text, register a new name.
+Only line endings can differ. The build also runs pending scripts on a new, empty
+graph. Use `DROP INDEX prices IF EXISTS` when the index might be absent.
+
+[Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
+registers `database.Schema(...)` as a callback. Put data repairs before it.
+A script must fit in `Options.QueryMemoryBudget` (256 MiB by default). Parsing its text has
+a separate allowance of one quarter of that budget, with a floor of 1 MiB. For a large repair
+that fails during parsing (CG05034) or execution (CG05020), raise this option for that start.
+
+Apply opens or creates the database. `GraphProvisioningMode.Verify` requires it
+to exist, all named scripts to match their records, and every callback to return
+an empty list. A declared database cannot be dropped through its engine.
+See [database provisioning](DESIGN.md#provisioning-declared-databases).
 
 ## Catalog component
 

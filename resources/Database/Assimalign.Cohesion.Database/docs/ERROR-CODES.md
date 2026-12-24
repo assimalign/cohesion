@@ -81,8 +81,9 @@ immediately. The 30-second test timeout names the file and last error.
 | CK07002 | Transaction status refusal |
 | CK07101 | TCP listener host/address refusal |
 | CK07102 | HTTP health listener bind failure; structured diagnostic retains the socket cause |
-| CK07103 | A model server has a non-loopback TCP endpoint and no explicit authenticator |
+| CK07103 | A listener reports a non-loopback IP address or a DNS name without an explicit authenticator |
 | CK07104 | A TCP listener requires TLS but its options supply no server certificate |
+| CK07105 | The bound listener still reports a file handle. Hand over a listening TCP or Unix domain socket |
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |
@@ -625,8 +626,9 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG03014 | Constraints — a data write under a CLOSED graph type requires a new token, leaves a node without a matching node type, or leaves an undeclared label, relationship type or property on an element |
 | CG03015 | Unknown full-text analyzer |
 | CG03016 | Verify cannot open the declared database because it is missing or creation did not finish |
-| CG03017 | A script returned pending statements in Verify mode |
-| CG03018 | A script returned no list, a null or blank entry, or a statement left a transaction open |
+| CG03017 | Verify found a pending named script or a callback returned statements |
+| CG03018 | A named script controls a transaction or savepoint, a callback returned no list or a null or blank entry, or a statement left a transaction open |
+| CG03019 | A named Graph script already ran with different text. Register the new statement under a new name |
 | CG03101 | Graph schema declaration — duplicate node label, relationship type or index name, missing edge endpoint, or unsupported property type |
 | CG04007 | Transactions/locking |
 | CG04022 | Transactions/locking |
@@ -649,11 +651,12 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05031 | Internal statement lookup unexpectedly lacks its key; original cause is retained |
 | CG05032 | EXCEPT or INTERSECT retained frames/rows/hash state exceeds the statement memory budget |
 | CG05033 | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
+| CG05034 | Estimated GQL parse memory exceeds the configured byte limit |
 | CG06006 | Storage/durability — storage or index failure, including denied access and storage going offline during creation. Also reports malformed catalog records, including unknown owner bytes, invalid point extents and invalid vector dimensions or similarities |
 | CG06012 | Storage/durability — storage went offline during open or while the database was in use |
 | CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
 | CG06018 | Storage/durability |
-| CG06019 | Format — the graph catalog record version differs from 11. Recreate the database. |
+| CG06019 | Format — the graph catalog record version differs from 12. Recreate the database. |
 | CG07005 | Protocol or transport error including malformed typed values and invalid result headers |
 | CG08021 | Configuration |
 | CG09019 | Lifecycle |
@@ -769,6 +772,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CD05021 | Statement planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open (#1803) | — |
 | CD05023 | Multiple MERGE INSERT actions select the same destination key (#1804) | — |
 | CD05024 | Replaying frames for registered aggregates or volatile aggregate arguments visits more than 1,000,000 members across the statement (#1805) | — |
+| CD05025 | Estimated OQL parse memory exceeds the configured byte limit | — |
 | CD07001 | Session belongs to another database | — |
 | CD09001 | Collection handle is stale | — |
 | CB01001 | Container is absent | — |
@@ -805,6 +809,7 @@ failures use the binding category; return-type failures use the value category.
 | CV02017 | A key-value parameter, function argument or declaration uses a dense vector, spatial value or SQL array | — |
 | CV05003 | Key-value application function callback failed | — |
 | CV05004 | An entry would exceed the transaction undo ledger limit of 64 MiB. Commit in smaller transactions | — |
+| CV05005 | Estimated command parse memory exceeds 64 MiB | — |
 
 ## Planar operations
 

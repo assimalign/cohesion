@@ -10,8 +10,9 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database;
-using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Internal;
+using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
@@ -105,6 +106,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
         : base(name, EngineModel.Graph, options.WorkerFailureWindow, options.WorkerFailureMinimumPasses, options.TimeProvider)
     {
         _options = options;
+        ParserOptions = options.CreateParserOptions();
         Functions = functions;
         JournalSizeLimit = DatabaseWorkerLimits.GetJournalSizeLimit(options.JournalSizeLimit, options.CheckpointJournalSize);
         _rootPath = options.StorageStrategy is null && options.RootPath is { IsEmpty: false } root ? Path.GetFullPath(root) : null;
@@ -146,6 +148,9 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
     public GraphFunctionCatalog Functions { get; }
 
     internal GraphDatabaseEngineOptions EngineOptions => _options;
+
+    // The engine budget is fixed at construction. Sessions share the options, never the parser.
+    internal QueryParserOptions ParserOptions { get; }
 
     /// <summary>
     /// Gets the journal size limit the checkpointer applies, resolved from

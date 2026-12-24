@@ -279,7 +279,7 @@ public sealed class QueryTests
     }
 
     /// <summary>
-    /// Pins Studio's graph path formatting and its refused-left-arrow continuation regression.
+    /// Pins the graph path formatting and the refused-left-arrow continuation regression.
     /// </summary>
     /// <returns>The end-to-end Graph check.</returns>
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Execute: GQL should render paths and continue after a refused arrow")]

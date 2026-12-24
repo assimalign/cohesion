@@ -32,6 +32,7 @@ internal static class SchemaSmoke
             builder.AddDatabase("people", database =>
             {
                 database.Provisioning = mode;
+                database.Script("founder", "INSERT (:Person {Name: 'Ada'})");
                 database.Schema(schema =>
                 {
                     schema.Node<Person>("Person", node =>
@@ -46,6 +47,16 @@ internal static class SchemaSmoke
             await using var engine = await builder.BuildAsync(cancellationToken);
             var graph = await engine.OpenDatabaseAsync("people", cancellationToken);
             await using var session = await graph.CreateSessionAsync(cancellationToken);
+            await using (var people = (DatabaseResultSet)await session.ExecuteAsync(
+                "MATCH (n:Person) RETURN n.Name", cancellationToken: cancellationToken))
+            {
+                int count = 0;
+                await foreach (var person in people.GetRowsAsync(cancellationToken))
+                {
+                    if (person.GetValue(0) is "Ada") { count++; }
+                }
+                if (count != 1) { throw new InvalidOperationException("Expected one founder."); }
+            }
             await using var result = (DatabaseResultSet)await session.ExecuteAsync(
                 "SHOW OBJECT OWNERSHIP", cancellationToken: cancellationToken);
             int found = 0;

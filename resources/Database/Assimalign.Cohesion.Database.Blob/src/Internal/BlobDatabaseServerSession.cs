@@ -308,9 +308,19 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            BlobDatabase? database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
+            BlobDatabase? database = null;
+            DatabaseException? openFailure = null;
+            try
+            {
+                database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
+            }
+            catch (DatabaseException exception)
+            {
+                // Only an authenticated peer may learn why an existing database cannot open.
+                openFailure = exception;
+            }
 
-            if (database is null)
+            if (database is null && openFailure is null)
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseNotFound, startup.Database), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -351,6 +361,12 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
+            if (database is null)
+            {
+                await RefuseHandshakeAsync(openFailure!, startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
+
             // A database a worker of the engine is failing on is refused, with its code, until the
             // failure ends or the engine gives up on it; the engine's other databases are served
             // (owner decision 42). Checked after authentication, as the offline refusal is, so an
@@ -371,8 +387,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
             {
                 // The database went offline after a failed durable flush (#1243): every session is
                 // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, exception.Message, startup.Database, startup.Principal,
-                    DatabaseWire.PrepareDiagnostics(exception.Diagnostics)).ConfigureAwait(false);
+                await RefuseHandshakeAsync(exception, startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
             }
 
@@ -761,6 +776,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
     /// Resolves the startup-requested database on the server's one engine:
     /// already-open databases first, then an open attempt.
     /// </summary>
+    /// <exception cref="DatabaseException">The engine refused to open the database.</exception>
     private async ValueTask<BlobDatabase?> ResolveDatabaseAsync(string name, CancellationToken cancellationToken)
     {
         if (_engine.TryGetDatabase(name, out var open))
@@ -787,7 +803,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
     }
 
     private ValueTask WriteErrorAsync(ProtocolErrorCode code, string message, CancellationToken cancellationToken)
-        => WriteFrameAsync(ProtocolMessageType.Error, new ProtocolErrorMessage(code, message).Encode(), cancellationToken);
+        => WriteFrameAsync(ProtocolMessageType.Error, DatabaseWire.EncodeError(code, message), cancellationToken);
 
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.
@@ -826,6 +842,18 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
         _closeReason = BlobDatabaseEventSource.CloseReason.HandshakeRefused;
         BlobDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
         return TryWriteErrorAsync(code, detail, diagnostics);
+    }
+
+    /// <summary>
+    /// Refuses the handshake of an authenticated peer because its database cannot be used. The event
+    /// keeps the engine's whole message; the peer gets it without the details of the server's files.
+    /// </summary>
+    private ValueTask RefuseHandshakeAsync(DatabaseException refusal, string database, string principal)
+    {
+        _closeReason = BlobDatabaseEventSource.CloseReason.HandshakeRefused;
+        BlobDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.Unavailable, refusal.Message);
+        string message = DatabaseWire.PrepareRefusal(refusal, database, out var diagnostics);
+        return TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics);
     }
 
     /// <summary>

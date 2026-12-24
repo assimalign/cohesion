@@ -13,6 +13,7 @@
 		<Compile Include="$(CohesionRepositoryDirectory)build\TestSupport\EventSourceRecorder.cs" Link="Shared\EventSourceRecorder.cs" />
 	</ItemGroup>
 	<PropertyGroup>
+		<GenerateProgramFile>false</GenerateProgramFile>
 		<RootNamespace>Assimalign.Cohesion.Database.KeyValuePair.Tests</RootNamespace>
 		<OutputType>Exe</OutputType>
 		<IsPackable>false</IsPackable>

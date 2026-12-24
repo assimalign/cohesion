@@ -87,7 +87,7 @@ public sealed class GraphCatalogTests
         if (relationship) { await database.Catalog.SaveRelationshipTypeAsync(new(id, "Owned"), create); }
         else { await database.Catalog.SaveLabelAsync(new(id, "Owned"), create); }
         await database.Catalog.CreateConstraintAsync(new(id, "required", "name", null), create, default,
-            null, null, DatabaseObjectOwner.Schema);
+            null, null, GraphSchemaActor.Declaration);
         await database.Coordinator.CommitAsync(create);
         var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
 
@@ -274,7 +274,7 @@ public sealed class GraphCatalogTests
         await database.Coordinator.CommitAsync(create);
         var stale = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         var marker = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        await database.Catalog.SaveIndexAsync(new(label.Id, "by_age", "age"), marker, actor: DatabaseObjectOwner.Schema);
+        await database.Catalog.SaveIndexAsync(new(label.Id, "by_age", "age"), marker, actor: GraphSchemaActor.Declaration);
         await database.Coordinator.CommitAsync(marker);
 
         // Act

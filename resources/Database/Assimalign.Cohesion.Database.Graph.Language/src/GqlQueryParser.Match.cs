@@ -235,7 +235,7 @@ public sealed partial class GqlQueryParser
         if (value is GqlListExpression or GqlMapExpression or GqlPatternComprehensionExpression or GqlListComprehensionExpression or GqlListSliceExpression)
         {
             var location = value.Location ?? Span(Current, Current);
-            _diagnostics.Add(new Diagnostic
+            AddDiagnostic(new Diagnostic
             {
                 Code = "CK00001", Severity = DiagnosticSeverity.Error, Location = DiagnosticLocation.Absolute,
                 Message = value is GqlMapExpression ? ErrorMessages.MapPropertyUnsupported : ErrorMessages.ListPropertyUnsupported,

@@ -4827,8 +4827,8 @@ Unicode scalar semantics, temporal normalization and the recorded PG deviations.
 ## Functions (E2)
 
 Applications can package a set of registrations in a C# extension on
-`SqlDatabaseEngineBuilder`, as Studio does for its scalar and aggregate. The application
-compiles these registrations into its executable, including under NativeAOT.
+`SqlDatabaseEngineBuilder`. The application compiles these registrations into its
+executable, including under NativeAOT.
 
 The engine's scalar and aggregate functions form one public family. An
 application's function and `UPPER` are registered, resolved, called and coded the same
@@ -8370,7 +8370,8 @@ listener. Listener ownership therefore transfers to the server when start is
 attempted. Stop is terminal: restart symmetry is a fresh server with a fresh
 listener, never reuse of the disposed pair.
 An unset `options.Authenticator` selects `DatabaseAuthenticator.AllowAll` on loopback
-or a listener without an IP endpoint. A non-loopback TCP listener requires an
+or listeners without a network address (in-memory, named pipe, Unix domain socket).
+A non-loopback TCP listener requires an
 explicit authenticator at server creation (`CK07103`). The engine is likewise
 owned by the composition root: engines are data machines (create → use →
 dispose), and the server never disposes its engine.
@@ -8402,14 +8403,12 @@ record moves with the machinery):
   `UnsupportedVersion` and a close; the server then speaks
   `ProtocolVersion.Current` (minors are additive by the protocol's contract, so
   no per-minor branching yet).
-- **Database binding** resolves on the server's one engine: already-open
-  databases first (`TryGetDatabase`), then an open attempt; an exact
-  `DatabaseNotFoundException` → wire `DatabaseNotFound` and close. A database
-  the format gate refuses (`SqlDataStorageFormatException`, #1099) → wire
-  `Unavailable` carrying the engine's refusal message and close, so a remote
-  client learns the format found, the format supported and the remedy; the
-  message is engine-authored and names only the database the client asked for.
-  Other open failures propagate to the handshake's internal-error path. (The pre-per-model
+- **Database binding** checks `TryGetDatabase` on the server's engine, then tries to
+  open the database. A `DatabaseNotFoundException` gets `DatabaseNotFound` and a close.
+  For any other `DatabaseException` on open, including a format refusal (#1099), the
+  server authenticates the peer first. A successful authentication gets `Unavailable`
+  with the engine's reason and diagnostics, stripped of file-operation details.
+  Unexpected exceptions take the internal-error path. (The pre-per-model
   server probed a *list* of engines in registration order; one engine per server
   removed that ambiguity.)
 - **Authenticate exchange (MVP):** the challenge frame carries no payload (the
@@ -10123,7 +10122,7 @@ bounded peer-sent names) are in the area's
 | --- | --- | --- | --- | --- |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -10195,10 +10194,9 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 `ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
 the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database on a refused
-data-storage format (#1099) or offline (#1243). `SessionFaulted` is the catch-all that used to
-leave only an internal-error frame; the handshake timeout and the session-close failure were
-silent before.
+`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database that cannot
+open or is offline (#1243). `SessionFaulted` is the catch-all that used to leave only an
+internal-error frame; the handshake timeout and the session-close failure were silent before.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`
@@ -12919,7 +12917,7 @@ CTE definitions and references share one identity map; cached view plans are nev
 
 SqlDatabaseEngineOptions.StatementMemoryBudget is a positive byte count, default 67108864
 (64 MiB), snapshotted with engine options. The engine supplies this value, or 1 MiB when the
-budget is smaller, as SqlQueryParserOptions.ParseMemoryLimit for SQL text. The floor lets a
+budget is smaller, as QueryParserOptions.ParseMemoryLimit for SQL text. The floor lets a
 statement parse under a grant that execution then refuses. Parsing can refuse with CS05114
 before execution. Caller-parsed requests have already used the caller's allowance.
 Execution has a separate grant of the same size. It bounds concurrently retained hash builds in one
@@ -13284,7 +13282,7 @@ a type whose base supplies both debugger attributes inherits that view.
 Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
 or materialize lazy results. The additions are debugger metadata and nested helper types; existing
 instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK and Studio source are outside this rule's scope.
+not change. SDK source is outside this rule's scope.
 
 The function argument view snapshots only Count; the function context view snapshots only
 TransactionTimestamp. Neither view retains a ref struct, span, context, or cancellation token.

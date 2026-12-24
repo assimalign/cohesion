@@ -106,11 +106,11 @@ public sealed partial class DatabaseContractTests
         error.InnerException.ShouldBeSameAs(cause);
     }
 
-    private static async Task<StorageOfflineException> OfflineFailureAsync(bool written)
+    private static async Task<StorageOfflineException> OfflineFailureAsync(bool written, IOException? cause = null)
     {
         await using var engine = await CreateBuilder().BuildAsync(CancellationToken.None);
         var database = await engine.CreateDatabaseAsync("source", CancellationToken.None);
-        database.DataStorage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, "Interrupted.", new IOException()).ShouldBeTrue();
+        database.DataStorage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, "Interrupted.", cause ?? new IOException()).ShouldBeTrue();
         var offline = database.DataStorage.OfflineError.ShouldNotBeNull();
         return written ? StorageOfflineException.CommitUnconfirmed(offline) : offline;
     }

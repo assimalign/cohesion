@@ -102,9 +102,9 @@ public sealed class SqlParseMemoryLimitTests
     [InlineData("parentheses", "CS00006")]
     public async Task Parse_MaximumFrame_ShouldBoundAllocation(string shape, string code)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, 256 * 1024 * 1024, Parse_MaximumFrame_ShouldBoundAllocation, shape, code);
+            await HeapProcess.RunAsync(_output, 256 * 1024 * 1024, Parse_MaximumFrame_ShouldBoundAllocation, shape, code);
             return;
         }
 
@@ -305,9 +305,9 @@ public sealed class SqlParseMemoryLimitTests
     public async Task Parse_RepeatedUnit_ShouldRefuseWithinAllocationLimit(
         string shape, string prefix, string unit, string suffix, string code = "CS05114")
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, 256 * 1024 * 1024, Parse_RepeatedUnit_ShouldRefuseWithinAllocationLimit,
+            await HeapProcess.RunAsync(_output, 256 * 1024 * 1024, Parse_RepeatedUnit_ShouldRefuseWithinAllocationLimit,
                 shape, prefix, unit, suffix, code);
             return;
         }

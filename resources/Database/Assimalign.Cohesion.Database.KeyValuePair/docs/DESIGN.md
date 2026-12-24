@@ -586,6 +586,16 @@ gauge but contributes no begin, commit or rollback rate and emits no Verbose ker
 events, including during disposal. Read-only pins append no lifecycle records (#1280).
 Statement-snapshot registration without kernel contexts remains a follow-up.
 
+## Parse memory limit
+
+Before splitting the command, the parser counts the same white-space-delimited words as
+`String.Split`. Each word costs two strings for the word and a temporary parameter name,
+plus two references for the split array and bound arguments. A one-character word costs
+64 bytes. Longer words cost less per character, so the scan can be skipped when even
+64 bytes per character fits. Exceeding 64 MiB gives `CV05005`. Argument count has no separate
+limit. The decoder checks that the frame has room for both lengths of every parameter
+before reserving its dictionary.
+
 ## Typed execution and the wire command grammar
 
 Keys and values are binary. Scalar functions accept `byte[]` and compatible
@@ -1463,7 +1473,7 @@ bounded peer-sent names) are in the area's
 | 15 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -1492,9 +1502,9 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 `ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
 the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` an offline database
-(#1243). `SessionFaulted` is the catch-all that used to leave only an internal-error frame; the
-handshake timeout and the session-close failure were silent before.
+`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database that cannot
+open or is offline (#1243). `SessionFaulted` is the catch-all that used to leave only an
+internal-error frame; the handshake timeout and the session-close failure were silent before.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`

@@ -268,9 +268,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("yield", true)]
     public Task ExecuteAsync_JoinFixCombinedHeap_ShouldUseOneAllowance(string shape, bool cold)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            return SqlHeapProcess.RunAsync(_output, ExecuteAsync_JoinFixCombinedHeap_ShouldUseOneAllowance, shape, cold);
+            return HeapProcess.RunAsync(_output, ExecuteAsync_JoinFixCombinedHeap_ShouldUseOneAllowance, shape, cold);
         }
         return MeasureCombinedJoinHeapAsync(shape, cold);
     }

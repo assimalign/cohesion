@@ -559,6 +559,8 @@ public sealed class SqlDataStorageFormatTests : IDisposable
 
         // Act
         await client.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, testDatabase, "tester").Encode());
+        await client.ExpectAsync(ProtocolMessageType.Authenticate);
+        await client.SendAsync(ProtocolMessageType.AuthenticateResponse);
 
         // Assert: the engine's actionable refusal, not an opaque internal error,
         // and the session closes.

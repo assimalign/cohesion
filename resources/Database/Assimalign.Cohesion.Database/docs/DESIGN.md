@@ -224,6 +224,15 @@ the cause. Once the condition is resolved, a fresh create can report an unfinish
 with its own remedy. Reopening lets recovery decide which commits survived. The distinction
 between a refused statement and an unconfirmed commit applies to work on a published database.
 
+At login, a missing database gets `DatabaseNotFound`. For any other `DatabaseException` on
+open, or an offline refusal when creating the session, the server sends `Unavailable` and
+the engine's diagnostics only after authentication succeeds. A failed authentication reveals
+no reason for the refusal. The server removes the text of each `IOException` and
+`UnauthorizedAccessException` from the client's message and diagnostics because the runtime
+can include a server path. The in-process exception and the `DatabaseOperationFailed` event
+keep the full open failure. `HandshakeRefused` records the server's message with file details,
+subject to its 1024-character limit.
+
 ## Storage corruption (#1160)
 
 Storage corruption is `CK06003` (#1160). The engine translates a
@@ -465,7 +474,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     the close in flight, and the engines' drop and offline reopen call `Dispose` under the leaf's
     lock, so every await from a leaf's `DisposeAsyncCore` down to the storage streams uses
     `ConfigureAwait(false)` (`Storage.DisposeAsync` and `StorageStream.DisposeAsync` included).
-    One continuation posted to a UI context (Studio is MAUI) would deadlock a drop made on that
+    One continuation posted to a desktop program's UI context would deadlock a drop made on that
     thread while a holder's close runs.
   - **A stalled close stalls the engine's registry.** A drop and an offline reopen wait for a
     holder's close while holding the leaf's lock, as the drop's own close always did. A close that
@@ -1659,19 +1668,25 @@ listener. The server binds, drains and disposes the listener. Multiple servers n
 addresses. A duplicate bind reports `AddressAlreadyInUse`, and host startup rolls back the bind
 that succeeded.
 
-All five constructors call `DatabaseServerOptions.ValidateCommon` on the snapshot
-before resolving a null authenticator to `DatabaseAuthenticator.AllowAll`. A duplex
-listener exposes its configured address before binding, including through a connection
-layer. When that address is an `IPEndPoint`, `IPAddress.IsLoopback` determines whether
-the default is allowed. A wildcard or any other non-loopback IP without an explicit
-authenticator raises `DatabaseException` with [CK07103](ERROR-CODES.md#kernel).
-Non-IP endpoints retain the default. The snapshot keeps the original listener,
-so each server revalidates it immediately before binding in case the address changed.
+All five servers call `DatabaseServerOptions.ValidateCommon` at creation, immediately
+before binding and immediately after binding. The options snapshot retains the listener,
+whose address can change before bind. An inherited socket reveals its address only when
+the listener adopts it. The TLS layer forwards that address.
 
-`DatabaseServer.EndPoint` is null until the listener binds. Each model calls the protected,
-non-virtual `SetEndPoint` once after `BindAsync` succeeds and before accepting connections.
-Hosting can then read the actual address, including the port the OS assigned to a TCP listener
-configured with port zero. The setter rejects null and a second assignment. The address remains
+An unset authenticator selects `DatabaseAuthenticator.AllowAll` on IP loopback
+(`IPAddress.IsLoopback`) and on listeners without a network address (in-memory, named
+pipe, Unix domain socket). A non-loopback `IPEndPoint` or any `DnsEndPoint` requires
+an explicit authenticator. Otherwise the server refuses it with
+[CK07103](ERROR-CODES.md#kernel). A DNS name alone cannot establish loopback.
+
+After binding, `DatabaseServer.SetEndPoint` refuses a remaining `FileHandleEndPoint`
+with [CK07105](ERROR-CODES.md#kernel), even with an authenticator. Hand over a listening
+TCP or Unix domain socket. If an address check fails during startup, the server disposes
+the listener and stays stopped with a null `EndPoint`.
+
+The server records the bound address once, before accepting connections. Hosting can
+read `DatabaseServer.EndPoint` to find the port assigned to a TCP listener configured
+with port zero. The setter rejects null and a second assignment. The address remains
 available after the server stops.
 
 ## Shared server options and TCP composition (#1391, D7 B)

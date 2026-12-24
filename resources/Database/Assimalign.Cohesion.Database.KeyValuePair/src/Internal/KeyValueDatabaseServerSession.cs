@@ -310,9 +310,19 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            KeyValueDatabase? database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
+            KeyValueDatabase? database = null;
+            DatabaseException? openFailure = null;
+            try
+            {
+                database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
+            }
+            catch (DatabaseException exception)
+            {
+                // Only an authenticated peer may learn why an existing database cannot open.
+                openFailure = exception;
+            }
 
-            if (database is null)
+            if (database is null && openFailure is null)
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseNotFound, startup.Database), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -353,6 +363,12 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
+            if (database is null)
+            {
+                await RefuseHandshakeAsync(openFailure!, startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
+
             try
             {
                 _databaseSession = await database.CreateSessionAsync(handshakeSource.Token).ConfigureAwait(false);
@@ -361,8 +377,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
             {
                 // The database went offline after a failed durable flush (#1243): every session is
                 // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, exception.Message, startup.Database, startup.Principal,
-                    DatabaseWire.PrepareDiagnostics(exception.Diagnostics)).ConfigureAwait(false);
+                await RefuseHandshakeAsync(exception, startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
             }
 
@@ -576,6 +591,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
     /// Resolves the startup-requested database on the server's one engine:
     /// already-open databases first, then an open attempt.
     /// </summary>
+    /// <exception cref="DatabaseException">The engine refused to open the database.</exception>
     private async ValueTask<KeyValueDatabase?> ResolveDatabaseAsync(string name, CancellationToken cancellationToken)
     {
         if (_engine.TryGetDatabase(name, out var open))
@@ -616,7 +632,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 await WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken).ConfigureAwait(false);
             }
         }
-        await WriteFrameAsync(ProtocolMessageType.Error, new ProtocolErrorMessage(code, message).Encode(), cancellationToken).ConfigureAwait(false);
+        await WriteFrameAsync(ProtocolMessageType.Error, DatabaseWire.EncodeError(code, message), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -651,11 +667,23 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
     /// Refuses the handshake: records why the session ends, writes the <c>HandshakeRefused</c>
     /// event, and sends the coded error frame (best effort).
     /// </summary>
-    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal, byte[]? diagnostics = null)
+    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal)
     {
         _closeReason = KeyValueDatabaseEventSource.CloseReason.HandshakeRefused;
         KeyValueDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
-        return TryWriteErrorAsync(code, detail, diagnostics);
+        return TryWriteErrorAsync(code, detail);
+    }
+
+    /// <summary>
+    /// Refuses the handshake of an authenticated peer because its database cannot be used. The event
+    /// keeps the engine's whole message; the peer gets it without the details of the server's files.
+    /// </summary>
+    private ValueTask RefuseHandshakeAsync(DatabaseException refusal, string database, string principal)
+    {
+        _closeReason = KeyValueDatabaseEventSource.CloseReason.HandshakeRefused;
+        KeyValueDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.Unavailable, refusal.Message);
+        string message = DatabaseWire.PrepareRefusal(refusal, database, out var diagnostics);
+        return TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics);
     }
 
     /// <summary>

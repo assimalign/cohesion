@@ -790,6 +790,23 @@ The [dialect](DIALECT.md#key-join-and-nest-1732-oq-j1) records scalar/unknown ke
 star shape, paging, cache/budget defaults and pinned SQL++ references. OqlKeyJoinParserTests,
 keyword disposition and the engine's profile-driven conformance corpus cover the four capabilities.
 
+## Parse memory limit
+
+The parser collects all tokens before building the tree. Both stay live together. The token
+loop can therefore reserve space for each token and its share of the tree before copying
+its text. This covers every grammar path, including attempts the parser abandons.
+
+The estimate starts with 256 bytes and the aligned UTF-16 source copy. The first stored
+token reserves 3 KiB for the root, parser tables and initial arrays. Each stored token
+costs two 24-byte slots at list growth and its string. The token kind accounts for the
+nodes, locations and child references it can produce. List slots count twice because a
+growing list can be half empty. Strings and quoted names include their decoded values.
+The estimate includes the comprehension and call-pair tables. Numeric literals include a
+copy of the digits for the JSON value. Comments borrow the source span.
+
+The first charge beyond the allowance ends parsing. The parser releases the token array
+and reports one error. A source that cannot fit is located at the first non-comment token.
+
 ## Grammar, statement, and expression trees
 
 ```text

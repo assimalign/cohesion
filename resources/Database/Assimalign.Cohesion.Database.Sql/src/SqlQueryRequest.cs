@@ -5,6 +5,7 @@ using System.Linq;
 namespace Assimalign.Cohesion.Database.Sql;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -90,7 +91,7 @@ public sealed class SqlQueryRequest : DatabaseRequest
     /// <summary>
     /// Parses SQL text into a request with the given parser options. To match a session,
     /// use the engine's <see cref="SqlDatabaseEngineOptions.ExpressionNestingLimit"/> and set
-    /// <see cref="SqlQueryParserOptions.ParseMemoryLimit"/> to its
+    /// <see cref="QueryParserOptions.ParseMemoryLimit"/> to its
     /// <see cref="SqlDatabaseEngineOptions.StatementMemoryBudget"/>.
     /// Parse errors surface as <see cref="DatabaseParseException"/>, as for
     /// <see cref="FromSql(string, IReadOnlyDictionary{string, object?}?)"/>.
@@ -109,7 +110,7 @@ public sealed class SqlQueryRequest : DatabaseRequest
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="SqlQueryParserOptions.ExpressionNestingLimit"/> of <paramref name="parserOptions"/>
     /// is outside <see cref="SqlQueryParserOptions.MinimumExpressionNestingLimit"/>..<see cref="SqlQueryParserOptions.MaximumExpressionNestingLimit"/>,
-    /// or <see cref="SqlQueryParserOptions.ParseMemoryLimit"/> is not positive.
+    /// or <see cref="QueryParserOptions.ParseMemoryLimit"/> is not positive.
     /// </exception>
     /// <exception cref="DatabaseParseException">The text failed to parse.</exception>
     /// <exception cref="DatabaseException">

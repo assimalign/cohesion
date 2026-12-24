@@ -45,9 +45,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("CLRCHAR")]
     public Task RowBytes_KeyFamilies_ShouldBoundMarginalHeap(string family)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            return SqlHeapProcess.RunAsync(_output, RowBytes_KeyFamilies_ShouldBoundMarginalHeap, family);
+            return HeapProcess.RunAsync(_output, RowBytes_KeyFamilies_ShouldBoundMarginalHeap, family);
         }
 
         // Arrange
@@ -120,9 +120,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Hash entries: +32 entry, group array and +64 DISTINCT overheads bound marginal live bytes (#1789)")]
     public Task HashEntries_TwoPopulations_ShouldBoundMarginalHeap()
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            return SqlHeapProcess.RunAsync(_output, HashEntries_TwoPopulations_ShouldBoundMarginalHeap);
+            return HeapProcess.RunAsync(_output, HashEntries_TwoPopulations_ShouldBoundMarginalHeap);
         }
 
         // Arrange / Act
@@ -245,9 +245,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Hash group header: dictionary growth and state-array headers fit the fixed group charge (#1789)")]
     public Task GroupHeaders_TwoPopulations_ShouldBoundMarginalHeap()
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            return SqlHeapProcess.RunAsync(_output, GroupHeaders_TwoPopulations_ShouldBoundMarginalHeap);
+            return HeapProcess.RunAsync(_output, GroupHeaders_TwoPopulations_ShouldBoundMarginalHeap);
         }
 
         // Arrange / Act: array slots are measured with each state; isolate the array

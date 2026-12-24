@@ -37,7 +37,7 @@ public enum ProtocolErrorCode : ushort
     /// <summary>A frame violated the protocol (bad framing, out-of-order message).</summary>
     ProtocolViolation = 8,
 
-    /// <summary>The server is shutting down or over capacity.</summary>
+    /// <summary>The server is shutting down or over capacity, or the database is offline or cannot open.</summary>
     Unavailable = 9,
 
     /// <summary>

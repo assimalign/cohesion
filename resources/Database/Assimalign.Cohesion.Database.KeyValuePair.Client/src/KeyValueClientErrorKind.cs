@@ -30,7 +30,7 @@ public enum KeyValueClientErrorKind
     /// <summary>A frame violated the wire protocol; the connection is broken.</summary>
     ProtocolViolation,
 
-    /// <summary>The server is shutting down or over capacity.</summary>
+    /// <summary>The server is shutting down or over capacity, or the database is offline or cannot open.</summary>
     Unavailable,
 
     /// <summary>The server returned a result whose shape the client could not decode (client-local).</summary>

@@ -41,6 +41,13 @@ public sealed class KeyValueDatabaseEventSourceTests
         KeyValueDatabaseEventSource.Log.ResetThrottlesForTest();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - A refused open logs the full reason once")]
+    public Task HandshakeRefused_OpenFailure_ShouldKeepFileDetail()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertOpenRefusalEventAsync(KeyValueDatabaseEventSource.Log, 3);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Each repeatable event has its own interval and exact total")]
     public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
     {
@@ -386,7 +393,14 @@ public sealed class KeyValueDatabaseEventSourceTests
         refused.Payload![1].ShouldBe(refusal == "StartupExpected" ? string.Empty : database);
         refused.Payload[2].ShouldBe(refusal == "StartupExpected" ? string.Empty : "mallory");
         refused.Payload[3].ShouldBe(code);
-        refused.Payload[4].ShouldBe(error.Message);
+        if (refusal == "DatabaseOffline")
+        {
+            const string fileDetail = " (Injected device failure)";
+            var detail = refused.Payload[4].ShouldBeOfType<string>();
+            detail.ShouldContain(fileDetail, Case.Sensitive);
+            error.Message.ShouldBe(detail.Replace(fileDetail, string.Empty, StringComparison.Ordinal));
+        }
+        else { refused.Payload[4].ShouldBe(error.Message); }
         recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("HandshakeRefused");
         recorder.Events.Where(e => IsForSession(e, sessionId)).Select(e => e.EventId).ShouldBe([3, 5]);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);

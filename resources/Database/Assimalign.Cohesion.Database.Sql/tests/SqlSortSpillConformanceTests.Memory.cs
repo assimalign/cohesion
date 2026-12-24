@@ -25,9 +25,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Spill memory: forced GC proves the handoff releases drained identities and delivery stays bounded (#1789)")]
     public async Task ExecuteAsync_LiveObjects_ShouldFitGrantAcrossHandoffAndDelivery()
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_LiveObjects_ShouldFitGrantAcrossHandoffAndDelivery);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_LiveObjects_ShouldFitGrantAcrossHandoffAndDelivery);
             return;
         }
 

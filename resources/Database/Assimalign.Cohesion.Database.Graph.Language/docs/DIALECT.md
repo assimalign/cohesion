@@ -1,5 +1,24 @@
 # Cohesion GQL dialect
 
+## Parse memory limit
+
+`QueryParserOptions.ParseMemoryLimit` sets a positive byte count per statement. The default
+is 64 MiB. The parser estimates the source copy, token list, tree and working collections
+across all clauses. `CG05034` names the limit and marks the token that would exceed it.
+The session stays usable. A parse reports at most 256 diagnostics.
+
+The engine uses one quarter of `QueryMemoryBudget`, with a floor of 1 MiB.
+Parsing and execution have separate allowances. This also applies to named scripts at start-up.
+
+These compact ASCII statements fit at the default limit. One more value in the same form
+exceeds it. The counts measure parsing only.
+
+| Statement without a terminator | Values | Statement bytes |
+|---|---:|---:|
+| `RETURN [1,1,...]` | 223,681 | 447,370 |
+| `RETURN ['a','a',...]` | 159,015 | 636,068 |
+| `RETURN 1 IN [1,1,...]` | 223,679 | 447,371 |
+
 ## Savepoint execution conformance (#1726, XT-5)
 
 The engine SavepointMatrixTests and client SavepointFailureWireTests extend the named-control
@@ -157,7 +176,7 @@ declarations and mode. OPEN definitions omit the suffix. SHOW uses existing row 
 InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with CK00001.
 This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
 Dropping the last element leaves a declared empty type. The catalog stores the mode in
-format 11 and refuses other formats with CG06019 before any write. Graph entities use format 6.
+format 12 and refuses other formats with CG06019 before any write. Graph entities use format 6.
 
 Standalone commands run on the session's database:
 

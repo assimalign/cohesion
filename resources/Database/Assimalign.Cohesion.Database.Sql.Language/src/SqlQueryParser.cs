@@ -4,6 +4,7 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Language.Internal;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
@@ -27,13 +28,12 @@ public sealed partial class SqlQueryParser : QueryParser
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="SqlQueryParserOptions.ExpressionNestingLimit"/> is outside
     /// <see cref="SqlQueryParserOptions.MinimumExpressionNestingLimit"/>..<see cref="SqlQueryParserOptions.MaximumExpressionNestingLimit"/>,
-    /// or <see cref="SqlQueryParserOptions.ParseMemoryLimit"/> is not positive.
+    /// or <see cref="QueryParserOptions.ParseMemoryLimit"/> is not positive.
     /// </exception>
     public SqlQueryParser(SqlQueryParserOptions? options = null)
         : base(options ??= new SqlQueryParserOptions())
     {
         _nestingLimit = SqlQueryParserOptions.Validate(options.ExpressionNestingLimit, nameof(options));
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.ParseMemoryLimit, nameof(options));
         _parseMemoryLimit = options.ParseMemoryLimit;
     }
 
@@ -666,7 +666,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private void AddSyntaxDiagnostic(int start, int end, string message, string code = "CS00003")
     {
-        if (!NestingExceeded && _targetListDiagnostic < 0) { Charge(128 + StringBytes(message.Length), start, end); }
+        if (!NestingExceeded && _targetListDiagnostic < 0) { Charge(128 + ParseMemory.StringBytes(message.Length), start, end); }
         _parseDiagnostics.Add(new Diagnostic
         {
             Code = code,
@@ -1247,7 +1247,7 @@ public sealed partial class SqlQueryParser : QueryParser
                 (previousToken.Equals("WITH", StringComparison.OrdinalIgnoreCase) ||
                  previousToken.Equals("RECURSIVE", StringComparison.OrdinalIgnoreCase) || previousToken is ","))
             {
-                Charge(48 + StringBytes(lexer.Current.Value.Length), lexer.Current.Position, CurrentTokenEnd(ref lexer));
+                Charge(48 + ParseMemory.StringBytes(lexer.Current.Value.Length), lexer.Current.Position, CurrentTokenEnd(ref lexer));
                 (cteNames ??= new(StringComparer.OrdinalIgnoreCase)).Add(CurrentIdentifierText(ref lexer));
             }
             // An adjacent :name in an operand is one rejected parameter form. Its name

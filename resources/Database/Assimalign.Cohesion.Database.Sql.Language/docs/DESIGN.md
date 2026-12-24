@@ -1298,9 +1298,9 @@ output (the rule is in [DIALECT.md](DIALECT.md#persisted-definitions-are-canonic
 
 ## Parse memory limit
 
-`SqlQueryParser` captures the positive `ParseMemoryLimit` in bytes (default 64 MiB)
-and starts a fresh allowance for each statement. The estimate models retained x64
-storage. It includes the UTF-16 source copy, a fixed root cost and token-based costs
+`SqlQueryParser` captures the positive `QueryParserOptions.ParseMemoryLimit` in bytes
+(default 64 MiB) and starts a fresh allowance for each statement. The estimate models
+retained x64 storage. It includes the UTF-16 source copy, a fixed root cost and token-based costs
 for nodes, locations and strings. Expression and row lists charge growth in published
 array capacity and any wrappers around their items, such as an ORDER BY key.
 Short lists charge an exact array. Nested queries and SQL/JSON rewrites also
@@ -1830,7 +1830,7 @@ a type whose base supplies both debugger attributes inherits that view.
 Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
 or materialize lazy results. The additions are debugger metadata and nested helper types; existing
 instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK and Studio source are outside this rule's scope.
+not change. SDK source is outside this rule's scope.
 
 The concrete SqlQueryExpression base supplies the inherited view for its derived query
 expressions. The view shows only CommandType. Text and Location are non-virtual getters

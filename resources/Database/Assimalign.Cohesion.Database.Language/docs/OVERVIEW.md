@@ -8,6 +8,9 @@ case policy, then derives from `QueryParser` to build its statement and expressi
 `TokenLexer` borrows source spans and recognizes the shared token and line-terminator rules.
 `Location` retains positions supplied by the model parser; it does not normalize them.
 
+`QueryParserOptions.ParseMemoryLimit` sets the estimated bytes available to parse one statement.
+SQL, OQL and GQL capture this positive value at construction. The default is 64 MiB.
+
 Configure `QueryParserOptions.Analyzers` before parsing to run custom `QueryAnalyzer` instances
 over the parsed statement. Analyzers add diagnostics through `QueryAnalyzerContext.Statement`;
 the parser constructs this sealed context internally. Parse and AnalyzeAsync are non-virtual;

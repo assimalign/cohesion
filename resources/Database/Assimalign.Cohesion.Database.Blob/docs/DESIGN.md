@@ -1397,7 +1397,7 @@ The engine, database, session and transaction are sealed leaves of the root base
   records a checkpoint failure for a database whose page writes fail, closes it with a rolled-back
   transaction's undo deferred behind a bracket that holds every page, and asserts that the
   checkpointer's failure ends and the engine runs again (without the skip it stayed `Faulted` for
-  the test's 30 seconds). The wire server and Studio run the session's operations.
+  the test's 30 seconds). The wire server runs the session's operations.
 - **Typed surface without casts.** The engine re-exposes `CreateDatabaseAsync`,
   `OpenDatabaseAsync` and `GetDatabasesAsync` typed (`BlobDatabase`) with `new` members over the
   base's public members; a database re-exposes its `Engine` and `CreateSessionAsync`
@@ -1509,7 +1509,7 @@ four servers.
 | 15 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -1537,10 +1537,10 @@ engine's or the database's state), `ExchangeFailed`, or `Unknown` (an out-of-mem
 which the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that
 is not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` an engine that refuses
-every database, a database a failing worker refuses (owner decision 42) and an offline database
-(#1243). An engine refusal counts alongside `SessionRejected` at accept or `HandshakeRefused`
-at handshake. A database refusal at handshake counts alongside `HandshakeRefused`.
-Each refusal event shares one interval across its phases.
+every database, a database a failing worker refuses (owner decision 42), or a database that
+cannot open or is offline (#1243). An engine refusal counts alongside `SessionRejected` at accept
+or `HandshakeRefused` at handshake. A database refusal at handshake counts alongside
+`HandshakeRefused`. Each refusal event shares one interval across its phases.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`

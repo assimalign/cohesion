@@ -57,7 +57,7 @@ changes accompany the move.
 COHDBCLIENT001 rejects model and shared engine dependencies from every shipped Database client,
 first by evaluated project references (including build-order-only references), then by actual
 resolved assembly identity. Only repository-relative tests/examples/samples/fixtures path segments
-exempt harnesses. Embedded and Studio intentionally compose engines and lie outside the rule's
+exempt harnesses. Embedded intentionally composes engines and lies outside the rule's
 client-name scope. The client-only sample checks the reference closure before trim/AOT publishing.
 
 **Owner:** Chase Crawford · **Scope:** everything under `resources/Database/`, plus the `Assimalign.Cohesion.Sdk.Database` build tooling under `sdks/` and the `App.Database` framework family.
@@ -401,11 +401,6 @@ start in registration order, followed by the optional health listener, the optio
 service and the servers. Stop reverses that order. The provider owns factory products and
 callers own registered instances.
 
-Studio consumes the five model builders through typed engine fields and uses model-specific
-session accessors (owner decision D11, 2026-10-16). Its SQL builder registers application
-functions through the same catalog the SQL engine uses. This is the standalone composition
-path exercised by P7 (decision 72, 2026-10-09).
-
 Provisioning belongs to the model (owner decisions 49 to 58 of 2026-10-09).
 `sql.AddDatabase(name, database => ...)` declares a
 database on the SQL engine builder with its default collation, scripts and provisioning
@@ -431,9 +426,12 @@ distinguish a direct index drop from the effects of changing its table.
 
 `Database.Graph.Schema` turns a C# declaration of node types, edge types and indexes
 into GQL commands. [Database.Graph.Schema.Migrations](../../../resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
-registers one script callback. At each start it compares those commands with the graph
+registers one callback. At each start it compares those commands with the graph
 type, indexes and owners exposed by SHOW. The engine runs the differences in Apply
 mode or refuses pending work in Verify mode. The comparison needs no stored history.
+A named Graph script runs once in its place among the callbacks. Its name and text
+digest commit with its single statement. A script can change owned definitions and
+creates ad hoc objects. The declaration owns the objects its callback creates.
 
 The internal `DatabaseAdminEndpointService` uses private Web routes for health, readiness and
 liveness. `DatabaseApplicationContext.GetHealthAsync` reports on engines, databases and the

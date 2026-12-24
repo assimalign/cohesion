@@ -215,8 +215,8 @@ public sealed class GraphPathWireTests
     [InlineData(true)]
     public async Task QueryPathsAsync_NestingPastTheServerStack_ShouldRetainConnectionAndSession(bool tcp)
     {
-        // Arrange: also defeats the 8 MB Linux thread-pool stack, within the 16 MB frame limit.
-        const int depth = 500_000;
+        // Arrange: also defeats the 8 MB Linux thread-pool stack, within the parse memory limit.
+        const int depth = 60_000;
         string statement = "MATCH (n:" + string.Concat(Enumerable.Repeat("!(", depth)) + "Keep"
             + new string(')', depth) + ") RETURN n";
         await using var harness = await GraphClientTestHarness.StartAsync(tcp);

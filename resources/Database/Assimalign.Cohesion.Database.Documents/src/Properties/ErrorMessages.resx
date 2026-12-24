@@ -18,7 +18,6 @@
   <data name="ListenerMissing" xml:space="preserve"><value>A connection listener is required.</value></data>
   <data name="SessionLimitInvalid" xml:space="preserve"><value>The session limit must be positive.</value></data>
   <data name="TimeoutInvalid" xml:space="preserve"><value>Server timeouts must be nonnegative timer durations or Timeout.InfiniteTimeSpan.</value></data>
-  <data name="DiagnosticTruncated" xml:space="preserve"><value> [truncated]</value></data>
   <data name="DiagnosticsOmitted" xml:space="preserve"><value> Additional diagnostics were omitted to fit the wire response.</value></data>
   <data name="ServerSessionFaulted" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
   <data name="StartupExpected" xml:space="preserve"><value>Expected a startup frame but received {0}.</value></data>

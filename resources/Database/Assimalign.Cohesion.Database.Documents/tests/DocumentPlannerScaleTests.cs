@@ -20,7 +20,8 @@ public sealed class DocumentPlannerScaleTests
     public async Task Plan_ManyDistinctNames_ShouldCompleteWithinTimeBoundAsync(bool update)
     {
         // Arrange
-        await using var engine = DocumentDatabaseEngine.Create("planning", new());
+        // Admit all targets to the planner, including the path and assignment in each UPDATE.
+        await using var engine = DocumentDatabaseEngine.Create("planning", new() { StatementMemoryBudget = 384L * 1024 * 1024 });
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.CreateCollectionAsync("items", CancellationToken.None);
@@ -28,10 +29,12 @@ public sealed class DocumentPlannerScaleTests
         string names = string.Join(",", Enumerable.Range(0, count).Select(i => update ? $"root.a{i} = 1" : $"1 AS a{i}"));
         string statement = update ? "UPDATE items SET " + names : "SELECT " + names + " FROM items";
         var bound = TimeSpan.FromSeconds(20);
+
         // Act
         var watch = Stopwatch.StartNew();
         var plan = await DocumentPlanTestHelper.PlanAsync(database, statement, cancellationToken: CancellationToken.None);
         watch.Stop();
+
         // Assert
         watch.Elapsed.ShouldBeLessThan(bound);
         if (update) { plan.ShouldBeOfType<DocumentUpdatePlan>().Targets.Count.ShouldBe(count); }

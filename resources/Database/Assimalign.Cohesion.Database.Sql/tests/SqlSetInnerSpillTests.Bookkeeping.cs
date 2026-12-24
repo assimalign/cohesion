@@ -47,9 +47,9 @@ public sealed partial class SqlSetInnerSpillTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Fitting scan, loop, UNION ALL and sort keep their allocations and empty spill state before and after spills (#1872)")]
     public async Task ExecuteAsync_FittingShapes_ShouldIgnoreEarlierSpills()
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_FittingShapes_ShouldIgnoreEarlierSpills);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_FittingShapes_ShouldIgnoreEarlierSpills);
             return;
         }
 
