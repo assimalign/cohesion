@@ -48,6 +48,15 @@ internal sealed partial class GraphStore
             if (deleter != TransactionSequence.None && IsOverflow(unit.Data.Span)) { continue; }
             var record = GraphRecordCodec.Decode(Expand(unit.Data, unit.PageId, unit.SlotIndex), unit.PageId, unit.SlotIndex);
             Add(record, GraphStorage.PackLocation(unit.PageId, unit.SlotIndex), writer, prune: false);
+            // Recovery left no writer in flight, so a record without a deleter has live postings.
+            if (deleter == TransactionSequence.None)
+            {
+                if (record.LabelIds is { } labels)
+                {
+                    foreach (Guid label in labels) { _labelPostings.Add(label, 1); }
+                }
+                if (record.Kind == 2) { _relationshipTypePostings.Add(record.TypeId, 1); }
+            }
             if (record.Kind == 3) { _definitionIds.Add(record.Id); }
         }
         foreach (var key in _records.Keys.ToArray())
@@ -57,7 +66,7 @@ internal sealed partial class GraphStore
             var ordered = new List<Reference> { versions.Head };
             for (var older = versions.Older; older is not null; older = older.Next) { ordered.Add(older.Reference); }
             ordered.Sort((left, right) => right.Revision.CompareTo(left.Revision));
-            versions = new VersionChain { Head = ordered[0], RelationshipType = versions.RelationshipType };
+            versions = new VersionChain { Head = ordered[0] };
             for (int i = ordered.Count - 1; i > 0; i--) { versions.Older = new History(ordered[i], versions.Older); }
             _records[key] = versions;
         }
@@ -94,11 +103,9 @@ internal sealed partial class GraphStore
         bool existed = _records.TryGetValue(key, out var before);
         bool definition = _definitionIds.Contains(id);
         var labels = record.Node?.Labels.Select(label => (Name: label,
-            Tokens: _labelTokens.TryGetValue(label, out var tokens) ? new HashSet<Guid>(tokens) : null,
-            Count: _labelCardinalities.GetValueOrDefault(label))).ToArray();
+            Tokens: _labelTokens.TryGetValue(label, out var tokens) ? new HashSet<Guid>(tokens) : null)).ToArray();
         string? type = record.Relationship?.Type;
         var typeTokens = type is not null && _relationshipTypeTokens.TryGetValue(type, out var known) ? new HashSet<Guid>(known) : null;
-        long typeCount = type is not null ? _relationshipTypeCardinalities.GetValueOrDefault(type) : 0;
         return new DirectoryUndo(() =>
         {
             lock (_sync)
@@ -109,14 +116,14 @@ internal sealed partial class GraphStore
                 {
                     foreach (var label in labels)
                     {
-                        if (label.Tokens is null) { _labelTokens.Remove(label.Name); _labelCardinalities.Remove(label.Name); }
-                        else { _labelTokens[label.Name] = new HashSet<Guid>(label.Tokens); _labelCardinalities[label.Name] = label.Count; }
+                        if (label.Tokens is null) { _labelTokens.Remove(label.Name); }
+                        else { _labelTokens[label.Name] = new HashSet<Guid>(label.Tokens); }
                     }
                 }
                 if (type is not null)
                 {
-                    if (typeTokens is null) { _relationshipTypeTokens.Remove(type); _relationshipTypeCardinalities.Remove(type); }
-                    else { _relationshipTypeTokens[type] = new HashSet<Guid>(typeTokens); _relationshipTypeCardinalities[type] = typeCount; }
+                    if (typeTokens is null) { _relationshipTypeTokens.Remove(type); }
+                    else { _relationshipTypeTokens[type] = new HashSet<Guid>(typeTokens); }
                 }
             }
         });
@@ -564,7 +571,6 @@ internal sealed partial class GraphStore
                 versions.Older = new History(versions.Head, versions.Older);
                 versions.Head = next;
             }
-            versions.RelationshipType = record.Relationship?.Type;
             _records[(record.Kind, record.Id)] = versions;
             if (record.Kind == 3)
             {
@@ -662,8 +668,6 @@ internal sealed partial class GraphStore
         internal Reference Head;
         internal History? Older;
         internal History? SweepPrevious;
-        // A relationship's type is immutable across all versions of its identity.
-        internal string? RelationshipType;
 
         private sealed class DebugView
         {

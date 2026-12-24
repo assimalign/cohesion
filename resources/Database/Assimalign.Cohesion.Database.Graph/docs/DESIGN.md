@@ -2265,9 +2265,9 @@ Pattern labels precede WHERE labels in source order. Every required label partic
 index selection with inline or WHERE equality values. Bound entities still take precedence;
 the smallest candidate estimate across property seeks, required labels and pure pattern
 unions chooses the node access path, preferring equality seeks on ties and otherwise retaining
-source position. Retained-posting estimates include historical
-and rolled-back versions and affect cost only; snapshot visibility remains authoritative. Thus
-`(a)->(b:Keep)` and `(a)->(b) WHERE b:Keep` can both start at `b`, expanding right then left.
+source position. Label estimates count postings without a deleter. Snapshot visibility decides
+which nodes qualify. Thus `(a)->(b:Keep)` and `(a)->(b) WHERE b:Keep` can both start at `b`,
+expanding right then left.
 EXPLAIN reports the actual LabelScan or IndexSeek label and node ordinal. Every candidate still
 passes the full pattern and WHERE residual, including other required labels.
 A pure pattern disjunction (`:A|B`, including nested disjunctions) merges all selected label
@@ -2278,22 +2278,31 @@ as a residual, avoiding work on a common label's range. Negation, wildcard and m
 expressions retain a full scan unless another safe anchor is available.
 
 Relationship-type anchors (#1633, GQ-R2) compete at every outer singleton edge position.
-A named type or pure disjunction of names selects only those persistent format-5 posting ranges;
-duplicate names are removed. Retained-publication counts, reconstructed on open and incremented
-with relationship publication, sum across the selected types. Each maintenance pass reconciles
-them against retained relationship headers after undo and record/index reclamation, removing
-purged and rolled-back publications without reopening. The directory keeps the immutable type
-name for each relationship identity; stamp-verified references prevent reused slots from counting.
-Planning reads only cached counts and performs no reconciliation or graph-record scan.
-Undirected and left-or-right estimates double that sum conservatively; a self-loop still emits
-one orientation. Pinned history and pending statements can still inflate advisory counts;
-rollback removals are reflected by the next successful maintenance pass. Counts never decide
-visibility. Equality seeks count at most 512 physical index entries and 32 page visits,
-without graph-record decoding. An incomplete count falls back to at least the retained label
-population, rather than treating a partial prefix as an exact selective count. Numeric key
-collisions are included. Ties prefer an equality seek, then the first node candidate, then the
-first relationship candidate; existing first-value/first-indexed-key selection within a label
-is retained. Bound entities remain the first choice.
+A named type or pure disjunction of names selects only those persistent format-5 posting ranges.
+The planner removes duplicate names and sums their estimates. Undirected and left-or-right
+estimates double the sum conservatively. A self-loop still emits one orientation.
+
+Each label and relationship type has a count per catalog identity. Inserting a posting adds one.
+Marking a posting deleted subtracts one, even while a reader can still see its previous version.
+This includes uncommitted writes. Planning sums the cached counts for all identities of a name
+without reading postings or records. The count decides cost only. A query such as `count(*)`
+must check its own snapshot.
+
+A rollback takes each change back from the count, so the estimate fits the graph again at once.
+It also marks the identity for a recount, because an undo that restarts after a failure can take
+the same change back twice. A write that fails while it changes a node or relationship restores
+its pages without listing individual keys. Its changes stay in the count, and it marks every
+identity in each affected posting tree. Only these two cases can leave an estimate wrong until
+the next maintenance pass. A failed deletion that runs again can make a cached count negative, so
+each identity contributes at least zero to the estimate. Under the apply gate, maintenance counts
+the postings without a deleter in each marked range and clears its mark only on success. A missing
+tree contributes zero. With no marks, the pass skips the recount.
+
+Equality seeks count at most 512 physical index entries and 32 page visits without graph-record
+decoding. An incomplete count falls back to at least the label estimate, rather than treating a
+partial prefix as an exact selective count. Numeric key collisions are included. Ties prefer an
+equality seek, then the first node candidate, then the first relationship candidate. Selection
+within a label uses the first value and first indexed key. Bound entities remain the first choice.
 Equality probes reuse the clause's index identities rather than rediscovering definitions per
 candidate. A deterministic definition-read regression pins one visible-index pass per clause.
 
@@ -2308,15 +2317,15 @@ Quantified edges (including zero-length matches), wildcards, negations, mixed Bo
 expressions and WHERE-only relationship type predicates retain the existing safe access paths.
 An outer fixed edge can anchor a pattern that also contains quantified segments.
 
-Each posting head consumes one physical work unit before its key or record is inspected,
-including union priming and resumed cursor reads, shared by both undirected orientations.
-An exhausted work budget refuses the next head without charging an attempted overrun;
-empty cursor exhaustion adds no unit. Read-ahead resumes after yielding, so LIMIT stops
-without visiting the following posting. Cancellation is checked at every admitted head.
-Cursor staging uses the shared B-tree's bounded owned batches, as other access paths do;
-each accepted hop consumes one viable unit. Endpoint lookups do not add physical units, matching
-existing incident-hop accounting. Cursor batches, pending identities and retained relationship
-properties use the statement memory ledger and unwind on LIMIT, cancellation and failure.
+A label or relationship type scan checks cancellation and the work budget before it charges
+one physical unit for a posting. The charge precedes inspection of the key or record. It covers
+the first head of each range and every subsequent head, even a second label on a node already
+returned. An exhausted range or a refused head costs nothing. The cursor advances only on the
+next request, so `LIMIT` can stop without reading another posting. The shared B-tree stages
+bounded batches. Both orientations of an undirected edge share its posting charge. Each accepted
+hop consumes one viable unit. Endpoint lookups add no physical units, matching incident-hop
+accounting. Cursor batches, pending identities and retained relationship properties use the
+statement memory ledger and unwind on LIMIT, cancellation and failure.
 The large unrelated-graph regression compares identical results with the explicit all-node /
 incident fallback and bounds work by selected postings plus matching endpoint lookups, independent
 of unrelated graph size. Neo4j's fixed relationship token leaf planning was consulted at
@@ -3096,9 +3105,9 @@ with both count fields null in T1.
 
 Nodes are depth-first pre-order; expansion nodes form a chain below their anchor. Anchors with
 cardinality metadata fill EstimatedRows; ActualRows stays null because plain EXPLAIN does not
-execute. Type estimates count possible orientations, label estimates count retained publications,
-and property estimates use the bounded index count described above. Each model
-owns its operator names. The closed plan switch and test-only record-enumeration guard require
+execute. Label and type estimates count postings without a deleter. Type estimates account for
+possible orientations. Property estimates use the bounded index count described above. Each
+model owns its operator names. The closed plan switch and test-only record-enumeration guard require
 future plan types to add a mapping and one EXPLAIN case.
 
 Execute admits EXPLAIN even when the wrapped RETURN projects an entity, such as
@@ -4555,8 +4564,8 @@ catalog GUID after each node label and a label-postings tree. Format 5 (#1633) r
 a persisted relationship-type postings tree; format 6 adds the two typed fields and chain layout.
 The version fence refuses the old labeled-node layout with CG06017 before any write, using the
 recovered preflight when replay is needed and leaving clean and crashed file sets byte-identical (#1744). There is no backfill, upgrade path or legacy reader.
-Open reconstructs label-name/token and relationship-type-name/token mappings
-and advisory label posting counts from retained records and attaches persisted trees.
+Open reconstructs the catalog identities for each label and relationship type name from retained
+records, counts the postings of the records without a deleter and attaches the persisted trees.
 
 Owner-one physical registration records are exactly 34 bytes: a zero stamp prefix,
 kind `4` (B-tree), `5` (posting) or `6` (vector), version `6`, UInt64 object ID and Int64 root page ID. Every tree is named
@@ -4625,15 +4634,14 @@ logical rollback leaves unused tree infrastructure while removing created entrie
 deleters. Retained relationship records without the mandatory registration refuse open as corruption.
 An empty graph may have no type tree; its first relationship creates it transactionally.
 
-Internal StreamRelationshipTypes merges selected name/token ranges in identity order and
-rechecks record visibility, identity, type GUID and ordinal type name. It retains historical
-GUIDs for reused names, deduplicates selected tokens and returns each visible relationship once.
-The name directory is reconstructed from retained records on open; it is candidate discovery,
-not visibility state. Cursors have the same bounded batches, lock order, cancellation and finally
-cleanup as label postings. Instance-local posting counters and mutation/read hooks support
-deterministic storage tests without new EventSource events or public surface. Tests cover split
-ranges, long names, multiple replacements, old snapshots, rollback, detach, recovery images,
-missing registration and interrupted mutation/cursor cleanup.
+`StreamRelationshipTypes` and `StreamLabels` share a merge in entity identity order. The name
+directory retains historical GUIDs for reused names. It is candidate discovery, not visibility
+state. Each selected GUID opens one range. The streams recheck record visibility, entity identity,
+catalog GUID and ordinal name, and return each visible entity once. Instance-local counters record
+each posting read. Together with the mutation and read hooks they support deterministic storage
+tests without EventSource events or public surface: split ranges, long names, multiple
+replacements, old snapshots, rollback, detach, recovery images, missing registration and
+interrupted mutation or cursor cleanup.
 The nonparallel scripted reader/writer test pauses each selected type posting before its
 record recheck across multiple cursor batches, then replaces or deletes that relationship,
 commits or rolls back, and purges while the reader's snapshot stays pinned. Pruning tests
@@ -4666,15 +4674,14 @@ or a final sort. Pure pattern unions reuse this merge.
 Readers copy the token selection under directory _sync, release it, then acquire tree/page
 latches. Writers follow transaction mutation gate -> database writer lock -> coordinator apply
 gate -> B+Tree latch -> page latches. Directory publication never holds _sync across an await.
-Cursor cleanup is in finally for normal exhaustion, cancellation and exceptions. Current shared
-BTreeCursor operations complete synchronously; OpenCursor is lazy and each move copies a bounded
-batch with cancellation (#1542). Posting counters advance as entries are consumed, and label
-scans observe cancellation between those reads. No tree latch crosses graph record decoding or
-the union priority-queue merge. Anchor tests bound selected posting visits so background maintenance
-cannot disturb their measurements. A nonparallel, iteration-bounded stress test holds a posting
-cursor across replacement, commit/rollback and purge, asserts overlap counters, and checks a
-one-node decode bound with unrelated nodes present after both tasks stop; interruption inside
-a mutation bracket is tested separately.
+The merge disposes all cursors on exhaustion, cancellation or failure. BTreeCursor operations
+complete synchronously. OpenCursor is lazy and each move copies a bounded batch with cancellation
+(#1542). Each range reserves 8,192 bytes. Both scans check cancellation between postings. No tree
+latch crosses graph record decoding or the priority queue merge. Anchor tests bound selected
+posting visits so background maintenance cannot disturb their measurements. A nonparallel,
+iteration-bounded stress test holds a posting cursor across replacement, commit/rollback and
+purge, asserts overlap counters, and checks a one-node decode bound with unrelated nodes present
+after both tasks stop. A separate test interrupts a mutation bracket.
 
 Each exact label/property definition owns a B+Tree whose object ID is its durable definition
 identity. Keys consist of the shared `DatabaseKeyWriter` scalar encoding followed by
@@ -4757,9 +4764,9 @@ linked history, so publication prepends in constant time. A rotating sweep check
 older references per publication; it validates fixed identity headers without decoding properties.
 Lookup also removes encountered reclaimed or reused references and decodes only visible records.
 Repeated updates in one transaction therefore allocate and decode linearly in their count.
-Label scans visit only the selected label's retained postings, decode visible references and
-retain key identity order; unfiltered scans still enumerate node identities. Traversal path
-enumeration and cycle limits are owned and documented by the Graph root.
+Label scans visit the selected ranges in key order and decode visible references. Unfiltered
+scans enumerate node identities. The Graph root owns and documents traversal path enumeration
+and cycle limits.
 
 Updates encode the replacement and every new index key before mutation. They move every
 label posting and property-index entry, or the type posting and both direction-specific adjacency entries (also for a self-loop), to the new physical

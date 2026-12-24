@@ -293,11 +293,18 @@ internal sealed class GraphUpdates : IDisposable
         async IAsyncEnumerable<StoredGraphNode> StreamStored()
         {
             IEnumerable<StoredGraphNode> nodes = anchor.UnionLabels is { } labels
-                ? _database.Store.StreamLabels(labels, snapshot, token, budget.Consume, memory.Add)
-                : anchor.Label is { } label ? _database.Store.StreamLabels([label], snapshot, token, budget.Consume, memory.Add)
+                ? _database.Store.StreamLabels(labels, snapshot, token, VisitPosting, memory.Add)
+                : anchor.Label is { } label ? _database.Store.StreamLabels([label], snapshot, token, VisitPosting, memory.Add)
                 : _database.Store.StreamAllNodes(snapshot, token, budget.Consume, memory.Add);
             foreach (var node in nodes) { yield return node; }
             await Task.CompletedTask.ConfigureAwait(false);
+        }
+
+        void VisitPosting()
+        {
+            token.ThrowIfCancellationRequested();
+            budget.EnsureAvailable();
+            budget.Consume();
         }
     }
 

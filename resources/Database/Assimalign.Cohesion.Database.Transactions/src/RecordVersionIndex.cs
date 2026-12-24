@@ -76,7 +76,10 @@ public abstract class RecordVersionIndex
     internal void StatementRolledBack() => OnStatementRolledBackCore();
 
     /// <summary>Compensates model-owned memory after the containing physical statement rolls back.</summary>
-    /// <remarks>Index adapters need no action; reversible maintenance adapters restore their before-image idempotently.</remarks>
+    /// <remarks>
+    /// The pages are already restored. Index adapters can invalidate cached counts and reversible
+    /// maintenance adapters can restore their before-images. Each action must be idempotent.
+    /// </remarks>
     protected internal virtual void OnStatementRolledBackCore() { }
 
     /// <summary>

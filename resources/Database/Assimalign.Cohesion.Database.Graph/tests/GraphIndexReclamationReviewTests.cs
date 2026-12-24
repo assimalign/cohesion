@@ -99,7 +99,7 @@ public sealed class GraphIndexReclamationReviewTests
         await session.ExecuteAsync("DROP INDEX e", cancellationToken: CancellationToken.None);
         int prunes = 0, counts = 0;
         database.Store.AfterIndexPrune = () => prunes++;
-        database.Store.AfterRelationshipTypeCountRefresh = () => counts++;
+        database.Store.AfterPostingCountRefresh = _ => counts++;
         using var holder = database.DataStorage.BeginTransaction();
         using (database.DataStorage.OpenPageForWrite(holder, page)) { }
 
@@ -111,7 +111,7 @@ public sealed class GraphIndexReclamationReviewTests
             counts.ShouldBe(1);
             database.DataStorage.GetOwnerIndexPages(id).ShouldNotBeEmpty();
         }
-        finally { database.Store.AfterIndexPrune = null; database.Store.AfterRelationshipTypeCountRefresh = null; }
+        finally { database.Store.AfterIndexPrune = null; database.Store.AfterPostingCountRefresh = null; }
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Refused backfill allocates no abandoned owner pages (#1644)")]

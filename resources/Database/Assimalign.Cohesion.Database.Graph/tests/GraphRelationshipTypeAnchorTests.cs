@@ -127,7 +127,7 @@ public sealed partial class GraphRelationshipTypeAnchorTests
         }, CancellationToken.None);
 
         // Assert
-        estimate.ShouldBe(601); // Incomplete after 512 entries: use retained label population.
+        estimate.ShouldBe(601); // Incomplete after 512 entries: use the label estimate.
         anchor[2].ShouldBe("RelationshipTypeScan");
         anchor[6].ShouldBe(1L);
         (await RowsAsync(session, "MATCH (a:Common {shared:1})-[r:Keep]->(b) RETURN r.w")).ShouldHaveSingleItem().ShouldBe([1L]);

@@ -35,7 +35,7 @@ internal sealed partial class GraphStore
     internal Action? AfterIndexRegistrationsCleared { get; set; }
     internal Action? BeforeIndexReclamation { get; set; }
     internal Action? AfterIndexPrune { get; set; }
-    internal Action? AfterRelationshipTypeCountRefresh { get; set; }
+    internal Action<int>? AfterPostingCountRefresh { get; set; }
 
     // Only backfills reserve exact-key workspace, through their high-water mark.
     private static IEnumerable<IndexKey> BuildExactKeys(object? value, ulong node, Action<long> reserve)
@@ -323,8 +323,8 @@ internal sealed partial class GraphStore
         { failure ??= ExceptionDispatchInfo.Capture(error); }
         try
         {
-            RefreshRelationshipTypeCounts(cancellationToken);
-            AfterRelationshipTypeCountRefresh?.Invoke();
+            int refreshed = RefreshPostingCounts(cancellationToken);
+            AfterPostingCountRefresh?.Invoke(refreshed);
         }
         catch (Exception error) when (error is not (ObjectDisposedException or OperationCanceledException or OutOfMemoryException)
             && !cancellationToken.IsCancellationRequested)
@@ -474,12 +474,21 @@ internal sealed partial class GraphStore
 
         protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
             TransactionSequence writer, CancellationToken cancellationToken)
-            => _store._indexes.TryGetIndex(_id, treeName, out var index)
+        {
+            _store.GetPostingCounts(_id)?.Undo(key.Span, -1);
+            return _store._indexes.TryGetIndex(_id, treeName, out var index)
                 ? index.EraseAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken) : default;
+        }
+
         protected override ValueTask ClearDeleterCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
             TransactionSequence writer, CancellationToken cancellationToken)
-            => _store._indexes.TryGetIndex(_id, treeName, out var index)
+        {
+            _store.GetPostingCounts(_id)?.Undo(key.Span, 1);
+            return _store._indexes.TryGetIndex(_id, treeName, out var index)
                 ? index.ClearDeleterAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken) : default;
+        }
+
+        protected override void OnStatementRolledBackCore() => _store.GetPostingCounts(_id)?.MarkAll();
 
         private sealed class DebugView
         {

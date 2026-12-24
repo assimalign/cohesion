@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,89 +7,139 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
+
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
 public sealed partial class GraphRelationshipTypeAnchorTests
 {
-    [Theory(DisplayName = "Cohesion Test [Graph] - Maintenance removes purged and rolled-back type publications from planner estimates (#1633)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Plan_TypeHistoryAfterMaintenance_ShouldChooseTypeAnchorAgainAsync(bool rollback)
+    [Theory(DisplayName = "Cohesion Test [Graph] - A pinned history of updates costs one rare posting throughout (#1746)")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Plan_UpdatedPosting_ShouldKeepRareAnchorAsync(bool relationship, bool rollback)
     {
-        // Arrange: the pinned snapshot keeps all 81 publications until the explicit pass.
-        await using var engine = GraphDatabaseEngine.Create("type-estimate-maintenance", new() { MaintenanceInterval = TimeSpan.FromDays(1) });
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("posting-history", new() { MaintenanceInterval = TimeSpan.FromDays(1) });
         var db = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var writer = await db.CreateSessionAsync(CancellationToken.None);
         await using var reader = await db.CreateSessionAsync(CancellationToken.None);
-        await writer.ExecuteAsync("FOR k IN [" + string.Join(',', Enumerable.Range(0, 63)) + "] INSERT (:Common)", cancellationToken: CancellationToken.None);
-        await writer.ExecuteAsync("INSERT (:Common)-[:Rare {w:0}]->()", cancellationToken: CancellationToken.None);
+        string keys = string.Join(',', Enumerable.Range(0, relationship ? 63 : 20));
+        await GraphStatements.RunAsync(writer, $"FOR k IN [{keys}] INSERT " +
+            (relationship ? "(:Common)" : "(:Common)-[:T]->(:Leaf)"));
+        await GraphStatements.RunAsync(writer, relationship
+            ? "INSERT (:Common)-[:Rare {w:0}]->()" : "INSERT (:Common)-[:T]->(:Rare {w:0})");
+        string match = relationship
+            ? "MATCH p = (a:Common)-[:Rare]->(b) RETURN p" : "MATCH p = (a:Common)-[:T]->(b:Rare) RETURN p";
+        string update = relationship ? "MATCH ()-[r:Rare]->() SET r.w=" : "MATCH (n:Rare) SET n.w=";
         await using var pin = await reader.BeginTransactionAsync(Transactions.IsolationLevel.Snapshot, CancellationToken.None);
-        await using var transaction = rollback ? await writer.BeginTransactionAsync(CancellationToken.None) : null;
-        for (int i = 1; i <= 80; i++)
-        {
-            await writer.ExecuteAsync($"MATCH ()-[r:Rare]->() SET r.w={i}", cancellationToken: CancellationToken.None);
-        }
-        db.Store.EstimateRelationshipTypeCount("Rare").ShouldBe(81);
-        db.Coordinator.RunVersionPurgePass(CancellationToken.None).ShouldBe(0);
-        db.Store.EstimateRelationshipTypeCount("Rare").ShouldBe(81);
-        const string source = "MATCH p = (a:Common)-[:Rare]->(b) RETURN p";
-        long beforeDecodes = db.Store.NodeRecordsDecoded;
-        var before = await MatchAsync(db, writer, source);
-        beforeDecodes = db.Store.NodeRecordsDecoded - beforeDecodes;
-        before.Budget.Physical.ShouldBe(65);
-        beforeDecodes.ShouldBe(65);
-        if (transaction is not null) { await transaction.RollbackAsync(CancellationToken.None); }
-        await pin.RollbackAsync(CancellationToken.None);
+        await using var transaction = await writer.BeginTransactionAsync(CancellationToken.None);
 
-        // Act: use the already-open store, with no planning-time scan or reopen.
+        // Act
+        for (int i = 1; i <= 80; i++) { await GraphStatements.RunAsync(writer, update + i); }
+        var paths = await CheckAnchorAsync();
+        db.Coordinator.RunVersionPurgePass(CancellationToken.None).ShouldBe(0);
+        (await CheckAnchorAsync()).ShouldBe(paths);
+        if (rollback) { await transaction.RollbackAsync(CancellationToken.None); }
+        else { await transaction.CommitAsync(CancellationToken.None); }
+        (await CheckAnchorAsync()).ShouldBe(paths);
+        await pin.RollbackAsync(CancellationToken.None);
         long purged = db.Coordinator.RunVersionPurgePass(CancellationToken.None);
-        long estimate = db.Store.EstimateRelationshipTypeCount("Rare");
-        long decodes = db.Store.NodeRecordsDecoded;
-        long postings = db.Store.RelationshipTypeEntriesVisited;
-        var anchor = await AnchorAsync(writer, source);
-        long planningDecodes = db.Store.NodeRecordsDecoded - decodes;
-        long planningPostings = db.Store.RelationshipTypeEntriesVisited - postings;
-        decodes = db.Store.NodeRecordsDecoded;
-        var after = await MatchAsync(db, writer, source);
-        long executionDecodes = db.Store.NodeRecordsDecoded - decodes;
-        _output.WriteLine($"Maintenance (rollback={rollback}): reclaimed {purged}; estimate 81 -> {estimate}; plan {anchor[2]}; physical {before.Budget.Physical} -> {after.Budget.Physical}; node decodes {beforeDecodes} -> {executionDecodes}; planning decodes {planningDecodes}, postings {planningPostings}.");
 
         // Assert
-        estimate.ShouldBe(1);
-        anchor[2].ShouldBe("RelationshipTypeScan");
-        anchor[6].ShouldBe(1L);
-        planningDecodes.ShouldBe(0);
-        planningPostings.ShouldBe(0);
-        after.Paths.ShouldBe(before.Paths);
-        after.Paths.ShouldHaveSingleItem();
-        after.Budget.Physical.ShouldBe(1);
-        executionDecodes.ShouldBe(2);
-        purged.ShouldBe(rollback ? 0 : 320); // Each old version: record, two adjacency entries, type posting.
+        (await CheckAnchorAsync()).ShouldBe(paths);
+        // Each old version has a record and a posting. An edge has two adjacency entries too.
+        purged.ShouldBe(rollback ? 0 : relationship ? 320 : 160);
+
+        async Task<List<string>> CheckAnchorAsync()
+        {
+            long nodes = db.Store.NodeRecordsDecoded;
+            long labels = db.Store.LabelEntriesVisited;
+            long types = db.Store.RelationshipTypeEntriesVisited;
+            long estimate = relationship ? db.Store.EstimateRelationshipTypeCount("Rare") : db.Store.EstimateLabelCount("Rare");
+            estimate.ShouldBe(1);
+            var anchor = await AnchorAsync(writer, match);
+            anchor[2].ShouldBe(relationship ? "RelationshipTypeScan" : "LabelScan");
+            anchor[3].ShouldBe("Rare");
+            anchor[6].ShouldBe(1L);
+            db.Store.NodeRecordsDecoded.ShouldBe(nodes);
+            db.Store.LabelEntriesVisited.ShouldBe(labels);
+            db.Store.RelationshipTypeEntriesVisited.ShouldBe(types);
+
+            var result = await MatchAsync(db, writer, match);
+            result.Paths.ShouldHaveSingleItem();
+            (db.Store.LabelEntriesVisited - labels).ShouldBe(relationship ? 0 : 1);
+            (db.Store.RelationshipTypeEntriesVisited - types).ShouldBe(relationship ? 1 : 0);
+            (db.Store.NodeRecordsDecoded - nodes).ShouldBe(2);
+            // A label supplies one endpoint. The incident edge costs a separate unit.
+            result.Budget.Physical.ShouldBe(relationship ? 1 : 2);
+            if (!relationship)
+            {
+                (await RowsAsync(writer, "MATCH (b:Rare) RETURN 1")).ShouldHaveSingleItem();
+                writer.LastStatementMetrics!.Physical.ShouldBe(1);
+            }
+            return result.Paths;
+        }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - Maintenance removes a completely rolled-back type population from its estimate (#1633)")]
-    public async Task Plan_RolledBackTypeCreationAfterMaintenance_ShouldEstimateZeroAsync()
+    [Theory(DisplayName = "Cohesion Test [Graph] - A rolled-back deletion keeps the plan at the rare anchor before maintenance (#1746)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Plan_RolledBackDeletion_ShouldKeepRareAnchorAsync(bool relationship)
     {
         // Arrange
-        await using var engine = GraphDatabaseEngine.Create("type-estimate-rollback", new() { MaintenanceInterval = TimeSpan.FromDays(1) });
+        await using var engine = GraphDatabaseEngine.Create("posting-restore", new() { MaintenanceInterval = TimeSpan.FromDays(1) });
         var db = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
-        await session.ExecuteAsync("INSERT ()-[:Keep]->()", cancellationToken: CancellationToken.None);
+        await GraphStatements.RunAsync(session, "FOR k IN [0,1,2,3,4,5,6,7] INSERT (:Common)-[:Often]->()");
+        await GraphStatements.RunAsync(session, "INSERT (:Common)-[:Often]->()-[:Seldom]->(:Rare)");
+        string match = relationship ? "MATCH ()-[:Often]->()-[:Seldom]->() RETURN 1" : "MATCH (:Common)-[]->()-[]->(:Rare) RETURN 1";
         await using var transaction = await session.BeginTransactionAsync(CancellationToken.None);
-        await session.ExecuteAsync("INSERT ()-[:Keep]->(), ()-[:RolledBack]->()", cancellationToken: CancellationToken.None);
-        db.Store.EstimateRelationshipTypeCount("Keep").ShouldBe(2);
-        db.Store.EstimateRelationshipTypeCount("RolledBack").ShouldBe(1);
+        await GraphStatements.RunAsync(session, "MATCH (n:Common) DETACH DELETE n");
+        db.Store.EstimateLabelCount("Common").ShouldBe(0);
+        db.Store.EstimateRelationshipTypeCount("Often").ShouldBe(0);
 
         // Act
         await transaction.RollbackAsync(CancellationToken.None);
-        db.Coordinator.RunVersionPurgePass(CancellationToken.None).ShouldBe(0);
-        long keep = db.Store.EstimateRelationshipTypeCount("Keep");
-        long removed = db.Store.EstimateRelationshipTypeCount("RolledBack");
-        _output.WriteLine($"Rollback maintenance: Keep 2 -> {keep}; RolledBack 1 -> {removed}.");
+        var anchor = await AnchorAsync(session, match);
 
         // Assert
-        keep.ShouldBe(1);
-        removed.ShouldBe(0);
-        (await RowsAsync(session, "MATCH ()-[:Keep]->() RETURN 1")).ShouldHaveSingleItem();
+        db.Store.EstimateLabelCount("Common").ShouldBe(9);
+        db.Store.EstimateRelationshipTypeCount("Often").ShouldBe(9);
+        anchor[3].ShouldBe(relationship ? "Seldom" : "Rare");
+        anchor[6].ShouldBe(1L);
+        (await RowsAsync(session, match)).ShouldHaveSingleItem();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - A rolled-back population leaves its estimate before and after maintenance (#1746)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Plan_RolledBackPopulation_ShouldEstimateZeroAsync(bool relationship)
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("posting-rollback", new() { MaintenanceInterval = TimeSpan.FromDays(1) });
+        var db = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
+        await using var session = await db.CreateSessionAsync(CancellationToken.None);
+        await GraphStatements.RunAsync(session, relationship ? "INSERT ()-[:Keep]->()" : "INSERT (:Keep)");
+        await using var transaction = await session.BeginTransactionAsync(CancellationToken.None);
+        await GraphStatements.RunAsync(session, relationship
+            ? "INSERT ()-[:Keep]->(), ()-[:RolledBack]->()" : "INSERT (:Keep), (:RolledBack)");
+        Estimate("Keep").ShouldBe(2);
+        Estimate("RolledBack").ShouldBe(1);
+
+        // Act
+        await transaction.RollbackAsync(CancellationToken.None);
+        long[] estimates = [Estimate("Keep"), Estimate("RolledBack")];
+        long purged = db.Coordinator.RunVersionPurgePass(CancellationToken.None);
+
+        // Assert
+        estimates.ShouldBe([1L, 0L]);
+        purged.ShouldBe(0);
+        Estimate("Keep").ShouldBe(1);
+        Estimate("RolledBack").ShouldBe(0);
+        (await RowsAsync(session, relationship ? "MATCH ()-[:Keep]->() RETURN 1" : "MATCH (n:Keep) RETURN 1")).ShouldHaveSingleItem();
+
+        long Estimate(string name) => relationship ? db.Store.EstimateRelationshipTypeCount(name) : db.Store.EstimateLabelCount(name);
     }
 }
