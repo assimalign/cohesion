@@ -140,7 +140,10 @@ public abstract class HostContext : IHostContext
 
         lock (_lock)
         {
-            InvalidOperationException.ThrowIf(_shutdownCallback is null, "Host has not started.");
+            if (_shutdownCallback is null)
+            {
+                throw new InvalidOperationException(ErrorMessages.HostNotStarted);
+            }
 
             shutdownCallback = _shutdownCallback;
             _isShutdownRequested = true;

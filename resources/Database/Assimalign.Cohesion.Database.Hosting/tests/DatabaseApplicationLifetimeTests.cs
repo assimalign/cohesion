@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
 
@@ -116,5 +117,107 @@ public sealed class DatabaseApplicationLifetimeTests
         first.DisposeCount.ShouldBe(1);
         second.DisposeCount.ShouldBe(1);
         server.Stops.ShouldBe(1);
+    }
+
+    /// <summary>
+    /// Checks that a starting service can still use its engine while disposal cancels startup.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Concurrent disposal waits for a starting service")]
+    public async Task DisposeAsync_ConcurrentStart_ShouldKeepEngineUntilRollback()
+    {
+        // Arrange
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var engine = new RecordingEngine();
+        var builder = DatabaseApplication.CreateBuilder();
+        builder.AddEngine(engine.Name, _ => engine);
+        builder.Services.AddSingleton<IHostService>(new DelegateHostService(_ => release.Task, _ => Task.CompletedTask));
+        IHost host = builder.Build();
+        Task start = host.StartAsync(CancellationToken.None);
+
+        // Act
+        Task dispose = host.DisposeAsync().AsTask();
+        EngineState duringStart = engine.State;
+        release.SetResult();
+        await dispose.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Assert
+        duringStart.ShouldBe(EngineState.Running);
+        await Should.ThrowAsync<OperationCanceledException>(() => start);
+        engine.State.ShouldBe(EngineState.Disposed);
+        engine.DisposeCount.ShouldBe(1);
+    }
+
+    /// <summary>
+    /// Checks that an independent stop drains services before disposal closes the engine.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Concurrent disposal waits for a stopping service")]
+    public async Task DisposeAsync_ConcurrentStop_ShouldKeepEngineUntilDrained()
+    {
+        // Arrange
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var engine = new RecordingEngine();
+        var builder = DatabaseApplication.CreateBuilder();
+        builder.AddEngine(engine.Name, _ => engine);
+        builder.Services.AddSingleton<IHostService>(new DelegateHostService(_ => Task.CompletedTask, _ => release.Task));
+        IHost host = builder.Build();
+        await host.StartAsync(CancellationToken.None);
+        Task stop = host.StopAsync(CancellationToken.None);
+
+        // Act
+        Task dispose = host.DisposeAsync().AsTask();
+        EngineState duringStop = engine.State;
+        release.SetResult();
+        await Task.WhenAll(stop, dispose).WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Assert
+        duringStop.ShouldBe(EngineState.Running);
+        engine.State.ShouldBe(EngineState.Disposed);
+        engine.DisposeCount.ShouldBe(1);
+    }
+
+    /// <summary>
+    /// Two callers race the application's one permitted start. Both calls must succeed.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Concurrent starts enter the application lifecycle once")]
+    public async Task StartAsync_ConcurrentCallers_ShouldStartAndStopOneServiceOnce()
+    {
+        for (int round = 0; round < 64; round++)
+        {
+            // Arrange
+            int starts = 0, stops = 0;
+            using var ready = new CountdownEvent(2);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            bool go = false;
+            var builder = DatabaseApplication.CreateBuilder();
+            builder.AddEngine("recording-engine", _ => new RecordingEngine());
+            builder.Services.AddSingleton<IHostService>(new DelegateHostService(
+                _ => { Interlocked.Increment(ref starts); return Task.CompletedTask; },
+                _ => { Interlocked.Increment(ref stops); return Task.CompletedTask; }));
+            await using IHost host = builder.Build();
+
+            // Act
+            Task first = DedicatedTestTask.Run(StartAsync);
+            Task second = DedicatedTestTask.Run(StartAsync);
+            ready.Wait(timeout.Token);
+            Volatile.Write(ref go, true);
+            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+            await host.StopAsync(CancellationToken.None);
+
+            // Assert
+            starts.ShouldBe(1);
+            stops.ShouldBe(1);
+            host.Context.State.ShouldBe(HostState.Stopped);
+
+            Task StartAsync()
+            {
+                ready.Signal();
+                while (!Volatile.Read(ref go))
+                {
+                    timeout.Token.ThrowIfCancellationRequested();
+                    Thread.SpinWait(1);
+                }
+                return host.StartAsync(timeout.Token);
+            }
+        }
     }
 }
