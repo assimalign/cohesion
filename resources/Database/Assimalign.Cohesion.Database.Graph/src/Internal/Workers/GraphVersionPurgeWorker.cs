@@ -77,6 +77,14 @@ internal sealed class GraphVersionPurgeWorker : DatabaseVersionPurgeWorker<Graph
     protected override void Purge(GraphDatabase database, CancellationToken cancellationToken)
         => database.Coordinator.RunVersionPurgePass(cancellationToken);
 
+    protected override bool ReclaimsDuringPurge => true;
+    protected override bool HasReclamation(GraphDatabase database) => database.Store.Retirement.HasWork;
+
+    // A checkpoint can deny the full pass admission before it reaches the index pruner.
+    protected override void RequestReclamation(GraphDatabase database) => database.Store.Retirement.StartRound();
+    protected override void Reclaim(GraphDatabase database, CancellationToken cancellationToken)
+        => database.Store.Reclaim(cancellationToken);
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Graph.Internal.GraphVersionPurgeWorker _target;

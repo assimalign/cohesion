@@ -41,8 +41,9 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
     protected virtual bool HasReclamation(TDatabase database) => false;
     protected virtual void RequestReclamation(TDatabase database) { }
     protected virtual void Reclaim(TDatabase database, CancellationToken cancellationToken) { }
-    protected virtual bool ReclamationReady => false;
-    protected virtual bool HasReclamationSupport => false;
+    protected virtual bool ReclaimsDuringPurge => false;
+    protected virtual bool ReclamationReady => ReclaimsDuringPurge;
+    protected virtual bool HasReclamationSupport => ReclaimsDuringPurge;
 
     protected override TimeSpan TriggerTimeout
     {
@@ -114,11 +115,14 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
         bool full = state.OwedEpoch > state.AttemptedEpoch || (state.RetryAt is { } retry && _clock.GetTimestamp() >= retry);
         state.InFlightFull = full;
         state.InFlightEpoch = state.OwedEpoch;
-        bool previousFullFailed = state.RetryAt.HasValue;
-        return () => Execute(database, full, previousFullFailed, cancellationToken);
+        // Index pruning already ran the first batch. A busy page there still owes a
+        // full pass, but the page can be retried on the short reclamation interval.
+        bool reclaim = full ? !ReclaimsDuringPurge
+            : !state.RetryAt.HasValue || (ReclaimsDuringPurge && state.FullPassPending);
+        return () => Execute(database, full, reclaim, cancellationToken);
     }
 
-    private DatabasePurgeResult Execute(TDatabase database, bool full, bool previousFullFailed, CancellationToken cancellationToken)
+    private DatabasePurgeResult Execute(TDatabase database, bool full, bool reclaim, CancellationToken cancellationToken)
     {
         var result = new DatabasePurgeResult();
         try
@@ -136,7 +140,7 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
                 result.UndoRetried = true;
                 GetCoordinator(database).RetryDeferredUndo(cancellationToken);
             }
-            if (HasReclamation(database) && (full || !previousFullFailed)) { Reclaim(database, cancellationToken); }
+            if (reclaim && HasReclamation(database)) { Reclaim(database, cancellationToken); }
             result.UndoPending = GetCoordinator(database).NextDeferredUndoRetry is not null;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

@@ -38,9 +38,8 @@ internal sealed partial class GraphStore
 
     internal long IndexOwnerPagesReclaimed { get; private set; }
 
-    internal const int IndexReclaimPageLimit = 64;
-    private readonly Queue<ulong> _retirementQueue = new();
-    private readonly HashSet<ulong> _retirementCandidates = new();
+    internal const int IndexReclaimPageLimit = IndexRetirement.PageBudget;
+    internal IndexRetirement Retirement { get; } = new();
 
     private void CollectAbandonedIndexOwners()
     {
@@ -98,16 +97,18 @@ internal sealed partial class GraphStore
     private void ScheduleIndexReclamation(ulong id)
     {
         if (id <= 2 || id == adjacencyId || id == labelsId || id == relationshipTypesId) { return; }
-        lock (_sync) { if (_retirementCandidates.Add(id)) { _retirementQueue.Enqueue(id); } }
+        Retirement.Schedule(id);
     }
+
+    internal void Reclaim(CancellationToken token)
+        => IndexRetirement.Continue(_storage, token, cancellation => ReclaimRetiredIndexes(_coordinator.PruneBound, cancellation));
 
     private void ReclaimRetiredIndexes(TransactionSequence bound, CancellationToken token)
     {
         BeforeIndexReclamation?.Invoke();
         lock (_indexRegistrySync)
         {
-            int checks;
-            lock (_sync) { checks = Math.Min(IndexReclaimPageLimit, _retirementQueue.Count); }
+            int checks = Retirement.Checks;
             int remaining = IndexReclaimPageLimit;
             bool rebuild = false;
             try
@@ -116,8 +117,8 @@ internal sealed partial class GraphStore
                 {
                     token.ThrowIfCancellationRequested();
                     if (IndexRetirement.MustYield(_storage) || ReclamationCheckpointDue?.Invoke() == true) { return; }
-                    ulong id;
-                    lock (_sync) { id = _retirementQueue.Dequeue(); }
+                    var (id, total) = Retirement.Take();
+                    bool pinned = false;
                     bool finished = false;
                     try
                     {
@@ -125,7 +126,7 @@ internal sealed partial class GraphStore
                         {
                             int unregistered = RetirementStatus(id, bound, receipt: false);
                             if (unregistered == 0) { finished = true; continue; }
-                            if (unregistered == 1) { continue; }
+                            if (unregistered == 1) { pinned = true; continue; }
                             var pages = _storage.GetOwnerIndexPages(id);
                             if (pages.Count == 0) { finished = true; continue; }
                             registration = RecordIndexRetirementReceipt(id, pages[0]);
@@ -137,7 +138,7 @@ internal sealed partial class GraphStore
                             { throw new StorageCorruptionException(registration.Page, registration.Slot, ErrorMessages.RegistrationIdentityInvalid); }
                             finished = true; continue; // A live definition (or rolled-back DROP).
                         }
-                        if (status == 1) { continue; } // A pinned creator/deleter, with either root sign.
+                        if (status == 1) { pinned = true; continue; } // A pinned creator/deleter, with either root sign.
                         if (registration.Root > 0)
                         {
                             // A negative root is a durable retirement receipt. Detach before freeing
@@ -147,15 +148,15 @@ internal sealed partial class GraphStore
                             using (var bracket = _storage.BeginTransaction())
                             {
                                 _storage.UpdateEntry(bracket, registration.Page, registration.Slot, bytes);
-                                bracket.Commit();
+                                bracket.Commit(awaitDurability: false);
                             }
                             _registrations[id] = (registration.Page, registration.Slot, -registration.Root);
                             rebuild = true;
                             AfterTextIndexMutation?.Invoke("retire-registration");
                         }
-                        if (id >= bound.Value) { continue; }
-                        if (!IndexRetirement.TryFreePages(_storage, id, remaining, token, out int freed,
-                            () => AfterTextIndexMutation?.Invoke("reclaim-pages"))) { return; }
+                        if (id >= bound.Value) { pinned = true; continue; }
+                        if (!Retirement.TryRelease(_storage, id, remaining, token, ref total,
+                            out int freed, AfterTextIndexMutation)) { return; }
                         IndexOwnerPagesReclaimed += freed;
                         IndexPagesReclaimed?.Invoke(id, freed);
                         remaining -= freed;
@@ -167,20 +168,21 @@ internal sealed partial class GraphStore
                             {
                                 _storage.DeleteEntry(bracket, registration.Page, registration.Slot);
                                 AfterTextIndexMutation?.Invoke("reclaim-registration");
-                                bracket.Commit();
+                                bracket.Commit(awaitDurability: false);
                             }
                             _registrations.Remove(id);
                             finished = true;
                             AfterTextIndexMutation?.Invoke("reclaimed");
                         }
                     }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        Retirement.ReportFailure(id, error, token);
+                        throw;
+                    }
                     finally
                     {
-                        lock (_sync)
-                        {
-                            if (finished) { _retirementCandidates.Remove(id); }
-                            else { _retirementQueue.Enqueue(id); }
-                        }
+                        Retirement.Return(id, total, finished, pinned);
                     }
                 }
             }

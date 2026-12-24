@@ -521,6 +521,46 @@ internal sealed class GraphDatabaseEventSource : EventSource
     [Event(18, Level = EventLevel.Informational, Message = "Database '{0}' reclaimed {2} pages of object {1}.")]
     private void PagesReclaimed(string database, long objectId, int pages) => WriteEvent(18, database, objectId, pages);
 
+    [NonEvent]
+    internal void IndexReclamationStarted(global::Assimalign.Cohesion.Database.Storage.Storage storage, ulong objectId)
+    {
+        if (IsEnabled(EventLevel.Informational, EventKeywords.None))
+        {
+            IndexReclamationStarted(storage.Name.ToString(), unchecked((long)objectId));
+        }
+    }
+
+    [Event(22, Level = EventLevel.Informational, Message = "Database '{0}' started reclaiming index object {1}.")]
+    private void IndexReclamationStarted(string database, long objectId)
+        => WriteEvent(22, database, objectId);
+
+    [NonEvent]
+    internal void IndexReclamationCompleted(global::Assimalign.Cohesion.Database.Storage.Storage storage, ulong objectId, long pages)
+    {
+        if (IsEnabled(EventLevel.Informational, EventKeywords.None))
+        {
+            IndexReclamationCompleted(storage.Name.ToString(), unchecked((long)objectId), pages);
+        }
+    }
+
+    [Event(23, Level = EventLevel.Informational, Message = "Database '{0}' reclaimed index object {1}: {2} pages in this process.")]
+    private void IndexReclamationCompleted(string database, long objectId, long pages)
+        => WriteEvent(23, database, objectId, pages);
+
+    [NonEvent]
+    internal void IndexReclamationFailed(global::Assimalign.Cohesion.Database.Storage.Storage storage, ulong objectId, Exception error)
+    {
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        {
+            IndexReclamationFailed(storage.Name.ToString(), unchecked((long)objectId),
+                error.GetType().FullName ?? error.GetType().Name, error.Message);
+        }
+    }
+
+    [Event(24, Level = EventLevel.Warning, Message = "Database '{0}' could not reclaim index object {1}. {2}: {3}")]
+    private void IndexReclamationFailed(string database, long objectId, string exceptionType, string exceptionMessage)
+        => WriteEvent(24, database, objectId, exceptionType, exceptionMessage);
+
     [Event(1, Level = EventLevel.Verbose, Keywords = Keywords.Sessions, Message = "The server of engine {0} accepted session {1}; {2} session(s) active.")]
     private void SessionAccepted(string engineName, Guid sessionId, int activeSessions)
         => WriteEvent(1, engineName, sessionId, activeSessions);

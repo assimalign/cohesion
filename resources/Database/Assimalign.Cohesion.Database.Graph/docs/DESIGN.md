@@ -357,15 +357,13 @@ eligible for retirement. Storage can retain pages allocated by an aborted bracke
 under their original owner. Graph only reclaims owners for which it can establish
 retirement. It never tries to repair Storage allocation accounting.
 
-DROP tombstones the catalog and physical definitions. The posting tree stays attached
-while an older statement or transaction can use it. Writers maintain the union of
-the latest and pinned physical generations, resolving each analyzer and property list
-against its own definition. Index pruning uses the coordinator's common safe bound.
-The existing retirement queue detaches a safe generation by negating its registration,
-frees at most 64 owner pages at a time and removes the receipt last. Reopen can resume
-from each of these steps. GraphFullTextRecoveryTests takes journal and page images
-during creation, publication, maintenance, drop and retirement and compares two
-successive reopens with a fresh build.
+DROP tombstones the catalog and physical definitions. The posting tree stays attached while an older
+statement or transaction can use it. Writers maintain the union of the latest and pinned physical
+generations. Each generation supplies its own analyzer and property list. The coordinator's safe
+prune bound determines when maintenance can detach a tree. A round releases it in batches of up to
+64 pages and deletes its receipt last. Open can resume from any step. `GraphFullTextRecoveryTests`
+compares two successive reopens of journal and page images from creation, publication, maintenance,
+drop and retirement with a fresh build.
 
 ### Planning, ordering and limits
 
@@ -492,39 +490,49 @@ unfindable row. GraphTextIndexTests records the 1 KiB unique-trigram page/entry 
 strict UTF-8 encoding instance, as the catalog codec does, to avoid per-record encoding objects
 while preserving invalid-input refusal and the original ordinary-write allocation ceilings.
 
-Maintenance retires an index only when all definition versions are absent or have creator
-and deleter stamps below the safe prune bound. Old snapshot pins therefore protect dropped
-trees. An orphan id must also be below that bound: ids are reserved after their creator,
-so a directory restoration followed by failed physical undo cannot retire an active creator's tree.
-Under the existing maintenance apply gate, the registration's root first becomes
-negative in a committed WAL bracket: its magnitude retains the old root identity and its
-sign is a durable retirement receipt. The manager then excludes that tree. Maintenance
-checks at most 64 queued candidates and frees at most 64 owner pages per pass using
-FreeOwnerPages(tree id, remaining grant). Each page batch commits separately; a final
-owner-directory emptiness check deletes the receipt in a separate bracket. Before freeing any
-page, maintenance checks definition liveness with either root sign and refuses a negative root
-on a live definition with CK06003. Open ignores retired roots and rejects receipts on fixed
-owners or recovered live definitions. Read-only lifecycle analysis anticipates the scrub clearing
-an abandoned DROP's deleter, preserving every file on refusal. GraphStore attachment rechecks
-after AnalyzeAndScrub, before OpenIndexes creates a manager or CollectAbandonedIndexOwners
-writes receipts. The engine fences failed recovery from shutdown writes; other owners' data
-is retained. Valid receipts/orphan registrations are requeued for cleanup.
-A partly reclaimed tree therefore never has to open its freed root. One FIFO and a membership
-set keep work bounded and retry failed/waiting candidates fairly. Manager reconstruction runs
-once after a retirement pass, including failure cleanup. A private registry lock makes root
-reads, registration replacement and manager assignment one critical section. Lock order is
-apply gate, registry lock, then directory _sync; failure rebuilds never wait for apply admission
-while holding the registry lock. A reclamation failure is deferred until independent index
-pruning and relationship-type counts have run. Tree ids reserve past data owners
-0/1/2. At open, bounded batches from Storage's recovered index-owner directory discover owners with neither a definition nor a
-registration. These receive retirement receipts and follow the same id-below-bound check and
-bounded cleanup; fixed owners and owners with any retained definition are excluded. An
-abandoned build receipt names an owned page without assuming its root survived; no retired
-page is opened. This
-collects allocations surviving a canceled or failed physical build after logical scrub. Exact trees use the same
-retirement path; fixed label/type/adjacency trees are excluded. Tests assert each batch bound
-and the exact total reclaimed owner-page count. IndexOwnerPagesReclaimed counts both exact and text owner pages, separately from
-the existing version-purge event's version count. No Indexing API or B-tree format assumption is added.
+Maintenance retires an index only when all definition versions are absent or have creator and
+deleter stamps below the safe prune bound. An orphan id must also be below that bound. The engine
+reserves ids after their creator, so restoring the directory before a failed physical undo cannot
+retire an active creator's tree.
+
+Each full maintenance pass starts a round over the trees queued at that point. The first batch runs
+during index pruning. A batch checks at most 64 trees and frees at most 64 pages in total. A live
+tree leaves the queue. A tree pinned by a snapshot waits for the next full pass without waking the
+worker. A tree with pages left goes to the back of the round.
+
+The version purge worker requests another batch every 25 ms while the round has work. It takes
+the apply gate for the release alone. A due checkpoint, a pending checkpoint signal or a pause in
+admission leaves the round open. The worker tries again without waiting for admission. A failed
+tree goes to the back of the queue. The worker retries a busy page on the short interval. Other
+failures schedule a full pass after `FailureBackoff`.
+
+The journal orders three steps. The first commit negates the registered root to detach the tree.
+Each page batch commits separately. A final commit deletes the receipt only when the owner directory
+has no pages left. The commits return without waiting for a flush. After a follow-up batch the
+worker releases the gate before confirming pending commits at 16 MiB. A crash can lose the last
+commits. Open queues the registered trees and maintenance repeats any lost work.
+
+The negative root keeps the original root identity and prevents attachment of a partly freed tree.
+Before freeing pages, maintenance checks definition liveness with either root sign. A negative root
+on a live definition fails with CK06003. Open rejects receipts on fixed owners or recovered live
+definitions. Read-only lifecycle analysis anticipates the scrub clearing an abandoned DROP's deleter
+and preserves every file on refusal. `GraphStore` checks again after `AnalyzeAndScrub`, before
+attaching a manager or writing orphan receipts. The engine fences failed recovery from shutdown
+writes.
+
+A membership set prevents duplicate work. The two queues preserve arrival order across rounds. The
+registry lock covers root reads, registration replacement and manager reconstruction. Detaching
+trees requires one rebuild at the end of the batch, even on failure. The lock order is apply gate,
+registry, then directory. Failure rebuilds never wait for apply admission under the registry lock. A
+full pass finishes independent index pruning and relationship-type counts before reporting a release
+failure.
+
+Tree ids exclude data owners 0, 1 and 2. At open, bounded reads of Storage's recovered index-owner
+directory find owners without a definition or registration. These receive receipts and follow the
+same safe bound. Fixed label, type and adjacency trees are excluded. An orphan receipt identifies an
+owned page even when the root is gone. This covers allocations from canceled or failed builds after
+logical scrub. `IndexOwnerPagesReclaimed` counts reclaimed exact and text pages separately from the
+version count in the version purge event.
 
 Crash boundaries are label discovery, kind-4 catalog publication, property discovery, durable root/registration creation, every durable 64-entry backfill chunk, final tree-definition publication, node/posting replacement or deletion,
 logical commit record before flush confirmation and confirmed commit; drop has catalog and
@@ -553,19 +561,18 @@ added. Existing CG02009, CG05004, CG05020, CG06006 and CG06019 keep their condit
 
 Index builds charge the session’s configured work and retained-memory grants before root allocation.
 
-Exact and trigram text builds use IndexBuildLoop's 64-entry durable chunks. Session builds retain
-their existing work and memory preflight. The writer reservation and logical creator span the root bracket,
-chunks and single final definition publication. A root/registration survives an abandoned
-build as an orphan; the existing receipt worker retires it below the safe horizon. Durable
-build brackets use a separate apply helper so ordinary writes retain their original helper
-signature and state machine, including their allocation guards. Reclamation
-now yields before each candidate/page batch to size/interval checkpoints, pending checkpoint
-signals and admission pauses. Maintenance owns the coordinator apply gate already; the shared
-physical freeing helper does not recursively acquire it. The registry/rebuild lock order,
-read-only discriminator/liveness preflight and receipt validation remain unchanged.
-Graph catalog format 12, record format 6 and B-tree format 3 are current. Start/stop events 16/17 carry database, physical
-objectId and succeeded on stop; PagesReclaimed (18, #1842) reports each committed owner-page
-batch. No indexed value is emitted and no diagnostic identity is added.
+Exact and trigram text builds use `IndexBuildLoop` with durable chunks of 64 entries. Session builds
+preflight work and memory. The writer reservation and logical creator span the root bracket, chunks
+and final definition publication. A root or registration can outlive an abandoned build. The worker
+retires that orphan below the safe horizon. Durable build brackets use a separate apply helper, so
+ordinary writes keep the signature, the state machine and the allocation guards of theirs.
+
+The first release batch runs under the coordinator's index pruning gate. Each follow-up takes the
+same gate for reclamation alone. The shared page helper assumes the caller holds it. Graph uses
+catalog format 12, record format 6 and B-tree format 3. Build events 16 and 17 identify the database
+and physical object. Event 17 includes the outcome. Event 18 reports a committed page count. Events
+22 to 24 track the release of that object. The events contain no indexed values.
+
 With 8 nodes each contributing 1,022 distinct trigrams (8,176 postings) and a 64 KiB checkpoint trigger, the controlled whole-bracket
 backfill measured per-checkpoint journal peaks of 379,872 bytes versus 207,780 with 128 shared-loop chunks. These peaks include final publication metadata. Total journal volume can increase as chunks re-journal touched leaves.
 
@@ -4087,8 +4094,19 @@ four servers.
 | 16 | `IndexBuildBegan` | Informational | — | `database`, `objectId` |
 | 17 | `IndexBuildEnded` | Informational | — | `database`, `objectId`, `succeeded` |
 | 18 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
+| 19 | `EngineRootPermissionsTightened` | Warning | — | `path`, `oldMode`, `newMode` |
 | 20 | `DatabaseProvisioned` | Informational | — | `engine`, `database`, `statements`. Once per successful declaration with work. Counts executed named scripts and callback statements. |
 | 21 | `ScriptApplied` | Informational | — | `engine`, `database`, `script`. Once per named script applied. No statement text or hash. |
+| 22 | `IndexReclamationStarted` | Informational | — | `database`, `objectId` |
+| 23 | `IndexReclamationCompleted` | Informational | — | `database`, `objectId`, `pages` |
+| 24 | `IndexReclamationFailed` | Warning | — | `database`, `objectId`, `exceptionType`, `exceptionMessage` |
+
+`IndexReclamationStarted` marks the first page batch for a tree in this process. A live or pinned
+tree emits nothing. `PagesReclaimed` reports each nonempty committed batch. Once the registration is
+gone, `IndexReclamationCompleted` reports the sum of those batches. The sum can be zero when
+recovery leaves only a receipt. `IndexReclamationFailed` reports each failed attempt with the
+exception type and message. Cancellation, shutdown, offline storage and memory exhaustion are
+excluded. The worker retries a busy page and reports persistent contention separately.
 
 The source reports `SessionRejected` (2), `HandshakeRefused` (3), `HandshakeTimedOut` (4),
 `SessionProtocolViolation` (6) and `StatementParseFailed` (12)
@@ -4708,15 +4726,15 @@ floating values. Positive and negative zero share one key. Prefix seeks bound th
 candidate range by node identities zero and `UInt64.MaxValue`; the identity suffix
 also makes a heavily repeated property value safe across B+Tree leaf splits.
 
-Index creation backfills visible nodes under the database writer lock and preserves
-source record stamps. Every subsequent node create/update/delete maintains current trees
-and trees visible to a Snapshot writer's older view. Dropping an index tombstones its logical
-definition; old snapshot pins retain the tree. After the safe prune bound passes the drop,
-maintenance marks its registration for retirement, frees at most 64 owner pages per pass,
-and removes the receipt once empty; reopen resumes incomplete retirement. Text indexes use
-the same ownership, maintenance and recovery paths with trigram keys and mandatory stored
-rechecks, described above. An exact seek costs `O(log N + k)` index work for `k` candidates, including numeric projection
-collisions and retained versions; ordering its `m` visible matches adds `O(m log m)` CPU work.
+Index creation backfills visible nodes under the database writer lock and preserves source record
+stamps. Node creation, updates and deletion maintain current trees and trees visible to a Snapshot
+writer's older view. Dropping an index tombstones its logical definition. Old snapshot pins retain
+the tree. After the safe prune bound passes the drop, maintenance detaches the tree, releases at
+most 64 pages per batch and deletes the receipt once the tree is empty. Reopen resumes incomplete
+retirement. Text indexes follow the same rules with trigram keys and mandatory stored rechecks, as
+described above. An exact seek costs `O(log N + k)` index work for `k` candidates, including numeric
+projection collisions and retained versions. Ordering its `m` visible matches adds `O(m log m)` CPU
+work.
 
 #### Storage: Atomicity, conflicts and recovery
 
@@ -5134,7 +5152,11 @@ A short snapshot fence advances the coordinator's idle horizon beyond each reser
 
 For a file with at least 1 GiB of valid allocated pages under an unrelated owner, the minimum of three Release opens on the same ARM64 host was 4.875 s at d33f62363 and 2.758 s with bounded owner-directory discovery. This measures removal of the second page scan, rather than a document/node/value workload.
 
-IndexBuildBegan and IndexBuildEnded report build lifetimes without EventSource Start/Stop activity semantics. Every begun build emits one end event on success, failure or abandonment; end includes succeeded. PagesReclaimed reports only nonempty committed batches.
+`IndexBuildBegan` and `IndexBuildEnded` report build lifetimes without EventSource Start/Stop
+activity semantics. Every begun build emits one end event on success, failure or abandonment, and
+the end includes `succeeded`. Reclamation events identify the same physical object as
+`PagesReclaimed`. The completion total covers the pages this process freed across all batches and
+retries.
 
 Before direct open records a receipt for an unknown index owner, it loads every page of that owner through checksum verification. Ordinary registered owners incur no extra reads. The reserved owner enters the retirement queue before the root bracket. Its active creator pins the retirement horizon, so early purge passes only requeue it. A failed root bracket with no registration records its receipt during live retirement after the creator ends, so its allocated page does not wait for reopen.
 
