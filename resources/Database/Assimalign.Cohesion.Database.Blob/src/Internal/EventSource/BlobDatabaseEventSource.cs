@@ -270,7 +270,7 @@ internal sealed class BlobDatabaseEventSource : EventSource
     /// <param name="database">The database the startup named; empty before the startup was read. Written cut to 256 characters.</param>
     /// <param name="principal">The principal the startup claimed; empty before the startup was read. Written cut to 256 characters.</param>
     /// <param name="code">The error frame's code.</param>
-    /// <param name="detail">The error frame's message. Written cut to 1024 characters.</param>
+    /// <param name="detail">The server's reason, with the file details the error frame leaves out. Written cut to 1024 characters.</param>
     [NonEvent]
     public void HandshakeRefused(DatabaseServerSession session, string database, string principal, ProtocolErrorCode code, string detail)
         => HandshakeRefused(session, database, principal, code, detail, timestamp: null);

@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
 
+using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
@@ -48,8 +52,38 @@ internal static class DatabaseWire
     internal static byte[] ErrorDiagnostic(string code, string message)
         => new ProtocolDiagnosticsMessage([new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Error, code, message, null, null, 1)]).Encode();
 
+    internal static string PrepareRefusal(DatabaseException refusal, string database, out byte[]? diagnostics)
+    {
+        // The runtime can put a server path in these two exceptions. The engine's own
+        // sentences contain no paths, so keep them and remove only the file details.
+        var details = DatabaseFailure.Walk(refusal)
+            .Where(error => error is IOException or UnauthorizedAccessException)
+            .Select(error => error.Message)
+            .Where(text => !string.IsNullOrEmpty(text))
+            .Distinct(StringComparer.Ordinal)
+            .OrderByDescending(text => text.Length)
+            .ToArray();
+
+        diagnostics = PrepareDiagnostics(refusal.Diagnostics, WithoutFileDetails);
+        return WithoutFileDetails(refusal.Message);
+
+        string WithoutFileDetails(string? message)
+        {
+            message ??= string.Empty;
+            foreach (string detail in details)
+            {
+                message = message.Replace($" ({detail})", string.Empty, StringComparison.Ordinal)
+                    .Replace($" {detail}", string.Empty, StringComparison.Ordinal)
+                    .Replace(detail, string.Empty, StringComparison.Ordinal);
+            }
+            return string.IsNullOrWhiteSpace(message)
+                ? string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseOpenFailed, database, string.Empty).TrimEnd()
+                : message;
+        }
+    }
+
     // Prepare the complete bounded payload before any result or Error reaches the wire.
-    internal static byte[]? PrepareDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
+    internal static byte[]? PrepareDiagnostics(IReadOnlyList<Diagnostic> diagnostics, Func<string?, string>? prepareMessage = null)
     {
         if (diagnostics.Count == 0) { return null; }
         var entries = new List<ProtocolDiagnostic>();
@@ -60,7 +94,8 @@ internal static class DatabaseWire
         {
             if (item.Severity is not (DiagnosticSeverity.Warning or DiagnosticSeverity.Error)) { continue; }
             total++;
-            long entrySize = DiagnosticSize(item.Code, item.Message);
+            string? message = prepareMessage is null ? item.Message : prepareMessage(item.Message);
+            long entrySize = DiagnosticSize(item.Code, message);
             if (overflow || entries.Count == ProtocolDiagnosticsMessage.MaxEntryCount ||
                 entrySize > ProtocolDiagnosticsMessage.MaxPayloadLength - size)
             {
@@ -69,7 +104,7 @@ internal static class DatabaseWire
             }
             entries.Add(new ProtocolDiagnostic(
                 item.Severity == DiagnosticSeverity.Warning ? ProtocolDiagnosticSeverity.Warning : ProtocolDiagnosticSeverity.Error,
-                item.Code, item.Message, item.Start, item.End, item.Line));
+                item.Code, message, item.Start, item.End, item.Line));
             size += (int)entrySize;
         }
         if (overflow)

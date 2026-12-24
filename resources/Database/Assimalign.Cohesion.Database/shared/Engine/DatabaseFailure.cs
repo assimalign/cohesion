@@ -19,13 +19,18 @@ internal static class DatabaseFailure
     {
         if (error is T found) { return found; }
         if (error is null || (error.InnerException is null && error is not AggregateException)) { return null; }
+        return Walk(error).OfType<T>().FirstOrDefault();
+    }
+
+    internal static IEnumerable<Exception> Walk(Exception error)
+    {
         var pending = new Stack<Exception>();
         var visited = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
         pending.Push(error);
         while (pending.TryPop(out var next))
         {
             if (!visited.Add(next)) { continue; }
-            if (next is T match) { return match; }
+            yield return next;
             if (next is AggregateException aggregate)
             {
                 for (int index = aggregate.InnerExceptions.Count - 1; index >= 0; index--)
@@ -33,7 +38,6 @@ internal static class DatabaseFailure
             }
             else if (next.InnerException is { } inner) { pending.Push(inner); }
         }
-        return null;
     }
 
     internal static DatabaseException? TranslateUndoFailure(Exception error)

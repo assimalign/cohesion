@@ -30,6 +30,35 @@ namespace Assimalign.Cohesion.Database.Client.Tests;
 /// </summary>
 public sealed class DatabaseClientHandshakeFailureTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Client] - A refusal after authentication retains the engine's reason and diagnostic")]
+    public async Task RentAsync_DatabaseInUse_ShouldReportCodedRefusal()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            await using var owner = SqlDatabaseEngine.Create("owner", new SqlDatabaseEngineOptions { RootPath = root });
+            await owner.CreateDatabaseAsync(ClientTestHarness.DatabaseName, timeout.Token);
+            await using var engine = SqlDatabaseEngine.Create("server", new SqlDatabaseEngineOptions { RootPath = root });
+            await using var listener = new InMemoryConnectionListener();
+            await using var server = SqlDatabaseServer.Create(engine, new SqlDatabaseServerOptions { Listener = listener });
+            await server.StartAsync(timeout.Token);
+            await using var client = CreateClient(listener);
+
+            // Act
+            var error = await Should.ThrowAsync<DatabaseClientException>(() => client.RentAsync(timeout.Token).AsTask());
+
+            // Assert
+            error.Code.ShouldBe(ProtocolErrorCode.Unavailable);
+            error.Message.ShouldBe("Database 'app' cannot be accessed because another engine or process is using or creating it. Close it there and retry.");
+            var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
+            diagnostic.Code.ShouldBe("CK06008");
+            diagnostic.Message.ShouldBe(error.Message);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Client] - Clean handshake EOF names startup and releases the pool slot")]
     [InlineData(false)]
     [InlineData(true)]
