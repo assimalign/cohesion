@@ -43,6 +43,13 @@ public abstract class ShopSelectTests
         await CompareAsync(shop => shop.Products.OrderBy(p => p.Sku), _shop.Products, p => p.Weight, p => p.Weight * 2, p => p.Weight / 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should build texts in C#, so that every format works")]
+    public async Task Select_FormattedValues_ReturnsWhatCSharpReturns()
+    {
+        await CompareOrdersAsync(o => $"{o.Total:N2} on {o.PlacedAt:yyyy-MM-dd}", o => o.Id + ": " + o.Note, o => o.Total.ToString("0.000"), o => $"{o.Status,8}|{{{o.Id}}}");
+        await CompareCustomersAsync(c => $"{c.Name}: {c.Orders!.Count:000}");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should return value objects and create new ones")]
     public async Task Select_ValueObjects_ReturnsWhatCSharpReturns()
     {

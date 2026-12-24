@@ -93,6 +93,22 @@ public class SqlValueTests : IAsyncLifetime
         }
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Values: Should refuse to find a value in an array that has it in another form")]
+    public async Task Where_ItemInAnotherForm_Refuses()
+    {
+        await using SampleContext context = new(_database.Client);
+        SampleEntity sample = CreateSample(1);
+        context.Samples.Add(sample);
+        await context.SaveChangesAsync();
+
+        NotSupportedException error = await Should.ThrowAsync<NotSupportedException>(async () => await context.Samples.Where(s => s.Levels.Contains(s.Number)).ToListAsync());
+
+        error.Message.ShouldStartWith("SQL cannot evaluate");
+        sample.Levels[0] = CustomerLevel.Silver;
+        await context.SaveChangesAsync();
+        (await context.Samples.Where(s => s.Levels.Contains(s.Name)).ToListAsync()).ShouldBe([sample], "both have the name");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Values: Should see a change inside an array and a list")]
     public async Task SaveChangesAsync_ChangedItem_StoresTheArray()
     {

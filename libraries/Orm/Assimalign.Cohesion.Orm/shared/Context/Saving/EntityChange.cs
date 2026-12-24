@@ -195,13 +195,6 @@ internal sealed partial class EntityChange
 
     // The key can in turn be the foreign key to another entity, as when both have one row.
     private object? GetKeyPart(int slot)
-    {
-        EntityChange change = this;
-        while (change.References.FirstOrDefault(reference => reference.Key.SourceSlots[0] == slot) is { Key: { } reference, Value: { } related })
-        {
-            (change, slot) = (related, reference.TargetSlots[0]);
-        }
-
-        return change.Row[slot];
-    }
+        => References.FirstOrDefault(reference => reference.Key.SourceSlots[0] == slot) is { Key: { } reference, Value: { } related }
+            ? GetReference(reference, related.GetKeyPart) : Row[slot];
 }

@@ -23,14 +23,7 @@ internal sealed class EntitySet<T> : Query<T>, IOrmQuerySet<T>
     public async ValueTask<T?> FindAsync(object[] keys, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(keys);
-        if (keys.Length != Map.Key.Count)
-        {
-            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyCountDiffers,
-                typeof(T).Name, Map.Key.Count, keys.Length), nameof(keys));
-        }
-
-        EntityKey key = EntityKey.Create([.. keys.Select(GetStored)], [.. Enumerable.Range(0, keys.Length)])
-            ?? throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyMissing, typeof(T).Name), nameof(keys));
+        EntityKey key = CreateKey(Map, keys);
         return Work.TryFind(Map, key, out object? known) ? (T?)known
             : (await Work.QueryAsync<T>(Map, [new QueryStep.Find(key)], cancellationToken).ConfigureAwait(false)).FirstOrDefault();
     }
@@ -53,14 +46,35 @@ internal sealed class EntitySet<T> : Query<T>, IOrmQuerySet<T>
         Work.Remove(Map, entity);
     }
 
-    private object? GetStored(object? value, int part)
+    private static EntityKey CreateKey(EntityMap map, object?[] keys)
     {
-        // The property for a relationship can have another type than the key it refers to.
-        ValueMapping mapping = Map.Entity.Key[part] is IOrmEntityNavigation reference
-            ? Map.GetLink(reference) is var link ? link.Target.Slots[link.TargetSlots[0]].Mapping : null!
-            : Map.Slots[Map.Key[part]].Mapping;
-        return mapping.Type.IsInstanceOfType(value) ? mapping.ToStored is null ? value : mapping.ToStored(value!)
-            : throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyTypeDiffers,
-                part + 1, typeof(T).Name, mapping.Type.Name, value?.GetType().Name ?? "null"), "keys");
+        if (keys.Length != map.Key.Count)
+        {
+            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyCountDiffers,
+                map.Accessor.Type.Name, map.Key.Count, keys.Length), nameof(keys));
+        }
+
+        return EntityKey.Create([.. keys.Select(GetStored)], [.. Enumerable.Range(0, keys.Length)])
+            ?? throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyMissing, map.Accessor.Type.Name), nameof(keys));
+
+        object? GetStored(object? value, int part)
+        {
+            // A relationship takes the key of the related entity. The property for it can have another type.
+            (EntityMap owner, int index) = (map, part);
+            while (owner.Entity.Key[index] is IOrmEntityNavigation reference)
+            {
+                (owner, index) = (owner.GetLink(reference).Target, 0);
+                if (owner.Key.Count > 1)
+                {
+                    return value is object[] parts ? CreateKey(owner, parts) : throw TypeDiffers(typeof(object[]));
+                }
+            }
+
+            ValueMapping mapping = owner.Slots[owner.Key[index]].Mapping;
+            return !mapping.Type.IsInstanceOfType(value) ? throw TypeDiffers(mapping.Type) : mapping.ToStored is null ? value : mapping.ToStored(value!);
+
+            ArgumentException TypeDiffers(Type expected) => new(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyTypeDiffers,
+                part + 1, map.Accessor.Type.Name, expected.Name, value?.GetType().Name ?? "null"), nameof(keys));
+        }
     }
 }

@@ -34,7 +34,7 @@ internal sealed partial class QueryTranslator
                     ? Contains(operands[0], operands[1], call) : throw NotSupported(call);
 
             case "ToString" when operands.Length == 1:
-                return Print(operands[0]);
+                return Print(operands[0], call);
 
             case "GetValueOrDefault":
                 ValueNode optional = TranslateValue(operands[0]);
@@ -166,7 +166,7 @@ internal sealed partial class QueryTranslator
     {
         // C# leaves out null.
         IEnumerable<string> parts = GetParts(expression).Select(part => TryEvaluate(part, out object? known)
-            ? Select.Statement.AddParameter(known?.ToString() ?? "") : OrEmpty(Print(part)).Text);
+            ? Select.Statement.AddParameter(known?.ToString() ?? "") : OrEmpty(Print(part, expression)).Text);
         return new ValueNode($"CONCAT({string.Join(", ", parts)})", ValueMapping.Text);
     }
 
@@ -206,14 +206,14 @@ internal sealed partial class QueryTranslator
     }
 
     // Turns a value into the text that C# has for it.
-    private ValueNode Print(Expression expression)
+    private ValueNode Print(Expression expression, Expression whole)
     {
         ValueNode value = TranslateValue(expression);
         return IsText(value) ? value
-            : value.Mapping.ToStored is not null || value.Mapping.Stored.IsArray ? throw NotSupported(expression)
-            : value.Mapping.Stored.IsName ? Call("NameToText", expression, ValueMapping.Text, value)
-            : value.Mapping.Stored is { IsInteger: true, Element.IsEnum: false } ? Call("NumberToText", expression, ValueMapping.Text, value)
-            : throw NotSupported(expression);
+            : value.Mapping.ToStored is not null || value.Mapping.Stored.IsArray ? throw NotSupported(whole)
+            : value.Mapping.Stored.IsName ? Call("NameToText", whole, ValueMapping.Text, value)
+            : value.Mapping.Stored is { IsInteger: true, Element.IsEnum: false } ? Call("NumberToText", whole, ValueMapping.Text, value)
+            : throw NotSupported(whole);
     }
 
     private QueryNode Contains(Expression source, Expression item, Expression whole)
