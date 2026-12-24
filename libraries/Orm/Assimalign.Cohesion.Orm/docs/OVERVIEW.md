@@ -60,9 +60,10 @@ A property whose type is an entity, or a list of one, is a relationship. A list 
 one that was loaded and has nothing in it is empty, so a missing include is not mistaken for a user without
 notifications. A single related entity that is `null` was not loaded, or there is none.
 
-The build writes the other part of an entity class: which values it stores, and which of its properties
-are relationships. A class that cannot be stored is a build error, and so is a model builder that is given a class
-without the mark. Nothing reads a class with reflection, so an application can be trimmed or compiled ahead of time.
+The build writes the other part of an entity class: which values it stores, which of its properties are
+relationships, and how an entity is created from its values. A class that cannot be stored is a build error, and so is a
+model builder that is given a class without the mark. Nothing reads a class with reflection, so an application can be
+trimmed or compiled ahead of time.
 
 Stored is every public property that a query can give back, through a setter or through a constructor parameter of its
 name. One that has neither is left out, and so is a field. A property with a setter cannot be left out yet, and the
@@ -146,8 +147,9 @@ public partial class OrderEntity
 This is the form of the generated casts, which return `null` for `null`. The shorter `operator Order(OrderEntity entity)`
 works as well. It throws when `FindAsync` finds nothing, so the compiler warns where the entity can be `null`.
 
-A cast fills in what the model has. `Update` leaves the rest as it is stored, here `CheckedAt`. The build warns about a
-property that a cast cannot set, because its value would be lost.
+A cast fills in what the model has. `Update` leaves the rest as it is stored, here `CheckedAt`. After a cast to the entity
+that you wrote yourself it stores everything, because only you know what that cast sets. The build warns about a
+property that a generated cast cannot set, because its value would be lost.
 
 A mark on the class gives the entity any other name:
 
@@ -248,8 +250,8 @@ Entity Framework, `Add` takes along the related entities that are new, and an en
 | Type | Purpose |
 | --- | --- |
 | `OrmEntityAttribute` | Marks a class that a database stores, or names the model it is written from |
-| `IOrmEntity<TSelf>` | What the build writes for every entity: its values, and the names of its relationships |
-| `OrmEntityMember` | One of these values: its path, its type, what it is stored as and whether it is required |
+| `IOrmEntity<TSelf>` | What the build writes for every entity: its values and relationships, and how one is created, read and changed |
+| `OrmEntityMember` | One of these values: its path, its type, whether it is required, what it is stored as and the conversions |
 | `IOrmImplicitModelOperators<T, TEntity>` | The casts between a model and the entity that is written from it, for generic code |
 | `OrmModelBuilder` | The base of every database's builder: the shared checks, the neutral model and `Build` |
 | `OrmEntityBuilder<TEntity, TRelationship>` | What every database can declare about an entity: `HasKey`, `Member`, `HasOne`, `HasMany` |

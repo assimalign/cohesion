@@ -69,7 +69,7 @@ internal sealed class ModelReader
             .ThenBy(static model => model.EntityType, StringComparer.Ordinal).ToList();
         var bound = reader.Declare(models);
         reader.AddMarked(bound);
-        reader.AddModels(models);
+        reader.AddModels(models, bound);
 
         // A rejected mark leaves the set of models incomplete. Its consequences would give misleading advice.
         var diagnostics = refused > 0 ? reader._diagnostics.Take(refused) : reader._diagnostics;
@@ -254,7 +254,7 @@ internal sealed class ModelReader
         // The generated declaration cannot reproduce a missing partial modifier or an unsupported containing type.
         if (model.Syntax is { } part)
         {
-            var reader = new EntityReader(own!, part, _entities, null, _token);
+            var reader = new EntityReader(own!, part, _compilation, _entities, null, _token);
             if (!reader.Validate())
             {
                 _diagnostics.AddRange(reader.Diagnostics);
@@ -344,17 +344,17 @@ internal sealed class ModelReader
                 }
             }
 
-            var reader = new EntityReader(entity, syntax, _entities, null, _token);
+            var reader = new EntityReader(entity, syntax, compilation, _entities, null, _token);
             if (reader.Validate())
             {
-                AddSource(entity, syntax, null, reader.Read());
+                AddSource(entity, syntax, null, reader.Read(), compilation);
             }
 
             _diagnostics.AddRange(reader.Diagnostics);
         }
     }
 
-    private void AddModels(List<Model> models)
+    private void AddModels(List<Model> models, Compilation compilation)
     {
         var errors = new HashSet<string>();
         var lost = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
@@ -362,7 +362,7 @@ internal sealed class ModelReader
         foreach (var model in models)
         {
             _token.ThrowIfCancellationRequested();
-            var reader = new EntityReader(model.Entity, model.Declaration, _entities, model, _token);
+            var reader = new EntityReader(model.Entity, model.Declaration, compilation, _entities, model, _token);
             descriptions.Add((model, reader.Read()));
             model.Invalid |= model.Base?.Invalid == true || model.Error is not null
                 || reader.Diagnostics.Any(static info => info.Descriptor.DefaultSeverity == DiagnosticSeverity.Error);
@@ -404,13 +404,13 @@ internal sealed class ModelReader
         // A failed conversion still supplies its signature, but other casts cannot call its helpers.
         foreach (var (model, description) in descriptions)
         {
-            AddSource(model.Entity, model.Declaration, model, description);
+            AddSource(model.Entity, model.Declaration, model, description, compilation);
         }
     }
 
-    private void AddSource(INamedTypeSymbol symbol, TypeDeclarationSyntax syntax, Model? model, EntityReader.Description description)
+    private void AddSource(INamedTypeSymbol symbol, TypeDeclarationSyntax syntax, Model? model, EntityReader.Description description, Compilation compilation)
     {
-        var text = EntityWriter.Write(symbol, syntax, model, description);
+        var text = EntityWriter.Write(symbol, syntax, model, description, compilation);
         // Roslyn compares file names without case even though the two class names are distinct.
         string name = symbol.ToDisplayString().Replace("@", "");
         string hint = _hints.Add(name) ? name : $"{name}.{_sources.Count}";

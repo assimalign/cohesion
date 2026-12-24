@@ -275,17 +275,5 @@ internal sealed class ModelAnalysis
                 + "or write the cast in a partial class without following it back to the same object";
     }
 
-    private static bool IsForbidden(IMethodSymbol constructor) => constructor.GetAttributes().Any(static mark =>
-        mark.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute"
-        && mark.ConstructorArguments.Length == 2 && mark.ConstructorArguments[1].Value is true);
-
-    private static bool SetsRequired(IMethodSymbol constructor)
-        => constructor.GetAttributes().Any(static mark =>
-            mark.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute");
-
-    private static IEnumerable<ISymbol> Required(INamedTypeSymbol type)
-        => Hierarchy(type).SelectMany(static current => current.GetMembers())
-            .Where(static member => member is IFieldSymbol { IsRequired: true } or IPropertySymbol { IsRequired: true });
-
     private bool Accessible(ISymbol symbol) => _compilation.IsSymbolAccessibleWithin(symbol, _compilation.Assembly);
 }

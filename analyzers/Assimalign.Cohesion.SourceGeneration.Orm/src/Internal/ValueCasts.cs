@@ -41,13 +41,13 @@ internal sealed class ValueCasts
         }
 
         // A conversion declared by the base creates a base instance, so only the outward cast can be inherited.
-        var from = Operators(named).Where(method => Same(Unwrap(method.ReturnType), named))
-            .Select(static method => StorageType(method.Parameters[0].Type)).Where(CanStore).ToList();
+        var from = Operators(named).Where(method => Same(Unwrap(method.ReturnType), named) && CanStore(StorageType(method.Parameters[0].Type)))
+            .ToList();
         var to = Hierarchy(named).SelectMany(Operators)
             .Where(method => Same(Unwrap(method.Parameters[0].Type), method.ContainingType) && CanStore(Unwrap(method.ReturnType)))
             .ToList();
         var choices = to.Select(static method => StorageType(method.ReturnType))
-            .Intersect<ITypeSymbol>(from, SymbolEqualityComparer.Default).ToList();
+            .Intersect<ITypeSymbol>(from.Select(static method => StorageType(method.Parameters[0].Type)), SymbolEqualityComparer.Default).ToList();
 
         // Types added to System by an application retain the framework convention unless the casts are unambiguous.
         if (InSystem(named) && choices.Count != 1)
@@ -63,7 +63,7 @@ internal sealed class ValueCasts
             }
 
             bool outward = to.Count > 0;
-            var stored = outward ? Unwrap(to[0].ReturnType) : from[0];
+            var stored = outward ? Unwrap(to[0].ReturnType) : StorageType(from[0].Parameters[0].Type);
             string reason = $"can be cast {(outward ? "to" : "from")} {stored.ToDisplayString()} but not {(outward ? "from" : "to")} it; "
                 + $"declare the other cast in '{named.Name}' as well";
             return ordinary with { Reason = reason };
@@ -86,7 +86,8 @@ internal sealed class ValueCasts
 
         // Passing null through a conversion says nothing about a value that is present.
         var cast = to.First(method => Same(chosen, StorageType(method.ReturnType)));
-        return new Value(chosen, !AllowsNull(cast.ReturnType) || AllowsNull(cast.Parameters[0].Type));
+        return new Value(chosen, !AllowsNull(cast.ReturnType) || AllowsNull(cast.Parameters[0].Type),
+            To: cast, From: from.First(method => Same(chosen, StorageType(method.Parameters[0].Type))));
     }
 
     private static bool CanRestore(INamedTypeSymbol type, List<IPropertySymbol> properties)
@@ -121,5 +122,6 @@ internal sealed class ValueCasts
         => !type.IsRefLikeType && (type.TypeKind is TypeKind.Enum or TypeKind.Array || IsFrameworkType(type)
             || InSystem(type) && type is INamedTypeSymbol named && !Operators(named).Any(method => Same(Unwrap(method.ReturnType), type)));
 
-    internal sealed record Value(ITypeSymbol? Stored = null, bool Required = true, List<IPropertySymbol>? Members = null, string? Reason = null);
+    internal sealed record Value(ITypeSymbol? Stored = null, bool Required = true, List<IPropertySymbol>? Members = null, string? Reason = null,
+        IMethodSymbol? To = null, IMethodSymbol? From = null);
 }

@@ -61,22 +61,29 @@ internal sealed class EntityReader
         "'{0}.{1}' hides '{2}.{1}', so one object would have two values under one name; {3}",
         "Orm", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor _missingConstructor = new(
+        "COHORM0011", "Entity cannot be created from its stored values",
+        "'{0}' cannot be created from its stored values, because it {1}",
+        "Orm", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private readonly INamedTypeSymbol _entity;
     private readonly TypeDeclarationSyntax _declaration;
+    private readonly Compilation _compilation;
     private readonly IReadOnlyDictionary<string, EntityReference> _entities;
     private readonly Model? _model;
     private readonly CancellationToken _cancellationToken;
     private readonly List<DiagnosticInfo> _diagnostics = [];
-    private readonly List<string> _navigations = [];
-    private readonly List<Property> _properties = [];
+    private readonly List<IPropertySymbol> _navigations = [];
     private readonly ValueCasts _values = new();
     private bool _inherited;
+    private bool _silent;
 
-    public EntityReader(INamedTypeSymbol entity, TypeDeclarationSyntax declaration,
+    public EntityReader(INamedTypeSymbol entity, TypeDeclarationSyntax declaration, Compilation compilation,
         IReadOnlyDictionary<string, EntityReference> entities, Model? model, CancellationToken cancellationToken)
     {
         _entity = entity;
         _declaration = declaration;
+        _compilation = compilation;
         _entities = entities;
         _model = model;
         _cancellationToken = cancellationToken;
@@ -123,8 +130,16 @@ internal sealed class EntityReader
 
     public Description Read()
     {
-        ReadValues(_entity, GetProperties(_entity, ReportHiding), "");
-        return new Description(_navigations, _properties);
+        var properties = GetProperties(_entity, ReportHiding);
+        var way = FindWayBack(_entity, properties);
+        var parts = new List<Part>();
+        ReadValues(_entity, properties, way, "", parts);
+        if (way.Constructor is null && !_entity.IsAbstract)
+        {
+            Report(_missingConstructor, _model?.Mark ?? _declaration.Identifier.GetLocation(), _entity.Name, DescribeConstructor(_entity, way));
+        }
+
+        return new Description(_navigations, parts, way.Constructor);
     }
 
     // A marked base in this compilation already reports problems with the properties it reads.
@@ -146,9 +161,8 @@ internal sealed class EntityReader
     }
 
     // An incomplete branch already has a diagnostic, so its parents must not also be reported as empty.
-    private bool ReadValues(ITypeSymbol owner, List<IPropertySymbol> properties, string prefix)
+    private bool ReadValues(ITypeSymbol owner, List<IPropertySymbol> properties, WayBack way, string prefix, List<Part> parts)
     {
-        int first = _properties.Count;
         List<IPropertySymbol>? skipped = null;
         bool complete = true;
         foreach (var property in properties)
@@ -165,7 +179,7 @@ internal sealed class EntityReader
             {
                 if (HasSetter(property))
                 {
-                    _navigations.Add(property.Name);
+                    _navigations.Add(property);
                 }
                 else if (IsAutomatic(property))
                 {
@@ -175,7 +189,7 @@ internal sealed class EntityReader
                 continue;
             }
 
-            if (!CanRestore(owner, property))
+            if (!way.Restores(property))
             {
                 if (!IsLocal(property) && IsAutomatic(property))
                 {
@@ -202,42 +216,34 @@ internal sealed class EntityReader
                 continue;
             }
 
-            string typeName = FullName(type);
-            var shape = _values.Read(type);
-            if (shape.Stored is { } stored)
+            var value = _values.Read(type);
+            if (value.Stored is not null)
             {
-                _properties.Add(new Property(path, typeName, FullName(stored), isRequired && shape.Required));
+                parts.Add(new Part(property, isRequired, ReadSingle(type, value)));
                 continue;
             }
 
-            int start = _properties.Count;
-            bool valid = type.IsAbstract || shape.Members is null || ReadValues(type, shape.Members, path + ".");
-            if (_properties.Count == start)
+            var members = new List<Part>();
+            var inner = FindWayBack(type, value.Members ?? []);
+            bool valid = type.IsAbstract || value.Members is null || ReadValues(type, value.Members, inner, path + ".", members);
+            if (members.Count > 0 && inner.Constructor is { } constructor)
             {
-                if (valid)
-                {
-                    Report(_emptyValue, GetLocation(property), _entity.Name, path,
-                        type.Name.Length > 0 ? type.Name : type.ToDisplayString(), shape.Reason ?? ValueCasts.Empty);
-                }
+                parts.Add(new Part(property, isRequired, Combine(type, members, constructor)));
+                continue;
+            }
 
-                complete = false;
-            }
-            else if (_properties.Count == start + 1)
+            complete = false;
+            if (valid)
             {
-                // A wrapper keeps its own identity even when it stores just its inner value.
-                Property value = _properties[start];
-                _properties[start] = new Property(path, typeName, value.StoredType, isRequired && value.IsRequired);
-            }
-            else
-            {
-                _properties.Insert(start, new Property(path, typeName, null, isRequired));
+                Report(_emptyValue, GetLocation(property), _entity.Name, path, type.Name.Length > 0 ? type.Name : type.ToDisplayString(),
+                    members.Count == 0 ? value.Reason ?? ValueCasts.Empty : DescribeConstructor(type, inner));
             }
         }
 
         // A constructor parameter of the base does not restore a property on a derived class.
         _inherited &= prefix.Length != 0;
         // An empty value object already gets one error at the property that holds it.
-        if (skipped is not null && (prefix.Length == 0 || _properties.Count > first))
+        if (skipped is not null && (prefix.Length == 0 || parts.Count > 0))
         {
             foreach (var property in skipped)
             {
@@ -246,6 +252,107 @@ internal sealed class EntityReader
         }
 
         return complete;
+    }
+
+    private Shape ReadSingle(ITypeSymbol type, ValueCasts.Value value)
+    {
+        // A cast leads to a type of .NET, an array or an enum, and none of them has casts of its own.
+        var inner = ReadCollection(value.Stored!);
+        return value.To is null ? inner
+            : new Shape(type, inner.Stored) { IsRequired = value.Required, To = value.To, From = value.From, Inner = inner };
+    }
+
+    private Shape ReadCollection(ITypeSymbol type)
+    {
+        if (Element(type) is not { } element || ReadElement(Unwrap(element)) is not { Stored: { } stored } inner
+            || type is IArrayTypeSymbol && inner.IsPlain)
+        {
+            return new Shape(type, type);
+        }
+
+        // An element can be missing at run time whatever its annotation says.
+        if (CanBeNull(element) && !CanBeNull(stored))
+        {
+            stored = _compilation.GetSpecialType(SpecialType.System_Nullable_T).Construct(stored);
+        }
+
+        return new Shape(type, _compilation.CreateArrayTypeSymbol(stored)) { Element = element, Inner = inner };
+    }
+
+    // A database stores a collection of single values. Any other element leaves the collection as it is.
+    private Shape? ReadElement(ITypeSymbol type)
+    {
+        var value = _values.Read(type);
+        if (value.Stored is not null)
+        {
+            return ReadSingle(type, value);
+        }
+
+        // Only a wrapper can be a single value. Asking first avoids every path through a network of larger classes.
+        var way = FindWayBack(type, value.Members ?? []);
+        if (way.Constructor is null || way.Properties.Count != 1)
+        {
+            return null;
+        }
+
+        var members = new List<Part>();
+        bool silent = _silent;
+        _silent = true;
+        bool complete = ReadValues(type, value.Members!, way, ".", members);
+        _silent = silent;
+        return complete && members.Count == 1 ? Combine(type, members, way.Constructor) : null;
+    }
+
+    // A wrapper keeps its own identity even when it stores just its inner value.
+    private static Shape Combine(ITypeSymbol type, List<Part> members, IMethodSymbol constructor)
+    {
+        var only = members.Count == 1 && members[0].Shape.Stored is not null ? members[0] : null;
+        return new Shape(type, only?.Shape.Stored)
+        {
+            IsRequired = only is null || only.IsRequired && only.Shape.IsRequired,
+            Parts = members,
+            Constructor = constructor
+        };
+    }
+
+    // An object is created by one constructor, so this one has to take every value without a setter. It can leave out
+    // a getter that computes its result, such as the text that another constructor parses.
+    private WayBack FindWayBack(ITypeSymbol type, List<IPropertySymbol> properties)
+    {
+        var constructors = type is INamedTypeSymbol named ? named.InstanceConstructors.Where(IsVisible).ToList() : [];
+        // A relationship of the entity is no value, and inside a value object it is refused.
+        var getters = properties.Where(property => !HasSetter(property) && constructors.Exists(constructor => Takes(constructor, property))
+            && (!Same(type, _entity) || GetNavigationType(property.Type) is null)).ToList();
+        var needed = getters.Where(IsAutomatic).ToList();
+        var choices = type.IsAbstract ? [] : constructors.Where(constructor => !IsForbidden(constructor)
+                && constructor.Parameters.All(parameter => parameter.IsOptional || properties.Exists(property => Matches(parameter, property)))
+                && needed.TrueForAll(property => Takes(constructor, property)))
+            .OrderByDescending(constructor => getters.Count(property => Takes(constructor, property)))
+            .ThenBy(constructor => _compilation.IsSymbolAccessibleWithin(constructor, _entity) ? 0 : 1)
+            .ThenBy(static constructor => constructor.Parameters.Length).ToList();
+        if (choices.Count == 0)
+        {
+            return new WayBack(null, Restored(getters), needed);
+        }
+
+        // Which of two getters is the value to store is for the application to say, not for the order of its constructors.
+        var taken = getters.Where(property => Takes(choices[0], property)).ToList();
+        return choices.Exists(constructor => getters.Exists(property => Takes(constructor, property) && !Takes(choices[0], property)))
+            ? new WayBack(null, Restored(getters), getters) : new WayBack(choices[0], Restored(taken), []);
+
+        List<IPropertySymbol> Restored(List<IPropertySymbol> taken)
+            => [.. properties.Where(property => HasSetter(property) || taken.Contains(property, SymbolEqualityComparer.Default))];
+
+        static bool Takes(IMethodSymbol constructor, IPropertySymbol property)
+            => constructor.Parameters.Any(parameter => Matches(parameter, property));
+    }
+
+    private string DescribeConstructor(ITypeSymbol type, WayBack way)
+    {
+        var names = way.Needed.Select(static property => $"'{property.Name}'").ToList();
+        string advice = IsLocal(type) ? "add one, which can be private" : "add a public one";
+        return names.Count == 0 ? $"has no constructor that takes only its properties; {advice}"
+            : $"has no constructor that takes {string.Join(" and ", names)} and otherwise only its properties; {advice}, or give {(names.Count == 1 ? names[0] : "them")} an init setter";
     }
 
     private void Refuse(IPropertySymbol property, ITypeSymbol type, ITypeSymbol? inner)
@@ -288,10 +395,6 @@ internal sealed class EntityReader
         string Describe(ITypeSymbol symbol) => _entities.TryGetValue(FullName(symbol), out var target) && target.DerivedModel is { } derived
             ? $"a base class of '{derived}', which is stored as an entity" : "which is stored as an entity";
     }
-
-    private bool CanRestore(ITypeSymbol owner, IPropertySymbol property) => HasSetter(property)
-        || owner is INamedTypeSymbol named && named.InstanceConstructors.Where(IsVisible)
-            .Any(constructor => constructor.Parameters.Any(parameter => Matches(parameter, property)));
 
     private bool IsEntity(ITypeSymbol type) => type.GetAttributes().Any(IsEntityAttribute) || _entities.ContainsKey(FullName(type));
 
@@ -337,7 +440,7 @@ internal sealed class EntityReader
             else
             {
                 IEnumerable<ITypeSymbol> parts = value.Stored is null
-                    ? (value.Members ?? []).Where(property => CanRestore(type, property)).Select(static property => property.Type)
+                    ? FindWayBack(type, value.Members ?? []).Properties.Select(static property => property.Type)
                     : Same(value.Stored, type) ? Elements(type) : [value.Stored];
                 foreach (var part in parts)
                 {
@@ -416,15 +519,19 @@ internal sealed class EntityReader
 
     private void Report(DiagnosticDescriptor descriptor, Location location, params string[] arguments)
     {
-        if (!_inherited)
+        if (!_inherited && !_silent)
         {
             _diagnostics.Add(new DiagnosticInfo(descriptor, location, new(arguments)));
         }
     }
 
-    internal sealed record Description(IReadOnlyList<string> Navigations, IReadOnlyList<Property> Properties);
+    // Without a constructor, the needed properties are those that no single constructor takes.
+    private sealed record WayBack(IMethodSymbol? Constructor, List<IPropertySymbol> Properties, List<IPropertySymbol> Needed)
+    {
+        public bool Restores(IPropertySymbol property) => Properties.Contains(property, SymbolEqualityComparer.Default);
+    }
 
-    internal sealed record Property(string Path, string Type, string? StoredType, bool IsRequired);
+    internal sealed record Description(IReadOnlyList<IPropertySymbol> Navigations, IReadOnlyList<Part> Parts, IMethodSymbol? Constructor);
 
     internal sealed record DiagnosticInfo(DiagnosticDescriptor Descriptor, Location Location, EquatableArray<string> Arguments);
 }

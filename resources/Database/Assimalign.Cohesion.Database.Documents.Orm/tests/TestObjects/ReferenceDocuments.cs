@@ -37,4 +37,4 @@ internal sealed partial record CourseEntity(UserId Id);
 
 [OrmEntity]
 internal sealed partial record StudentEntity(int Id, List<string>? CourseIds, byte[]? Photo,
-    List<UserId>? Keys, System.Guid[]? Values, List<CourseEntity>? Courses);
+    List<UserId?>? Keys, System.Guid[]? Values, List<CourseEntity>? Courses);

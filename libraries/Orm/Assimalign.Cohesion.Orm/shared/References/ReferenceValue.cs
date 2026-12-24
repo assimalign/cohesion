@@ -130,7 +130,9 @@ internal static class ReferenceValue
                 return false;
             }
 
+            // A list that can hold null is stored as an array of Nullable<T>.
             Type? element = list.IsArray ? list.GetElementType() : list.GenericTypeArguments is [var item] ? item : null;
+            element = element is null ? null : Nullable.GetUnderlyingType(element) ?? element;
             if (element is not null && GetKeyValue(reference.Target)?.Type is IOrmScalarType part
                 && element != part.Type && element != part.StoredType)
             {

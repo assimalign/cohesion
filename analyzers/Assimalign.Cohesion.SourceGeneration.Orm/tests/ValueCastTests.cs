@@ -112,7 +112,7 @@ public sealed class ValueCastTests
 
         yield return (email, text, "V");
         yield return (email, text + "?", "V?");
-        yield return (email, "X: List`1?", "System.Collections.Generic.List<V>?");
+        yield return (email, "X: String[]?", "System.Collections.Generic.List<V>?");
         yield return (email + " public record Contact(string Name, V Mail, V? Second);", "X.Name: String|X.Mail: String|X.Second: String?", "Contact");
         yield return (email + " public record Owner(V Mail);", text, "Owner");
         yield return ($"public readonly record struct V(string Value) {{ {strings} }}", text, "V");
@@ -136,7 +136,7 @@ public sealed class ValueCastTests
         yield return (Value(Pair("System.ReadOnlySpan<char>")), noValue + empty, "V");
         yield return (Value(Pair("byte[]")), "X: Byte[]", "V");
         yield return ("public enum Color { Red } " + Value(Pair("Color")), "X: Color", "V");
-        yield return (Value(Pair(list)), "X: List`1", "V");
+        yield return (Value(Pair(list)), "X: String[]", "V");
         yield return (Value(Pair("nint")), "X: IntPtr", "V");
         yield return (Value(Pair("int", "explicit") + Pair("int", "explicit", "checked ")), "X: Int32", "V");
         yield return (Value("public static implicit operator (int A, string B)(V v) => default; public static implicit operator V((int, string) v) => new();"), "X: ValueTuple`2", "V");
@@ -305,7 +305,7 @@ public sealed class ValueCastTests
         yield return (entity + Value("public System.Collections.Generic.List<U>? Users { get; set; }" + strings), refused, "V");
         yield return (entity + $"public class V {{ private V() {{ }} public U? User {{ get; set; }} {strings} }}", text, "V");
         yield return (entity + $"public class V {{ private V() {{ }} public U? User {{ get; set; }} {strings} }} public record Outer(V Inner);", text, "Outer");
-        yield return (entity + $"public class V {{ private V() {{ }} public U? User {{ get; set; }} {strings} }}", "X: V[]", "V[]");
+        yield return (entity + $"public class V {{ private V() {{ }} public U? User {{ get; set; }} {strings} }}", "X: String[]", "V[]");
         yield return (entity + Value(Pair("System.Collections.Generic.List<U>")), "COHORM0003 'Entry.X' cannot be stored as a value, because 'U' is an entity; declare it as U? or List<U>?", "V");
         yield return ($"[Assimalign.Cohesion.Orm.OrmEntity] public partial class V {{ {strings} }}",
             "COHORM0003 'Entry.X' cannot be stored as a value, because 'V' is an entity; declare it as V? or List<V>?", "V[]");

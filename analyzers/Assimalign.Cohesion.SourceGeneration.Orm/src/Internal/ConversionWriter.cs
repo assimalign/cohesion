@@ -13,7 +13,7 @@ internal static class ConversionWriter
 {
     private const string dictionary = "global::System.Collections.Generic.Dictionary<object, object>";
 
-    public static void Write(Model model, bool toModel, Action<string> line)
+    public static void Write(Model model, bool toModel, AccessWriter access, Action<string> line)
     {
         string input = toModel ? "entity" : "model";
         string output = toModel ? "model" : "entity";
@@ -127,7 +127,8 @@ internal static class ConversionWriter
             var later = new List<Model.Member>();
             string arguments = toModel ? string.Join(", ", model.Members.Where(static member => member.Parameter is not null)
                 .Select(Argument)) : "";
-            string creation = $"    {(tracks ? $"var {output} =" : "return")} new {target}({arguments})";
+            string? remember = toModel ? null : access.RememberInitialValues();
+            string creation = $"    {(tracks || remember is not null ? $"var {output} =" : "return")} new {target}({arguments})";
             bool initialized = false;
             foreach (var member in model.Members)
             {
@@ -164,7 +165,15 @@ internal static class ConversionWriter
                 {
                     line($"    {output}.{Identifier(member.Name)} = {Value(member)};");
                 }
+            }
 
+            if (remember is not null)
+            {
+                line("    " + remember);
+            }
+
+            if (tracks || remember is not null)
+            {
                 line($"    return {output};");
             }
         }
@@ -187,8 +196,6 @@ internal static class ConversionWriter
 
         // A constructor may copy the list before the other end of the relationship exists.
         static string Placeholder(Model.Member item) => item.IsList ? "[]" : "null!";
-
-        static bool CanBeNull(ITypeSymbol type) => !type.IsValueType || !Same(type, Unwrap(type));
 
         string Value(Model.Member member)
         {

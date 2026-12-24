@@ -57,7 +57,7 @@ public sealed class EntityPropertyTests
         properties.ShouldBe(["Title: String?", "Code: String", "Number: Int64", "Parent: Int32", "Rank: Int32", "Last: Int32"]);
     }
 
-    [Fact(DisplayName = displayPrefix + "Should accept any setter or a matching parameter of any local constructor")]
+    [Fact(DisplayName = displayPrefix + "Should accept any setter or a matching parameter of a local constructor")]
     public void Generate_WithMixedAccessors_ShouldStoreOnlyRestorableProperties()
     {
         const string source = """
@@ -71,7 +71,7 @@ public sealed class EntityPropertyTests
             [OrmEntity]
             public partial class Item : Parent
             {
-                private Item(int hidden) => Hidden = hidden;
+                private Item(int inherited, int cOdE, int hidden) => (Code, Hidden) = (cOdE, hidden);
 
                 public Item(int inherited, int cOdE, long wrongType, string other, ref int counter) => Code = cOdE;
 
@@ -148,7 +148,7 @@ public sealed class EntityPropertyTests
         result.Properties.ShouldBe(["Key: Guid", "Optional: Guid?", "Missing: Guid?", "Info.Number: Guid", "Info.Label: String?"]);
     }
 
-    [Fact(DisplayName = displayPrefix + "Should store scalars and collections as their runtime types")]
+    [Fact(DisplayName = displayPrefix + "Should store scalars as their runtime types and a list of them as an array")]
     public void Generate_WithSingleValues_ShouldKeepEachValueWhole()
     {
         const string source = """
@@ -178,7 +178,7 @@ public sealed class EntityPropertyTests
         result.Properties.ShouldBe(
         [
             "Current: Status", "Previous: Status?", "PaidAt: DateTimeOffset?", "Words: String[]", "Bytes: Byte[]?",
-            "Labels: List`1?", "Values: Codes", "Pair: ValueTuple`2", "Data: Object", "Extra: Object?",
+            "Labels: String[]?", "Values: Codes", "Pair: ValueTuple`2", "Data: Object", "Extra: Object?",
             "Text: StringBuilder", "Index: Dictionary`2", "Pairs: Pairs`1"
         ]);
     }
@@ -420,7 +420,7 @@ public sealed class EntityPropertyTests
         result.Navigations.ShouldBe(["Owner"]);
     }
 
-    [Fact(DisplayName = displayPrefix + "Should keep collections of typed identifiers as values")]
+    [Fact(DisplayName = displayPrefix + "Should store collections of typed identifiers as arrays of the values inside")]
     public void Generate_WithTypedIdentifiers_ShouldIgnoreTheEntityTypeArgument()
     {
         const string source = """
@@ -434,7 +434,7 @@ public sealed class EntityPropertyTests
         var result = Run(source, "Item").Read();
 
         result.Navigations.ShouldBeEmpty();
-        result.Properties.ShouldBe(["List: List`1", "Array: Id`1[]", "Index: Dictionary`2"]);
+        result.Properties.ShouldBe(["List: Guid[]", "Array: Guid[]", "Index: Dictionary`2"]);
     }
 
     /// <summary>

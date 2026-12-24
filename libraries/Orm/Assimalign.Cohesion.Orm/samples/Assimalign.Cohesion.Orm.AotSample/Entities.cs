@@ -77,7 +77,7 @@ internal class Customer
 
     public Address? Address { get; set; }
 
-    public CustomerStatus Status { get; set; }
+    public CustomerStatus Status { get; private set; }
 
     public List<string> Labels { get; set; } = [];
 }

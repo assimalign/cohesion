@@ -25,6 +25,8 @@ internal static class Symbols
     public static bool AllowsNull(ITypeSymbol type)
         => type.NullableAnnotation == NullableAnnotation.Annotated || !Same(type, Unwrap(type));
 
+    public static bool CanBeNull(ITypeSymbol type) => !type.IsValueType || !Same(type, Unwrap(type));
+
     /// <summary>
     /// Checks for missing nullable annotations, including those on type arguments of a struct.
     /// </summary>
@@ -122,6 +124,22 @@ internal static class Symbols
 
     public static bool IsPublic(INamedTypeSymbol type)
         => type.DeclaredAccessibility == Accessibility.Public && (type.ContainingType is null || IsPublic(type.ContainingType));
+
+    public static bool IsObsolete(ISymbol symbol)
+        => symbol.GetAttributes().Any(static mark => mark.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute")
+            || symbol.ContainingType is { } owner && IsObsolete(owner);
+
+    public static bool IsForbidden(IMethodSymbol constructor) => constructor.GetAttributes().Any(static mark =>
+        mark.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute"
+        && mark.ConstructorArguments.Length == 2 && mark.ConstructorArguments[1].Value is true);
+
+    public static bool SetsRequired(IMethodSymbol constructor)
+        => constructor.GetAttributes().Any(static mark =>
+            mark.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute");
+
+    public static IEnumerable<ISymbol> Required(INamedTypeSymbol type)
+        => Hierarchy(type).SelectMany(static current => current.GetMembers())
+            .Where(static member => member is IFieldSymbol { IsRequired: true } or IPropertySymbol { IsRequired: true });
 
     // An override can supply only one of the two accessors.
     public static IMethodSymbol? Accessor(IPropertySymbol property, Func<IPropertySymbol, IMethodSymbol?> select)

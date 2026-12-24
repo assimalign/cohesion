@@ -1,10 +1,11 @@
 # Assimalign.Cohesion.SourceGeneration.Orm Overview
 
 The ORM generator runs while a project compiles. It describes each class marked `[OrmEntity]`: which values the class
-stores, and which of its properties are relationships. The model builders of
-[`Assimalign.Cohesion.Orm`](../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md) read that
-description, so nothing looks at the class with reflection while the application runs. Where the mark names a model,
-the generator writes the class as well.
+stores, and which of its properties are relationships. It also writes how an entity is created from its stored values
+and how it is read. The model builders of
+[`Assimalign.Cohesion.Orm`](../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md) and the contexts of the
+databases use what it wrote, so nothing looks at the class with reflection while the application runs. Where the mark
+names a model, the generator writes the class as well.
 
 ## An entity that is written by hand
 
@@ -35,8 +36,20 @@ partial class UserEntity : IOrmEntity<UserEntity>
 {
     static IReadOnlyList<OrmEntityMember> IOrmEntity<UserEntity>.Members =>
     [
-        new("Id", typeof(UserId), typeof(Guid), true),
-        new("Info", typeof(UserInfo), null, false),
+        new("Id", typeof(UserId), typeof(Guid), true)
+        {
+            StoredPath = "Value",
+            ToStored = static value => ((UserId)value).Value,
+            FromStored = static value => new UserId() { Value = (Guid)value! },
+        },
+        new("Info", typeof(UserInfo), null, false)
+        {
+            FromStored = static value =>
+            {
+                var values = (object?[])value!;
+                return values[0] is null && values[1] is null ? default(UserInfo) : new UserInfo(GivenName: (string)values[0]!, Surname: (string)values[1]!);
+            },
+        },
         new("Info.GivenName", typeof(string), typeof(string), false),
         new("Info.Surname", typeof(string), typeof(string), false),
     ];
@@ -45,11 +58,38 @@ partial class UserEntity : IOrmEntity<UserEntity>
     [
         "Notifications",
     ];
+
+    static UserEntity IOrmEntity<UserEntity>.Create(ReadOnlySpan<object?> values) => new UserEntity()
+    {
+        Id = new UserId() { Value = (Guid)values[0]! },
+        Info = values[1] is null && values[2] is null ? default(UserInfo) : new UserInfo(GivenName: (string)values[1]!, Surname: (string)values[2]!),
+        Notifications = null!,
+    };
+
+    static void IOrmEntity<UserEntity>.GetValues(UserEntity entity, Span<object?> values)
+    {
+        values[0] = entity.Id.Value;
+        values[1] = entity.Info?.GivenName;
+        values[2] = entity.Info?.Surname;
+    }
+
+    // HasValue, SetValue, GetNavigation and SetNavigation follow.
 }
 ```
 
 A row of `Members` has the path of a value, its type, the type it is stored as, and whether it is required. A
-row without a stored type is a value object, and the rows of its members follow it.
+row without a stored type is a value object, and the rows of its members follow it. Where a value is stored as another
+type, the row also has the conversions.
+
+The methods work on one entity. The stored values are always all of them, in the order of the rows with a stored type:
+
+| Method | Does |
+| --- | --- |
+| `Create` | Creates an entity from its stored values, without its relationships |
+| `GetValues` | Reads the stored values of an entity |
+| `HasValue` | Is `false` for a value that the model of a converted entity does not have, until somebody sets it |
+| `SetValue` | Replaces the value of one property |
+| `GetNavigation`, `SetNavigation` | Read and replace a relationship, by its place in `Navigations` |
 
 ## An entity that is written from a model
 
@@ -113,13 +153,14 @@ A class that cannot be stored is a build error, and a value that would be lost i
 | `COHORM0001` | Error | The class, or a type that contains it, is not `partial` |
 | `COHORM0002` | Error | The class is generic, static, file-local or nested in a generic type |
 | `COHORM0003` | Error | A property would store an entity or the model of one as a value, or a value object that leads to one or contains itself. The message says what to declare, to list or to mark instead |
-| `COHORM0004` | Error | A value object cannot be stored and restored. It is an interface or abstract, or it has no property to read and set again, and there is not one type that it casts to and from |
+| `COHORM0004` | Error | A value object cannot be stored and restored. It is an interface or abstract, or its properties cannot be read and set again, and there is not one type that it casts to and from |
 | `COHORM0005` | Warning | A property of another project holds a value, but it has no setter that this project can see. It is not stored |
 | `COHORM0006` | Error | A relationship has no setter that this project can see, so a query could not fill it |
 | `COHORM0007` | Warning | The type of a property is unknown when the generator runs, because its model is not listed, its assembly is not referenced or another generator writes it. It is not stored. In a listed model it is `COHORM0008` |
 | `COHORM0008` | Error | No entity can be written from a model. The message has the reason and says what to do |
 | `COHORM0009` | Warning | A generated cast, to the model or to the entity, cannot set a property that holds a value or leads to an entity. The cast loses it |
 | `COHORM0010` | Error | A property hides one of a base class, so one object would have two values under one name |
+| `COHORM0011` | Error | No constructor takes every value of the entity that has no setter, or each one asks for something else than its values. The message names the values |
 
 Where leaving the value out is right, `#pragma warning disable` with the id silences the warning. It goes on the line
 before the class, or before the mark of the assembly. `COHORM0007` is reported at the property. When the class inherits

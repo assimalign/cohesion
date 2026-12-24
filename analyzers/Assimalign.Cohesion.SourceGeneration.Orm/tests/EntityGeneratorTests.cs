@@ -61,8 +61,20 @@ public sealed class EntityGeneratorTests
                 {
                     static global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Orm.OrmEntityMember> global::Assimalign.Cohesion.Orm.IOrmEntity<global::Shop.Data.UserEntity>.Members =>
                     [
-                        new("Id", typeof(global::Shop.Data.UserId), typeof(global::System.Guid), true),
-                        new("Info", typeof(global::Shop.Data.UserInfo), null, false),
+                        new("Id", typeof(global::Shop.Data.UserId), typeof(global::System.Guid), true)
+                        {
+                            StoredPath = "Value",
+                            ToStored = static value => ((global::Shop.Data.UserId)value).Value,
+                            FromStored = static value => new global::Shop.Data.UserId() { Value = (global::System.Guid)value! },
+                        },
+                        new("Info", typeof(global::Shop.Data.UserInfo), null, false)
+                        {
+                            FromStored = static value =>
+                            {
+                                var values = (object?[])value!;
+                                return values[0] is null && values[1] is null ? default(global::Shop.Data.UserInfo?) : new global::Shop.Data.UserInfo() { GivenName = (string)values[0]!, Surname = (string)values[1]! };
+                            },
+                        },
                         new("Info.GivenName", typeof(string), typeof(string), true),
                         new("Info.Surname", typeof(string), typeof(string), true),
                         new("Age", typeof(int), typeof(int), false),
@@ -72,6 +84,49 @@ public sealed class EntityGeneratorTests
                     [
                         "Notes",
                     ];
+
+                    static global::Shop.Data.UserEntity global::Assimalign.Cohesion.Orm.IOrmEntity<global::Shop.Data.UserEntity>.Create(global::System.ReadOnlySpan<object?> values) => new global::Shop.Data.UserEntity()
+                    {
+                        Id = new global::Shop.Data.UserId() { Value = (global::System.Guid)values[0]! },
+                        Info = values[1] is null && values[2] is null ? default(global::Shop.Data.UserInfo?) : new global::Shop.Data.UserInfo() { GivenName = (string)values[1]!, Surname = (string)values[2]! },
+                        Age = (int?)values[3]!,
+                        Notes = null!,
+                    };
+
+                    static void global::Assimalign.Cohesion.Orm.IOrmEntity<global::Shop.Data.UserEntity>.GetValues(global::Shop.Data.UserEntity entity, global::System.Span<object?> values)
+                    {
+                        values[0] = entity.Id.Value;
+                        values[1] = entity.Info?.GivenName;
+                        values[2] = entity.Info?.Surname;
+                        values[3] = entity.Age;
+                    }
+
+                    static bool global::Assimalign.Cohesion.Orm.IOrmEntity<global::Shop.Data.UserEntity>.HasValue(global::Shop.Data.UserEntity entity, int index) => true;
+
+                    static void global::Assimalign.Cohesion.Orm.IOrmEntity<global::Shop.Data.UserEntity>.SetValue(global::Shop.Data.UserEntity entity, int index, object? value)
+                    {
+                        switch (index)
+                        {
+                            case 0: entity.Id = new global::Shop.Data.UserId() { Value = (global::System.Guid)value! }; break;
+                            case 3: entity.Age = (int?)value!; break;
+                            default: throw new global::System.NotSupportedException("This value of 'UserEntity' cannot be replaced on its own, because it has no setter or is a part of a value object.");
+                        }
+                    }
+
+                    static object? global::Assimalign.Cohesion.Orm.IOrmEntity<global::Shop.Data.UserEntity>.GetNavigation(global::Shop.Data.UserEntity entity, int index) => index switch
+                    {
+                        0 => entity.Notes,
+                        _ => throw new global::System.ArgumentOutOfRangeException(nameof(index)),
+                    };
+
+                    static void global::Assimalign.Cohesion.Orm.IOrmEntity<global::Shop.Data.UserEntity>.SetNavigation(global::Shop.Data.UserEntity entity, int index, object? value)
+                    {
+                        switch (index)
+                        {
+                            case 0: entity.Notes = (global::System.Collections.Generic.List<global::Shop.Data.NoteEntity>)value!; break;
+                            default: throw new global::System.ArgumentOutOfRangeException(nameof(index));
+                        }
+                    }
                 }
             }
 

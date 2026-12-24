@@ -70,9 +70,10 @@ and the queries are interfaces.
 
 ### The build describes an entity, and not reflection
 
-A model builder has to know the properties of a class. A class says that it is an entity with `[OrmEntity]`,
-and the source generator writes its `IOrmEntity<TSelf>`: the values it stores and the names of its
-relationships. The verbs accept only a class that has it.
+A model builder has to know the properties of a class, and a query has to create objects of it. A class says that it is
+an entity with `[OrmEntity]`, and the source generator writes its `IOrmEntity<TSelf>`: the values it stores, the names
+of its relationships, and how an entity is created from its stored values, read and changed. The verbs accept only a
+class that has it.
 
 - **Why not reflection.** Trimming removes members that only reflection looks for, so an application that
   is compiled ahead of time would map a class with half of its properties. A class that cannot be stored
@@ -84,7 +85,9 @@ relationships. The verbs accept only a class that has it.
 - **The cost.** An entity class is `partial`, and the project that declares it runs the generator.
 
 The interface has static members, because a description belongs to the class and not to one of its
-objects. They are implemented explicitly, so an entity does not show them.
+objects. They are implemented explicitly, so an entity does not show them. How the values travel, and how a private
+setter is reached, is in the [design of the
+generator](../../../../analyzers/Assimalign.Cohesion.SourceGeneration.Orm/docs/DESIGN.md#a-value-travels-as-an-object-in-the-type-that-is-stored).
 
 ### An entity is written by hand or from a model
 
@@ -278,9 +281,11 @@ then. `StoredType` of a scalar tells what is in the database: a `UserId` that wr
 
 ## Which values are stored
 
-- A public property is stored when a query can give it back: it has a setter, which may be private, or a
-  constructor of its class has a parameter with its name and with its type or a type that this one implements. A
+- A public property is stored when a query can give it back: it has a setter, which may be private, or the
+  constructor that the query calls has a parameter with its name and with its type or a type that this one implements. A
   computed property is not stored, and neither is a field.
+- A query calls one constructor, so one has to take every value without a setter and nothing else. It may be private in
+  this project. A class without such a constructor is a build error (`COHORM0011`).
 - The members of a value object are stored under the path of the property that holds it, such as
   `Info.GivenName`. A value object with a single member is that member: a `UserId` that wraps a `Guid` has
   the path `Id`.
@@ -292,6 +297,7 @@ then. `StoredType` of a scalar tells what is in the database: a `UserId` that wr
 - An enum, a collection and every type of .NET is one stored value. So is a type that another library puts into a
   `System` namespace, as `System.Ulid` of Cohesion. When it has casts, they say what it is stored as: a `FileSystemPath`
   is a string.
+- A collection of single values is stored as an array of what its elements are stored as: a `List<UserId>` is a `Guid[]`.
 - Properties keep the order of the class, with a base class first. A property that hides one of a base class is a build
   error, because one object would have two values under one name.
 - An entity is never a value. A property that holds one, or a list of them, is a relationship. An array, a set, a
@@ -346,7 +352,7 @@ What is wrong with a class is a build error. What is wrong with a model is an ex
 
 | Error | When |
 | --- | --- |
-| `COHORM0001` to `COHORM0010`, while the project compiles | A class marked `[OrmEntity]` cannot be described, or a model gives no entity. Three of them are warnings about a value that would be lost. The generator's [overview](../../../../analyzers/Assimalign.Cohesion.SourceGeneration.Orm/docs/OVERVIEW.md) lists them |
+| `COHORM0001` to `COHORM0011`, while the project compiles | A class marked `[OrmEntity]` cannot be described, or a model gives no entity. Three of them are warnings about a value that would be lost. The generator's [overview](../../../../analyzers/Assimalign.Cohesion.SourceGeneration.Orm/docs/OVERVIEW.md) lists them |
 | `InvalidOperationException` | The declarations do not make a model, or a verb is called after `Build` |
 | `ArgumentException` | A selector does not name a property of the entity, or a name is empty |
 
@@ -401,12 +407,11 @@ model to its entity and back.
 
 ## Not here yet
 
-- **Reading and saving.** Nothing implements `IOrmContext`, the sets or the queries. That step also has to
-  describe how the values of an object are read and set, which adds members to `IOrmEntity<TSelf>`. All
+- **Reading and saving.** Nothing implements `IOrmContext`, the sets or the queries. All
   contracts were tried on the four real databases with code that was thrown away (2026-12-22). What it found
   for one database is in the design of that package. This concerns all of them:
-  - **A key made of relationships.** An entity that was loaded without them has lost its key. The generated
-    part of the class has to keep it.
+  - **A key made of relationships.** An entity that was loaded without them has lost its key. The context has to
+    keep it.
   - **Removing a relationship to one entity.** `null` also says that it was not loaded. The context has to know
     what it loaded, so an application loads the relationship first and then sets it to `null`.
   - **A changed list of a loaded entity.** What a save does with an object that was added to the list, or taken
@@ -414,14 +419,10 @@ model to its entity and back.
     deletes the object.
   - **An exception for a failed save** that names the entity and says why: it exists already, it is gone, or
     somebody else changed it. Until then an application would see the error of its database.
-  - **What the model of an entity has.** `Update` leaves the other values as they are stored, so the build has to
-    write down which of the values came from the model.
 - **More of LINQ:** `Count`, `Any`, `First`, `join` and `group`. The compiler refuses them today, and for some it
   names a method of another type that does not help.
 - **A check of the model against the database.** A column that the schema renamed shows up at the first
   query.
-- **A check that one constructor gives back every value.** A class with two constructors of which each takes half of the
-  values is described by all of them, although no query could create it.
 - **Leaving a property out.** A property with a setter is always stored.
 - **Filling a list that has only a getter**, such as `public List<Line> Lines { get; } = [];`. Entity Framework adds
   to such a list. Here a relationship needs a setter.

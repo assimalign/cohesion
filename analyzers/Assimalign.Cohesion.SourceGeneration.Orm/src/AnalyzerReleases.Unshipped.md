@@ -15,3 +15,4 @@ COHORM0007 | Orm | Warning | The type of a property is not visible to the build
 COHORM0008 | Orm | Error | No entity can be generated from the model
 COHORM0009 | Orm | Warning | Property of the model cannot be set again
 COHORM0010 | Orm | Error | Property of an entity hides another
+COHORM0011 | Orm | Error | Entity cannot be created from its stored values

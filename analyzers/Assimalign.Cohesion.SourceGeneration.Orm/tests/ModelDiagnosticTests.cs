@@ -235,7 +235,9 @@ public sealed class ModelDiagnosticTests
             }
             """);
 
-        run.Diagnostics.Single().Id.ShouldBe("CS0102");
+        run.Result.Diagnostics.ShouldBeEmpty();
+        // Every use of the name is ambiguous, and the generated file reads the property as well.
+        run.Diagnostics.Select(d => d.Id).Distinct().ShouldBe(["CS0102", "CS0229"]);
     }
 
     [Theory(DisplayName = displayPrefix + "Should use an application property for a relationship the model cannot set")]
@@ -257,6 +259,30 @@ public sealed class ModelDiagnosticTests
         string prefix = getter.StartsWith("=>") ? "unless it is computed from others, " : "";
         diagnostic.GetMessage().ShouldBe($"'Blog.Latest' is not kept, because the cast to 'Blog' cannot set it; {prefix}give it a setter or init, or give 'Blog' a constructor parameter named after it");
         Probe(run.Output).Navigations.ShouldBe(["Latest"]);
+    }
+
+    [Fact(DisplayName = displayPrefix + "Should point to the mark when the application's part takes away the way to create the entity")]
+    public void Generate_WithServiceInOwnConstructor_ShouldReportTheMark()
+    {
+        var run = Run("""
+            using Assimalign.Cohesion.Orm;
+            [assembly: OrmEntity(typeof(User))]
+            public record User(int Id);
+            namespace Consumer
+            {
+                partial class UserEntity
+                {
+                    public UserEntity(System.IServiceProvider services) { }
+                    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(user))]
+                    public static implicit operator UserEntity?(User? user) => user is null ? null : new(null!) { Id = user.Id };
+                }
+            }
+            """);
+
+        var diagnostic = run.Diagnostics.Single();
+        diagnostic.Id.ShouldBe("COHORM0011");
+        diagnostic.GetMessage().ShouldBe("'UserEntity' cannot be created from its stored values, because it has no constructor that takes only its properties; add one, which can be private");
+        diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan).ShouldBe("OrmEntity(typeof(User))");
     }
 
     [Fact(DisplayName = displayPrefix + "Should leave an unknown model to the compiler")]
@@ -827,7 +853,7 @@ public sealed class ModelDiagnosticTests
             public record User(System.Collections.Generic.List<Details> Items);
             """, "Consumer.UserEntity");
 
-        run.Read().Properties.ShouldBe(["Items: List`1"]);
+        run.Read().Properties.ShouldBe(["Items: Nullable`1[]"]);
     }
 
     /// <summary>

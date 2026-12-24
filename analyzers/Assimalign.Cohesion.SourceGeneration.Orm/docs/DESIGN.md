@@ -2,9 +2,10 @@
 
 ## Design intent
 
-A model builder has to know what an entity class holds. In an application that is trimmed or compiled ahead
-of time nobody can ask the class when the application runs, so the generator asks it while it compiles and
-writes the answer down as code. Where a mark names a model, it writes the class first and then describes it like any
+A model builder has to know what an entity class holds, and a query has to create objects of it. In an application that
+is trimmed or compiled ahead of time nobody can ask the class when the application runs, so the generator asks it while
+it compiles and writes the answer down as code: what the class holds, and how an entity is created from its stored
+values, read and changed. Where a mark names a model, it writes the class first and then describes it like any
 other. It does no more than that. Stored names, keys and which relationship leads where belong to a model builder, so
 one class can be part of several models and of several databases.
 
@@ -16,7 +17,7 @@ flowchart TD
     Find --> Models["ModelReader decides what the entity of each listed model holds"]
     Models --> Declare["The declarations of these entities join the compilation as text"]
     Declare --> Read["EntityReader reads every entity"]
-    Read --> Refused["Refusals and warnings: COHORM0001 to COHORM0010"]
+    Read --> Refused["Refusals and warnings: COHORM0001 to COHORM0011"]
     Models --> Refused
     Read --> Write["EntityWriter writes one file for each entity"]
     Refused --> Report["EntityGenerator reports them"]
@@ -26,12 +27,14 @@ flowchart TD
 | Class | Knows |
 | --- | --- |
 | `EntityGenerator` | Finds the marks, reports, and adds the files |
-| `EntityReader` | Every rule about what an entity stores |
+| `EntityReader` | Every rule about what an entity stores, and which constructor gives it back |
+| `Shape`, `Part` | How one value is taken apart into its stored values and put together again |
 | `ValueCasts` | Which type a value object casts to and from |
 | `ModelReader` | Which models are listed, and which class each of them gets |
 | `ModelAnalysis` | What an entity takes over from its model, and whether both casts can be written |
 | `ModelGraph` | What only the whole list tells: circles, the properties that lead back, and which classes can be public |
 | `EntityWriter`, `ConversionWriter` | The text of a class, and of its casts |
+| `AccessWriter` | The text of the members that create, read and change an entity |
 
 ## Decisions
 
@@ -41,6 +44,30 @@ The generated part of the class implements `IOrmEntity<TSelf>`, whose members ar
 the class as a type argument and calls them, so there is no table to fill at startup and nothing to look up.
 The compiler checks the rest: a class without a description does not fit the constraint. The members are
 implemented explicitly, so that an entity does not show them to the code that uses it.
+
+The members that create, read and change an entity are in the same interface. A second type for each entity would have to
+be found again when the application runs.
+
+### A value travels as an object, in the type that is stored
+
+`Create` and `GetValues` work on a list of `object?`, in the order of the rows with a stored type. A `UserId` is in there
+as its `Guid`, and an enum as the enum.
+
+- **Why not typed readers.** One method per value would save the box of a number. A database client hands its rows over as
+  objects already, and every database here would need readers of its own.
+- **The type is exact.** A `short` where the class has an `int` is an `InvalidCastException`. The database package
+  converts, because only it knows what its database returns.
+- **A collection of values is an array of the stored type of its elements**: a `List<UserId>` is a `Guid[]`. An element
+  that can be `null` is a `Guid?`. That is the form in which a database takes and returns a list, and the others are left
+  as they are.
+- **`Create` checks nothing.** A required value that is missing is the mistake of the caller, which knows the column.
+
+### A setter that the class cannot call is reached through the runtime
+
+A private setter in a base class, an `init` setter once the object is there and the private constructor of a value object
+are out of reach for C# code in the entity. `[UnsafeAccessor]` declares a method that the runtime binds to such a member,
+and NativeAOT does that while it compiles, so nothing is looked up when the application runs. The generated class keeps
+these methods in a nested class, `OrmEntityAccess`. Everything that C# allows is written as C#.
 
 ### A generated class is read like one that was written by hand
 
@@ -88,6 +115,20 @@ generated cast cannot set, in both directions.
   project keeps the kinds apart and this one would come back as another. The casts of an abstract base throw in any
   case, because there is nothing to create.
 
+### A converted entity knows what its model did not have
+
+`CheckedAt` of an `OrderEntity` is not in the model `Order`. After the cast it has its initial value, and an update must
+not store that over the real one. The generated cast to the entity therefore remembers the initial values of such
+properties, and `HasValue` compares: once a value is another one, somebody set it.
+
+- **Why not a list of what was set.** The properties belong to the application, and most of them are written by hand, so
+  no setter could note anything.
+- **A value object counts as a whole.** Who sets an address of a street without a city means the whole address, so its
+  city counts as set too.
+- **What is lost.** Setting a value to exactly what it was initially looks like not setting it.
+- **A cast that was written by hand remembers nothing**, because only its author knows what it sets. Every value of such
+  an entity counts.
+
 ### One mistake is one error
 
 A property that is refused is left out, and the class is still generated. Without that, every call that takes the
@@ -109,6 +150,9 @@ It starts with `#nullable enable` and `#pragma warning disable`. The file repeat
 each of them can carry a warning that the application turned off where it wrote the type: it is obsolete or
 experimental, or its name is in lower case. Nobody can turn a warning off in a file that is written again in every
 build.
+
+A property marked `[Obsolete("…", true)]` is an error wherever it is used, and no pragma turns an error off. It is stored
+all the same, so the generated members that use it are marked `[Obsolete]` themselves, where C# allows it.
 
 ### Symbols do not leave the reader
 
@@ -142,6 +186,12 @@ What a change of the reader has to keep:
   the property's type implements, as `IEnumerable<string>` for an `IReadOnlyList<string>`. One that is passed with
   `in` counts too. In this project any constructor counts, also a private one, as it does for Entity Framework. One of
   another project has to be visible here.
+- **One constructor gives everything back.** A query calls one, so it has to take every automatic property without a
+  setter, and nothing that is not a property. Among those it is the one that takes the most properties without a
+  setter, then one that this project can call, then the one with the fewest parameters: everything else is set
+  afterwards. A `Money` with an amount, a currency and a computed text can also have a constructor that reads the text.
+  The text is then not stored. When two constructors take different computed properties and nothing decides between
+  them, that is an error, because the order of the constructors in the file says nothing.
 - **Required.** A value is required when its type is a non-nullable value type, or a reference type that is annotated
   as not null. Code without nullable annotations says nothing, so it is not required. Each row speaks for its own
   member, and the model puts the steps of a path together.
@@ -214,6 +264,7 @@ What a change of the reader has to keep:
 | `COHORM0008`, a mark that is refused: no usable class, a model that is listed twice, or a name that is taken | The mark | Nothing is generated for it |
 | `COHORM0008`, a model that gives no entity | The mark that names the model | The class is generated with its values, and its casts throw |
 | `COHORM0010`, a property that hides another | The property that hides | The property is stored once, as the derived class declares it |
+| `COHORM0011`, no constructor gives the values back | The name of the class, or the mark that names its model | The class is described, and `Create` throws |
 
 - **Generic and file-local classes.** A model is about one table or one node, so it needs one class with one
   name. A generated file cannot name a class that is local to another file.
@@ -289,10 +340,6 @@ sample here that declares entities names the generator itself.
 ## Not covered
 
 - **A mistake in a model**, such as a relationship that nobody declared. Only `Build` knows the whole model.
-- **Reading and writing the values of an object.** It comes with the queries, and it will add members to
-  `IOrmEntity<TSelf>`.
-- **Which values an entity has from its model.** `Update` needs it to leave the others as they are stored, and it comes
-  with saving.
 - **What a collection holds**, apart from entities. A collection is one stored value, whether the database can
   store it or not.
 - **What a cast leaves out.** A value object that is stored through its casts keeps what the casts keep. Nothing warns

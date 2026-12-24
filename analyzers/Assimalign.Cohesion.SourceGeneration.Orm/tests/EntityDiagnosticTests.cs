@@ -190,7 +190,7 @@ public sealed class EntityDiagnosticTests
             [OrmEntity] public partial record Item(System.Collections.Generic.List<Related<int>[]> Values);
             """, "Item");
 
-        run.Read().Properties.ShouldBe(["Values: List`1"]);
+        run.Read().Properties.ShouldBe(["Values: Related`1[][]"]);
     }
 
     [Fact(DisplayName = displayPrefix + "Should suggest marking the abstract base of a handwritten entity")]
@@ -692,6 +692,7 @@ public sealed class EntityDiagnosticTests
 
             public class Detail : Label
             {
+                public Detail() { }
                 {{accessibility}} Detail(string text) { }
                 public int Id { get; set; }
             }
@@ -707,6 +708,50 @@ public sealed class EntityDiagnosticTests
 
         CheckWarning(run.Diagnostics.Single(), source, "Item", "Info.Text", "Label", "Detail");
         Probe(run.Output, Emit(assembly)).Properties.ShouldBe(["Info: Int32"]);
+    }
+
+    /// <summary>
+    /// An object is created once, so values that only different constructors take cannot all come back.
+    /// </summary>
+    /// <param name="members">The constructors and properties of the entity.</param>
+    /// <param name="reason">What is missing, and how to add it.</param>
+    [Theory(DisplayName = displayPrefix + "Should ask for one constructor that takes every value without a setter")]
+    [InlineData("public Item(int id) => Id = id; public Item(string name) => Name = name; public int Id { get; } public string? Name { get; }",
+        "takes 'Id' and 'Name' and otherwise only its properties; add one, which can be private, or give them an init setter")]
+    [InlineData("public Item(int id, System.IServiceProvider services) => Id = id; public int Id { get; } public string? Name { get; set; }",
+        "takes 'Id' and otherwise only its properties; add one, which can be private, or give 'Id' an init setter")]
+    [InlineData("public Item(System.IServiceProvider services) { } public int Id { get; set; }",
+        "takes only its properties; add one, which can be private")]
+    [InlineData("public Item(int days) => _days = days; public Item(long hours) => _days = hours / 24; private readonly long _days; "
+        + "public int Days => (int)_days; public long Hours => _days * 24;",
+        "takes 'Days' and 'Hours' and otherwise only its properties; add one, which can be private, or give them an init setter")]
+    public void Generate_WithoutWayBack_ShouldNameTheValues(string members, string reason)
+    {
+        string source = $$"""
+            using Assimalign.Cohesion.Orm;
+
+            [OrmEntity] public partial class Item { {{members}} }
+            """;
+
+        var run = Run(source);
+
+        Check(run.Diagnostics.Single(), source, "Item", "COHORM0011",
+            $"'Item' cannot be created from its stored values, because it has no constructor that {reason}");
+    }
+
+    [Theory(DisplayName = displayPrefix + "Should ask for a constructor of a value object where its author can add it")]
+    [InlineData(false, "add one, which can be private")]
+    [InlineData(true, "add a public one")]
+    public void Generate_WithValueObjectWithoutWayBack_ShouldExplainWhere(bool external, string advice)
+    {
+        const string domain = "public class Detail { public Detail(int id) => Id = id; public Detail(string name) => Name = name; public int Id { get; } public string? Name { get; } }";
+        const string entity = "[Assimalign.Cohesion.Orm.OrmEntity] public partial class Item { public Detail? Info { get; set; } public int Rank { get; set; } }";
+
+        var run = external ? Run(entity, reference: MetadataReference.CreateFromImage(Emit(Compile(domain, "Domain"))))
+            : Run(entity + domain);
+
+        Check(run.Diagnostics.Single(), entity, "Info", "COHORM0004", "'Item.Info' cannot be stored, because 'Detail' has no constructor that takes 'Id' and 'Name' "
+            + $"and otherwise only its properties; {advice}, or give them an init setter");
     }
 
     [Fact(DisplayName = displayPrefix + "Should report the exact tree even when two files have no path")]

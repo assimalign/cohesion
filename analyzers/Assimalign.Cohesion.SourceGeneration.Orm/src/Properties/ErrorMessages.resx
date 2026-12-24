@@ -6,4 +6,6 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="ModelNotListed" xml:space="preserve"><value>No entity is generated for '{0}'; list it with [assembly: OrmEntity(typeof({1}))].</value></data>
   <data name="EntityWithoutModel" xml:space="preserve"><value>'{0}' has no model; name it with [OrmEntity(typeof(...))] on that class.</value></data>
+  <data name="AbstractEntity" xml:space="preserve"><value>'{0}' is abstract, so no object of it can be created.</value></data>
+  <data name="FixedValue" xml:space="preserve"><value>This value of '{0}' cannot be replaced on its own, because it has no setter or is a part of a value object.</value></data>
 </root>

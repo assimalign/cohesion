@@ -17,13 +17,18 @@ internal static class EntityWriter
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
     public static string Declare(Model model)
-        => Render(model.EntityType, model.Namespace, model.Syntax, model, null);
+        => Render(model.EntityType, model.Namespace, model.Syntax, model, null, null);
 
-    public static string Write(INamedTypeSymbol entity, TypeDeclarationSyntax syntax, Model? model, EntityReader.Description description)
-        => Render(FullName(entity), entity.ContainingNamespace.IsGlobalNamespace ? "" : entity.ContainingNamespace.ToDisplayString(),
-            syntax, model, description);
+    public static string Write(INamedTypeSymbol entity, TypeDeclarationSyntax syntax, Model? model, EntityReader.Description description, Compilation compilation)
+    {
+        string type = FullName(entity);
+        return Render(type, entity.ContainingNamespace.IsGlobalNamespace ? "" : entity.ContainingNamespace.ToDisplayString(),
+            syntax, model, description, new AccessWriter(entity, model, description, compilation, GetContract(type)));
+    }
 
-    private static string Render(string type, string ns, TypeDeclarationSyntax? syntax, Model? model, EntityReader.Description? description)
+    private static string GetContract(string type) => $"{orm}.IOrmEntity<{type}>";
+
+    private static string Render(string type, string ns, TypeDeclarationSyntax? syntax, Model? model, EntityReader.Description? description, AccessWriter? access)
     {
         var source = new StringBuilder();
         // Repeating the application's type names can repeat diagnostics it handled at their declarations.
@@ -34,7 +39,7 @@ internal static class EntityWriter
             Open(container);
         }
 
-        string contract = $"{orm}.IOrmEntity<{type}>";
+        string contract = GetContract(type);
         List<string> bases = [];
         string modifiers = "";
         if (model is not null)
@@ -107,21 +112,19 @@ internal static class EntityWriter
 
             if (description is not null)
             {
-                ConversionWriter.Write(model, true, Line);
-                ConversionWriter.Write(model, false, Line);
+                ConversionWriter.Write(model, true, access!, Line);
+                ConversionWriter.Write(model, false, access!, Line);
                 Line("");
             }
         }
 
         if (description is not null)
         {
-            WriteList($"{orm}.OrmEntityMember", "Members", description.Properties.Select(static property =>
-            {
-                string stored = property.StoredType is null ? "null" : $"typeof({property.StoredType})";
-                return $"new({SymbolDisplay.FormatLiteral(property.Path, quote: true)}, typeof({property.Type}), {stored}, {(property.IsRequired ? "true" : "false")})";
-            }));
+            access!.WriteMark(Line);
+            WriteList($"{orm}.OrmEntityMember", "Members", access.GetRows());
             Line("");
-            WriteList("string", "Navigations", description.Navigations.Select(static name => SymbolDisplay.FormatLiteral(name, quote: true)));
+            WriteList("string", "Navigations", description.Navigations.Select(static property => SymbolDisplay.FormatLiteral(property.Name, quote: true)));
+            access.Write(Line);
         }
 
         while (indent.Length > 0)
@@ -162,7 +165,10 @@ internal static class EntityWriter
                     empty = false;
                 }
 
-                Line($"    {item},");
+                foreach (string part in (item + ",").Split('\n'))
+                {
+                    Line("    " + part);
+                }
             }
 
             Line(empty ? header + " [];" : "];");

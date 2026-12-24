@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -24,6 +25,7 @@ internal static class Program
     public static int Main()
     {
         CheckClasses();
+        CheckValues();
         CheckConversions();
         CheckFilters();
         CheckSql();
@@ -68,7 +70,7 @@ internal static class Program
             "Address.Location.Latitude: Double",
             "Address.Location.Longitude: Double",
             "Status: CustomerStatus",
-            "Labels: List`1",
+            "Labels: List`1 as String[]",
             "relationships: Purchases, Referrals, ReferredBy",
         ]);
         Check("class: a private setter and a nullable value", DescribeClass<PurchaseEntity>(),
@@ -78,6 +80,26 @@ internal static class Program
             "ShippedAt: DateTimeOffset?",
             "relationships: Customer, Products",
         ]);
+    }
+
+    private static void CheckValues()
+    {
+        object?[] values = [Guid.Empty, "Ada", "Lovelace", "Main Street 1", 1.5, 2.5, CustomerStatus.Closed, new[] { "vip" }];
+        CustomerEntity customer = Create<CustomerEntity>(values);
+        Check("entity: created from its stored values, with a setter that only the base class can call",
+            [$"{customer.Name} {customer.Address?.Location} {customer.Status} {customer.Labels[0]} {customer.Purchases is null}"],
+            ["PersonName { First = Ada, Last = Lovelace } Coordinates { Latitude = 1.5, Longitude = 2.5 } Closed vip True"]);
+        Check("entity: read back", Read(customer).Zip(values, StructuralComparisons.StructuralEqualityComparer.Equals).Select(same => same.ToString()),
+            [.. values.Select(_ => bool.TrueString)]);
+
+        static TEntity Create<TEntity>(object?[] values) where TEntity : class, IOrmEntity<TEntity> => TEntity.Create(values);
+
+        static object?[] Read<TEntity>(TEntity entity) where TEntity : class, IOrmEntity<TEntity>
+        {
+            object?[] values = new object?[TEntity.Members.Count(member => member.StoredType is not null)];
+            TEntity.GetValues(entity, values);
+            return values;
+        }
     }
 
     private static void CheckConversions()

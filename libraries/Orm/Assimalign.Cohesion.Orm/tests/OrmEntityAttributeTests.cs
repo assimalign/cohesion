@@ -26,7 +26,7 @@ public class OrmEntityAttributeTests
             "Range.From.Currency: String",
             "Range.To.Amount: Decimal?",
             "Range.To.Currency: String?",
-            "Labels: List`1",
+            "Labels: String[]",
             "Signature: Byte[]?"
         ]);
 
