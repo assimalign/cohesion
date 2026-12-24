@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 
-namespace Assimalign.Cohesion.Orm.Sql;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Sql.Orm;
 
 /// <summary>
 /// Declares a second table of an entity.

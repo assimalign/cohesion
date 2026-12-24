@@ -131,7 +131,7 @@ reports `CS0311` and names `IOrmEntity<T>`.
 ## Delivery
 
 `Assimalign.Cohesion.Orm` carries the generator, so an application that references a database package such as
-`Assimalign.Cohesion.Orm.Sql` has it as well. A project in this repository references projects and not
+`Assimalign.Cohesion.Database.Sql.Orm` has it as well. A project in this repository references projects and not
 packages, so one that declares entities names the generator:
 
 ```xml

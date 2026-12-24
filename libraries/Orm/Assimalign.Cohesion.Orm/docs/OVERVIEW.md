@@ -13,7 +13,7 @@ The shared base of the Cohesion ORM. It has three parts:
 - **The contracts to work with the data.** `IOrmContext` saves everything together, `IOrmEntitySet<T>` is a set
   of entities, and `IOrmQuery<T>` is a query. Nothing implements them yet.
 
-An application references the package of its database, such as `Assimalign.Cohesion.Orm.Sql`.
+An application references the package of its database, such as `Assimalign.Cohesion.Database.Sql.Orm`.
 
 ## Entities
 

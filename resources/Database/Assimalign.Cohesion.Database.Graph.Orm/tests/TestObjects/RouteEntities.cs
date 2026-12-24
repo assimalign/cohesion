@@ -1,6 +1,7 @@
+using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Tests;
 
-namespace Assimalign.Cohesion.Orm.Graph.Tests;
+namespace Assimalign.Cohesion.Database.Graph.Orm.Tests;
 
 // The cities do not know about their routes: only the edge class refers to its ends.
 [OrmEntity]

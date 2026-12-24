@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<RootNamespace>Assimalign.Cohesion.Orm.Sql.Tests</RootNamespace>
+		<RootNamespace>Assimalign.Cohesion.Database.Sql.Orm.Tests</RootNamespace>
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 
@@ -15,7 +15,7 @@
 
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Schema" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Orm.Sql" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Orm" />
 	</ItemGroup>
 
 	<ItemGroup>

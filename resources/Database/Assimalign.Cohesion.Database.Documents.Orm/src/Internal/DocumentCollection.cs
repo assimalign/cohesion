@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
 
-namespace Assimalign.Cohesion.Orm.Documents.Internal;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Documents.Orm.Internal;
 
 internal sealed record DocumentField(IOrmTypeMember Member, string Name, IOrmEntityNavigation? Reference = null, object? DiscriminatorValue = null)
 {

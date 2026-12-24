@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace Assimalign.Cohesion.Orm.Graph.Internal;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Graph.Orm.Internal;
 
 internal sealed record GraphModel(IOrmModel Model, IReadOnlyList<GraphNode> Nodes, IReadOnlyList<GraphEdge> Edges) : IOrmModel
 {

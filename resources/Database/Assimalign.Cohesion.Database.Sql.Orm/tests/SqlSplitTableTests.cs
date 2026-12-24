@@ -4,13 +4,14 @@ using System.Linq;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Orm.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Orm.Internal;
+using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Tests;
-using ProfileEntity = Assimalign.Cohesion.Orm.Sql.Tests.SplitEntities.ProfileEntity;
-using UserEntity = Assimalign.Cohesion.Orm.Sql.Tests.SplitEntities.UserEntity;
-using static Assimalign.Cohesion.Orm.Sql.Tests.SqlModelBuilderTests;
+using ProfileEntity = Assimalign.Cohesion.Database.Sql.Orm.Tests.SplitEntities.ProfileEntity;
+using UserEntity = Assimalign.Cohesion.Database.Sql.Orm.Tests.SplitEntities.UserEntity;
+using static Assimalign.Cohesion.Database.Sql.Orm.Tests.SqlModelBuilderTests;
 
-namespace Assimalign.Cohesion.Orm.Sql.Tests;
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
 /// <summary>
 /// Checks how one entity maps to several tables.

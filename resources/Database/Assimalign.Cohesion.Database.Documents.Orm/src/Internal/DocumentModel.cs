@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 
-namespace Assimalign.Cohesion.Orm.Documents.Internal;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Documents.Orm.Internal;
 
 internal sealed record DocumentModel(IOrmModel Model, IReadOnlyList<DocumentCollection> Collections) : IOrmModel
 {

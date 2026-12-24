@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq.Expressions;
 
-namespace Assimalign.Cohesion.Orm.Graph;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Graph.Orm;
 
 /// <summary>
 /// Declares an edge that carries data between two nodes.

@@ -4,9 +4,10 @@ using System.Globalization;
 using System.Linq;
 
 using Assimalign.Cohesion.Orm.Internal;
-using Assimalign.Cohesion.Orm.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Orm.Internal;
+using Assimalign.Cohesion.Orm;
 
-namespace Assimalign.Cohesion.Orm.Sql;
+namespace Assimalign.Cohesion.Database.Sql.Orm;
 
 /// <summary>
 /// Declares SQL tables, columns, foreign keys and join tables.

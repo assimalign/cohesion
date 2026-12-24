@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 
-namespace Assimalign.Cohesion.Orm.KeyValuePair.Internal;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.KeyValuePair.Orm.Internal;
 
 internal sealed record KeyValueModel(IOrmModel Model, IReadOnlyList<KeyValueEntry> Entries) : IOrmModel
 {

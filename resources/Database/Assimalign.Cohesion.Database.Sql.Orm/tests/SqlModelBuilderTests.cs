@@ -3,10 +3,10 @@ using System;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Orm.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Orm.Internal;
 using Assimalign.Cohesion.Orm.Tests;
 
-namespace Assimalign.Cohesion.Orm.Sql.Tests;
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
 public class SqlModelBuilderTests
 {

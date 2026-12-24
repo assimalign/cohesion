@@ -1,4 +1,4 @@
-# Assimalign.Cohesion.Orm.Graph: design
+# Assimalign.Cohesion.Database.Graph.Orm: design
 
 ## Design intent
 
@@ -11,8 +11,8 @@ This package references the base and the client of its database. An arrow means 
 
 ```mermaid
 flowchart LR
-    OrmGraph["Orm.Graph (this package)"] --> Root["Orm (base)"]
-    OrmGraph --> GraphClient["Database.Graph.Client"]
+    GraphOrm["Database.Graph.Orm (this package)"] --> Root["Orm (base)"]
+    GraphOrm --> GraphClient["Database.Graph.Client"]
 ```
 
 This package adds the edge that carries data. Everything else comes from the base.
@@ -62,7 +62,7 @@ the `CourseId` creates no edge.
 ### A property tells the classes of one label apart
 
 Several node classes can have one label. They need [a
-discriminator](../../Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator), and it
+discriminator](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator), and it
 is a property of the node, as in every other database.
 
 - **Why not a second label.** Reading `:Email` is faster than reading `:Notification` with a `kind`. But a graph type,
@@ -106,4 +106,4 @@ A label with several classes was tried in the same way (2026-12-23):
 ## Not here yet
 
 - More than one label on a node.
-- Everything in the ["Not here yet" list of the base](../../Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).
+- Everything in the ["Not here yet" list of the base](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).

@@ -1,4 +1,4 @@
-# Assimalign.Cohesion.Orm.Documents: design
+# Assimalign.Cohesion.Database.Documents.Orm: design
 
 ## Design intent
 
@@ -11,8 +11,8 @@ This package references the base and the client of its database. An arrow means 
 
 ```mermaid
 flowchart LR
-    OrmDocuments["Orm.Documents (this package)"] --> Root["Orm (base)"]
-    OrmDocuments --> DocumentsClient["Database.Documents.Client"]
+    DocumentsOrm["Database.Documents.Orm (this package)"] --> Root["Orm (base)"]
+    DocumentsOrm --> DocumentsClient["Database.Documents.Client"]
 ```
 
 ## Conventions
@@ -47,7 +47,7 @@ the array, so declare the relationship on the entity it is usually read from.
 
 An entity may keep the key of a related entity as a property of its own, such as `UserId` beside `User`. It is found
 by its name and its type, [as in
-SQL](../../Assimalign.Cohesion.Orm.Sql/docs/DESIGN.md#a-stored-property-can-be-the-foreign-key), and the document
+SQL](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#a-stored-property-can-be-the-foreign-key), and the document
 holds its field once, whatever `HasName` calls it. `HasField` with the name or the field of another stored property
 makes that one the reference. In a one-to-one relationship it takes the class whose document has the field.
 
@@ -66,7 +66,7 @@ needs elements of the type of the key, or of the type that key is stored as.
 - A field that is also an object, such as `HasField("info")` beside a value object `Info`.
 - A discriminator of its own in the field of a reference. A property can be both, and then the two have one value.
 - Classes in one collection that do not tell their documents apart. They need [a
-  discriminator](../../Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator).
+  discriminator](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator).
 
 Every relationship can be a field, so nothing else is refused beyond the checks of the base. Classes in one collection
 can have a field of the same name with different types, because a document has no fixed columns.
@@ -100,4 +100,4 @@ A collection with several classes was tried in the same way (2026-12-23):
   a `PupilNumber` beside `Pupil` are stored next to it, so the document holds the key twice. A value object `PupilId` is
   refused, because it would be the same field, unless `HasField` gives the reference another name. Leave them out of the
   class until then.
-- Everything in the ["Not here yet" list of the base](../../Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).
+- Everything in the ["Not here yet" list of the base](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).

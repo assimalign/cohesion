@@ -1,3 +1,3 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("Assimalign.Cohesion.Orm.KeyValuePair.Tests")]
+[assembly: InternalsVisibleTo("Assimalign.Cohesion.Database.KeyValuePair.Orm.Tests")]

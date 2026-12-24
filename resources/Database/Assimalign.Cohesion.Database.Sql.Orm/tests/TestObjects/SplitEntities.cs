@@ -1,6 +1,7 @@
+using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Tests;
 
-namespace Assimalign.Cohesion.Orm.Sql.Tests;
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
 internal static partial class SplitEntities
 {

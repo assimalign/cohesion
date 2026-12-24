@@ -3,10 +3,11 @@ using System;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Orm.Documents.Internal;
+using Assimalign.Cohesion.Database.Documents.Orm.Internal;
+using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Tests;
 
-namespace Assimalign.Cohesion.Orm.Documents.Tests;
+namespace Assimalign.Cohesion.Database.Documents.Orm.Tests;
 
 public class DocumentModelBuilderTests
 {

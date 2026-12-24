@@ -2,7 +2,9 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 
-namespace Assimalign.Cohesion.Orm.KeyValuePair;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.KeyValuePair.Orm;
 
 /// <summary>
 /// Names the segment between the parent key and the child key.

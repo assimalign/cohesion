@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 
-using Assimalign.Cohesion.Orm.Documents;
-using Assimalign.Cohesion.Orm.Graph;
-using Assimalign.Cohesion.Orm.KeyValuePair;
-using Assimalign.Cohesion.Orm.Sql;
+using Assimalign.Cohesion.Database.Documents.Orm;
+using Assimalign.Cohesion.Database.Graph.Orm;
+using Assimalign.Cohesion.Database.KeyValuePair.Orm;
+using Assimalign.Cohesion.Database.Sql.Orm;
 
 namespace Assimalign.Cohesion.Orm.AotSample;
 

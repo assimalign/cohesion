@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 
-namespace Assimalign.Cohesion.Orm.Sql.Internal;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
 internal sealed record SqlModel(IOrmModel Model, IReadOnlyList<SqlTable> Tables) : IOrmModel
 {

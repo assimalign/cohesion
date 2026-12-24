@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 
-namespace Assimalign.Cohesion.Orm.Sql.Tests;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
 internal static partial class RelationshipEntities
 {

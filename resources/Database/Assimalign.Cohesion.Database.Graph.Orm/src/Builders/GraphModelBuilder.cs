@@ -4,9 +4,10 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 
-using Assimalign.Cohesion.Orm.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Orm.Internal;
+using Assimalign.Cohesion.Orm;
 
-namespace Assimalign.Cohesion.Orm.Graph;
+namespace Assimalign.Cohesion.Database.Graph.Orm;
 
 /// <summary>
 /// Declares graph nodes and edges.

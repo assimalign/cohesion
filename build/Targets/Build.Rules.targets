@@ -79,9 +79,6 @@
 	          SDK may use resources/<Area>/ (Sdk.Database.Tasks -> Database.Sql.Schema).
 	          The exact Fabric.ResourceManager.Hosting project may reference and
 	          resolve resources/ projects (decided 2026-12-09).
-	          The four libraries/Orm/Assimalign.Cohesion.Orm.<Model> projects may use
-	          resources/Database/ until the ORM has a permanent home (decided
-	          2026-12-22).
 	          There is no opt-out property. Harness folders - tests, examples,
 	          samples, fixtures, as complete path segments below the repository
 	          root - are exempt. Layer 1 checks the full path of every
@@ -238,11 +235,6 @@
 		<_CohesionLibrarySdkArea></_CohesionLibrarySdkArea>
 		<_CohesionLibrarySdkArea Condition="'$(_CohesionLibraryRuleApplies)' == 'true'
 		                                    AND $([System.Text.RegularExpressions.Regex]::IsMatch('$(_CohesionRepositoryRelativeDirectory)', '(?i)^sdks/Assimalign\.Cohesion\.Sdk\.[^/]+/'))">$([System.Text.RegularExpressions.Regex]::Replace('$(_CohesionRepositoryRelativeDirectory)', '(?i)^sdks/Assimalign\.Cohesion\.Sdk\.([^/]+)/.*$', '$1'))</_CohesionLibrarySdkArea>
-		<!-- The temporary ORM exception: Assimalign.Cohesion.Orm.<Model> reaches its database through
-		     the client in resources/Database/. Remove this when the ORM leaves libraries/. The base,
-		     Assimalign.Cohesion.Orm, stays guarded. -->
-		<_CohesionLibrarySdkArea Condition="'$(_CohesionLibraryRuleApplies)' == 'true'
-		                                    AND $([System.Text.RegularExpressions.Regex]::IsMatch('$(_CohesionRepositoryRelativeDirectory)', '(?i)^libraries/Orm/Assimalign\.Cohesion\.Orm\.(Sql|Graph|Documents|KeyValuePair)/'))">Database</_CohesionLibrarySdkArea>
 		<_CohesionLibrarySdkAreaDirectory></_CohesionLibrarySdkAreaDirectory>
 		<_CohesionLibrarySdkAreaDirectory Condition="'$(_CohesionLibrarySdkArea)' != ''">$(_CohesionResourcesDirectoryNormalized.ToLowerInvariant())$(_CohesionLibrarySdkArea.ToLowerInvariant())/</_CohesionLibrarySdkAreaDirectory>
 	</PropertyGroup>
@@ -464,7 +456,7 @@
 
 		<Error Condition="'@(_CohesionLibraryResourceProjectReferenceViolation)' != ''"
 		       Code="COHLIB001"
-		       Text="Library resource-isolation rule: '$(MSBuildProjectName)' references resources/** project(s) '@(_CohesionLibraryResourceProjectReferenceViolation->'%(Filename)', ', ')'. Projects under libraries/, fabric/ and sdks/ must move the contract they need into libraries/ and let the resource package reference it. The exceptions are the exact Fabric.ResourceManager.Hosting project, same-area SDKs (sdks/Assimalign.Cohesion.Sdk.&lt;Area&gt;/ may reference resources/&lt;Area&gt;/) and, for now, the libraries/Orm/Assimalign.Cohesion.Orm.&lt;Model&gt; projects (resources/Database/). There is no opt-out property. See .claude/rules/fabric.md and .claude/rules/build-system.md." />
+		       Text="Library resource-isolation rule: '$(MSBuildProjectName)' references resources/** project(s) '@(_CohesionLibraryResourceProjectReferenceViolation->'%(Filename)', ', ')'. Projects under libraries/, fabric/ and sdks/ must move the contract they need into libraries/ and let the resource package reference it. The exceptions are the exact Fabric.ResourceManager.Hosting project and same-area SDKs (sdks/Assimalign.Cohesion.Sdk.&lt;Area&gt;/ may reference resources/&lt;Area&gt;/). There is no opt-out property. See .claude/rules/fabric.md and .claude/rules/build-system.md." />
 	</Target>
 
 	<!-- Resolved-assembly closure layer for COHLIB001: catches the routes that never surface
@@ -500,7 +492,7 @@
 
 		<Error Condition="'@(_CohesionLibraryResourceResolvedReferenceViolation)' != ''"
 		       Code="COHLIB001"
-		       Text="Library resource-isolation rule: '$(MSBuildProjectName)' resolves resources/** assembly/assemblies '@(_CohesionLibraryResourceResolvedReferenceViolation, ', ')' through its direct/transitive/package/HintPath closure. Projects under libraries/, fabric/ and sdks/ must move the contract they need into libraries/ and let the resource package reference it. The exceptions are the exact Fabric.ResourceManager.Hosting project, same-area SDKs (sdks/Assimalign.Cohesion.Sdk.&lt;Area&gt;/ may reference resources/&lt;Area&gt;/) and, for now, the libraries/Orm/Assimalign.Cohesion.Orm.&lt;Model&gt; projects (resources/Database/). There is no opt-out property. See .claude/rules/fabric.md and .claude/rules/build-system.md." />
+		       Text="Library resource-isolation rule: '$(MSBuildProjectName)' resolves resources/** assembly/assemblies '@(_CohesionLibraryResourceResolvedReferenceViolation, ', ')' through its direct/transitive/package/HintPath closure. Projects under libraries/, fabric/ and sdks/ must move the contract they need into libraries/ and let the resource package reference it. The exceptions are the exact Fabric.ResourceManager.Hosting project and same-area SDKs (sdks/Assimalign.Cohesion.Sdk.&lt;Area&gt;/ may reference resources/&lt;Area&gt;/). There is no opt-out property. See .claude/rules/fabric.md and .claude/rules/build-system.md." />
 	</Target>
 
 	<!-- Project paths also catch references that do not contribute a compile-time assembly. -->

@@ -1,7 +1,9 @@
 using System;
 using System.Diagnostics;
 
-namespace Assimalign.Cohesion.Orm.Graph;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Graph.Orm;
 
 /// <summary>
 /// Names the edge type.

@@ -14,23 +14,24 @@ The packages of the family. An arrow means "references".
 
 ```mermaid
 flowchart LR
-    OrmSql["Orm.Sql"] --> Root["Orm (this package)"]
-    OrmGraph["Orm.Graph"] --> Root
-    OrmDocuments["Orm.Documents"] --> Root
-    OrmKeyValue["Orm.KeyValuePair"] --> Root
+    SqlOrm["Database.Sql.Orm"] --> Root["Orm (this package)"]
+    GraphOrm["Database.Graph.Orm"] --> Root
+    DocumentsOrm["Database.Documents.Orm"] --> Root
+    KeyValueOrm["Database.KeyValuePair.Orm"] --> Root
     Root -->|"as an analyzer"| Generator["SourceGeneration.Orm"]
 ```
 
 | Package | Role |
 | --- | --- |
 | `Assimalign.Cohesion.Orm` | The entity mark, the neutral model, the base of every model builder, and the contracts for a context, its sets and its queries |
-| `Assimalign.Cohesion.Orm.Sql` | Tables, columns, foreign keys, join tables |
-| `Assimalign.Cohesion.Orm.Graph` | Nodes and edges |
-| `Assimalign.Cohesion.Orm.Documents` | Collections and reference fields |
-| `Assimalign.Cohesion.Orm.KeyValuePair` | Entries and nested keys |
+| `Assimalign.Cohesion.Database.Sql.Orm` | Tables, columns, foreign keys, join tables |
+| `Assimalign.Cohesion.Database.Graph.Orm` | Nodes and edges |
+| `Assimalign.Cohesion.Database.Documents.Orm` | Collections and reference fields |
+| `Assimalign.Cohesion.Database.KeyValuePair.Orm` | Entries and nested keys |
 | `Assimalign.Cohesion.SourceGeneration.Orm` | Describes the entity classes while they compile, and writes entities from models. This package carries it as an analyzer |
 
-No database package references another, and this package references none of them. Nothing references the
+The database packages live in [`resources/Database/`](../../../../resources/Database/README.md), beside the clients they
+call. No database package references another, and this package references none of them. Nothing references the
 generator at run time.
 
 ## Decisions
@@ -188,7 +189,7 @@ refers back to it. In a relationship of a class with itself the list compares th
 and `Wife`, and when it does not decide, the one given to `HasOne` is the reference.
 
 The names of these properties are in the
-[design of the SQL package](../../Assimalign.Cohesion.Orm.Sql/docs/DESIGN.md#a-stored-property-can-be-the-foreign-key).
+[design of the SQL package](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#a-stored-property-can-be-the-foreign-key).
 
 ### The key is found by its name
 

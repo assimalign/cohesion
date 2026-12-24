@@ -1,10 +1,11 @@
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Tests;
-using static Assimalign.Cohesion.Orm.Graph.Tests.GraphModelBuilderTests;
+using static Assimalign.Cohesion.Database.Graph.Orm.Tests.GraphModelBuilderTests;
 
-namespace Assimalign.Cohesion.Orm.Graph.Tests;
+namespace Assimalign.Cohesion.Database.Graph.Orm.Tests;
 
 public class GraphDiscriminatorTests
 {

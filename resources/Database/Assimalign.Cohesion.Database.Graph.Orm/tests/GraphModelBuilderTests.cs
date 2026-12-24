@@ -4,10 +4,10 @@ using System.Linq;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Orm.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Orm.Internal;
 using Assimalign.Cohesion.Orm.Tests;
 
-namespace Assimalign.Cohesion.Orm.Graph.Tests;
+namespace Assimalign.Cohesion.Database.Graph.Orm.Tests;
 
 public class GraphModelBuilderTests
 {

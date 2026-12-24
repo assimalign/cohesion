@@ -4,10 +4,11 @@ using System.Linq;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Orm.KeyValuePair.Internal;
+using Assimalign.Cohesion.Database.KeyValuePair.Orm.Internal;
+using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Tests;
 
-namespace Assimalign.Cohesion.Orm.KeyValuePair.Tests;
+namespace Assimalign.Cohesion.Database.KeyValuePair.Orm.Tests;
 
 public class KeyValueModelBuilderTests
 {

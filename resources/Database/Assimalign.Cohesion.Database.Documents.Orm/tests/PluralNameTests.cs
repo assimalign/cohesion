@@ -3,7 +3,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Orm.Internal;
 
-namespace Assimalign.Cohesion.Orm.Documents.Tests;
+namespace Assimalign.Cohesion.Database.Documents.Orm.Tests;
 
 public class PluralNameTests
 {

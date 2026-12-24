@@ -1,4 +1,4 @@
-# Assimalign.Cohesion.Orm.Sql: design
+# Assimalign.Cohesion.Database.Sql.Orm: design
 
 ## Design intent
 
@@ -13,9 +13,9 @@ other: they meet only in the database. An arrow means "references".
 
 ```mermaid
 flowchart LR
-    Client["Client application"] --> OrmSql["Orm.Sql (the client's model)"]
-    OrmSql --> Root["Orm (base)"]
-    OrmSql --> SqlClient["Database.Sql.Client"]
+    Client["Client application"] --> SqlOrm["Database.Sql.Orm (the client's model)"]
+    SqlOrm --> Root["Orm (base)"]
+    SqlOrm --> SqlClient["Database.Sql.Client"]
     Project["Database project"] --> Schema["Database.Sql.Schema (the shipped schema)"]
 ```
 
@@ -96,12 +96,12 @@ value is wrong, the message says so.
 `Table` accepts a name that another entity uses. There are two reasons for that:
 
 - **Each row is an object of one of the classes.** They need [a
-  discriminator](../../Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator),
+  discriminator](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator),
   which is a column of the table. A column that only one of them has is empty in the rows of the others.
 - **Each row is an object of both.** The usual case is a wide row whose expensive columns are a second class. The two
   have a one-to-one relationship whose foreign key is the shared key column:
   `HasForeignKey<AccountProfileEntity>("Id")`. The class in it is the one that [holds the
-  reference](../../Assimalign.Cohesion.Orm/docs/DESIGN.md#one-side-holds-the-reference). It needs no discriminator.
+  reference](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-side-holds-the-reference). It needs no discriminator.
   Each half can have derived classes, and those are told apart among themselves. Where both halves use one column for
   it, the second half can only have values that a class of the first half has.
 
@@ -199,7 +199,7 @@ A table with several classes was tried in the same way (2026-12-23):
   one, and a half without a column of its own is never there. A required property in it decides.
 - Two values for one column. The halves of a row can share a column, and a property that is the foreign key can be the
   discriminator. A save has to refuse an object in which the two differ.
-- Everything in the ["Not here yet" list of the base](../../Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).
+- Everything in the ["Not here yet" list of the base](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).
 
 A shipped schema cannot declare a key of several columns yet, although a model can use one: in
 `SqlSchemaBuilder`, `PrimaryKey` takes one column.

@@ -1,6 +1,8 @@
 using System;
 
-namespace Assimalign.Cohesion.Orm.Sql.Tests;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
 internal sealed record PersonName(string First, string Last);
 

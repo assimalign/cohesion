@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 
-namespace Assimalign.Cohesion.Orm.Graph.Internal;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Graph.Orm.Internal;
 
 // Both navigations lead to nodes, so the edge runs from From.Target to To.Target.
 // Without an edge class, From is the inverse of the declared navigation.

@@ -4,9 +4,9 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Orm.Tests;
-using static Assimalign.Cohesion.Orm.Sql.Tests.SqlModelBuilderTests;
+using static Assimalign.Cohesion.Database.Sql.Orm.Tests.SqlModelBuilderTests;
 
-namespace Assimalign.Cohesion.Orm.Sql.Tests;
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
 public class SqlDiscriminatorTests
 {

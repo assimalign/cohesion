@@ -1,4 +1,4 @@
-# Assimalign.Cohesion.Orm.Documents
+# Assimalign.Cohesion.Database.Documents.Orm
 
 ## Summary
 
@@ -8,7 +8,7 @@ key of the related document.
 
 ## Usage
 
-With the entities from the [overview of the base package](../../Assimalign.Cohesion.Orm/docs/OVERVIEW.md):
+With the entities from the [overview of the base package](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md):
 
 ```csharp
 DocumentModelBuilder model = new();
@@ -29,7 +29,7 @@ userNotifications { id, message, userId } key (id)
 A stored user is `{ "id": ..., "info": { "givenName": ..., "surname": ... } }`.
 
 One collection can hold documents of several classes, each with a value that says which class it is. The
-[overview of the base package](../../Assimalign.Cohesion.Orm/docs/OVERVIEW.md#several-classes-in-one-place) has an
+[overview of the base package](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md#several-classes-in-one-place) has an
 example.
 
 ## Dependencies

@@ -4,10 +4,11 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 
-using Assimalign.Cohesion.Orm.Documents.Internal;
+using Assimalign.Cohesion.Database.Documents.Orm.Internal;
+using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Internal;
 
-namespace Assimalign.Cohesion.Orm.Documents;
+namespace Assimalign.Cohesion.Database.Documents.Orm;
 
 /// <summary>
 /// Declares document collections and reference fields.

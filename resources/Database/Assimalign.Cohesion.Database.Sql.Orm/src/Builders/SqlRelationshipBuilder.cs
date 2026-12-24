@@ -2,7 +2,9 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 
-namespace Assimalign.Cohesion.Orm.Sql;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Sql.Orm;
 
 /// <summary>
 /// Names the foreign key or the join table of a relationship.

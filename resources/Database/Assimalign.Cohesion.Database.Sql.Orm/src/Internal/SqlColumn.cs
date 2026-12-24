@@ -1,6 +1,8 @@
 using System;
 
-namespace Assimalign.Cohesion.Orm.Sql.Internal;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
 internal sealed record SqlColumn(string Name, string? Type, IOrmTypeMember Value, object? DiscriminatorValue = null)
 {

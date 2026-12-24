@@ -1,4 +1,4 @@
-# Assimalign.Cohesion.Orm.Sql
+# Assimalign.Cohesion.Database.Sql.Orm
 
 ## Summary
 
@@ -10,7 +10,7 @@ The model describes a database that exists. The schema that creates it is declar
 
 ## Usage
 
-With the entities from the [overview of the base package](../../Assimalign.Cohesion.Orm/docs/OVERVIEW.md):
+With the entities from the [overview of the base package](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md):
 
 ```csharp
 SqlModelBuilder model = new();

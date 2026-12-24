@@ -1,4 +1,4 @@
-# Assimalign.Cohesion.Orm.KeyValuePair
+# Assimalign.Cohesion.Database.KeyValuePair.Orm
 
 ## Summary
 

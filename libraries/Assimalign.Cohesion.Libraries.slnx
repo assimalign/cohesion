@@ -1277,46 +1277,6 @@
 	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm/tests/">
 		<Project Path="Orm/Assimalign.Cohesion.Orm/tests/Assimalign.Cohesion.Orm.Tests.csproj" />
 	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.Documents/docs/">
-		<File Path="Orm/Assimalign.Cohesion.Orm.Documents/docs/DESIGN.md" />
-		<File Path="Orm/Assimalign.Cohesion.Orm.Documents/docs/OVERVIEW.md" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.Documents/src/">
-		<Project Path="Orm/Assimalign.Cohesion.Orm.Documents/src/Assimalign.Cohesion.Orm.Documents.csproj" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.Documents/tests/">
-		<Project Path="Orm/Assimalign.Cohesion.Orm.Documents/tests/Assimalign.Cohesion.Orm.Documents.Tests.csproj" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.Graph/docs/">
-		<File Path="Orm/Assimalign.Cohesion.Orm.Graph/docs/DESIGN.md" />
-		<File Path="Orm/Assimalign.Cohesion.Orm.Graph/docs/OVERVIEW.md" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.Graph/src/">
-		<Project Path="Orm/Assimalign.Cohesion.Orm.Graph/src/Assimalign.Cohesion.Orm.Graph.csproj" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.Graph/tests/">
-		<Project Path="Orm/Assimalign.Cohesion.Orm.Graph/tests/Assimalign.Cohesion.Orm.Graph.Tests.csproj" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.KeyValuePair/docs/">
-		<File Path="Orm/Assimalign.Cohesion.Orm.KeyValuePair/docs/DESIGN.md" />
-		<File Path="Orm/Assimalign.Cohesion.Orm.KeyValuePair/docs/OVERVIEW.md" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.KeyValuePair/src/">
-		<Project Path="Orm/Assimalign.Cohesion.Orm.KeyValuePair/src/Assimalign.Cohesion.Orm.KeyValuePair.csproj" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.KeyValuePair/tests/">
-		<Project Path="Orm/Assimalign.Cohesion.Orm.KeyValuePair/tests/Assimalign.Cohesion.Orm.KeyValuePair.Tests.csproj" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.Sql/docs/">
-		<File Path="Orm/Assimalign.Cohesion.Orm.Sql/docs/DESIGN.md" />
-		<File Path="Orm/Assimalign.Cohesion.Orm.Sql/docs/OVERVIEW.md" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.Sql/src/">
-		<Project Path="Orm/Assimalign.Cohesion.Orm.Sql/src/Assimalign.Cohesion.Orm.Sql.csproj" />
-	</Folder>
-	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm.Sql/tests/">
-		<Project Path="Orm/Assimalign.Cohesion.Orm.Sql/tests/Assimalign.Cohesion.Orm.Sql.Tests.csproj" />
-	</Folder>
 	<Folder Name="/libraries/Resilience/">
 		<File Path="Resilience/Directory.Build.props" />
 		<File Path="Resilience/Directory.Build.targets" />

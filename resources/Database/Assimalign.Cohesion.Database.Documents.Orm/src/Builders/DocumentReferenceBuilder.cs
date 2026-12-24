@@ -2,7 +2,9 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 
-namespace Assimalign.Cohesion.Orm.Documents;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Documents.Orm;
 
 /// <summary>
 /// Names the field holding the related key or array of keys.

@@ -5,9 +5,10 @@ using System.Linq;
 using System.Text.Json;
 
 using Assimalign.Cohesion.Orm.Internal;
-using Assimalign.Cohesion.Orm.KeyValuePair.Internal;
+using Assimalign.Cohesion.Database.KeyValuePair.Orm.Internal;
+using Assimalign.Cohesion.Orm;
 
-namespace Assimalign.Cohesion.Orm.KeyValuePair;
+namespace Assimalign.Cohesion.Database.KeyValuePair.Orm;
 
 /// <summary>
 /// Declares key-value entries and their parent keys.

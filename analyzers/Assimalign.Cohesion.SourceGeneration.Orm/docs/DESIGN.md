@@ -277,7 +277,7 @@ The generator inherits `netstandard2.0` from `analyzers/Directory.Build.props` a
 has no package of its own. `Assimalign.Cohesion.Orm` names it with `CohesionAnalyzerReference`, so the
 package of that library carries it, beside the contract that its output compiles against. The .NET SDK loads
 the analyzers of every package in the restore graph, so an application that references only
-`Assimalign.Cohesion.Orm.Sql` runs it too. A project reference passes no analyzer on, so each test project and
+`Assimalign.Cohesion.Database.Sql.Orm` runs it too. A project reference passes no analyzer on, so each test project and
 sample here that declares entities names the generator itself.
 
 - `Assimalign.Cohesion.SourceGeneration.Orm.Tests` compiles source against the real `Assimalign.Cohesion.Orm`,

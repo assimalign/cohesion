@@ -30,10 +30,10 @@
 		<TrimmerSingleWarn>false</TrimmerSingleWarn>
 	</PropertyGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Orm.Documents" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Orm.Graph" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Orm.KeyValuePair" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Orm.Sql" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Documents.Orm" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.Orm" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.KeyValuePair.Orm" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Orm" />
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Orm" />

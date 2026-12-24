@@ -1,4 +1,4 @@
-# Assimalign.Cohesion.Orm.KeyValuePair: design
+# Assimalign.Cohesion.Database.KeyValuePair.Orm: design
 
 ## Design intent
 
@@ -11,8 +11,8 @@ This package references the base and the client of its database. An arrow means 
 
 ```mermaid
 flowchart LR
-    OrmKeyValue["Orm.KeyValuePair (this package)"] --> Root["Orm (base)"]
-    OrmKeyValue --> KeyValueClient["Database.KeyValuePair.Client"]
+    KeyValueOrm["Database.KeyValuePair.Orm (this package)"] --> Root["Orm (base)"]
+    KeyValueOrm --> KeyValueClient["Database.KeyValuePair.Client"]
 ```
 
 ## Conventions
@@ -44,9 +44,9 @@ both, and two carts can hold the same `Sku`.
   the `Cart` in `HasKey`, or neither. The `CartId` is refused there, because the key would have that value twice. The
   other databases take `HasKey(i => i.CartId, i => i.Sku)`, so a class that is mapped to one of them as well needs its
   own line here. The builder knows such a property by [the names that SQL looks
-  for](../../Assimalign.Cohesion.Orm.Sql/docs/DESIGN.md#a-stored-property-can-be-the-foreign-key).
+  for](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#a-stored-property-can-be-the-foreign-key).
 - **In a one-to-one relationship** the child is the entity that
-  [holds the reference](../../Assimalign.Cohesion.Orm/docs/DESIGN.md#one-side-holds-the-reference).
+  [holds the reference](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-side-holds-the-reference).
   `HasSegment<ProfileEntity>("profile")` names the segment and the child.
 
 ### A key has one parent
@@ -63,7 +63,7 @@ follows the parents of every entry and refuses a circle.
 ### Several classes can share a prefix
 
 Entries of several classes can sit under one prefix, such as `notifications/{id}`. They need [a
-discriminator](../../Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator), which
+discriminator](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator), which
 is a property in the value. A class that derives from another entity has the parent of that one, because the parent is
 part of the key.
 
@@ -107,4 +107,4 @@ promise could be kept:
 
 - A reference that is stored in the value. This is what an entity with a second relationship needs, and
   until then it cannot be mapped.
-- Everything in the ["Not here yet" list of the base](../../Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).
+- Everything in the ["Not here yet" list of the base](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).

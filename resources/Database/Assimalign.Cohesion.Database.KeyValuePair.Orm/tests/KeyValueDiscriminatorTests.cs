@@ -2,9 +2,9 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Orm.Tests;
-using static Assimalign.Cohesion.Orm.KeyValuePair.Tests.KeyValueModelBuilderTests;
+using static Assimalign.Cohesion.Database.KeyValuePair.Orm.Tests.KeyValueModelBuilderTests;
 
-namespace Assimalign.Cohesion.Orm.KeyValuePair.Tests;
+namespace Assimalign.Cohesion.Database.KeyValuePair.Orm.Tests;
 
 public class KeyValueDiscriminatorTests
 {

@@ -4,9 +4,10 @@ using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 
+using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Internal;
 
-namespace Assimalign.Cohesion.Orm.Sql;
+namespace Assimalign.Cohesion.Database.Sql.Orm;
 
 /// <summary>
 /// Declares one entity of a SQL model.

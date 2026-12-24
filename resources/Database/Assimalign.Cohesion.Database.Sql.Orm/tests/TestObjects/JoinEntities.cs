@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 
-namespace Assimalign.Cohesion.Orm.Sql.Tests;
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
 [OrmEntity]
 internal sealed partial record LinkEntity(string TagsName, Guid PostsId);

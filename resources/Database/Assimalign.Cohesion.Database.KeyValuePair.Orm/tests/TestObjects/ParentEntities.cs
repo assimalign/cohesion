@@ -1,8 +1,9 @@
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Tests;
 
-namespace Assimalign.Cohesion.Orm.KeyValuePair.Tests;
+namespace Assimalign.Cohesion.Database.KeyValuePair.Orm.Tests;
 
 [OrmEntity]
 internal sealed partial record OrderCartEntity(int Id, List<ShopOrderEntity>? Orders);

@@ -1,4 +1,4 @@
-# Assimalign.Cohesion.Orm.Graph
+# Assimalign.Cohesion.Database.Graph.Orm
 
 ## Summary
 

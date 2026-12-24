@@ -1,6 +1,6 @@
 using System;
 
-namespace Assimalign.Cohesion.Orm.Sql.Tests;
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
 /// <summary>
 /// The row classes of a database project. The schema that ships with the database is declared from these, not from the entities.

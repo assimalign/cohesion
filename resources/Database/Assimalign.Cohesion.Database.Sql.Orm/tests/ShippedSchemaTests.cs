@@ -5,10 +5,10 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Schema;
-using Assimalign.Cohesion.Orm.Sql.Internal;
-using static Assimalign.Cohesion.Orm.Sql.Tests.SqlModelBuilderTests;
+using Assimalign.Cohesion.Database.Sql.Orm.Internal;
+using static Assimalign.Cohesion.Database.Sql.Orm.Tests.SqlModelBuilderTests;
 
-namespace Assimalign.Cohesion.Orm.Sql.Tests;
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
 /// <summary>
 /// The schema that ships with a database and the model of a client are two declarations. These tests hold one against the other.

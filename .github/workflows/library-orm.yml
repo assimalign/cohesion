@@ -8,12 +8,8 @@ on:
       - 'analyzers/Assimalign.Cohesion.SourceGeneration.Orm/**'
       - '!analyzers/Assimalign.Cohesion.SourceGeneration.Orm/**/*.md'
       - '.github/workflows/library-orm.yml'                    # When Pipeline File Changes
-      # The Database projects that these projects and their tests compile against.
-      - 'resources/Database/Assimalign.Cohesion.Database.Documents.Client/src/**'
-      - 'resources/Database/Assimalign.Cohesion.Database.Graph.Client/src/**'
-      - 'resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Client/src/**'
-      - 'resources/Database/Assimalign.Cohesion.Database.Sql.Client/src/**'
-      - 'resources/Database/Assimalign.Cohesion.Database.Sql.Schema/src/**'
+      # The NativeAOT guard maps its entities with all four database packages.
+      - 'resources/Database/Assimalign.Cohesion.Database.*.Orm/src/**'
       # Shared build infrastructure that every project in this workflow compiles with.
       - '.github/actions/build/**'
       - 'global.json'
@@ -58,11 +54,7 @@ jobs:
         # One leg per OS builds and tests the whole area: the inner list is a single matrix value
         # that .github/actions/build receives whole. The release inventory guard reads this list.
         projects: [[
-            'Assimalign.Cohesion.Orm',
-            'Assimalign.Cohesion.Orm.Documents',
-            'Assimalign.Cohesion.Orm.Graph',
-            'Assimalign.Cohesion.Orm.KeyValuePair',
-            'Assimalign.Cohesion.Orm.Sql'
+            'Assimalign.Cohesion.Orm'
         ]]
     steps:
       - uses: actions/checkout@v7

@@ -1,8 +1,9 @@
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Tests;
 
-namespace Assimalign.Cohesion.Orm.Documents.Tests;
+namespace Assimalign.Cohesion.Database.Documents.Orm.Tests;
 
 [OrmEntity]
 internal sealed partial record ProfileEntity(BlogEntity? Blog);
