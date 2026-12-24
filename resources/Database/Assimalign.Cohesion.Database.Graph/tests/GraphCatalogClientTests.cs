@@ -9,6 +9,8 @@ using Xunit;
 
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
@@ -25,13 +27,13 @@ public sealed class GraphCatalogClientTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("own", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
-        var schema = GraphSchema.Open(database, session);
         var label = new GraphLabelMetadata(Guid.NewGuid(), "Person");
         var relationship = new GraphRelationshipTypeMetadata(Guid.NewGuid(), "KNOWS");
-        await schema.SaveLabelAsync(label, timeout.Token);
-        await schema.SaveRelationshipTypeAsync(relationship, timeout.Token);
-        await schema.SavePropertyKeyAsync(new(label.Id, "name", DatabaseType.String, true), timeout.Token);
-        await schema.CreateIndexAsync("Person", "by_name", "name", timeout.Token);
+        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(label, context, timeout.Token), timeout.Token);
+        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveRelationshipTypeAsync(relationship, context, timeout.Token), timeout.Token);
+        await session.ExecuteAsync("CREATE CONSTRAINT property_type FOR (n:Person) REQUIRE n.name IS :: STRING");
+        await session.ExecuteAsync("CREATE CONSTRAINT property_required FOR (n:Person) REQUIRE n.name IS NOT NULL");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)", timeout.Token);
 
         var listener = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
         await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
@@ -50,11 +52,48 @@ public sealed class GraphCatalogClientTests
         (await connection.ExecuteAsync("SHOW INDEXES", cancellationToken: timeout.Token))
             .Rows.ShouldHaveSingleItem().ShouldBe(["own", label.Id, "Person", "by_name", "name", false, "EXACT", "NODE", null, null, null]);
         var ownership = await connection.ExecuteAsync("SHOW OBJECT OWNERSHIP", cancellationToken: timeout.Token);
-        ownership.Rows.Count.ShouldBe(4);
+        ownership.Rows.Count.ShouldBe(6);
         ownership.Rows.ShouldAllBe(row => (string)row[6]! == "Adhoc" && row[7] == null);
 
-        await schema.SaveLabelAsync(new(Guid.NewGuid(), "Later"), timeout.Token);
+        await GraphStatements.RunAsync(session, "CREATE LABEL Later", timeout.Token);
         (await connection.ExecuteAsync("SHOW LABELS", cancellationToken: timeout.Token)).Rows.Count.ShouldBe(2);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Schema-owned metadata constrains writes and remains owned")]
+    public async Task ExecuteAsync_SchemaOwnedProperty_ShouldPreserveValidationAndOwnership()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
+        var database = await engine.CreateDatabaseAsync("own", timeout.Token);
+        await using var session = await database.CreateSessionAsync(timeout.Token);
+        await session.ExecuteAsync("CREATE CONSTRAINT property_type FOR (n:Managed) REQUIRE n.name IS :: STRING");
+        await session.ExecuteAsync("CREATE CONSTRAINT property_required FOR (n:Managed) REQUIRE n.name IS NOT NULL");
+        Guid id = (Guid)(await GraphStatements.RowsAsync(session, "SHOW LABELS")).Single()[1]!;
+        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new(id, "Managed", DatabaseObjectOwner.Schema, "Application"), context, timeout.Token), timeout.Token);
+        var listener = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
+        await server.StartAsync(timeout.Token);
+        await using var client = CreateClient(listener, "own");
+        await using var connection = await client.RentAsync(timeout.Token);
+
+        // Act
+        var error = await Should.ThrowAsync<DatabaseClientException>(async () =>
+            await connection.ExecuteAsync("INSERT (:Managed {name: 7})", cancellationToken: timeout.Token));
+
+        // Assert
+        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG03003");
+        error.Message.ShouldNotContain("CG03003:", Case.Sensitive);
+        (await connection.ExecuteAsync("MATCH (n:Managed) RETURN n.name", cancellationToken: timeout.Token)).Rows.ShouldBeEmpty();
+        await connection.ExecuteAsync("INSERT (:Managed {name: 'Allowed', extra: TRUE})", cancellationToken: timeout.Token);
+        var keys = await connection.ExecuteAsync("SHOW PROPERTY KEYS", cancellationToken: timeout.Token);
+        keys.Rows.ShouldHaveSingleItem()[4].ShouldBe("name");
+        var ownership = await connection.ExecuteAsync("SHOW OBJECT OWNERSHIP", cancellationToken: timeout.Token);
+        ownership.Rows.Count.ShouldBe(4);
+        ownership.Rows.ShouldAllBe(row => Equals(row[6], "Schema") && Equals(row[7], "Application"));
+        await connection.ExecuteAsync("MATCH (n:Managed) DETACH DELETE n", cancellationToken: timeout.Token);
+        (await connection.ExecuteAsync("SHOW OBJECT OWNERSHIP", cancellationToken: timeout.Token)).Rows.Count.ShouldBe(4);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Catalog client: startup selects one database")]
@@ -66,7 +105,7 @@ public sealed class GraphCatalogClientTests
         {
             var database = await engine.CreateDatabaseAsync(name, timeout.Token);
             await using var session = await database.CreateSessionAsync(timeout.Token);
-            await GraphSchema.Open(database, session).SaveLabelAsync(new(Guid.NewGuid(), name + "_label"), timeout.Token);
+            await GraphStatements.RunAsync(session, $"CREATE LABEL {name + "_label"}", timeout.Token);
         }
         var listener = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
         await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });

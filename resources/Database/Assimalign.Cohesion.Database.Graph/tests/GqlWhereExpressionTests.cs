@@ -8,6 +8,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -116,7 +117,7 @@ public sealed class GqlWhereExpressionTests
         var database = await engine.CreateDatabaseAsync("anchors", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Person {name: 'Alice', age: 42}), (:Person {name: 'Bob', age: 17})", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Person", "by_name", "name", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)", CancellationToken.None);
         string query = "MATCH (a:Person) WHERE " + predicate + " RETURN a.name";
 
         // Act

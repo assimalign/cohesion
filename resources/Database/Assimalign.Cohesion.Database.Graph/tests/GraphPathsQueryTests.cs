@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Shouldly;
 using Xunit;
 
@@ -23,7 +24,7 @@ public sealed class GraphPathsQueryTests
         var database = await engine.CreateDatabaseAsync("paths", token);
         await using var session = await database.CreateSessionAsync(token);
         await session.ExecuteAsync("INSERT (:Vertex {name: 'A'})-[:LINK {weight: 2}]->(:Vertex {name: 'B'})-[:LINK {weight: 3}]->(:Vertex {name: 'C'})", cancellationToken: token);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Vertex", "by_name", "name", token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Vertex) ON (n.name)", token);
 
         var result = (await session.ExecuteAsync(GraphPathsQueryRequest.FromGql(statement), token)).ShouldBeOfType<GraphPathsQueryResult>();
 

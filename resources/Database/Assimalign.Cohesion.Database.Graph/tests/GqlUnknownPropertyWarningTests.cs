@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Transactions.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
@@ -227,9 +228,8 @@ public sealed class GqlUnknownPropertyWarningTests
             {
                 var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
                 await using var session = await database.CreateSessionAsync(CancellationToken.None);
-                var schema = GraphSchema.Open(database, session);
-                await schema.CreateIndexAsync("Fresh", "fresh_index", "declared", CancellationToken.None);
-                await schema.DropIndexAsync("fresh_index", CancellationToken.None);
+                await GraphStatements.RunAsync(session, "CREATE INDEX fresh_index FOR (n:Fresh) ON (n.declared)", CancellationToken.None);
+                await GraphStatements.RunAsync(session, "DROP INDEX fresh_index", CancellationToken.None);
             }
 
             // Act

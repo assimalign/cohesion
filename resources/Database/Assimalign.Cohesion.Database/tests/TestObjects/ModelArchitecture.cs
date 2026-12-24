@@ -185,11 +185,6 @@ internal static class ModelArchitecture
         if (normalized.Contains("/src/Internal/Storage/", StringComparison.Ordinal)) { return Layer.Storage; }
         if (normalized.Contains("/src/Internal/Catalog/", StringComparison.Ordinal)
             || normalized.EndsWith("/src/Exceptions/DocumentConstraintViolationException.cs", StringComparison.Ordinal)
-            || normalized.EndsWith("/src/ValueObjects/GraphLabelMetadata.cs", StringComparison.Ordinal)
-            || normalized.EndsWith("/src/ValueObjects/GraphRelationshipTypeMetadata.cs", StringComparison.Ordinal)
-            || normalized.EndsWith("/src/ValueObjects/GraphPropertyKeyMetadata.cs", StringComparison.Ordinal)
-            || normalized.EndsWith("/src/ValueObjects/GraphIndexMetadata.cs", StringComparison.Ordinal)
-            || normalized.EndsWith("/src/ValueObjects/GraphConstraintMetadata.cs", StringComparison.Ordinal)
             || normalized.EndsWith("/src/Exceptions/SqlCatalogException.cs", StringComparison.Ordinal)
             || normalized.EndsWith("/src/Exceptions/KeyValueCatalogException.cs", StringComparison.Ordinal)) { return Layer.Catalog; }
         // Event throttles and their shared test assertions are infrastructure for every layer.

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Shouldly;
 using Xunit;
 
@@ -124,7 +125,7 @@ public sealed class GraphQueryTests
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("INSERT (a:Vertex {name: 'A'})-[:LINK]->(b:Vertex {name: 'B'})-[:LINK]->(c:Vertex {name: 'C'}), (:Vertex {name: 'D'})");
         (await Plan(database, session, query)).MatchClauses.Single().Paths.Single().Anchor.Property.ShouldBeNull();
-        await GraphSchema.Open(database, session).CreateIndexAsync("Vertex", "by_name", "name");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Vertex) ON (n.name)");
         var anchor = (await Plan(database, session, query)).MatchClauses.Single().Paths.Single().Anchor;
         anchor.NodeIndex.ShouldBe(1);
         anchor.Label.ShouldBe("Vertex");
@@ -141,7 +142,7 @@ public sealed class GraphQueryTests
         var database = await engine.CreateDatabaseAsync("maintained");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("INSERT (:Person {name: 'seed'})");
-        await GraphSchema.Open(database, session).CreateIndexAsync("Person", "by_name", "name");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)");
         var direct = await database.CreateNodeAsync(session, ["Person"], new Dictionary<string, object?> { ["name"] = "direct" });
         await session.ExecuteAsync("INSERT (:Person {name: 'plain'})");
         await session.ExecuteAsync("INSERT (:Person {name: 'insert'})");
@@ -254,7 +255,7 @@ public sealed class GraphQueryTests
         await session.ExecuteAsync("INSERT (:Number {value: 1e100}), (:Number {value: 1e-100}), (:Number {value: 2e-100})");
         (await Rows(session, "MATCH (n:Number) WHERE n.value = 1e100 AND n.value > 1 RETURN n.value")).Single().GetDouble(0).ShouldBe(1e100);
         (await Rows(session, "MATCH (n:Number) WHERE n.value = 1e-100 RETURN n.value")).Single().GetDouble(0).ShouldBe(1e-100);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Number", "by_value", "value");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_value FOR (n:Number) ON (n.value)");
         await session.ExecuteAsync("INSERT (:Number {value: 1e101})");
         foreach (var literal in new[] { "1e100", "1e101", "1e-100", "2e-100" })
         {
@@ -271,7 +272,7 @@ public sealed class GraphQueryTests
         var database = await engine.CreateDatabaseAsync("integer-collision");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("INSERT (:Number {value: 9007199254740992}), (:Number {value: 9007199254740993})");
-        await GraphSchema.Open(database, session).CreateIndexAsync("Number", "by_value", "value");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_value FOR (n:Number) ON (n.value)");
         foreach (long value in new[] { 9007199254740992L, 9007199254740993L })
         {
             string query = $"MATCH (n:Number) WHERE n.value = {value} RETURN n.value";

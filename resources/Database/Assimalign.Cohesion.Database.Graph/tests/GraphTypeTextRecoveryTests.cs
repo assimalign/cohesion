@@ -48,7 +48,7 @@ public sealed class GraphTypeTextRecoveryTests
         await using var session = await database.CreateSessionAsync(token);
         await session.ExecuteAsync(initial, cancellationToken: token);
         await session.ExecuteAsync("INSERT (:Person)-[:VISITS {count:1}]->(:Place)", cancellationToken: token);
-        string previous = (string)(await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE"))[0][2]!;
+        string previous = (string)(await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE"))[0][2]!;
         if (mode == "OPEN") { await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE CLOSED", cancellationToken: token); }
         string change = mode is null ? alter : "ALTER CURRENT GRAPH TYPE " + mode;
         int captured = 0;
@@ -84,13 +84,12 @@ public sealed class GraphTypeTextRecoveryTests
             {
                 bool closed = committed ? mode == "CLOSED" : mode == "OPEN";
                 bool changedEdge = mode is null && committed;
-                var row = (await GraphCatalogIntrospectionTests.Rows(reader, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
+                var row = (await GraphStatements.RowsAsync(reader, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem();
                 row[1].ShouldBe(closed ? "CLOSED" : "OPEN");
                 row[2].ShouldBe(changedEdge ? replacement : closed ? previous + " CLOSED" : previous);
-                (await GraphCatalogIntrospectionTests.Rows(reader, "MATCH (n) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(2L);
-                (await GraphCatalogIntrospectionTests.Rows(reader, "MATCH (:Person)-[r:VISITS]->(:Place) RETURN r.count")).ShouldHaveSingleItem()[0].ShouldBe(1L);
-                var schema = GraphSchema.Open(image, reader);
-                (await schema.GetGraphTypeAsync(token))!.EdgeTypes.ShouldHaveSingleItem().Properties.Count.ShouldBe(changedEdge ? 2 : 1);
+                (await GraphStatements.RowsAsync(reader, "MATCH (n) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(2L);
+                (await GraphStatements.RowsAsync(reader, "MATCH (:Person)-[r:VISITS]->(:Place) RETURN r.count")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+                (await GraphStatements.CurrentAsync(reader, token))!.Edges.ShouldHaveSingleItem().Properties.Count.ShouldBe(changedEdge ? 2 : 1);
                 var context = await image.Coordinator.BeginAsync(Transactions.IsolationLevel.Snapshot, token);
                 try { image.Catalog.HasPropertyKey("note", context.Snapshot).ShouldBe(changedEdge); }
                 finally { await image.Coordinator.RollbackAsync(context, token); }
@@ -143,11 +142,11 @@ public sealed class GraphTypeTextRecoveryTests
 
         // Assert
         refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03013");
-        (await GraphCatalogIntrospectionTests.Rows(reader, "MATCH (:Person)-[r:VISITS]->(:Place) RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+        (await GraphStatements.RowsAsync(reader, "MATCH (:Person)-[r:VISITS]->(:Place) RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
         await reader.ExecuteAsync("MATCH ()-[r:VISITS]->() DELETE r", cancellationToken: token);
         await reader.ExecuteAsync(remove, cancellationToken: token);
-        (await GraphCatalogIntrospectionTests.Rows(reader, "MATCH (n:Person) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
-        (await GraphCatalogIntrospectionTests.Rows(reader, "MATCH (n:Member) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+        (await GraphStatements.RowsAsync(reader, "MATCH (n:Person) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        (await GraphStatements.RowsAsync(reader, "MATCH (n:Member) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Text edge ALTER: cancellation before edge validation preserves type and data (#1806)")]
@@ -159,7 +158,7 @@ public sealed class GraphTypeTextRecoveryTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync(initial, cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Person)-[:VISITS {count:1}]->(:Place)", cancellationToken: CancellationToken.None);
-        string previous = (string)(await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE"))[0][2]!;
+        string previous = (string)(await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE"))[0][2]!;
         using var cancellation = new CancellationTokenSource();
         int validations = 0;
         database.Catalog.BeforeGraphTypeValidation = name => { name.ShouldBe("VISITS"); validations++; cancellation.Cancel(); };
@@ -170,8 +169,8 @@ public sealed class GraphTypeTextRecoveryTests
         // Assert
         validations.ShouldBe(1);
         metrics.Memory.ActiveLeases.ShouldBe(0);
-        (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2].ShouldBe(previous);
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH (:Person)-[r:VISITS]->(:Place) RETURN r.count")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+        (await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2].ShouldBe(previous);
+        (await GraphStatements.RowsAsync(session, "MATCH (:Person)-[r:VISITS]->(:Place) RETURN r.count")).ShouldHaveSingleItem()[0].ShouldBe(1L);
         await session.ExecuteAsync("INSERT (:Person)-[:VISITS]->(:Place)", cancellationToken: CancellationToken.None);
     }
 }

@@ -5,57 +5,13 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Graph.Internal;
+namespace Assimalign.Cohesion.Database.Graph.Internal;
 
-namespace Assimalign.Cohesion.Database.Graph;
-
-public sealed partial class GraphSchema
+internal sealed partial class GraphSchemaExecutor
 {
-    /// <summary>
-    /// Reads the enforcement mode at the session's snapshot.
-    /// </summary>
-    /// <param name="cancellationToken">Cancels the read.</param>
-    /// <returns>The mode of the current graph type, or null when no type is set.</returns>
-    /// <exception cref="DatabaseException">The session is unavailable or its transaction refuses statements.</exception>
-    /// <exception cref="DatabaseOfflineException">The database is offline (CG06012).</exception>
-    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="OperationCanceledException">The read was canceled.</exception>
-    public ValueTask<GraphTypeMode?> GetGraphTypeModeAsync(CancellationToken cancellationToken = default)
-        => _database.RunAsync(_session, op => new ValueTask<GraphTypeMode?>(
-            _database.Catalog.GetGraphTypeMarker(op.Context.Snapshot)?.Record.GraphType is { } marker
-                ? marker.IsClosed ? GraphTypeMode.Closed : GraphTypeMode.Open : null), cancellationToken);
-
-    /// <summary>
-    /// Validates the stored graph and atomically closes the current graph type.
-    /// </summary>
-    /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>Completion after commit. Closing an already closed type is idempotent.</returns>
-    /// <exception cref="DatabaseException">No type is set (CG03011), stored data violates the type (CG03010), a validation budget is exhausted (CG05004 or CG05020), or schema DDL is inside an explicit transaction (CG04025).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">The snapshot is stale (CG04007).</exception>
-    /// <exception cref="DatabaseTransactionCommitUnconfirmedException">Commit durability could not be confirmed.</exception>
-    /// <exception cref="DatabaseOfflineException">The database is offline (CG06012).</exception>
-    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
-    public ValueTask CloseGraphTypeAsync(CancellationToken cancellationToken = default)
-        => WriteAsync(op => ChangeGraphTypeModeCoreAsync(op, true, cancellationToken), cancellationToken);
-
-    /// <summary>
-    /// Reopens the current graph type without validating its members.
-    /// </summary>
-    /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>Completion after commit. An absent type remains absent.</returns>
-    /// <exception cref="DatabaseException">Session state or the explicit-transaction DDL policy (CG04025) refuses the operation.</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">The snapshot is stale (CG04007).</exception>
-    /// <exception cref="DatabaseTransactionCommitUnconfirmedException">Commit durability could not be confirmed.</exception>
-    /// <exception cref="DatabaseOfflineException">The database is offline (CG06012).</exception>
-    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
-    public ValueTask OpenGraphTypeAsync(CancellationToken cancellationToken = default)
-        => WriteAsync(op => ChangeGraphTypeModeCoreAsync(op, false, cancellationToken), cancellationToken);
-
     private static DatabaseException MissingTypeForClose() => DatabaseException.CreateGraphFailure("CG03011", ErrorMessages.GraphTypeAbsentForClose);
 
-    private async ValueTask ChangeGraphTypeModeCoreAsync(GraphOperation op, bool closed, CancellationToken token)
+    private async ValueTask ChangeGraphTypeModeAsync(GraphOperation op, bool closed, CancellationToken token)
     {
         using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
         op.QueryBudget.Consume();
@@ -89,8 +45,8 @@ public sealed partial class GraphSchema
     private static void ReserveClosedRoutes(GraphMemoryOwner memory, GraphTypeDeclaration type)
         => memory.Add(256L + 512L * type.EdgeTypes.Count);
 
-    private static bool RemovesClosedRule(Dictionary<string, GraphNodeType> oldNodes, Dictionary<string, GraphNodeType> nodes,
-        Dictionary<string, GraphEdgeType> oldEdges, Dictionary<string, GraphEdgeType> edges,
+    private static bool RemovesClosedRule(Dictionary<string, GraphNodeTypeDeclaration> oldNodes, Dictionary<string, GraphNodeTypeDeclaration> nodes,
+        Dictionary<string, GraphEdgeTypeDeclaration> oldEdges, Dictionary<string, GraphEdgeTypeDeclaration> edges,
         GraphPlanExecutor.ExpansionBudget budget, CancellationToken token)
     {
         foreach (var old in oldNodes.Values)
@@ -238,6 +194,6 @@ public sealed partial class GraphSchema
     private static bool ConformanceFailure(DatabaseException error)
         => error.Diagnostics.Count != 0 && error.Diagnostics[0].Code is "CG03003" or "CG03010" or "CG03014";
 
-    private static DatabaseException ExistingViolation(string format, ulong id, DatabaseException error, string code = "CG03010")
-        => DatabaseException.CreateGraphFailure(code, string.Format(CultureInfo.CurrentCulture, format, id, error.Diagnostics[0].Message));
+    private static DatabaseException ExistingViolation(string format, ulong id, DatabaseException error)
+        => DatabaseException.CreateGraphFailure("CG03010", string.Format(CultureInfo.CurrentCulture, format, id, error.Diagnostics[0].Message));
 }

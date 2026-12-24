@@ -12,6 +12,7 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
@@ -89,9 +90,7 @@ public sealed class GraphTypeWireTests
         await using var engine = GraphDatabaseEngine.Create("types-wire", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
-        await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("N", ["I"],
-            [GraphPropertyType.Create("p", DatabaseType.Int64, true)])]), token);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:N => :I {p :: INT64 NOT NULL})}", token);
         await using IDuplexConnectionListener listener = tcp
             ? TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0))
             : new InMemoryConnectionListener();
@@ -117,7 +116,7 @@ public sealed class GraphTypeWireTests
         var removal = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync("MATCH (n:N) REMOVE n:I", cancellationToken: token));
         removal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03012");
         (await connection.ExecuteAsync("INSERT (:Unknown {extra:1})", cancellationToken: token)).AffectedCount.ShouldBe(1);
-        await schema.DropGraphTypeAsync(token);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE DROP {(:N =>)}", token);
         (await connection.ExecuteAsync("INSERT (:N)", cancellationToken: token)).AffectedCount.ShouldBe(1);
     }
 }

@@ -292,7 +292,7 @@ internal static class Program
                 { var database = await engine.CreateDatabaseAsync("probe", CancellationToken.None);
                   await using var session = await database.CreateSessionAsync(CancellationToken.None);
                   await session.ExecuteAsync("INSERT (:Seed {value:7})", cancellationToken: CancellationToken.None);
-                  await GraphSchema.Open(database, session).CreateIndexAsync("Seed", "by_value", "value", cancellationToken: CancellationToken.None); }
+                  await session.ExecuteAsync("CREATE INDEX by_value FOR (n:Seed) ON (n.value)", cancellationToken: CancellationToken.None); }
                 break;
             case "Documents":
                 await using (var engine = DocumentDatabaseEngine.Create("seed", new() { RootPath = root }))
@@ -355,7 +355,7 @@ internal static class Program
         }
         else if (model != "KeyValuePair")
         {
-            byte current = model == "Graph" ? (byte)9 : (byte)2;
+            byte current = model == "Graph" ? (byte)10 : (byte)2;
             byte[] record = Metadata(legacy ? (model == "Graph" ? (byte)3 : (byte)0) : current);
             using var bracket = storage.BeginTransaction();
             InsertRecord(storage, bracket, record);

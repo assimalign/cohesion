@@ -114,18 +114,27 @@ internal static class GraphCatalogIntrospection
                 { token.ThrowIfCancellationRequested(); rows.Add([name, kind, id, definition, constraint.Name, constraint.PropertyKey, constraint.Type?.ToString(), constraint.Type is null]); }
             }
             if (surface is not (GqlCatalogSurface.PropertyKeys or GqlCatalogSurface.ObjectOwnership)) { return; }
+            var constraints = catalog.GetConstraints(id, snapshot);
             foreach (var property in catalog.GetPropertyKeys(id, snapshot))
             {
                 token.ThrowIfCancellationRequested();
                 if (surface == GqlCatalogSurface.PropertyKeys)
                 {
-                    rows.Add([name, kind, id, definition, property.Name, property.Type?.ToString(), property.Required]);
+                    DatabaseType? type = null;
+                    bool required = false;
+                    foreach (var rule in constraints)
+                    {
+                        if (rule.PropertyKey != property.Name) { continue; }
+                        if (rule.Type is { } scalar) { type = scalar; }
+                        else { required = true; }
+                    }
+                    rows.Add([name, kind, id, definition, property.Name, type?.ToString(), required]);
                 }
                 else { Ownership(kind, id, definition, "PROPERTY KEY", property.Name, owner, schema); }
             }
             if (surface == GqlCatalogSurface.ObjectOwnership)
             {
-                foreach (var constraint in catalog.GetConstraints(id, snapshot))
+                foreach (var constraint in constraints)
                 {
                     token.ThrowIfCancellationRequested();
                     Ownership(kind, id, definition, "CONSTRAINT", constraint.Name, owner, schema);

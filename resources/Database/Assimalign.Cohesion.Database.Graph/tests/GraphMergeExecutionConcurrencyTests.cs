@@ -175,7 +175,7 @@ public sealed class GraphMergeExecutionConcurrencyTests
         var db = await engine.CreateDatabaseAsync("patterns", token);
         await using var writer = await db.CreateSessionAsync(cancellationToken: token);
         await writer.ExecuteAsync(phantom ? "INSERT (:P {id:1})" : "INSERT (:P {id:7})", cancellationToken: token);
-        await GraphSchema.Open(db, writer).CreateIndexAsync("P", "by_id", "id", token);
+        await GraphStatements.RunAsync(writer, "CREATE INDEX by_id FOR (n:P) ON (n.id)", token);
         await using var reader = await db.CreateSessionAsync(cancellationToken: token);
         await using var transaction = await reader.BeginTransactionAsync(IsolationLevel.Snapshot, token);
         string query = rowEquality ? "LET key=7 MERGE (n:P {id:key}) RETURN n.id" : "MERGE (n:P {id:7}) RETURN n.id";

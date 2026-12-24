@@ -74,7 +74,7 @@ public sealed class GraphFullTextRecoveryTests
             {
                 await using var image = await engine.OpenDatabaseAsync("image" + i, token);
                 await using var reader = await image.CreateSessionAsync(token);
-                (await GraphSchema.Open(image, reader).GetIndexesAsync()).ShouldBeEmpty();
+                (await GraphStatements.RowsAsync(reader, "SHOW INDEXES")).ShouldBeEmpty();
                 for (int pass = 0; pass < 8; pass++) { image.Coordinator.RunVersionPurgePass(token); }
                 owner.ShouldBeGreaterThan(2UL);
                 image.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
@@ -155,7 +155,7 @@ public sealed class GraphFullTextRecoveryTests
             {
                 await using var recovered = await engine.OpenDatabaseAsync(image.Name);
                 await using var reader = await recovered.CreateSessionAsync();
-                var metadata = await GraphSchema.Open(recovered, reader).GetIndexesAsync();
+                var metadata = await GraphStatements.RowsAsync(reader, "SHOW INDEXES");
                 metadata.Count.ShouldBe(present ? 1 : 0, image.Stage);
                 for (int i = 0; i < 8; i++) { recovered.Coordinator.RunVersionPurgePass(CancellationToken.None); }
                 var registrations = GraphTextIndexTests.Registrations(recovered);
@@ -245,7 +245,7 @@ public sealed class GraphFullTextRecoveryTests
             { await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(statement)); }
         }
         finally { db.Store.AfterTextIndexMutation = null; }
-        (await GraphSchema.Open(db, session).GetIndexesAsync()).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty();
         for (int i = 0; i < 12; i++) { db.Coordinator.RunVersionPurgePass(CancellationToken.None); }
         owner.ShouldBeGreaterThan(2UL);
         db.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();

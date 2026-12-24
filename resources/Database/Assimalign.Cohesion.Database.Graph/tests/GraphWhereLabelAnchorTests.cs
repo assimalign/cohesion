@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -100,7 +101,7 @@ public sealed class GraphWhereLabelAnchorTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Keep {k:3})-[:T]->(:Keep:Tagged {k:1}), (:Tagged {k:1}), (:Keep:Tagged {k:2})", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Tagged", "by_k", "k", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_k FOR (n:Tagged) ON (n.k)", CancellationToken.None);
         var parameters = new Dictionary<string, object?> { ["key"] = 1L };
 
         // Act

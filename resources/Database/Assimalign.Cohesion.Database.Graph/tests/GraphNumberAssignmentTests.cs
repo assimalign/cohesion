@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -252,38 +253,29 @@ public sealed class GraphNumberAssignmentTests
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - Independent rules convert stored nodes and relationships and reject lossy integers")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ExecuteAsync_IndependentRules_ShouldApplyToStoredAndNewEntities(bool named)
+    [Fact(DisplayName = "Cohesion Test [Graph] - Independent rules convert stored nodes and relationships and reject lossy integers")]
+    public async Task ExecuteAsync_IndependentRules_ShouldApplyToStoredAndNewEntities()
     {
         // Arrange
         await using var engine = GraphDatabaseEngine.Create("independent", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
         await session.ExecuteAsync("INSERT (n:P {v:19.99})-[:T {v:19.99}]->(n)");
-        var label = (await schema.GetLabelsAsync()).Single().Id;
-        var type = (await schema.GetRelationshipTypesAsync()).Single().Id;
 
         // Act / Assert
-        foreach (var (id, name) in new[] { (label, "nodeRule"), (type, "edgeRule") })
+        foreach (var (pattern, name) in new[] { ("(n:P)", "nodeRule"), ("()-[n:T]-()", "edgeRule") })
         {
-            var error = await Should.ThrowAsync<DatabaseException>(async () => await Rule(id, name, DatabaseType.Int32));
-            CheckFailure(error, named ? "CG03010" : "CG03003", id == label ? "node" : "relationship", "v", "INT32", "19.99");
-            await Rule(id, name, DatabaseType.Decimal);
+            var error = await Should.ThrowAsync<DatabaseException>(async () => await Rule(pattern, name, DatabaseType.Int32));
+            CheckFailure(error, "CG03010", name == "nodeRule" ? "node" : "relationship", "v", "INT32", "19.99");
+            await Rule(pattern, name, DatabaseType.Decimal);
         }
         await Values(session, "MATCH (n:P)-[r:T]->() RETURN n.v,r.v", 19.99m);
         await Values(session, "INSERT (n:P {v:19.99})-[r:T {v:19.99}]->(n) RETURN n.v,r.v", 19.99m);
-        if (named)
-        {
-            await schema.DropConstraintAsync("nodeRule");
-            Equal(await Single(session, "INSERT (n:P {v:19.99}) RETURN n.v"), 19.99d);
-        }
+        await session.ExecuteAsync("DROP CONSTRAINT nodeRule");
+        Equal(await Single(session, "INSERT (n:P {v:19.99}) RETURN n.v"), 19.99d);
 
-        ValueTask Rule(Guid id, string name, DatabaseType target) => named
-            ? schema.CreateConstraintAsync(new(id, name, "v", target))
-            : schema.SavePropertyKeyAsync(new(id, "v", target));
+        ValueTask Rule(string pattern, string name, DatabaseType target) =>
+            GraphStatements.RunAsync(session, $"CREATE CONSTRAINT {name} FOR {pattern} REQUIRE n.v IS :: {target.ToString().ToUpperInvariant()}");
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Diagnostics distinguish absent properties, wrong types, range failures and implied labels")]
@@ -355,16 +347,15 @@ public sealed class GraphNumberAssignmentTests
         await using var engine = GraphDatabaseEngine.Create("budget", new() { QueryMemoryBudget = 32000 });
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
         var values = new Dictionary<string, object?> { ["age"] = 5L, ["name"] = new string('x', 2000) };
         for (int i = 0; i < 16; i++) { await database.CreateNodeAsync(session, ["P"], values); }
-        await schema.SetGraphTypeAsync(Person(DatabaseType.Int64));
+        await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(:P => {age :: INT64})}");
         int writes = 0;
         database.Store.AfterApply = () => writes++;
 
         // Act
         DatabaseException error;
-        try { error = await Should.ThrowAsync<DatabaseException>(async () => await schema.SetGraphTypeAsync(Person(DatabaseType.Int32))); }
+        try { error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(:P => {age :: INT32})}")); }
         finally { database.Store.AfterApply = null; }
 
         // Assert
@@ -372,12 +363,9 @@ public sealed class GraphNumberAssignmentTests
         writes.ShouldBe(0);
         session.LastStatementMetrics!.Memory.ActiveLeases.ShouldBe(0);
         session.LastStatementMetrics.Memory.RetainedBytes.ShouldBe(0);
-        (await schema.GetGraphTypeAsync())!.NodeTypes.Single().Properties.Single().Type.ShouldBe(DatabaseType.Int64);
+        (await GraphStatements.CurrentAsync(session))!.Nodes.Single().Properties.Single().Type.ShouldBe(GqlSchemaPropertyType.Int64);
         var inserted = await database.CreateNodeAsync(session, ["P"], new Dictionary<string, object?> { ["age"] = 1 });
         Equal(inserted.Properties["age"], 1L);
-
-        static GraphType Person(DatabaseType type)
-            => GraphType.Create([GraphNodeType.Create("P", properties: [GraphPropertyType.Create("age", type)])]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Matching rules stay independent through typed changes and drops")]
@@ -387,26 +375,25 @@ public sealed class GraphNumberAssignmentTests
         await using var engine = GraphDatabaseEngine.Create("overlap", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
         await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(:P => {v :: INT16})}");
-        var label = (await schema.GetLabelsAsync()).Single().Id;
-        await schema.SavePropertyKeyAsync(new(label, "v", DatabaseType.Int16));
-        await schema.CreateConstraintAsync(new(label, "rule", "v", DatabaseType.Int16));
+        await session.ExecuteAsync("CREATE CONSTRAINT rule FOR (n:P) REQUIRE n.v IS :: INT16");
         const string insert = "INSERT (n:P {v:5}) RETURN n.v";
 
         // Act / Assert
         Equal(await Single(session, insert), (short)5);
-        await schema.DropConstraintAsync("rule");
+        await GraphStatements.RunAsync(session, "DROP CONSTRAINT rule");
         Equal(await Single(session, insert), (short)5);
-        await schema.DropGraphTypeAsync();
+        await session.ExecuteAsync("CREATE CONSTRAINT rule FOR (n:P) REQUIRE n.v IS :: INT16");
+        await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE DROP {(:P =>)}");
         Equal(await Single(session, insert), (short)5);
-        await schema.SavePropertyKeyAsync(new(label, "v", DatabaseType.Int32));
+        await session.ExecuteAsync("DROP CONSTRAINT rule");
+        await session.ExecuteAsync("CREATE CONSTRAINT rule FOR (n:P) REQUIRE n.v IS :: INT32");
         Equal(await Single(session, insert), 5);
-        await schema.SavePropertyKeyAsync(new(label, "v"));
+        await session.ExecuteAsync("DROP CONSTRAINT rule");
         Equal(await Single(session, insert), 5L);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - A typed ADD converts existing members and identifies an unsatisfied existence constraint")]
+    [Fact(DisplayName = "Cohesion Test [Graph] - A graph type ADD converts existing members and identifies an unsatisfied existence constraint")]
     public async Task AddGraphTypeAsync_ExistingNodes_ShouldAssignBeforePublishing()
     {
         // Arrange
@@ -414,21 +401,18 @@ public sealed class GraphNumberAssignmentTests
         await using var engine = GraphDatabaseEngine.Create("add", new());
         var database = await engine.CreateDatabaseAsync("graph", token);
         await using var session = await database.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(database, session);
-        await schema.SetGraphTypeAsync(GraphType.Create(), token);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {}", token);
         var node = await database.CreateNodeAsync(session, ["Person"], new Dictionary<string, object?> { ["age"] = 36L }, token);
-        var person = GraphNodeType.Create("Person", properties: [GraphPropertyType.Create("age", DatabaseType.Int8)]);
 
         // Act
-        await schema.AddGraphTypeAsync(GraphType.Create([person]), token);
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE ADD {(:Person => {age :: INT8})}", token);
 
         // Assert
         Equal(await Single(session, "MATCH (n:Person) RETURN n.age"), (sbyte)36);
-        var owner = (await schema.GetLabelsAsync(token)).Single().Id;
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
-            await schema.CreateConstraintAsync(new(owner, "needsName", "name", null), token));
+            await GraphStatements.RunAsync(session, "CREATE CONSTRAINT needsName FOR (n:Person) REQUIRE n.name IS NOT NULL", token));
         CheckFailure(error, "CG03010", "needsName", "Person", "name", "NULL", node.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        (await schema.GetConstraintsAsync(token)).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW CONSTRAINTS", token)).ShouldBeEmpty();
     }
 
     private static void Equal(object? actual, object expected)

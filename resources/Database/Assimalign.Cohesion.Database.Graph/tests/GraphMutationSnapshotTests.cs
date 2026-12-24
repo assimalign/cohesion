@@ -164,8 +164,12 @@ public sealed class GraphMutationSnapshotTests
                     case "DeleteNode": (await db.DeleteNodeAsync(second, a.Id, token)).ShouldBeTrue(); break;
                     case "DeleteRelationship": (await db.DeleteRelationshipAsync(second, edge.Id, token)).ShouldBeTrue(); break;
                     case "Schema":
-                        await GraphSchema.Open(db, second).SaveLabelAsync(label, token);
-                        (await GraphSchema.Open(db, second).GetLabelsAsync(token)).Single(item => item.Name == "Fresh").ShouldBe(label); break;
+                        (await second.ExecuteAsync("CREATE LABEL Fresh IF NOT EXISTS", cancellationToken: token)).AffectedCount.ShouldBe(0);
+                        (await GraphStatements.RowsAsync(second, "SHOW LABELS", token)).Single(item => Equals(item[2], "Fresh"))
+                            .ShouldBe(new object?[] { db.Name.ToString(), label.Id, label.Name });
+                        (await GraphStatements.RowsAsync(second, "SHOW OBJECT OWNERSHIP", token)).Single(row => Equals(row[2], label.Id))
+                            .ShouldBe(new object?[] { db.Name.ToString(), "LABEL", label.Id, label.Name, "LABEL", label.Name, "Adhoc", null });
+                        break;
                 }
             }
         } while ((elapsed.Elapsed < TimeSpan.FromMilliseconds(250) || queued < 2) && elapsed.Elapsed < TimeSpan.FromSeconds(20));

@@ -150,7 +150,7 @@ with an internal wire parser, and Blob has no execute member.
 All five engines keep the catalog in `src/Internal/Catalog/` and the storage component in
 `src/Internal/Storage/`. Both are internal.
 The model namespaces expose `SqlCatalogException`, `KeyValueCatalogException` and
-`DocumentConstraintViolationException`. Graph exposes its schema definitions through `GraphSchema`.
+`DocumentConstraintViolationException`. Graph exposes schema definitions through GQL `SHOW` statements.
 Each model's Roslyn architecture test enforces engine → Catalog → Storage → shared kernel.
 `.Language` (where implemented), `.Protocol`, `.Client`, SQL `.Schema` and optional
 `.Tcp` are separate projects.

@@ -35,9 +35,8 @@ public sealed class GraphMergeThirdPassTests
         var db = await engine.CreateDatabaseAsync("patterns", token);
         await using var session = await db.CreateSessionAsync(token);
         await session.ExecuteAsync("INSERT (:Category {name:'category'}), (:Tag {name:'tag'})", cancellationToken: token);
-        var schema = GraphSchema.Open(db, session);
-        await schema.SaveLabelAsync(new(Guid.NewGuid(), "Person"), token);
-        await schema.CreateIndexAsync("Person", "by_id", "id", token);
+        await GraphStatements.RunAsync(session, "CREATE LABEL Person", token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_id FOR (n:Person) ON (n.id)", token);
         var rows = Enumerable.Range(0, 1100).Select(i => new Dictionary<string, object?>
         { ["id"] = (long)i, ["cat"] = "category", ["pid"] = (long)i, ["tag"] = "tag" }).ToArray();
         string source = merge
@@ -100,8 +99,7 @@ public sealed class GraphMergeThirdPassTests
             ["offsets"] = Enumerable.Range(0, 100).Select(i => (object?)(long)i).ToArray(),
         };
         await session.ExecuteAsync("UNWIND $batches AS b UNWIND $offsets AS i INSERT (:Person {id:b*100+i})", parameters, token);
-        var schema = GraphSchema.Open(db, session);
-        await schema.CreateIndexAsync("Person", "by_id", "id", token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_id FOR (n:Person) ON (n.id)", token);
 
         // Act
         var result = await session.ExecuteAsync("UNWIND $batches AS b UNWIND $offsets AS i MERGE (n:Person {id:b*100+i}) ON MATCH SET n.hit=1 RETURN count(*)", parameters, token);

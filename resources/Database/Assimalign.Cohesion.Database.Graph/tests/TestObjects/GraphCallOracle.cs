@@ -21,7 +21,7 @@ internal static class GraphCallOracle
         };
         await session.ExecuteAsync(statement, cancellationToken: token);
         string label = setup == "AB" ? "B" : setup;
-        await GraphSchema.Open(session.Database, session).CreateIndexAsync(label, "by_key", "k", token);
+        await GraphStatements.RunAsync(session, $"CREATE INDEX by_key FOR (n:{label}) ON (n.k)", token);
     }
 
     internal static async Task<(string[] Rows, long Affected)> ExecuteAsync(GraphDatabaseSession session, string statement,

@@ -36,10 +36,9 @@ public sealed class GraphMergeSecondPassTests
         await using var engine = GraphDatabaseEngine.Create("second", new());
         var db = await engine.CreateDatabaseAsync("patterns", token);
         await using var session = await db.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(db, session);
-        await schema.SaveLabelAsync(new(Guid.NewGuid(), "Person"), token);
-        await schema.CreateIndexAsync("Person", "by_id", "id", token);
-        await schema.SaveRelationshipTypeAsync(new(Guid.NewGuid(), "R"), token);
+        await GraphStatements.RunAsync(session, "CREATE LABEL Person", token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_id FOR (n:Person) ON (n.id)", token);
+        await GraphStatements.RunAsync(session, "CREATE RELATIONSHIP TYPE R", token);
         // With a nonempty label, the empty relationship type used to displace the seek too.
         if (relationship) { await session.ExecuteAsync("INSERT (:Person {id:-1})", cancellationToken: token); }
         await using var transaction = await session.BeginTransactionAsync(isolation, token);
@@ -68,7 +67,7 @@ public sealed class GraphMergeSecondPassTests
         var db = await engine.CreateDatabaseAsync("patterns", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Person {id:1})", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_id", "id", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_id FOR (n:Person) ON (n.id)", CancellationToken.None);
 
         // Act
         var rows = await GraphMergeExecutionTests.Read(await session.ExecuteAsync(
@@ -88,7 +87,7 @@ public sealed class GraphMergeSecondPassTests
         var db = await engine.CreateDatabaseAsync("patterns", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Person {id:0})", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_id", "id", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_id FOR (n:Person) ON (n.id)", CancellationToken.None);
 
         // Act
         await db.RunAsync(session, async operation =>
@@ -121,10 +120,9 @@ public sealed class GraphMergeSecondPassTests
         var db = await engine.CreateDatabaseAsync("patterns", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Person {group:1,id:-1})", cancellationToken: CancellationToken.None);
-        var schema = GraphSchema.Open(db, session);
-        await schema.CreateIndexAsync("Person", "by_group", "group", CancellationToken.None);
-        await schema.CreateIndexAsync("Person", "by_id", "id", CancellationToken.None);
-        await schema.SaveRelationshipTypeAsync(new(Guid.NewGuid(), "R"), CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_group FOR (n:Person) ON (n.group)", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_id FOR (n:Person) ON (n.id)", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE RELATIONSHIP TYPE R", CancellationToken.None);
 
         // Act
         var rows = await GraphMergeExecutionTests.Read(await session.ExecuteAsync(
@@ -149,9 +147,8 @@ public sealed class GraphMergeSecondPassTests
         await using var engine = GraphDatabaseEngine.Create("second", new());
         var db = await engine.CreateDatabaseAsync("patterns", token);
         await using var session = await db.CreateSessionAsync(token);
-        var schema = GraphSchema.Open(db, session);
-        await schema.SaveLabelAsync(new(Guid.NewGuid(), "Person"), token);
-        await schema.CreateIndexAsync("Person", "by_id", "id", token);
+        await GraphStatements.RunAsync(session, "CREATE LABEL Person", token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_id FOR (n:Person) ON (n.id)", token);
         await using var transaction = await session.BeginTransactionAsync(isolation, token);
 
         // Act
@@ -208,7 +205,7 @@ public sealed class GraphMergeSecondPassTests
         var db = await engine.CreateDatabaseAsync("patterns", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Person {id:1})", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_id", "id", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_id FOR (n:Person) ON (n.id)", CancellationToken.None);
 
         // Act: the first match moves 1 to 2; the second row must see it under a different CLR tag.
         var result = await session.ExecuteAsync("UNWIND [1,2.0,1] AS i MERGE (n:Person {id:i}) ON MATCH SET n.id=2 RETURN count(*)", cancellationToken: CancellationToken.None);

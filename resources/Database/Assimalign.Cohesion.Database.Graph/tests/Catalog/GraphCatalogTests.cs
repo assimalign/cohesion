@@ -23,9 +23,6 @@ public sealed class GraphCatalogTests
         var context = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         var label = new GraphLabelMetadata(Guid.NewGuid(), "Item");
         await database.Catalog.SaveLabelAsync(label, context);
-        var property = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.SavePropertyKeyAsync(
-            new GraphPropertyKeyMetadata(label.Id, "v", type), context));
-        property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         var constraint = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.CreateConstraintAsync(
             new GraphConstraintMetadata(label.Id, "v_type", "v", type), context));
         constraint.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
@@ -41,9 +38,6 @@ public sealed class GraphCatalogTests
         var context = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         var label = new GraphLabelMetadata(Guid.NewGuid(), "Item");
         await database.Catalog.SaveLabelAsync(label, context);
-        var property = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.SavePropertyKeyAsync(
-            new GraphPropertyKeyMetadata(label.Id, "v", DatabaseType.Array), context));
-        property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         var constraint = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.CreateConstraintAsync(
             new GraphConstraintMetadata(label.Id, "v_type", "v", DatabaseType.Array), context));
         constraint.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
@@ -59,13 +53,13 @@ public sealed class GraphCatalogTests
         var context = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         var person = new GraphLabelMetadata(Guid.NewGuid(), "Person");
         var friend = new GraphRelationshipTypeMetadata(Guid.NewGuid(), "FRIEND");
-        var property = new GraphPropertyKeyMetadata(person.Id, "name", DatabaseType.String, Required: true);
+        var property = new GraphPropertyKeyMetadata(person.Id, "name");
         var index = new GraphIndexMetadata(person.Id, "by-name", "name");
         await database.Catalog.SaveLabelAsync(new GraphLabelMetadata(Guid.NewGuid(), "Animal"), context);
         await database.Catalog.SaveLabelAsync(person, context);
         await database.Catalog.SaveRelationshipTypeAsync(friend, context);
         await database.Catalog.SavePropertyKeyAsync(property, context);
-        await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(friend.Id, "since", DatabaseType.Int64), context);
+        await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(friend.Id, "since"), context);
         await database.Catalog.SaveIndexAsync(index, context);
         await database.Coordinator.CommitAsync(context);
 
@@ -197,7 +191,7 @@ public sealed class GraphCatalogTests
         var create = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         await database.Catalog.SaveLabelAsync(label, create);
         await database.Catalog.SaveRelationshipTypeAsync(type, create);
-        await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(label.Id, "name", DatabaseType.String), create);
+        await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(label.Id, "name"), create);
         await database.Catalog.SaveIndexAsync(new GraphIndexMetadata(label.Id, "by-name", "name"), create);
         await database.Coordinator.CommitAsync(create);
 
@@ -272,7 +266,7 @@ public sealed class GraphCatalogTests
             case "label": await database.Catalog.SaveLabelAsync(label, writer); break;
             case "type": await database.Catalog.SaveRelationshipTypeAsync(type, writer); break;
             case "property-save":
-            case "property-delete": await database.Catalog.SavePropertyKeyAsync(property with { Required = true }, writer); break;
+            case "property-delete": await database.Catalog.SavePropertyKeyAsync(property, writer); break;
             case "index-save":
             case "index-delete": await database.Catalog.SaveIndexAsync(index, writer); break;
             case "parent-drop": await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(label.Id, "age"), writer); break;
@@ -286,7 +280,7 @@ public sealed class GraphCatalogTests
                 case "label": await database.Catalog.SaveLabelAsync(label, stale); break;
                 case "type": await database.Catalog.DeleteRelationshipTypeAsync(type.Id, stale); break;
                 case "property-save": await database.Catalog.SavePropertyKeyAsync(property, stale); break;
-                case "property-delete": await database.Catalog.DeletePropertyKeyAsync(label.Id, "name", stale); break;
+                case "property-delete": await database.Catalog.DeleteLabelAsync(label.Id, stale); break;
                 case "index-save": await database.Catalog.SaveIndexAsync(index, stale); break;
                 case "index-delete": await database.Catalog.DeleteIndexAsync(label.Id, "by-name", stale); break;
                 case "parent-drop": await database.Catalog.DeleteLabelAsync(label.Id, stale); break;
