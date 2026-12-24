@@ -915,11 +915,12 @@ uncorrelated results only when every call is a native nonvolatile function or a 
 NOW_STR/NOW_MILLIS and all developer callbacks disable caching transitively. Failures never cache.
 LastQuerySubqueriesExecuted is an internal statement counter used by deterministic tests.
 
-The operation owns the DocumentAggregateMemory counter. Cached deterministic arrays have statement lifetime. Uncached subquery results have expression lifetime:
-filters release discarded arrays immediately; projection, group keys, ordered keys and expanded
-UNNEST rows clone and charge independent retained values. No list in the statement context retains
-uncached arrays. Each nested query owns its temporary sources, results and conservative array
-serialization reservation. Failure/cancellation unwind each reservation before operation cleanup.
+The operation owns the DocumentAggregateMemory counter. Cached deterministic arrays have statement
+lifetime. Uncached subquery results have expression lifetime: filters release discarded arrays
+immediately. A projection, group key, order key or expanded UNNEST row that keeps an item of such
+an array copies and charges it. No list in the statement context retains uncached arrays. Each
+nested query owns its temporary sources, results and conservative array serialization reservation.
+Failure/cancellation unwind each reservation before operation cleanup.
 Quantified predicates release each iteration's discarded scratch in finally, after the collection
 has been evaluated and excluding statement-cache reservations. IN lists, CASE conditions and
 skipped lazy conditional arguments release each discarded operand; ARRAY/FIRST filters already
@@ -1009,9 +1010,10 @@ headers describe the selected page; paging precedes projection. Source stars use
 synthetic wrapper helper with the FROM alias, even without UNNEST. META yields NULL for rows
 without stored identity. Stored collection stars and metadata keep their existing contracts.
 
-Grouping, DISTINCT and sorting use the existing blocking helpers. Retained input content and
-UNNEST bindings are independently cloned and charged to the same CD05018 counter before the
-input advances. Temporary projected rows, expression values and result rows have scoped owners.
+Grouping, DISTINCT and sorting use the existing blocking helpers. They charge the source content
+and the bindings that they keep to the same CD05018 counter before the input advances. Consecutive
+rows share the source content and the outer bindings that they have in common, and those are copied
+and charged once. Temporary projected rows, expression values and result rows have scoped owners.
 The source UNNEST cursor also reserves independently generated arrays while re-reading their elements.
 Only surviving final results transfer their reservation to DocumentQueryResult. Cached nested arrays keep statement ownership; uncached arrays use expression or consumer ownership. Candidate discovery uses the operation snapshot
 and sees own writes. No new public execution seam, interface, reference or friend grant is needed.
@@ -1045,8 +1047,8 @@ The least-recently-used lookup cache owns at most one eighth of StatementMemoryB
 by default), including NEST arrays. Eviction drops the entire entry and its array; oversized
 entries bypass caching. Repeated evicted keys call FindDocument in the same operation and snapshot.
 Current cursor rows have separate conservative reservations, released when their binding frame
-advances. Blocking rows clone and charge content, stored identities and NEST arrays independently,
-so cache eviction never releases their ownership. NEST arrays are cached alongside document values.
+advances. Blocking rows charge content, stored identities and NEST arrays themselves, so cache
+eviction never releases their ownership. NEST arrays are cached alongside document values.
 Cache entries, keys, content and arrays reserve conservative retained bytes before allocation where sizes are known;
 all cache retention shares CD05018. Evaluation/lookup/cache-hit work shares CD05020. Reservations
 release on success, failure and cancellation. RavenDB uses the analogous statement loader cache in
@@ -1454,6 +1456,19 @@ local PostgreSQL src/backend/executor/nodeAgg.c:66-80; no reference-engine code 
 The limit remains a retained-storage estimate; DML pending buffers share it (#1755), while application
 callback-owned state are outside these native estimates. Parser, execution-conformance and
 InMemory/TCP corpora and the NativeAOT sample cover the contract.
+
+A result row pays for each of its JSON values and keeps no more than it pays for. An object or
+array from inside a document gets its own buffer, so a small projection cannot keep the rest of the
+document alive. A whole source or joined document and an array or object that the statement built
+fill their buffers, so rows share them: a document that is joined to many rows stays in memory
+once. A lone star also keeps and pays for the original UTF-8 bytes.
+
+A blocking stage holds its documents until the result is cut to its page, so only the rows of that
+page copy their values. Group keys, order keys, window values and aggregate state can share the
+documents that their stage holds and charges. An UNNEST item of a temporary array gets its own
+buffer, once for all rows that it matches, so it can release its siblings. An item of a parameter,
+a constant array or a cached subquery shares that array, because the statement keeps it anyway.
+Compound queries can share projected values because those values already own their buffers.
 
 #### GROUP AS and group aliases (#1729, OQ-G2)
 

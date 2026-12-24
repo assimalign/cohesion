@@ -337,7 +337,7 @@ internal sealed partial class DocumentExpressionEvaluator
             // MapAsync released discarded operands while preserving the selected
             // representation. Transfer that charge to the expression consumer.
             firstResult!.Detach();
-            return first;
+            return FirstValue(expression, array, first, nested);
         }
         return DocumentMissing.Instance;
 

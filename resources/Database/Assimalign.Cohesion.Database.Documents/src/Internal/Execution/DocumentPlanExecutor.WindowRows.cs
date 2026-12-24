@@ -188,15 +188,7 @@ internal static partial class DocumentPlanExecutor
                 { values[index] = await evaluator.EvaluateProjectionAsync(logical.Projections[index].Expression, document, group, DocumentRowWriter.WritesBareValue(query), nested).ConfigureAwait(false); }
             }
             finally { memory.Release(memory.Bytes - nested.RetainedBytes - before); }
-            if (query.IsValue && values[0] is DocumentMissing) { values[0] = null; }
-            for (int i = 0; i < values.Length; i++)
-            { if (values[i] is JsonElement json) { values[i] = json.Clone(); } }
-            long bytes = 192L + values.Length * 32L;
-            memory.Charge(bytes);
-            if (query.Projections.Count == 1 && query.Projections[0].Expression is OqlStarExpression)
-            { memory.Charge(document.RawContent.Length); bytes += document.RawContent.Length; }
-            foreach (var value in values) { bytes += memory.Retain(value); }
-            output.Add(new EvaluatedRow(values, document, group, output.Count) { RetainedBytes = bytes });
+            AddProjectedRow(query, values, document, group, output, memory);
         }
     }
 

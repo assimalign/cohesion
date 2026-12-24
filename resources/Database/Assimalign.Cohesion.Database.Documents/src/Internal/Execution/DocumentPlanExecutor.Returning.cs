@@ -69,6 +69,8 @@ internal static partial class DocumentPlanExecutor
             var values = new object?[_plan.Projections.Count];
             // Covers the row, value array, list capacity and final result/normalization arrays.
             Charge(192L + values.Length * 32L);
+            // A star keeps the original bytes as well as its JSON cell.
+            if (_wholeDocument) { Charge(document.Content.Length); }
             for (int index = 0; index < values.Length; index++)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
@@ -84,11 +86,9 @@ internal static partial class DocumentPlanExecutor
                     JsonElement element => JsonBytes(element),
                     _ => 32L,
                 });
-                values[index] = value is JsonElement owned ? owned.Clone() : value;
+                values[index] = value;
             }
-            // Star retains the original image in addition to the independently owned JSON
-            // cell. Charge that byte array once, separately from the clone's text/metadata.
-            if (_wholeDocument) { Charge(document.Content.Length); }
+            OwnValues(_plan, values, context);
             var rawContent = _wholeDocument ? document.Content : default;
             // Depth was checked while counting JSON tokens. Preflight serialization while
             // rollback is still possible, preserving every other failure's own identity.
@@ -102,7 +102,7 @@ internal static partial class DocumentPlanExecutor
         }
 
         internal DocumentQueryResult Complete(long affectedCount)
-            => CreateResult(_plan, _rows, _cancellationToken, affectedCount);
+            => CreateResult(_plan, _rows, _cancellationToken, affectedCount, ownsValues: true);
 
         public void Dispose() => _writer.Dispose();
 

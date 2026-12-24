@@ -134,6 +134,7 @@ internal static partial class DocumentPlanExecutor
             if ((await evaluator.MatchesAsync(logical.Query.Predicate, source, null, nested).ConfigureAwait(false))) { sourceMemory.Charge(128); matches.Add(source); }
             return;
         }
+        DocumentVariableBinding? borrowed = null;
         await using var rows = ExpandNestedAsync(logical.Query, source, evaluator, operation, cancellationToken, nested).GetAsyncEnumerator(cancellationToken);
         // Test the completed window before advancing, including within one source document.
         while (!PageComplete(logical, matches.Count) && await rows.MoveNextAsync().ConfigureAwait(false))
@@ -141,15 +142,8 @@ internal static partial class DocumentPlanExecutor
             if ((await evaluator.MatchesAsync(logical.Query.Predicate, rows.Current, null, nested).ConfigureAwait(false)))
             {
                 sourceMemory.Charge(128L + logical.Query.Unnest.Count * 64L);
-                var owned = rows.Current with { Bindings = null };
-                var frames = new Stack<DocumentVariableBinding>();
-                for (var frame = rows.Current.Bindings; frame is not null; frame = frame.Parent) { frames.Push(frame); }
-                foreach (var frame in frames)
-                {
-                    sourceMemory.Retain(frame.Value);
-                    owned = owned.Bind(frame.Name, frame.Value is JsonElement json ? json.Clone() : frame.Value);
-                }
-                matches.Add(owned);
+                matches.Add(RetainBindings(logical.Query, rows.Current, evaluator, sourceMemory, nested, matches, borrowed));
+                borrowed = rows.Current.Bindings;
             }
         }
     }
@@ -341,15 +335,7 @@ internal static partial class DocumentPlanExecutor
                 { values[index] = await evaluator.EvaluateProjectionAsync(logical.Projections[index].Expression, document, group, DocumentRowWriter.WritesBareValue(query), nested).ConfigureAwait(false); }
             }
             finally { memory.Release(memory.Bytes - nested.RetainedBytes - before); }
-            if (query.IsValue && values[0] is DocumentMissing) { values[0] = null; }
-            for (int i = 0; i < values.Length; i++)
-            { if (values[i] is JsonElement json) { values[i] = json.Clone(); } }
-            long bytes = 192L + values.Length * 32L;
-            memory.Charge(bytes);
-            if (query.Projections.Count == 1 && query.Projections[0].Expression is OqlStarExpression)
-            { memory.Charge(document.RawContent.Length); bytes += document.RawContent.Length; }
-            foreach (var value in values) { bytes += memory.Retain(value); }
-            output.Add(new EvaluatedRow(values, document, group, output.Count) { RetainedBytes = bytes });
+            AddProjectedRow(query, values, document, group, output, memory);
         }
     }
 
