@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="ModelAlreadyBuilt" xml:space="preserve"><value>The model is already built. Declare everything before calling Build, and call it once.</value></data>
+  <data name="SelectorInvalid" xml:space="preserve"><value>Select one property of {0} in each lambda, as in entity =&gt; entity.Name.</value></data>
+  <data name="MemberNotStored" xml:space="preserve"><value>{0}.{1} is not one stored value. Select a single one, as in entity =&gt; entity.Name.First for a value object. A property that neither a setter nor a constructor parameter sets is not stored.</value></data>
+  <data name="EntityDeclaredTwice" xml:space="preserve"><value>{0} is declared twice in the model.</value></data>
+  <data name="EntityNotDeclared" xml:space="preserve"><value>{0} is part of a relationship but is not declared in the model.</value></data>
+  <data name="KeyNotStored" xml:space="preserve"><value>{0}.{1} cannot be part of the key, because {0} does not store it. A property that neither a setter nor a constructor parameter sets is not stored, and a relationship only in the class that holds its reference.</value></data>
+  <data name="RelationshipNotMapped" xml:space="preserve"><value>{0}.{1} is not part of any relationship. Name it in the WithOne or WithMany of the relationship that leads back to it. When there is none, declare it with HasOne or HasMany followed by WithOne or WithMany. If the build added this property to lead back from a list, a property leading to the same entity in your partial class replaces it.</value></data>
+  <data name="RelationshipMappedTwice" xml:space="preserve"><value>{0}.{1} is used for more than one end of a relationship. Declare each relationship once, from one side, and leave out the selector of WithOne or WithMany when the other class has no property of its own for it.</value></data>
+  <data name="EntityKeyMissing" xml:space="preserve"><value>{0} has no key. Declare one with HasKey, or give it a property Id with a setter.</value></data>
+  <data name="KeySelectorsMissing" xml:space="preserve"><value>Select at least one property of {0}.</value></data>
+  <data name="ValuesMissing" xml:space="preserve"><value>{0} does not store {1}. A relationship is not a stored value, and neither is a property that no setter and no constructor parameter sets.</value></data>
+  <data name="NavigationNotWritable" xml:space="preserve"><value>{0}.{1} cannot be a relationship, because it is not a public property with a setter.</value></data>
+  <data name="KeyCycle" xml:space="preserve"><value>{0}.{1} cannot be part of the key, because it leads back to {0}.</value></data>
+  <data name="StoredNameRepeated" xml:space="preserve"><value>{0}.{1} and {0}.{2} are both stored as {3}. Give one of them another name.</value></data>
+  <data name="PlaceShared" xml:space="preserve"><value>{0} and {1} are both stored in {2}, and nothing tells them apart. Store one of them under another name.</value></data>
+  <data name="NavigationTargetDiffers" xml:space="preserve"><value>{0}.{1} leads to {2} and not to {3}.</value></data>
+  <data name="InvalidDependent" xml:space="preserve"><value>{0} cannot be named for the reference between {1} and {2}. Leave the class out. Only a one-to-one relationship needs it, and then it is one of these two.</value></data>
+  <data name="BaseDeclaredLate" xml:space="preserve"><value>{0} has to be declared before {1}, which derives from it.</value></data>
+  <data name="KeyInherited" xml:space="preserve"><value>{0} has the key of {1}. Declare the key on {1}, or give {0} a name of its own.</value></data>
+  <data name="MemberInherited" xml:space="preserve"><value>{0}.{1} belongs to {2}, and both classes are stored in one place. Declare it on {2}, or give {0} a name of its own.</value></data>
+  <data name="InheritedMemberDiffers" xml:space="preserve"><value>{0} cannot store {1}.{2} in the same place. Give the property the same type and a visible setter in both classes, or give {0} a name of its own.</value></data>
+  <data name="InheritedRelationshipNotMapped" xml:space="preserve"><value>{0}.{1} is not part of any relationship, because {0} is not stored with {2}. Declare the relationship for {0} as well.</value></data>
+  <data name="AbstractWithoutDerived" xml:space="preserve"><value>{0} is abstract and has no concrete class stored with it, so nothing could be read. Declare a concrete class that derives from {0} without giving it a name of its own, or leave {0} out of the model.</value></data>
+  <data name="EntityAbstract" xml:space="preserve"><value>{0} is abstract, so nothing could be read. Declare the concrete classes that derive from it instead, and let relationships lead to them.</value></data>
+  <data name="RelationshipDeclaredFromBothSides" xml:space="preserve"><value>{0}.{1} and {2}.{3} are declared as two relationships. If they are the two sides of one, declare it once and name {2}.{3} in the WithOne or WithMany of {0}.{1}. If they are two, give one of them a name, as HasForeignKey does in SQL.</value></data>
+  <data name="ValueInside" xml:space="preserve"><value>{0}.{1} is inside {0}.{2}, which is stored as one value. Select {0}.{2}.</value></data>
+</root>

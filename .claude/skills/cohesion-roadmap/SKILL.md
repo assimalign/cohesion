@@ -67,7 +67,7 @@ changes go through `cohesion-work-items`, and only with the owner's explicit ins
   - `blocked` is derived, never stored.
 - **Lanes.**
   - Language lanes come from Category. For tiered items the plan's language wins.
-  - The Category view shows 42 lanes grouped by epic.
+  - The Category view shows a lane per category, grouped by epic.
   - Epics and categories are containers, never nodes.
 - **Unfiled plan families render as slots** (`counts.slotNodes`, `counts.unfiledSlots`). Drop them and T2/T3 lie.
 - **Bars span open work.** A feature's bar spans its placed, undelivered sub-issues; delivered ones count

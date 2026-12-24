@@ -8,7 +8,7 @@
     { "id": "oql", "name": "OQL (Documents)", "epics": ["L03.02.03"], "planLanguage": "OQL" },
     { "id": "gql", "name": "GQL (Graph)", "epics": ["L03.02.05"], "planLanguage": "GQL" },
     { "id": "models", "name": "Key-value, blob and cache", "epics": ["L03.02.04"], "collapsedByDefault": true },
-    { "id": "tooling", "name": "Tooling and mapping", "epics": ["L03.02.06", "L03.02.07"], "collapsedByDefault": true },
+    { "id": "tooling", "name": "Tooling", "epics": ["L03.02.06"], "collapsedByDefault": true },
     { "id": "plans", "name": "Plans and program gates", "epics": ["L03.02.09"] },
     { "id": "other", "name": "Other", "epics": [] }
   ],

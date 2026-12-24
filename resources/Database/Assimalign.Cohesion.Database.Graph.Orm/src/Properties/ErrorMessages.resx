@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="EdgeEndMissing" xml:space="preserve"><value>{0} has no {1} end. An edge needs both.</value></data>
+  <data name="NodeKeyInvalid" xml:space="preserve"><value>{0}.{1} cannot be part of a node's key, because a relationship becomes an edge. Declare {0} with Edge, or give it a key of its own.</value></data>
+  <data name="ExtraEdgeRelationship" xml:space="preserve"><value>{0} is an edge, and an edge has two ends and no other relationship. {1}.{2} is one.</value></data>
+  <data name="EdgeRepeated" xml:space="preserve"><value>{0} and {1} both use the edge {2}. Name one of them with ToEdge.</value></data>
+</root>

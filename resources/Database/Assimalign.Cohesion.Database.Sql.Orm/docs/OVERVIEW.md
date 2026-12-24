@@ -1,0 +1,247 @@
+# Assimalign.Cohesion.Database.Sql.Orm
+
+## Summary
+
+Reads and saves the entities of an application in a Cohesion SQL database. The application derives a context
+from `SqlContext`. The context declares which table and columns each entity maps to, and which foreign key or join
+table holds each relationship.
+
+The model describes a database that exists. The schema that creates it is declared separately, with
+`SqlSchemaBuilder` from `Assimalign.Cohesion.Database.Sql.Schema`, and ships with the database project.
+
+## A context
+
+With the entities from the [overview of the base package](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md):
+
+```csharp
+public sealed class UserContext : SqlContext
+{
+    public UserContext(SqlClient client)
+        : base(client)
+    {
+    }
+
+    public IOrmQuerySet<UserEntity> Users => Set<UserEntity>();
+
+    public IOrmQuerySet<UserNotificationEntity> Notifications => Set<UserNotificationEntity>();
+
+    protected override void ConfigureModel(SqlModelBuilder model)
+    {
+        model.Table<UserEntity>(user => user.HasMany(u => u.Notifications).WithOne(n => n.User));
+        model.Table<UserNotificationEntity>();
+    }
+}
+```
+
+An application has one `SqlClient`, which keeps the open connections. It creates a context for each unit of work, such as
+a request:
+
+```csharp
+await using UserContext db = new(client);
+```
+
+There is no factory and no pool of contexts to set up, because a context is only the memory of what it loaded and
+noted.
+
+`db.Model.ToString()` writes one line for each table. These are the tables that a schema has by default:
+
+```
+User (Id, InfoGivenName, InfoSurname) key (Id)
+UserNotification (Id, Message, UserId -> User) key (Id)
+```
+
+An arrow marks a foreign key and the table it refers to. A class that also stores the key of the related entity, as
+with a `UserId` beside its `User`, needs nothing more: that column is the foreign key. It needs the type of that key.
+
+## Queries
+
+A query is one statement, however many relationships it includes. Values and variables are sent as parameters.
+
+```csharp
+List<UserEntity> users = await db.Users
+    .Where(u => u.Info!.Surname == surname && u.Notifications!.Any())
+    .OrderBy(u => u.Info!.GivenName)
+    .Take(20)
+    .Include(u => u.Notifications, notifications => notifications.OrderByDescending(n => n.Id).Take(5))
+    .ToListAsync();
+```
+
+These parts of C# work in a `Where`, an `OrderBy` and for the values in a `Select`:
+
+| What | Which |
+| --- | --- |
+| Comparisons and logic | `==`, `!=`, `<`, `<=`, `>`, `>=`, `Equals`, `CompareTo`, `&&`, <code>&#124;&#124;</code>, `!`, `? :`, `??` |
+| Numbers | `+`, `-`, `*`, `/`, `%`, `Math.Abs`, `Floor`, `Ceiling`, `Min`, `Max`, and `Round` with `MidpointRounding.AwayFromZero` |
+| Texts | `+`, interpolation, `Length`, `Contains`, `StartsWith`, `EndsWith`, `IndexOf`, `Substring`, `Replace`, `Trim`, `TrimStart`, `TrimEnd`, `ToLower`, `ToUpper`, `IsNullOrEmpty`, `IsNullOrWhiteSpace`, `StringComparison.Ordinal` and `OrdinalIgnoreCase` |
+| Dates and times | `Year`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `Date`, `DayOfWeek`, `DayOfYear` |
+| Enums | `==`, `HasFlag`, `&`, and `<` or `>` when the number is stored |
+| Values that can be missing | `== null`, `HasValue`, `Value`, `GetValueOrDefault` |
+| Lists of the application | `ids.Contains(u.Id)` |
+| Lists in a column | `Contains`, `Any()`, `Count` |
+| Related entities | Any path, as in `n.User!.Info!.Surname`, `n.User == user`, `n.User == null` |
+| Related lists | `Any`, `All`, `Count`, `Sum`, `Min`, `Max`, `Average`, also after `Where` and `Select` |
+
+Everything else throws a `NotSupportedException` when the query is sent. Nothing is loaded and filtered in memory
+without the code saying so.
+
+`Select` can create objects. Their values come from the database, and C# creates the objects:
+
+```csharp
+List<UserRow> rows = await db.Users
+    .Select(u => new UserRow(u.Id, u.Info == null ? "unknown" : u.Info.GivenName + " " + u.Info.Surname, u.Notifications!.Count))
+    .ToListAsync();
+```
+
+A result has the entity itself only without a `Select`, or when `Select` returns it. Only then does `Include` load
+something.
+
+**What is missing counts as `null`.** `n.User!.Info!.Surname != "Ada"` is true for a notification without a user. C#
+would throw there, and Entity Framework does the same as here.
+
+## Saving
+
+```csharp
+UserEntity? user = await db.Users.FindAsync([id]);
+user!.Info = new UserInfo("Ada", "Lovelace");
+
+db.Notifications.Add(new UserNotificationEntity { Id = Guid.NewGuid(), Message = "Welcome", User = user });
+db.Notifications.Remove(old);
+
+int saved = await db.SaveChangesAsync();
+```
+
+The save finds what changed in the loaded entities, writes only those columns, and stores everything together or not
+at all. The order of the calls does not matter: the save sorts the rows so that the foreign keys allow it.
+
+- **The application gives every new entity its key.** A key that the database generates is not supported yet.
+- **A relationship can be changed on either side**, through the reference, the list or the property of the foreign key.
+  Afterwards both sides show it.
+- **An entity that is taken out of a list loses its reference.** When the reference is part of its key, it is deleted.
+  When the reference is required, the save is refused, and `Remove` says that it is meant.
+- **Removing an entity does not remove what refers to it.** The `ON DELETE` of the foreign key does that, and without one
+  the save fails with `StillReferenced`. The context does not hear about what the database removed.
+- **The last save wins.** Nothing checks yet whether somebody else changed a row after it was loaded.
+
+### When a save fails
+
+`SaveChangesAsync` throws an `OrmException`. Its `Code` says what the application can do about it, and its inner
+exception has the answer of the database:
+
+| Code | Meaning |
+| --- | --- |
+| `AlreadyExists` | A new entity has a key, or another unique value, that is taken |
+| `NotFound` | The row of a changed or removed entity is gone |
+| `StillReferenced` | Another row refers to a removed entity |
+| `ReferenceNotFound` | An entity refers to a row that does not exist |
+| `ValueMissing` | A value is required and `null` |
+| `Conflict` | Others changed the same rows at every attempt. The save already tried five times |
+| `Unavailable` | The database cannot be reached |
+| `OutcomeUnknown` | The connection broke during the last step, so the changes may or may not be stored |
+| `Unknown` | The database refused for another reason, such as a `CHECK` |
+
+Except for `OutcomeUnknown`, nothing was stored. The context still knows every change, so the application can correct
+the entity and save again. A query that fails throws the `SqlClientException` of the client.
+
+## Coming from Entity Framework
+
+| Entity Framework | Here |
+| --- | --- |
+| `AddDbContext`, `IDbContextFactory<T>`, `AddPooledDbContextFactory` | One `SqlClient`, and `new UserContext(client)` |
+| `DbSet<T>` is an `IQueryable<T>` | `IOrmQuerySet<T>` with a LINQ of its own. `Count`, `Any`, `First`, `join` and `group` of a whole query are not here yet |
+| `ThenInclude` | The second argument of `Include`, which can also filter, order and limit |
+| Lazy loading, `Load` | `Include`, or a query for the related entities |
+| Relationships are found by convention | Each is declared once |
+| One query at a time in a context | Queries of one context can run together, but not with a save |
+| Keys and default values that the database generates | The application sets them |
+| `RowVersion` and other concurrency tokens | Not here yet |
+| A removed entity takes along the loaded ones that need it | The database decides, with `ON DELETE` |
+| `AsNoTracking` | `Select` into a record. An entity is always tracked |
+| `FromSql`, `ExecuteUpdate`, `ExecuteDelete` | A statement of your own through the `SqlClient` |
+| `Database.BeginTransaction` | Not here yet. Each save is a transaction of its own |
+| Migrations, `EnsureCreated` | The schema ships with the database project |
+| `DbUpdateException` | `OrmException` with a `Code` |
+| `UseSqlServer(..., o => o.EnableRetryOnFailure())` | A save repeats itself after a conflict |
+| Inheritance in one table | [Only in document collections](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#every-class-has-a-place-of-its-own) |
+
+## A model that is not one to one
+
+A value object can use columns of any name, and two classes can map to one table. Here the profile is a
+part of the row that a query reads only when it asks for it:
+
+```csharp
+public sealed record PersonName(string First, string Last);
+
+[OrmEntity]
+public sealed partial class AccountEntity
+{
+    public Guid Id { get; set; }
+
+    public PersonName Name { get; set; } = new(string.Empty, string.Empty);
+
+    public AccountProfileEntity? Profile { get; set; }
+}
+
+[OrmEntity]
+public sealed partial class AccountProfileEntity
+{
+    public Guid Id { get; set; }
+
+    public string? Biography { get; set; }
+
+    public AccountEntity? Account { get; set; }
+}
+```
+
+```csharp
+model.Table<AccountEntity>("Account", account =>
+{
+    account.Member(a => a.Name.First).HasName("FirstName");
+    account.Member(a => a.Name.Last).HasName("LastName");
+    account.HasOne(a => a.Profile).WithOne(p => p.Account).HasForeignKey<AccountProfileEntity>("Id");
+});
+model.Table<AccountProfileEntity>("Account");
+```
+
+```
+Account (Id, FirstName, LastName) key (Id)
+Account (Id, Biography, Id -> Account) key (Id)
+```
+
+Both lines are the same table in the database: `Account (Id, FirstName, LastName, Biography)`. In a one-to-one
+relationship `HasForeignKey` names the class that has the column, because it could be either of the two. The call is
+what makes the two classes one row: the key of the profile is the key of its account.
+
+### One class over two tables
+
+The other way around works as well. `SplitToTable` names a second table of an entity and what is in it, here
+everything that `Info` holds:
+
+```csharp
+model.Table<UserEntity>(user =>
+{
+    user.HasMany(u => u.Notifications).WithOne(n => n.User);
+    user.SplitToTable("UserInfo", u => u.Info);
+});
+model.Table<UserNotificationEntity>();
+```
+
+```
+User (Id) key (Id)
+UserInfo (UserId, GivenName, Surname) key (UserId)
+UserNotification (Id, Message, UserId -> User) key (Id)
+```
+
+Both tables have the key of the user. In the second one its column is named `UserId`, as a foreign key to the
+user is. Entity Framework gives it the name that it has in the first table, and
+`user.SplitToTable(...).HasKey("Id")` does the same.
+
+Split a class when the application always works with the whole object. When it reads the second part only on
+request, make that part a class of its own with a one-to-one relationship, as the account does above.
+
+## Dependencies
+
+- `Assimalign.Cohesion.Orm`, the base.
+- `Assimalign.Cohesion.Database.Sql.Client`, which runs the statements and keeps the connections.
+
+See [DESIGN.md](./DESIGN.md) for the conventions, how queries and saves work, what the builder refuses, and what is not
+here yet.

@@ -1,0 +1,237 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
+
+using Assimalign.Cohesion.Database.Documents.Orm.Internal;
+using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Internal;
+
+namespace Assimalign.Cohesion.Database.Documents.Orm;
+
+/// <summary>
+/// Declares document collections and reference fields.
+/// </summary>
+/// <remarks>
+/// By default a collection is the regular plural of its class name without the <c>Entity</c> suffix and a field
+/// is its property, both in camel case. A name that ends in a single <c>s</c> is taken as a plural and stays as
+/// it is. A value object is a nested object. A reference is a field with the related key (<c>userId</c>), and a
+/// many-to-many relationship an array of keys in the declaring document.
+/// </remarks>
+public sealed class DocumentModelBuilder : OrmModelBuilder
+{
+    private readonly Dictionary<IOrmEntityType, (string Name, object Value)> _discriminators = [];
+
+    /// <summary>
+    /// Initializes a builder for document collections and reference fields.
+    /// </summary>
+    public DocumentModelBuilder()
+        : base(storesDerivedWithBase: true)
+    {
+    }
+
+    /// <summary>
+    /// Stores the entity in the same place as its base class when the base is declared too,
+    /// or else in a place named after the class.
+    /// </summary>
+    /// <typeparam name="TEntity">The entity class.</typeparam>
+    /// <param name="configure">Optional declarations for the key, discriminator, values and relationships.</param>
+    /// <exception cref="InvalidOperationException">The entity is already declared, a base class is declared late, an inherited property is missing or has a different type, or the model is built.</exception>
+    public void Collection<TEntity>(Action<DocumentCollectionBuilder<TEntity>>? configure = null)
+        where TEntity : class, IOrmEntity<TEntity>
+        => AddCollection(name: null, configure);
+
+    /// <summary>
+    /// Declares an entity with the selected collection name.
+    /// </summary>
+    /// <remarks>
+    /// A class with a name of its own is stored apart from its base and declares its own key and relationships.
+    /// Leave the name out or repeat the name given to the base to store both in one place.
+    /// Several classes can share a name. Each concrete class then needs
+    /// <see cref="DocumentCollectionBuilder{TEntity}.HasDiscriminator"/>.
+    /// </remarks>
+    /// <typeparam name="TEntity">The entity class.</typeparam>
+    /// <param name="name">The collection name in the database.</param>
+    /// <param name="configure">Optional declarations for the key, discriminator, values and relationships.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException">The name is empty or white space.</exception>
+    /// <exception cref="InvalidOperationException">The entity is already declared, a base class is declared late, an inherited property is missing or has a different type, or the model is built.</exception>
+    public void Collection<TEntity>(string name, Action<DocumentCollectionBuilder<TEntity>>? configure = null)
+        where TEntity : class, IOrmEntity<TEntity>
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        AddCollection(name, configure);
+    }
+
+    /// <summary>
+    /// Builds the database layout from the validated entity declarations.
+    /// </summary>
+    /// <param name="model">The validated model of classes and relationships.</param>
+    /// <returns>The model with document collections and reference fields.</returns>
+    /// <exception cref="InvalidOperationException">A field name conflicts with a value, a reference or a nested object,
+    /// the key names a field twice, a discriminator is invalid, or the collection cannot distinguish its entities.</exception>
+    protected override IOrmModel CreateModel(IOrmModel model)
+    {
+        List<DocumentCollection> collections = [];
+        foreach (IOrmEntityType entity in model.Entities)
+        {
+            string name = GetName(entity, type => PluralName.Get(ToCamelCase(type)));
+            EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
+            List<DocumentField> fields = [.. entity.Values.Select(member => new DocumentField(member, StoredName(member)))];
+            AddDiscriminator(entity, fields);
+
+            // Only the declaring document holds the array of keys in a many-to-many relationship.
+            Dictionary<string, IOrmEntityNavigation> references = new(StringComparer.Ordinal);
+            foreach (IOrmEntityNavigation relationship in model.Relationships)
+            {
+                IOrmEntityNavigation reference = relationship.Inverse.IsOnDependent ? relationship.Inverse : relationship;
+                if (!entity.Navigations.Contains(reference))
+                {
+                    continue;
+                }
+
+                IOrmTypeMember? property = ReferenceValue.Find(reference, GetName, StoredName, StringComparer.Ordinal);
+                string field = property is null
+                    ? GetName(reference) ?? ToCamelCase(reference.Name) + (reference.IsCollection ? "" : "Id")
+                    : StoredName(property);
+                if (!references.TryAdd(field, relationship))
+                {
+                    throw RepeatedField(Describe(references[field]));
+                }
+
+                int index = fields.FindIndex(existing => existing.Name == field);
+                if (index < 0)
+                {
+                    fields.Add(new DocumentField(reference, field, reference));
+                }
+                else if (fields[index].Member is not { } value)
+                {
+                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorIsReference,
+                        field, name, Describe(relationship)));
+                }
+                else if (ReferenceValue.CanHold(reference, value, out var mismatch))
+                {
+                    fields[index] = fields[index] with { Reference = reference };
+                }
+                else
+                {
+                    string member = $"{entity.Type.Name}.{value.Name}";
+                    if (mismatch is { } types)
+                    {
+                        throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ReferenceTypeDiffers,
+                            member, Describe(relationship), types.Value.Name, reference.Target.Type.Name, types.Key.Name));
+                    }
+
+                    throw RepeatedField(member);
+                }
+
+                InvalidOperationException RepeatedField(string other) => new(string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.ReferenceFieldRepeated, other, Describe(relationship), field, name));
+            }
+
+            foreach (DocumentField field in fields)
+            {
+                if (fields.Any(other => other.Name.StartsWith(field.Name + ".", StringComparison.Ordinal)))
+                {
+                    string member = field.Member is IOrmEntityNavigation
+                        ? Describe(references[field.Name])
+                        : $"{entity.Type.Name}.{field.Member?.Name ?? field.Name}";
+                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.FieldIsObject,
+                        member, field.Name, entity.Type.Name));
+                }
+            }
+
+            DocumentCollection collection = new(entity, name, fields.AsReadOnly());
+            HashSet<string> key = new(StringComparer.Ordinal);
+            if (collection.Key.FirstOrDefault(field => !key.Add(field.Name)) is { } repeated)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyFieldRepeated, entity.Type.Name, repeated.Name));
+            }
+
+            collections.Add(collection);
+        }
+
+        foreach (var place in collections.GroupBy(collection => collection.Name))
+        {
+            DocumentCollection.EnsureDistinct([.. place], model.Entities);
+        }
+
+        return new DocumentModel(model, collections.AsReadOnly());
+    }
+
+    internal void SetDiscriminator(IOrmEntityType entity, string name, object value)
+    {
+        EnsureNotBuilt();
+        _discriminators[entity] = (name, value);
+    }
+
+    private static string Describe(IOrmEntityNavigation navigation) => $"{navigation.Source.Type.Name}.{navigation.Name}";
+
+    private static string ToCamelCase(string path) => string.Join('.', path.Split('.').Select(JsonNamingPolicy.CamelCase.ConvertName));
+
+    private string StoredName(IOrmTypeMember value) => GetName(value) ?? ToCamelCase(value.Name);
+
+    // Marks the property that holds the discriminator, or adds a field of its own beside the properties.
+    private void AddDiscriminator(IOrmEntityType entity, List<DocumentField> fields)
+    {
+        if (!_discriminators.TryGetValue(entity, out var discriminator))
+        {
+            return;
+        }
+
+        IOrmEntityType root = entity;
+        while (root.BaseType is { } parent)
+        {
+            root = parent;
+        }
+
+        // Objects of every class stored together are told apart by the same field, so the topmost class has to have it.
+        if (FindProperty(root) is not { } property)
+        {
+            if (FindProperty(entity) is { } derived)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorOnDerived,
+                    entity.Type.Name, derived.Name, root.Type.Name));
+            }
+
+            if (fields.Find(field => field.Name == discriminator.Name) is { Member: { } other })
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorNameTaken,
+                    entity.Type.Name, other.Name, discriminator.Name));
+            }
+
+            fields.Add(new DocumentField(null, discriminator.Name, DiscriminatorValue: discriminator.Value));
+            return;
+        }
+
+        if (root.Key is [var key] && key == property)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorIsKey, root.Type.Name, property.Name));
+        }
+
+        Type stored = ((IOrmScalarType)property.Type).StoredType;
+        if (discriminator.Value.GetType() != stored)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorMemberDiffers,
+                entity.Type.Name, property.Name, stored.Name, discriminator.Value, discriminator.Value.GetType().Name));
+        }
+
+        int index = fields.FindIndex(field => field.Member == property);
+        fields[index] = fields[index] with { DiscriminatorValue = discriminator.Value };
+
+        IOrmTypeMember? FindProperty(IOrmEntityType type)
+        {
+            var direct = type.Values.Where(value => !value.Name.Contains('.'));
+            return direct.FirstOrDefault(value => discriminator.Name.Equals(value.Name, StringComparison.OrdinalIgnoreCase))
+                ?? direct.FirstOrDefault(value => discriminator.Name.Equals(GetName(value), StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private void AddCollection<TEntity>(string? name, Action<DocumentCollectionBuilder<TEntity>>? configure)
+        where TEntity : class, IOrmEntity<TEntity>
+    {
+        DocumentCollectionBuilder<TEntity> collection = new(this, name);
+        configure?.Invoke(collection);
+    }
+}

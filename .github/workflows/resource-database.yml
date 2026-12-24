@@ -24,6 +24,10 @@ on:
       - 'scripts/**'
       # The framework-closure job reads App.Database's member list against the project graph.
       - 'libraries/App/Assimalign.Cohesion.App.Runtime/tests/**'
+      # The four Database.<Model>.Orm projects build on the ORM base and its generator.
+      - 'libraries/Orm/Assimalign.Cohesion.Orm/**'
+      - '!libraries/Orm/**/*.md'
+      - 'analyzers/Assimalign.Cohesion.SourceGeneration.Orm/src/**'
       - '.github/workflows/resource-database.yml'        # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - '.github/actions/build/**'
@@ -57,6 +61,10 @@ on:
       - 'scripts/**'
       # The framework-closure job reads App.Database's member list against the project graph.
       - 'libraries/App/Assimalign.Cohesion.App.Runtime/tests/**'
+      # The four Database.<Model>.Orm projects build on the ORM base and its generator.
+      - 'libraries/Orm/Assimalign.Cohesion.Orm/**'
+      - '!libraries/Orm/**/*.md'
+      - 'analyzers/Assimalign.Cohesion.SourceGeneration.Orm/src/**'
       - '.github/workflows/resource-database.yml'        # When Pipeline File Changes
       # Shared build infrastructure that every project in this workflow compiles with.
       - '.github/actions/build/**'
@@ -120,12 +128,14 @@ jobs:
             'Assimalign.Cohesion.Database.Documents',
             'Assimalign.Cohesion.Database.Documents.Client',
             'Assimalign.Cohesion.Database.Documents.Language',
+            'Assimalign.Cohesion.Database.Documents.Orm',
             'Assimalign.Cohesion.Database.Documents.Protocol',
             'Assimalign.Cohesion.Database.Embedded',
             'Assimalign.Cohesion.Database.Execution',
             'Assimalign.Cohesion.Database.Graph',
             'Assimalign.Cohesion.Database.Graph.Client',
             'Assimalign.Cohesion.Database.Graph.Language',
+            'Assimalign.Cohesion.Database.Graph.Orm',
             'Assimalign.Cohesion.Database.Graph.Protocol',
             'Assimalign.Cohesion.Database.Graph.Schema',
             'Assimalign.Cohesion.Database.Graph.Schema.Migrations',
@@ -133,6 +143,7 @@ jobs:
             'Assimalign.Cohesion.Database.Indexing',
             'Assimalign.Cohesion.Database.KeyValuePair',
             'Assimalign.Cohesion.Database.KeyValuePair.Client',
+            'Assimalign.Cohesion.Database.KeyValuePair.Orm',
             'Assimalign.Cohesion.Database.KeyValuePair.Protocol',
             'Assimalign.Cohesion.Database.Language',
             'Assimalign.Cohesion.Database.Protocol',
@@ -140,6 +151,7 @@ jobs:
             'Assimalign.Cohesion.Database.Sql',
             'Assimalign.Cohesion.Database.Sql.Client',
             'Assimalign.Cohesion.Database.Sql.Language',
+            'Assimalign.Cohesion.Database.Sql.Orm',
             'Assimalign.Cohesion.Database.Sql.Protocol',
             'Assimalign.Cohesion.Database.Sql.Schema',
             'Assimalign.Cohesion.Database.Sql.Schema.Migrations',
@@ -187,6 +199,8 @@ jobs:
   # - the Documents client guard, which drives OQL and document commands through real servers
   #   over InMemory and TCP, checking typed failures and pooled session reuse.
   # - the Graph guard, which applies C# declarations, verifies an unchanged graph and upgrades it.
+  # - the SQL ORM guard, which saves entities on a real engine, and queries and changes them, so that
+  #   it runs the members that the source generator wrote and interprets expression trees.
   # - the shared TCP guard, which authenticates and exchanges Ping/Pong with every model.
   # - the Text guard, which checks analysis, analyzer identities and immutable vector values.
   # All guard projects set PublishAot. Each publish step fails on any IL2xxx/IL3xxx warning in its
@@ -299,6 +313,34 @@ jobs:
           & (Join-Path $output "Assimalign.Cohesion.Database.Graph.AotSample")
           if ($LASTEXITCODE -ne 0) {
             throw "Database.Graph.AotSample reported a failed check (exit code $LASTEXITCODE)."
+          }
+
+      - name: Publish and run the SQL ORM NativeAOT guard
+        shell: pwsh
+        env:
+          MSBUILDDISABLENODEREUSE: '1'
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP "sql-orm-aot-sample"
+          $log = dotnet publish "./resources/Database/Assimalign.Cohesion.Database.Sql.Orm/samples/Assimalign.Cohesion.Database.Sql.Orm.AotSample/Assimalign.Cohesion.Database.Sql.Orm.AotSample.csproj" `
+              --configuration Release `
+              --runtime linux-x64 `
+              --output $output `
+              --nologo 2>&1
+          $log | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            throw "NativeAOT publish of Database.Sql.Orm.AotSample failed with exit code $LASTEXITCODE."
+          }
+          if ($log -match "warning IL[23][0-9]{3}") {
+            throw "NativeAOT publish of Database.Sql.Orm.AotSample reported IL2xxx/IL3xxx warnings."
+          }
+
+          $checks = & (Join-Path $output "Assimalign.Cohesion.Database.Sql.Orm.AotSample")
+          $checks | Write-Host
+          if ($LASTEXITCODE -ne 0) {
+            throw "Database.Sql.Orm.AotSample reported a failed check (exit code $LASTEXITCODE)."
+          }
+          if ($checks -notcontains "Database.Sql.Orm NativeAOT: all checks passed.") {
+            throw "Database.Sql.Orm.AotSample did not complete its checks."
           }
 
       - name: Publish and run the shared TCP NativeAOT guard

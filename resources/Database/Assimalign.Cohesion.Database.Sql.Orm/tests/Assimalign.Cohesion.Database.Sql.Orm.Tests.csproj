@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Database.Sql.Orm.Tests</RootNamespace>
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
+		<CohesionPackageReference Include="Shouldly" />
+		<CohesionPackageReference Include="xunit" />
+		<CohesionPackageReference Include="xunit.runner.visualstudio" />
+		<CohesionPackageReference Include="coverlet.collector" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- A context is tested against a real SQL engine, served in memory. -->
+		<CohesionProjectReference Include="Assimalign.Cohesion.Connections.InMemory" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Schema" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Orm" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Orm" />
+	</ItemGroup>
+
+	<!-- The same entity classes in every database's tests: only the model differs. -->
+	<ItemGroup>
+		<Compile Include="$(CohesionRepositoryDirectory)libraries\Orm\Assimalign.Cohesion.Orm\tests\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+	</ItemGroup>
+
+</Project>

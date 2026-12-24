@@ -1,7 +1,7 @@
 {
   "schema": "cohesion.database.programs/2",
   "generated": "2026-10-16",
-  "revised": "2026-10-16: v2 (realign-v2/skill-changes.md 4.2). Every program names its Program field option (boardOption) and its shape: a tree program owns its tracking issue's subtree; a gate program is an open gate issue blocked by its members. The query-language-t1 pseudo-program is deleted (the T1 band and its milestone represent it); Object Mapping is added.",
+  "revised": "2026-10-16: v2 (realign-v2/skill-changes.md 4.2). Every program names its Program field option (boardOption) and its shape: a tree program owns its tracking issue's subtree; a gate program is an open gate issue blocked by its members. The query-language-t1 pseudo-program is deleted (the T1 band and its milestone represent it); Object Mapping is added. 2026-12-24: Object Mapping left the initiative (owner); its epic #1006 is a Foundation epic (#7) now, and its program, epic entry and items are removed here.",
   "generatedBy": "programs inventory agent (read-only; no board mutations)",
   "repo": "assimalign/cohesion",
   "board": { "project": 13, "name": "Cohesion", "owner": "assimalign" },
@@ -24,7 +24,7 @@
       "title": "Cohesion - Data Platform",
       "status": "Backlog",
       "priority": "P002",
-      "children": [31, 4, 5, 57, 50, 856, 1006, 1511]
+      "children": [31, 4, 5, 57, 50, 856, 1511]
     },
     {
       "issue": 31,
@@ -73,15 +73,6 @@
       "status": "In progress",
       "priority": "P003",
       "counts": { "total": 5, "done": 2, "inReview": 0, "ready": 0, "inProgress": 1, "backlog": 2 }
-    },
-    {
-      "issue": 1006,
-      "wbs": "L03.02.07",
-      "title": "Data Platform (Object Mapping)",
-      "status": "Backlog",
-      "priority": "P004",
-      "counts": { "total": 6, "done": 0, "inReview": 0, "ready": 0, "inProgress": 0, "backlog": 6 },
-      "note": "Nothing started: #1007-#1011 all Backlog."
     },
     {
       "issue": 1511,
@@ -463,18 +454,6 @@
         "label": "Hardening gate: SF10, <=2x best engine, load <=1.5x, no native->emulated regression",
         "completion": "Complete only when #1511 is CLOSED with reason COMPLETED, never because its members closed."
       }
-    },
-    {
-      "id": "object-mapping",
-      "name": "Object mapping: shared mapping core, compile-time generation and per-model accessors",
-      "boardOption": "Object Mapping",
-      "shape": "tree",
-      "trackingIssue": 1006,
-      "wbs": "L03.02.07",
-      "epic": 1067,
-      "boardStatus": "Backlog",
-      "summary": "Five features (#1007-#1011: shared mapping core and compile-time generation, relational, document, graph, key-value/blob accessors). No task-level decomposition and nothing started. The tracking issue is also the [L03.02.07] epic, so it is a container: members are its subtree.",
-      "tierRelation": ["None. Mapping consumes the model clients; it does not gate any language tier."]
     }
   ],
   "otherEpicsWithWork": [
@@ -493,14 +472,6 @@
           "one_liner": "Sdk.Database migrations carry declared scripts through a receipt-aware runner (E4 decision 82; COHDBSDK110 refuses Script(...) today)."
         }
       ]
-    },
-    {
-      "epic": 1006,
-      "wbs": "L03.02.07",
-      "title": "Object Mapping",
-      "boardStatus": "Backlog",
-      "note": "Five features (#1007-#1011: shared mapping core and compile-time generation, relational, document, graph, key-value/blob accessors). No task-level decomposition, nothing started.",
-      "items": [1007, 1008, 1009, 1010, 1011]
     }
   ],
   "standaloneFollowUps": {

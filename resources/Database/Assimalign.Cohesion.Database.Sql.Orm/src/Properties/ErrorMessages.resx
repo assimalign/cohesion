@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="ForeignKeyTargetInvalid" xml:space="preserve"><value>{0} cannot refer to {1} with a foreign key, because the key of {1} is a relationship or has several columns. Declare the key of {1} with one stored property.</value></data>
+  <data name="ForeignKeyInSplitTable" xml:space="preserve"><value>{0}.{1} is the foreign key to {2}, and a foreign key cannot be in a second table. Map {3} to a class of its own.</value></data>
+  <data name="ForeignKeyOnManyToMany" xml:space="preserve"><value>{0} and {1} are many-to-many, so a join table holds the relationship. Name it with HasJoinTable.</value></data>
+  <data name="JoinTableOnForeignKey" xml:space="preserve"><value>{0} and {1} are not many-to-many, so a foreign key holds the relationship. Name it with HasForeignKey.</value></data>
+  <data name="SplitMembersMissing" xml:space="preserve"><value>Select at least one property of {0} to store in {1}.</value></data>
+  <data name="SplitMemberRepeated" xml:space="preserve"><value>{0}.{1} is already in {2}.</value></data>
+  <data name="SplitKeyMissing" xml:space="preserve"><value>Name at least one key column for {0}.</value></data>
+  <data name="SplitTableRepeated" xml:space="preserve"><value>{0} is already stored in the table {1}. Name another table, or select everything for one table in a single call of SplitToTable.</value></data>
+  <data name="SplitKeySelected" xml:space="preserve"><value>{0}.{1} is part of the key, and the key is in every table of {0}. Name its column in {2} with HasKey.</value></data>
+  <data name="SplitKeyRelationship" xml:space="preserve"><value>{0} cannot be split, because {0}.{1} is part of its key and is a relationship. Declare the key with stored properties.</value></data>
+  <data name="SplitKeyCount" xml:space="preserve"><value>The key of {0} has {1} column(s), but HasKey names {2} for {3}.</value></data>
+  <data name="ForeignKeyColumnRepeated" xml:space="preserve"><value>{0} and {1} both use the column {2} of {3}. Give each relationship its own column with HasForeignKey.</value></data>
+  <data name="JoinTableRepeated" xml:space="preserve"><value>{0} and {1} both use the table {2}. Name one of them with HasJoinTable.</value></data>
+  <data name="JoinColumnRepeated" xml:space="preserve"><value>{0} would give the table {1} the column {2} twice. Map {1} to a class of its own.</value></data>
+  <data name="JoinTableTaken" xml:space="preserve"><value>{0} uses the table {1}, and {2} is mapped to it with another key. If {2} is the join table, remove the property {0} and its inverse, and use the relationships of {2}. Otherwise name the join table with HasJoinTable.</value></data>
+  <data name="KeyColumnRepeated" xml:space="preserve"><value>The key of {0} names the column {1} twice.</value></data>
+  <data name="SplitKeyColumnRepeated" xml:space="preserve"><value>{0} would give the table {1} the column {2} twice. Name the key columns of {1} with HasKey.</value></data>
+  <data name="DependentMissing" xml:space="preserve"><value>{0} and {1} are one-to-one. Name the class that has the column as well: HasForeignKey&lt;{0}&gt;("{2}") or HasForeignKey&lt;{1}&gt;("{2}").</value></data>
+  <data name="ForeignKeyTypeDiffers" xml:space="preserve"><value>{0} cannot be the foreign key of {1}, because it is stored as {2} and the key of {3} as {4}. Give both the same type, or name another column with HasForeignKey.</value></data>
+  <data name="RowNotShared" xml:space="preserve"><value>{0} and {1} are both stored in {2} and are one-to-one. If each row is one object of both, make the key of one its foreign key: HasForeignKey&lt;{0}&gt;("{3}") or HasForeignKey&lt;{1}&gt;("{3}"). Otherwise store one of them under another name.</value></data>
+  <data name="RowKeyDiffers" xml:space="preserve"><value>{0} and {1} are both stored in {2}, so each row is one object of both, but their key columns are {3} and {4}. Give both the same name.</value></data>
+  <data name="RowColumnRepeated" xml:space="preserve"><value>{0} and {1} are both stored in {3} and both use the column {2}. Give one of the columns another name, or leave the property out of one class.</value></data>
+  <data name="RowWithoutOwner" xml:space="preserve"><value>{0} and {1} are both stored in {2}, and the key of each is the foreign key to the other. Give one of these relationships a foreign key of its own.</value></data>
+  <data name="SplitTableShared" xml:space="preserve"><value>{0} has the values of a second table in {1}, and so {2} cannot use that table. Give one of them another table.</value></data>
+  <data name="TypeNotStored" xml:space="preserve"><value>{0}.{1} is stored as {2}, and SQL has no type for it. Store it as a text, a number, a date, a GUID or binary data.</value></data>
+  <data name="EntityNotMapped" xml:space="preserve"><value>{0} is not in the model of {1}. Declare its table in ConfigureModel.</value></data>
+  <data name="KeyMissing" xml:space="preserve"><value>The key of {0} has no value.</value></data>
+  <data name="KeyCountDiffers" xml:space="preserve"><value>The key of {0} has {1} part(s), not {2}.</value></data>
+  <data name="KeyTypeDiffers" xml:space="preserve"><value>Part {0} of the key of {1} is a {2}, not a {3}.</value></data>
+  <data name="ExpressionNotSupported" xml:space="preserve"><value>SQL cannot evaluate {0}. Load the entities first, and evaluate it on the results.</value></data>
+  <data name="SelectedObjectUsed" xml:space="preserve"><value>Select creates {0}, and SQL has no such object. Filter and order by the entity before Select.</value></data>
+  <data name="CollectionSelected" xml:space="preserve"><value>Select cannot return the collection {0}. Load it with Include, or select a value of it such as its count.</value></data>
+  <data name="EnumNameCompared" xml:space="preserve"><value>{0} orders an enum that is stored by its name, and SQL would compare the names. Store the enum as a number, or compare it with ==.</value></data>
+  <data name="SelectedValueMissing" xml:space="preserve"><value>{0} has no value in a result, and its type does not allow null. Select it as a type that does.</value></data>
+  <data name="RequiredValueNotStored" xml:space="preserve"><value>{0} does not allow null, but the column {1} of {2} has no value in a row. Make the property nullable.</value></data>
+  <data name="StoredValueInvalid" xml:space="preserve"><value>{0} is stored as {1}, and cannot hold the {2} in its column. Change the type of the property, or correct the value.</value></data>
+  <data name="RelatedRowRepeated" xml:space="preserve"><value>{0} leads to one entity, but {2} has {1} rows for it.</value></data>
+  <data name="OrderMissing" xml:space="preserve"><value>ThenBy needs an order to continue. Start with OrderBy.</value></data>
+  <data name="IncludeAfterSelect" xml:space="preserve"><value>Include({0}) has to come before Select.</value></data>
+  <data name="IncludeNotRelationship" xml:space="preserve"><value>{0} is not a relationship of {1}. Name the property alone, and filter in the nested query.</value></data>
+  <data name="IncludeQueryInvalid" xml:space="preserve"><value>The nested query of {0} has to continue the query that it receives, and it cannot use Select.</value></data>
+  <data name="IncludeQueryNotNeeded" xml:space="preserve"><value>{0} leads to one entity, so its nested query can only use Include.</value></data>
+  <data name="KeyWithoutEnd" xml:space="preserve"><value>The key of {0} is the foreign key to another row, whose key leads back to {0}, so no row could be the first one. Give one of these relationships a foreign key of its own.</value></data>
+  <data name="EntityClassDiffers" xml:space="preserve"><value>A {0} cannot be saved as {1}, because each class has a table of its own. Use the set or a relationship of its own class.</value></data>
+  <data name="EntityNotNew" xml:space="preserve"><value>This {0} is already stored. Add is only for a new one, and saving finds what changed in it.</value></data>
+  <data name="EntityKnownTwice" xml:space="preserve"><value>This context already has another object for the same {0}. Get it with FindAsync, and change that one.</value></data>
+  <data name="SaveRunning" xml:space="preserve"><value>This context is saving. Wait for the end of it before using the context again.</value></data>
+  <data name="RelationshipContradicts" xml:space="preserve"><value>This {0} got two different objects of {1} for one relationship. Set the relationship on one side only, or the same on both.</value></data>
+  <data name="RelationshipRequired" xml:space="preserve"><value>{0}.{2} needs a value, and this {0} was taken away from its {1} without getting another one. Remove it, or give it another one.</value></data>
+  <data name="KeyChanged" xml:space="preserve"><value>The key of a stored {0} changed, and a key cannot change. Add a new {0} with the other key, and remove this one.</value></data>
+  <data name="RelatedEntityUnknown" xml:space="preserve"><value>{0} leads to a {1} that this context has neither loaded nor noted, so it cannot tell whether that one is new. Add it if it is new, or load it first.</value></data>
+  <data name="RelatedListUnknown" xml:space="preserve"><value>{0} has changes, but this context has not loaded the list and cannot tell what to store. Load it with Include before changing it.</value></data>
+  <data name="SaveCircular" xml:space="preserve"><value>These new or changed rows wait for each other, so none of them can go first: {0}. Set one of the relationships in a second save.</value></data>
+  <data name="RequiredValueMissing" xml:space="preserve"><value>{0}.{1} needs a value and has none.</value></data>
+  <data name="EntityAlreadyExists" xml:space="preserve"><value>{0} cannot be saved, because its key, or another value that only one row can have, is taken.</value></data>
+  <data name="EntityNotFound" xml:space="preserve"><value>{0} cannot be saved, because its row is not in the database any more.</value></data>
+  <data name="EntityStillReferenced" xml:space="preserve"><value>{0} cannot be removed, because other rows refer to it. Remove them as well, or let the database decide what happens to them.</value></data>
+  <data name="ReferenceNotFound" xml:space="preserve"><value>{0} cannot be saved, because it refers to a row that is not in the database.</value></data>
+  <data name="ColumnValueMissing" xml:space="preserve"><value>{0} cannot be saved, because a column has no value and needs one.</value></data>
+  <data name="SaveRefused" xml:space="preserve"><value>{0} cannot be saved. The inner exception has the answer of the database.</value></data>
+  <data name="CommitRefused" xml:space="preserve"><value>The database refused the changes at the end of the save. The inner exception has its answer.</value></data>
+  <data name="SaveConflict" xml:space="preserve"><value>Other changes to the same rows came in between at every attempt, so nothing was saved. Another save can succeed.</value></data>
+  <data name="DatabaseUnavailable" xml:space="preserve"><value>The database cannot be reached, so nothing was saved. The inner exception has the reason.</value></data>
+  <data name="SaveOutcomeUnknown" xml:space="preserve"><value>The connection was lost before the database confirmed the save, so the changes may or may not be stored.</value></data>
+  <data name="QueryRunning" xml:space="preserve"><value>This context is running a query. Wait for the end of it before saving.</value></data>
+</root>

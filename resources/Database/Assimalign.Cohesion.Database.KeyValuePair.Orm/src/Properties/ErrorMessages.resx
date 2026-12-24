@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="ManyToManyNotSupported" xml:space="preserve"><value>{0} and {1} are many-to-many, and a key can only sit under one parent. Keep the keys of the other entities in a property and take the relationship out of both classes.</value></data>
+  <data name="ParentDeclaredTwice" xml:space="preserve"><value>{0} has two parents, {1} and {2}, and a key can only sit under one. Keep the key of the other entity in a property and take the relationship out of the class.</value></data>
+  <data name="EntryUnderItself" xml:space="preserve"><value>{0} is under {1}, which puts it under its own key. Keep the key of the other entity in a property and take the relationship out of the class.</value></data>
+  <data name="ParentKeyRepeated" xml:space="preserve"><value>{0} is stored under {1}, so {2} would be in its key twice. Leave {2} out of HasKey, or select the relationship to {1} instead.</value></data>
+  <data name="DependentMissing" xml:space="preserve"><value>{0} and {1} are one-to-one. Name the class that is stored under the other as well: HasSegment&lt;{0}&gt;("{2}") or HasSegment&lt;{1}&gt;("{2}").</value></data>
+</root>

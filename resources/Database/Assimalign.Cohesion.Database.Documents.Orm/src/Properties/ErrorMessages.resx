@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="ReferenceFieldRepeated" xml:space="preserve"><value>{0} and {1} both use the field {2} of {3}. Give each relationship its own field with HasField.</value></data>
+  <data name="FieldIsObject" xml:space="preserve"><value>{0} is stored as {1}, and other values of {2} are inside an object with that name. Give one of them another name.</value></data>
+  <data name="KeyFieldRepeated" xml:space="preserve"><value>The key of {0} names the field {1} twice.</value></data>
+  <data name="DependentMissing" xml:space="preserve"><value>{0} and {1} are one-to-one. Name the class that has the field as well: HasField&lt;{0}&gt;("{2}") or HasField&lt;{1}&gt;("{2}").</value></data>
+  <data name="ReferenceTypeDiffers" xml:space="preserve"><value>{0} cannot be the reference of {1}, because it is stored as {2} and the key of {3} as {4}. Give both the same type, or name another field with HasField.</value></data>
+  <data name="DiscriminatorIsReference" xml:space="preserve"><value>The field {0} of {1} is the discriminator, so it cannot hold the reference for {2}. Name another field with HasField.</value></data>
+  <data name="DerivedNameRepeated" xml:space="preserve"><value>{0} is given the name {1}, where a base class of it is already stored. Leave the name out to store {0} with {2}, or give {0} another name.</value></data>
+  <data name="DiscriminatorMissing" xml:space="preserve"><value>{0} and {1} are both stored in {2}, and nothing tells {0} apart. Give each of them a value, as in HasDiscriminator("kind", "{3}"), or store {4} under another name.</value></data>
+  <data name="DiscriminatorNameDiffers" xml:space="preserve"><value>{0} and {1} are both stored in {2}, but their discriminators are stored as {3} and {4}. Give both the same name, with HasDiscriminator or, for a property, with Member(...).HasName.</value></data>
+  <data name="DiscriminatorTypeDiffers" xml:space="preserve"><value>{0} and {1} are both stored in {2}, but their discriminator values are of type {3} and {4}. Give HasDiscriminator values of the same type.</value></data>
+  <data name="DiscriminatorValueRepeated" xml:space="preserve"><value>{0} and {1} are both stored in {2} with the discriminator value {3}. Give one of them another value with HasDiscriminator.</value></data>
+  <data name="DiscriminatorMemberDiffers" xml:space="preserve"><value>{0}.{1} is the discriminator and is stored as {2}, but its value {3} is of type {4}. Give HasDiscriminator a value of type {2}, or another name.</value></data>
+  <data name="DiscriminatorIsKey" xml:space="preserve"><value>{0}.{1} is the whole key, so it cannot be the discriminator as well. Give HasDiscriminator another name.</value></data>
+  <data name="DiscriminatorOnAbstract" xml:space="preserve"><value>{0} is abstract and has no objects of its own. Call HasDiscriminator on the concrete classes that derive from it.</value></data>
+  <data name="DiscriminatorValueInvalid" xml:space="preserve"><value>The discriminator value of {0} must be a nonempty string, a whole number, a bool or an enum value. Give HasDiscriminator the value itself.</value></data>
+  <data name="DiscriminatorOnDerived" xml:space="preserve"><value>{0}.{1} has the name of the discriminator, but {2} does not have this property. Declare it on {2}, or give HasDiscriminator another name.</value></data>
+  <data name="DiscriminatorNameTaken" xml:space="preserve"><value>{0}.{1} is stored as {2}, and so is the discriminator of {0}. Give one of them another name.</value></data>
+</root>

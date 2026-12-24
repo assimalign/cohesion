@@ -1259,6 +1259,24 @@
 	<Folder Name="/libraries/OpenTelemetry/Assimalign.Cohesion.OpenTelemetry/src/">
 		<Project Path="OpenTelemetry/Assimalign.Cohesion.OpenTelemetry/src/Assimalign.Cohesion.OpenTelemetry.csproj" />
 	</Folder>
+	<Folder Name="/libraries/Orm/">
+		<File Path="Orm/Directory.Build.props" />
+		<File Path="Orm/Directory.Build.targets" />
+		<File Path="Orm/README.md" />
+	</Folder>
+	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm/docs/">
+		<File Path="Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md" />
+		<File Path="Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm/samples/Assimalign.Cohesion.Orm.AotSample/">
+		<Project Path="Orm/Assimalign.Cohesion.Orm/samples/Assimalign.Cohesion.Orm.AotSample/Assimalign.Cohesion.Orm.AotSample.csproj" />
+	</Folder>
+	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm/src/">
+		<Project Path="Orm/Assimalign.Cohesion.Orm/src/Assimalign.Cohesion.Orm.csproj" />
+	</Folder>
+	<Folder Name="/libraries/Orm/Assimalign.Cohesion.Orm/tests/">
+		<Project Path="Orm/Assimalign.Cohesion.Orm/tests/Assimalign.Cohesion.Orm.Tests.csproj" />
+	</Folder>
 	<Folder Name="/libraries/Resilience/">
 		<File Path="Resilience/Directory.Build.props" />
 		<File Path="Resilience/Directory.Build.targets" />

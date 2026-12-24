@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Database.Documents.Orm</RootNamespace>
+		<Description>The Cohesion ORM for Documents databases: maps entities to collections and relationships to reference fields.</Description>
+		<!-- Not released until it can read and write a database. The release inventory guard reads
+		     this from the project file, so it cannot move to Directory.Build.props. -->
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Documents.Client" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Orm" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Naming" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="References" />
+	</ItemGroup>
+
+</Project>

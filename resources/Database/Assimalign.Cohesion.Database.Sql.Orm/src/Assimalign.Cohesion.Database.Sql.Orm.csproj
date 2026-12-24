@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Database.Sql.Orm</RootNamespace>
+		<Description>The Cohesion ORM for SQL databases: a context that queries the entities of an application and saves their changes together, and the model that maps them to tables.</Description>
+		<!-- The ORM family is not released yet. The release inventory guard reads this from the
+		     project file, so it cannot move to Directory.Build.props. -->
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Client" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Orm" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="References" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Selectors" />
+	</ItemGroup>
+
+</Project>
