@@ -7,6 +7,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Documents.Client;
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Tests;
 using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Documents.Orm.Tests;
@@ -86,6 +87,32 @@ public class DocumentSaveTests : IAsyncLifetime
         (await ReadAsync("customers", "4")).ShouldBe(CreateDocument(expected));
 
         static string CreateDocument(string? home) => $$"""{"id":4,"name":"Alan","level":0{{(home is null ? "" : $",\"home\":{home}")}}}""";
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Save: Should replace the objects of an entity that was not loaded, because the document can have null there")]
+    public async Task SaveChangesAsync_UpdatedEntity_ReplacesItsObjects()
+    {
+        await _database.StoreAsync("""{ "customers": { "4": { "id": 4, "name": "Alan", "vip": true, "home": null, "level": 0 } } }""");
+        await using ShopContext shop = CreateShop();
+        shop.Customers.Update(new CustomerEntity { Id = new CustomerId(4), Name = "Alan", Home = new Address("3 Rd", null) });
+
+        (await shop.SaveChangesAsync()).ShouldBe(1);
+
+        _database.Statements.ShouldHaveSingleItem().ShouldEndWith("UPDATE SET t.\"name\" = s[1], t.\"email\" = MISSING, t.\"home\" = s[2], t.\"level\" = s[3]");
+        (await ReadAsync("customers", "4")).ShouldBe("""{"id":4,"name":"Alan","vip":true,"home":{"street":"3 Rd"},"level":0}""");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Save: Should keep a reference in an object when an entity that was not loaded says nothing about it")]
+    public async Task SaveChangesAsync_UpdatedEntityWithReferenceInObject_KeepsTheReference()
+    {
+        await _database.StoreAsync("""{ "blogs": {}, "readers": { "1": { "id": 1, "info": { "givenName": "Ada", "blogId": "00000000-0000-0000-0000-000000000001" } } } }""");
+        await using ReaderContext context = new(_database.Client);
+        context.Set<ReaderEntity>().Update(new ReaderEntity(1, new UserInfo(null, "Byron"), Blog: null));
+
+        await context.SaveChangesAsync();
+
+        _database.Statements.ShouldHaveSingleItem().ShouldEndWith("UPDATE SET t.\"info\".\"givenName\" = MISSING, t.\"info\".\"surname\" = s[1]");
+        (await ReadAsync("readers", "1")).ShouldBe("""{"id":1,"info":{"blogId":"00000000-0000-0000-0000-000000000001","surname":"Byron"}}""");
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Save: Should divide many documents over requests")]
@@ -191,4 +218,18 @@ public class DocumentSaveTests : IAsyncLifetime
 
     private async Task<string> ReadAsync(string collection, string id)
         => (await _database.ExecuteAsync($"SELECT RAW d FROM {collection} AS d WHERE META(d).id = '{id}'")).ShouldHaveSingleItem();
+
+    private sealed class ReaderContext : DocumentContext
+    {
+        public ReaderContext(DocumentClient client)
+            : base(client)
+        {
+        }
+
+        protected override void ConfigureModel(DocumentModelBuilder model)
+        {
+            model.Collection<BlogEntity>();
+            model.Collection<ReaderEntity>(reader => reader.HasOne(r => r.Blog).WithMany().HasField("info.blogId"));
+        }
+    }
 }

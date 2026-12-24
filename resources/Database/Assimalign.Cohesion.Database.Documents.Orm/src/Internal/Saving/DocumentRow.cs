@@ -88,7 +88,8 @@ internal sealed record DocumentRow(EntityMap Map, string? Action, object?[] Valu
     }
 
     // An object that gets its first value or loses its last one is written as a whole. The document can have null in its place,
-    // which cannot get a field, and it should not keep an empty object.
+    // which cannot get a field, and it should not keep an empty object. For an entity that was not loaded, nothing is known
+    // about what the document has.
     private static string GetTarget(EntityChange change, int slot)
     {
         EntityMap map = change.Map;
@@ -99,8 +100,8 @@ internal sealed record DocumentRow(EntityMap Map, string? Action, object?[] Valu
             int[] inside = [.. map.Slots.Index().Where(other => other.Item.Field.StartsWith(prefix, StringComparison.Ordinal)).Select(other => other.Index)];
             // The object can also have fields without a property.
             if (map.Collection.Fields.Count(other => other.Name.StartsWith(prefix, StringComparison.Ordinal)) == inside.Length
-                && (inside.All(other => change.GetStored(other) is null)
-                    || inside.All(other => change.Row[other] is null && (change.Written.Contains(other) || change.GetStored(other) is null))))
+                && (change.State == EntityState.Updated ? inside.All(change.Written.Contains)
+                    : inside.All(other => change.GetStored(other) is null) || inside.All(other => change.Row[other] is null)))
             {
                 return field[..end];
             }
