@@ -315,32 +315,35 @@ jobs:
             throw "Database.Graph.AotSample reported a failed check (exit code $LASTEXITCODE)."
           }
 
-      - name: Publish and run the SQL ORM NativeAOT guard
+      - name: Publish and run the ORM NativeAOT guards
         shell: pwsh
         env:
           MSBUILDDISABLENODEREUSE: '1'
         run: |
-          $output = Join-Path $env:RUNNER_TEMP "sql-orm-aot-sample"
-          $log = dotnet publish "./resources/Database/Assimalign.Cohesion.Database.Sql.Orm/samples/Assimalign.Cohesion.Database.Sql.Orm.AotSample/Assimalign.Cohesion.Database.Sql.Orm.AotSample.csproj" `
-              --configuration Release `
-              --runtime linux-x64 `
-              --output $output `
-              --nologo 2>&1
-          $log | Write-Host
-          if ($LASTEXITCODE -ne 0) {
-            throw "NativeAOT publish of Database.Sql.Orm.AotSample failed with exit code $LASTEXITCODE."
-          }
-          if ($log -match "warning IL[23][0-9]{3}") {
-            throw "NativeAOT publish of Database.Sql.Orm.AotSample reported IL2xxx/IL3xxx warnings."
-          }
+          foreach ($model in "Sql", "Documents") {
+            $sample = "Assimalign.Cohesion.Database.$model.Orm.AotSample"
+            $output = Join-Path $env:RUNNER_TEMP $sample
+            $log = dotnet publish "./resources/Database/Assimalign.Cohesion.Database.$model.Orm/samples/$sample/$sample.csproj" `
+                --configuration Release `
+                --runtime linux-x64 `
+                --output $output `
+                --nologo 2>&1
+            $log | Write-Host
+            if ($LASTEXITCODE -ne 0) {
+              throw "NativeAOT publish of $sample failed with exit code $LASTEXITCODE."
+            }
+            if ($log -match "warning IL[23][0-9]{3}") {
+              throw "NativeAOT publish of $sample reported IL2xxx/IL3xxx warnings."
+            }
 
-          $checks = & (Join-Path $output "Assimalign.Cohesion.Database.Sql.Orm.AotSample")
-          $checks | Write-Host
-          if ($LASTEXITCODE -ne 0) {
-            throw "Database.Sql.Orm.AotSample reported a failed check (exit code $LASTEXITCODE)."
-          }
-          if ($checks -notcontains "Database.Sql.Orm NativeAOT: all checks passed.") {
-            throw "Database.Sql.Orm.AotSample did not complete its checks."
+            $checks = & (Join-Path $output $sample)
+            $checks | Write-Host
+            if ($LASTEXITCODE -ne 0) {
+              throw "$sample reported a failed check (exit code $LASTEXITCODE)."
+            }
+            if ($checks -notcontains "Database.$model.Orm NativeAOT: all checks passed.") {
+              throw "$sample did not complete its checks."
+            }
           }
 
       - name: Publish and run the shared TCP NativeAOT guard

@@ -1739,6 +1739,9 @@
 		<File Path="resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/DESIGN.md" />
 		<File Path="resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Documents.Orm/samples/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Documents.Orm/samples/Assimalign.Cohesion.Database.Documents.Orm.AotSample/Assimalign.Cohesion.Database.Documents.Orm.AotSample.csproj" />
+	</Folder>
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Documents.Orm/src/">
 		<Project Path="resources/Database/Assimalign.Cohesion.Database.Documents.Orm/src/Assimalign.Cohesion.Database.Documents.Orm.csproj" />
 	</Folder>

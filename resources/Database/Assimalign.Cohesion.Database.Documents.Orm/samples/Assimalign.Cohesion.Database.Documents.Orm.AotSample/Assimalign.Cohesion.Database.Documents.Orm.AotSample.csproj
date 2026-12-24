@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Database.Documents.Orm.AotSample</RootNamespace>
+		<!--
+		    The NativeAOT guard for the Documents ORM. A context saves and queries a small shop on a real
+		    Documents engine in memory. That runs what trimming could break: the members that the source
+		    generator wrote, the expression trees of conditions and results (NativeAOT interprets them), the
+		    JSON of documents with objects, lists and derived classes, and the message resources. It prints
+		    one line per check and exits 1 when any fails, so a trimmed or AOT-compiled build that loses a
+		    code path fails the run, not only the build. Two layers, as the Orm AotSample has them: the trim
+		    and AOT analyzer diagnostics are errors in this project's own compilation, and the published
+		    binary is run:
+
+		        dotnet publish resources/Database/Assimalign.Cohesion.Database.Documents.Orm/samples/Assimalign.Cohesion.Database.Documents.Orm.AotSample/Assimalign.Cohesion.Database.Documents.Orm.AotSample.csproj -c Release -r linux-x64
+
+		    Use the publishing host's RID. CI publishes and runs it for linux-x64
+		    (.github/workflows/resource-database.yml). PublishAot is set here, not on the command line,
+		    because a global -p:PublishAot=true reaches the netstandard2.0 analyzers in the reference
+		    graph and fails them with NETSDK1207. A harness, not a library: never packed.
+
+		    The gate is no IL2xxx or IL3xxx warning at all: ILC treats every warning of its
+		    whole-program analysis as an error and reports each one at its source.
+		-->
+		<OutputType>Exe</OutputType>
+		<IsPackable>false</IsPackable>
+		<PublishAot>true</PublishAot>
+		<WarningsAsErrors>$(WarningsAsErrors);IL2026;IL2070;IL2072;IL2075;IL2087;IL3050;IL3051</WarningsAsErrors>
+		<IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+		<TrimmerSingleWarn>false</TrimmerSingleWarn>
+	</PropertyGroup>
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Connections.InMemory" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Documents" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Documents.Orm" />
+	</ItemGroup>
+	<ItemGroup>
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Orm" />
+	</ItemGroup>
+</Project>
