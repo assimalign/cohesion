@@ -94,7 +94,7 @@ internal sealed partial class UnitOfWork
         try
         {
             // What a save writes does not depend on what it finds, so the database can take it again after a conflict.
-            const int attempts = 5;
+            const int attempts = 10;
             for (int attempt = 1; !await TryWriteAsync(plan, attempt == attempts, cancellationToken).ConfigureAwait(false); attempt++)
             {
                 await Task.Delay(Random.Shared.Next(5, 25 * attempt), cancellationToken).ConfigureAwait(false);

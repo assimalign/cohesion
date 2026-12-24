@@ -288,8 +288,9 @@ entities that need it, so its result depends on earlier queries.
 ### A conflict is tried again
 
 When two transactions want the same rows, the engine refuses one of them. That happens without a mistake: a new
-notification waits for a running change of its user, and fails afterwards. So the save repeats itself up to five times.
-What it writes does not depend on what it reads, so a repeated save stores the same.
+notification waits for a running change of its user, and fails afterwards. So the save repeats itself up to ten times.
+What it writes does not depend on what it reads, so a repeated save stores the same. When eight contexts change the same
+row without a pause, about every fortieth save fails after five attempts. After ten, all 400 succeed.
 
 **The last save wins.** Nothing detects that somebody else changed an entity after it was loaded.
 

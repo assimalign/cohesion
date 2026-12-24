@@ -136,9 +136,9 @@ public abstract class SaveFailureTests<TData> : SaveTestBase<TData> where TData 
     }
 
     [Theory(DisplayName = "Cohesion Test [Orm] - Conflict: Should repeat a save after another one changed the same entity")]
-    [InlineData(4)]
-    [InlineData(5)]
-    public async Task SaveChangesAsync_Conflicts_TriesFiveTimes(int conflicts)
+    [InlineData(9)]
+    [InlineData(10)]
+    public async Task SaveChangesAsync_Conflicts_TriesTenTimes(int conflicts)
     {
         await using IOrmContext context = Data.CreatePeople();
         List<PersonEntity> both = await context.People.OrderBy(p => p.Id).ToListAsync();
@@ -159,7 +159,7 @@ public abstract class SaveFailureTests<TData> : SaveTestBase<TData> where TData 
             }
         };
 
-        if (conflicts < 5)
+        if (conflicts < 10)
         {
             (await context.SaveChangesAsync()).ShouldBe(2);
             (await Data.ReadPeopleAsync()).ShouldBe(["1 Rival, Paris, abc", "2 Grace, Rome, def"]);
