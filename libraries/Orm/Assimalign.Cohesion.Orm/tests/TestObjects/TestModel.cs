@@ -12,9 +12,9 @@ internal sealed record TestModel(IOrmModel Neutral, IReadOnlyDictionary<object, 
 
     public IReadOnlyList<IOrmEntityNavigation> Relationships => Neutral.Relationships;
 
-    public static TestModel Build(Action<TestModelBuilder> configure)
+    public static TestModel Build(Action<TestModelBuilder> configure, bool storesDerivedWithBase = false)
     {
-        TestModelBuilder builder = new();
+        TestModelBuilder builder = new(storesDerivedWithBase);
         configure(builder);
         return (TestModel)builder.Build();
     }

@@ -23,13 +23,7 @@ internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
 
     IOrmEntityType? IOrmEntityType.BaseType => BaseType;
 
-    public OrmEntityType? SeparateBase { get; set; }
-
     public OrmEntityType Root => BaseType?.Root ?? this;
-
-    public OrmDiscriminator? Discriminator { get; set; }
-
-    public IOrmTypeMember? DiscriminatorMember { get; set; }
 
     public IReadOnlyList<IOrmTypeMember> Values { get; private set; }
 
@@ -61,13 +55,14 @@ internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
     public OrmEntityType GetOwner(Func<OrmEntityType, bool> hasMember)
         => BaseType is { } parent && hasMember(parent) ? parent.GetOwner(hasMember) : this;
 
-    public static void EnsureConcreteTypes(List<OrmEntityType> entities)
+    public static void EnsureConcreteTypes(List<OrmEntityType> entities, bool storesDerivedWithBase)
     {
         // An entirely abstract branch always ends in an abstract class with no declared children.
         var parents = entities.Select(entity => entity.BaseType).ToHashSet();
         if (entities.Find(entity => entity.Type.IsAbstract && !parents.Contains(entity)) is { } leaf)
         {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.AbstractWithoutDerived, leaf.Type.Name));
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
+                storesDerivedWithBase ? ErrorMessages.AbstractWithoutDerived : ErrorMessages.EntityAbstract, leaf.Type.Name));
         }
     }
 
@@ -100,7 +95,7 @@ internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
         return [.. entity.Values.Where(value => value.Name == path || value.Name.StartsWith(prefix, StringComparison.Ordinal))];
     }
 
-    public void SetNavigations(IEnumerable<IOrmEntityNavigation> declared)
+    public void SetNavigations(IEnumerable<IOrmEntityNavigation> declared, List<OrmEntityType> entities)
     {
         var ends = BaseType is null ? declared : BaseType.Navigations.Concat(declared);
         var properties = ends.Where(end => !end.IsShadow).ToLookup(end => end.Name);
@@ -112,7 +107,7 @@ internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
             return matches.Count() switch
             {
                 1 => matches.First(),
-                0 when SeparateBase is { } parent && parent.NavigationNames.Contains(name) =>
+                0 when entities.Find(other => Type.IsSubclassOf(other.Type) && other.NavigationNames.Contains(name)) is { } parent =>
                     throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.InheritedRelationshipNotMapped,
                         Type.Name, name, parent.Type.Name)),
                 0 => throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RelationshipNotMapped, Type.Name, name)),

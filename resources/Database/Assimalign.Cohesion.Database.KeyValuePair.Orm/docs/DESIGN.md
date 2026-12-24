@@ -60,12 +60,10 @@ an application should choose that cost and not find out about it.
 A folder that contains folders has a key of unknown length, so there is no template for it. The builder
 follows the parents of every entry and refuses a circle.
 
-### Several classes can share a prefix
+### A prefix holds one class
 
-Entries of several classes can sit under one prefix, such as `notifications/{id}`. They need [a
-discriminator](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator), which
-is a property in the value. A class that derives from another entity has the parent of that one, because the parent is
-part of the key.
+Two classes under one prefix are refused, because nothing would tell their entries apart. A class that derives from
+another entity has a prefix of its own.
 
 What stands in braces does not count, so `carts/{id}/items` and `carts/{code}/items` are one prefix. Prefixes are
 compared, and not keys: `files/{bucket}/{path}` and `files/{id}/settings` are two places, although a path `settings`
@@ -85,8 +83,7 @@ that gets a method of its own.
 - A key that repeats the key of the parent.
 - `HasSegment` without a class in a one-to-one relationship between two classes, and with a class that cannot be under
   the other one.
-- Classes under one prefix that do not tell their entries apart.
-- A parent of a derived class that its base does not have.
+- Two classes under one prefix.
 - Two values of one entry with the same property name. Case counts.
 
 ## What the engine asks of the sets
@@ -99,9 +96,6 @@ promise could be kept:
   one new command that writes several keys, each on its condition, would be enough.
 - **An entry may have 8,070 bytes**, its key included, and a zero byte counts twice. A larger entity cannot be
   stored.
-- **The engine sees bytes and no classes** (2026-12-23). It replaces and removes an entry of another class without an
-  error, also with the right tag. An update and a removal have to read the entry first and look at the
-  discriminator. A `LIMIT` counts the entries of all classes, so a page can come back with none of the right one.
 
 ## Not here yet
 

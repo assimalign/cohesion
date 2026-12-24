@@ -21,15 +21,21 @@ public abstract class OrmModelBuilder
     private readonly List<OrmEntityType> _entities = [];
     private readonly List<OrmEntityNavigation> _relationships = [];
     private readonly Dictionary<object, string> _names = [];
+    private readonly bool _storesDerivedWithBase;
     private bool _isBuilt;
 
     // Expression trees resolve decimal operators by name, so trimming must preserve them for query filters.
     /// <summary>
     /// Initializes a builder for one database model.
     /// </summary>
+    /// <param name="storesDerivedWithBase">
+    /// Whether a class without a name of its own is stored in the place of its nearest declared base class. The database
+    /// then has to tell the objects of these classes apart. Otherwise every declared class has a place of its own.
+    /// </param>
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods, typeof(decimal))]
-    protected OrmModelBuilder()
+    protected OrmModelBuilder(bool storesDerivedWithBase = false)
     {
+        _storesDerivedWithBase = storesDerivedWithBase;
     }
 
     /// <summary>
@@ -38,15 +44,14 @@ public abstract class OrmModelBuilder
     /// <returns>The completed model of the database.</returns>
     /// <exception cref="InvalidOperationException">
     /// The model is already built, an entity is missing, a relationship is missing or repeated, a key is missing,
-    /// invalid or circular, a hierarchy or discriminator is invalid, or the database cannot store the declared model.
+    /// invalid or circular, an abstract class has no objects, or the database cannot store the declared model.
     /// </exception>
     public IOrmModel Build()
     {
         EnsureNotBuilt();
         ResolveRelationships();
         ResolveKeys();
-        OrmEntityType.EnsureConcreteTypes(_entities);
-        OrmDiscriminator.Resolve(_entities, _types, _names);
+        OrmEntityType.EnsureConcreteTypes(_entities, _storesDerivedWithBase);
 
         OrmModel model = _types.Model;
         model.Complete(_entities, _relationships);
@@ -104,7 +109,7 @@ public abstract class OrmModelBuilder
     }
 
     /// <summary>
-    /// Gets the storage name chosen for a value, a discriminator or either side of a relationship.
+    /// Gets the storage name chosen for a value or either side of a relationship.
     /// </summary>
     /// <param name="member">The stored value or navigation.</param>
     /// <returns>The chosen name, or <see langword="null"/> to use the database convention.</returns>
@@ -116,42 +121,21 @@ public abstract class OrmModelBuilder
     }
 
     /// <summary>
-    /// Gets the stored member that distinguishes this entity from others in the same place.
-    /// </summary>
-    /// <param name="entity">The entity in the model being built.</param>
-    /// <param name="value">The value for objects of this class, or <see langword="null"/> for an abstract class or no declaration.</param>
-    /// <returns>
-    /// The property that holds the value, or a member outside <see cref="IOrmEntityType.Values"/> that a base class
-    /// shares with the classes stored with it, or <see langword="null"/> when no discriminator was declared.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
-    protected static IOrmTypeMember? GetDiscriminator(IOrmEntityType entity, out object? value)
-    {
-        ArgumentNullException.ThrowIfNull(entity);
-        var declared = (OrmEntityType)entity;
-        value = declared.Discriminator?.Value;
-        return declared.DiscriminatorMember;
-    }
-
-    /// <summary>
-    /// Checks that every concrete class stored in one place can be identified by its discriminator.
+    /// Checks that a place holds the objects of one class only, for a database that cannot tell classes apart.
     /// </summary>
     /// <param name="place">The name of the place.</param>
     /// <param name="entities">The entities stored there, in declaration order.</param>
-    /// <param name="getName">Supplies the stored name of each discriminator member.</param>
-    /// <param name="comparer">The database's comparison for stored names.</param>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// A class given a name of its own occupies the same place as a base class, or the concrete classes lack distinct values of the same type under one name.
-    /// </exception>
-    protected static void EnsureDiscriminators(string place, IEnumerable<IOrmEntityType> entities,
-        Func<IOrmTypeMember, string> getName, StringComparer comparer)
+    /// <exception cref="InvalidOperationException">Two entities are stored in the place.</exception>
+    protected static void EnsureOneEntity(string place, IEnumerable<IOrmEntityType> entities)
     {
         ArgumentNullException.ThrowIfNull(place);
         ArgumentNullException.ThrowIfNull(entities);
-        ArgumentNullException.ThrowIfNull(getName);
-        ArgumentNullException.ThrowIfNull(comparer);
-        OrmDiscriminator.Ensure(place, entities, getName, comparer);
+        if (entities.Take(2).ToArray() is [var first, var second])
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.PlaceShared,
+                first.Type.Name, second.Type.Name, place));
+        }
     }
 
     /// <summary>
@@ -203,20 +187,19 @@ public abstract class OrmModelBuilder
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.EntityDeclaredTwice, entity.Type.Name));
         }
 
-        if (_entities.Find(other => other.Type.IsSubclassOf(entity.Type)) is { } early)
+        if (_storesDerivedWithBase)
         {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.BaseDeclaredLate, entity.Type.Name, early.Type.Name));
-        }
+            if (_entities.Find(other => other.Type.IsSubclassOf(entity.Type)) is { } early)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.BaseDeclaredLate, entity.Type.Name, early.Type.Name));
+            }
 
-        // Base classes come first, so the last declared ancestor is the nearest.
-        var parent = _entities.FindLast(other => entity.Type.IsSubclassOf(other.Type));
-        if (parent is not null && (name is null || name == _names.GetValueOrDefault(parent.Root)))
-        {
-            entity.StoreWith(parent);
-        }
-        else
-        {
-            entity.SeparateBase = parent;
+            // Base classes come first, so the last declared ancestor is the nearest.
+            var parent = _entities.FindLast(other => entity.Type.IsSubclassOf(other.Type));
+            if (parent is not null && (name is null || name == _names.GetValueOrDefault(parent.Root)))
+            {
+                entity.StoreWith(parent);
+            }
         }
 
         _entities.Add(entity);
@@ -276,7 +259,7 @@ public abstract class OrmModelBuilder
 
         foreach (OrmEntityType entity in _entities)
         {
-            entity.SetNavigations(ends[entity]);
+            entity.SetNavigations(ends[entity], _entities);
         }
 
         foreach (var end in _relationships)

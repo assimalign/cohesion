@@ -91,24 +91,20 @@ then have two meanings. No name has to be wrong for that. A `CategoryEntity` wit
 `Children`, but no property for the parent, would name its foreign key `CategoryId` too. When only the type of the
 value is wrong, the message says so.
 
-### Several classes can share a table
+### Two classes can be the halves of one row
 
-`Table` accepts a name that another entity uses. There are two reasons for that:
+`Table` accepts a name that another entity uses when each row is an object of both. The usual case is a wide row whose
+expensive columns are a second class. The two have a one-to-one relationship whose foreign key is the shared key column:
+`HasForeignKey<AccountProfileEntity>("Id")`. The class in it is the one that [holds the
+reference](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-side-holds-the-reference). A row can have
+more than two of these parts.
 
-- **Each row is an object of one of the classes.** They need [a
-  discriminator](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator),
-  which is a column of the table. A column that only one of them has is empty in the rows of the others.
-- **Each row is an object of both.** The usual case is a wide row whose expensive columns are a second class. The two
-  have a one-to-one relationship whose foreign key is the shared key column:
-  `HasForeignKey<AccountProfileEntity>("Id")`. The class in it is the one that [holds the
-  reference](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#one-side-holds-the-reference). It needs no discriminator.
-  Each half can have derived classes, and those are told apart among themselves. Where both halves use one column for
-  it, the second half can only have values that a class of the first half has.
+Every column besides the key belongs to one of the classes. Entity Framework lets several of them have it, and then an
+object of each could want another value in it.
 
-Whatever the reason, it is one table. It has one key, so all classes have the same key columns, and a column has one
-type. Two enums count as one type, because every enum is stored in the same way: an `InvoiceState State` and a
-`PaymentState State` fit into one column. Two classes that derive from the same entity share a column when both have a
-property of that name. Entity Framework gives each of them its own, and `HasName` does that here.
+**Rows of different kinds in one table are refused.** They need a column that says what each row is, and only [document
+collections](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#every-class-has-a-place-of-its-own) have
+that. A class that derives from another entity has a table of its own with all of its columns.
 
 ### A class can use several tables
 
@@ -122,18 +118,13 @@ document or an entry holds a whole object.
 - **A value object can have the table to itself.** Its columns are then named after its members alone, because
   the table says the rest. Several selections keep the property in front, because two of them can have
   members of the same name.
-- **A derived class can have a second table for what it adds**, as in `car.SplitToTable("Car", c => c.Doors)`. The
-  discriminator stays in the first table. When the base has a second table, each car has a row in that one as well.
 - **The key column of the second table is named as a foreign key to the first**, `UserId`. Entity Framework gives it the
   name that it has in the first table, and `HasKey("Id")` does that here.
 - **A foreign key stays in the first table.** It belongs to the entity and not to a group of its values. A
   property that is the foreign key cannot move, and `Build` refuses it. Otherwise the model would put the
   foreign key in a table that does not have it.
-- **Other classes can use the second table too**, when each of them gives it the same key columns with `HasKey`. The
-  message that asks for it says what it means: the same key is then the same row. For classes with the same first
-  table that is safe, because no two of their objects have one key. For others it is not, and `Build` does not say so:
-  two objects with the same key would write one row. When the table is the first one of another class, a query for
-  that class finds these rows as well.
+- **No other class can use the second table.** Two objects with the same key would write one row, and removing one
+  would take the values of the other.
 
 ### Indexes and constraints belong to the schema
 
@@ -142,17 +133,14 @@ need to know them.
 
 ## What the builder refuses
 
-- A foreign key to an entity whose key is a relationship or has several columns. A key with the discriminator in it has
-  several.
+- A foreign key to an entity whose key is a relationship or has several columns.
 - One column for two references of an entity, for two values of a table, or for a reference and a value that
   cannot hold it. A key with one column twice. SQL does not tell names apart by case, so neither does the check.
-- Classes in one table that do not tell their rows apart. Two that are one-to-one and look like the halves of a row get
-  the hint to name the foreign key.
-- Classes in one table that have different key columns, or that give one column two types. This also goes for a second
-  table.
-- A discriminator that is the whole key or in a second table. One without a property in the column of a foreign key. A
-  property can be both.
-- A second half of a row whose discriminator value no class of the first half has, when both use one column.
+- Two classes in one table that are not the halves of one row. When they are one-to-one, the message says how to declare
+  it.
+- Halves of a row that have different key columns or that both use another column. Two halves whose keys refer to each
+  other, because one of them has to come first.
+- A second table that another class uses.
 - A join table with the name of another join table, or of an entity's table with another key. A join table that
   would have one column twice, for example because both lists have the same name.
 - `HasForeignKey` on a many-to-many relationship, and `HasJoinTable` on any other.
@@ -177,17 +165,6 @@ worked. The next step has to know this:
 - **An `Include` can be too large for one statement.** One of 7 MiB worked and one of 14 MiB failed with `CS05067`,
   because a statement may use 64 MiB of memory. The same rows worked as a query of their own.
 
-A table with several classes was tried in the same way (2026-12-23):
-
-- **The discriminator belongs in every condition on the key.** `UPDATE ... WHERE Id = 2` wrote the address of an e-mail
-  into the row of a text message, and nothing failed. With `AND Kind = @kind` it changed no row.
-- **`IN` and `= ANY` on the discriminator alone read the whole table**, and `=` uses an index. In an `Include` the
-  foreign key is in the condition as well, and then an index on that one is used.
-- **A column that only one class has must allow `NULL` in the schema**, or have a default. Otherwise the rows of the
-  other classes cannot be stored: `CS03024` names the column.
-- **The count of the first table decides about the second.** Only the first has the discriminator, so a save may write
-  to the second table only when the first one had the row.
-
 ## Not here yet
 
 - Other names for the columns of a join table. A class of its own with two references can name them.
@@ -197,8 +174,6 @@ A table with several classes was tried in the same way (2026-12-23):
   missing row for an empty one, or refuse it when one of its values is required.
 - Whether the second half of a row is there. When all of its columns are empty, a query cannot tell it from a missing
   one, and a half without a column of its own is never there. A required property in it decides.
-- Two values for one column. The halves of a row can share a column, and a property that is the foreign key can be the
-  discriminator. A save has to refuse an object in which the two differ.
 - Everything in the ["Not here yet" list of the base](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).
 
 A shipped schema cannot declare a key of several columns yet, although a model can use one: in

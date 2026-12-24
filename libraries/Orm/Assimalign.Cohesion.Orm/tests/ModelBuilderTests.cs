@@ -40,28 +40,13 @@ public class ModelBuilderTests
         model.Names[entity.Values.Single(property => property.Name == "Total.Currency")].ShouldBe("by convention: Total.Currency");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Orm] - ModelBuilder: Should let two entities share one name")]
-    public void Build_WithTwoEntitiesUnderOneName_ShouldAccept()
-    {
-        // Act
-        TestModel model = TestModel.Build(builder =>
+    [Fact(DisplayName = "Cohesion Test [Orm] - ModelBuilder: Should refuse two entities in a place that cannot tell them apart")]
+    public void Build_WithTwoEntitiesUnderOneName_ShouldThrow()
+        => Refuse(builder =>
         {
-            builder.Entity<OrderEntity>("orders", order =>
-            {
-                order.HasKey(o => o.Id);
-                order.HasDiscriminator("kind", "order");
-            });
-            builder.Entity<PostEntity>("orders", post =>
-            {
-                post.HasDiscriminator("kind", "post");
-                post.HasMany(p => p.Tags).WithMany(t => t.Posts);
-            });
-            builder.Entity<TagEntity>(tag => tag.HasKey(t => t.Name));
-        });
-
-        // Assert
-        model.Entities.Count(entity => model.Names[entity] == "orders").ShouldBe(2);
-    }
+            builder.Entity<ShopOrderEntity>("shop");
+            builder.Entity<ShopCustomerEntity>("shop");
+        }).ShouldBe("ShopOrderEntity and ShopCustomerEntity are both stored in shop, and nothing tells them apart. Store one of them under another name.");
 
     [Fact(DisplayName = "Cohesion Test [Orm] - ModelBuilder: Should relate an entity to itself")]
     public void Build_WithSelfReference_ShouldUseBothNavigations()
@@ -702,10 +687,10 @@ public class ModelBuilderTests
     [InlineData("garage", "garage")]
     public void GetName_WithThreeLevels_ShouldNameTheRoot(string? name, string expected)
     {
-        TestModelBuilder builder = new();
-        builder.Entity<VehicleEntity>(name, vehicle => vehicle.HasDiscriminator("kind", 1));
-        builder.Entity<MotorCarEntity>(car => car.HasDiscriminator("kind", 2));
-        builder.Entity<RaceCarEntity>(car => car.HasDiscriminator("kind", 3));
+        TestModelBuilder builder = new(storesDerivedWithBase: true);
+        builder.Entity<VehicleEntity>(name);
+        builder.Entity<MotorCarEntity>();
+        builder.Entity<RaceCarEntity>();
 
         var model = builder.Build();
 

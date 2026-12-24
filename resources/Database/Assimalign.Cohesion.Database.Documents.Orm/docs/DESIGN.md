@@ -54,6 +54,30 @@ makes that one the reference. In a one-to-one relationship it takes the class wh
 The keys of a many-to-many relationship are never found by name. `HasField` names the stored list that has them. It
 needs elements of the type of the key, or of the type that key is stored as.
 
+### Several classes in one collection need a discriminator
+
+When documents of several classes are in one collection, each class names the value that tells its documents apart, as in
+`order.HasDiscriminator("type", "order")` (decided 2026-12-23). No other database package has this verb (decided
+2026-12-24), so [every class has a place of its
+own](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#every-class-has-a-place-of-its-own) there.
+
+- **Each class has its own value on itself.** Entity Framework lists the values on the base class. Classes in one
+  collection often have no base class in common.
+- **The value has no default.** The database exists already. A value that is guessed from the name of the class would
+  match nothing in it, and every query would come back empty without an error.
+- **A forgotten one is refused.** Without it a query for orders would return customers as well.
+- **A derived class is stored with its base**, unless it has a name of its own. It has the collection, the key, the
+  names and the relationships of its base and declares only what it adds, so the base is declared first. A list of
+  notifications can then hold e-mails and text messages. `BaseType` says so in the neutral model.
+- **A derived class with a name of its own is an entity of its own.** A query for its base does not find it.
+- **A property can hold the value.** The name can be that of a property or the one that was given to it with
+  `HasName`, as for `HasField`, and the property keeps its stored name. Without such a property the value is a field
+  beside the others with exactly this name. What is stored comes from the class of the object and never from the
+  property, because a new object has not set it yet.
+- **A key is unique in its collection**, and not in its class. An order 1 and a customer 1 cannot be in one collection.
+  Where each class has numbers of its own, a property that holds the discriminator can be a part of the key, as in
+  `HasKey(o => o.Type, o => o.Id)`.
+
 ## What the builder refuses
 
 - Two values of one collection with the same field name, and a key with one field twice. Case counts.
@@ -64,9 +88,11 @@ needs elements of the type of the key, or of the type that key is stored as.
 - `HasField` without a class in a one-to-one relationship between two classes, and with a class that cannot have the
   field.
 - A field that is also an object, such as `HasField("info")` beside a value object `Info`.
-- A discriminator of its own in the field of a reference. A property can be both, and then the two have one value.
-- Classes in one collection that do not tell their documents apart. They need [a
-  discriminator](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator).
+- Classes in one collection that do not tell their documents apart: one without a discriminator, two with the same value,
+  or values with different names or types.
+- A discriminator that is the whole key, that has another type than its property, or whose property only a derived class
+  has. One without a property in the field of another value or of a reference. A property can be the reference as well, and
+  then the two have one value.
 
 Every relationship can be a field, so nothing else is refused beyond the checks of the base. Classes in one collection
 can have a field of the same name with different types, because a document has no fixed columns.
@@ -96,6 +122,9 @@ A collection with several classes was tried in the same way (2026-12-23):
 
 ## Not here yet
 
+- The discriminator in every statement, and not only in a query. A find, a change, a removal and a reference that leave
+  it out can meet a document of another class with the same key. A query asks for the values that the model knows, so a
+  document with none or an unknown one is not returned.
 - A key of several values that the class keeps itself. The reference is always one field, `pupilId`. A `PupilSchool` and
   a `PupilNumber` beside `Pupil` are stored next to it, so the document holds the key twice. A value object `PupilId` is
   refused, because it would be the same field, unless `HasField` gives the reference another name. Leave them out of the

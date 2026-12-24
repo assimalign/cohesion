@@ -10,9 +10,6 @@ internal partial record LegEntity(SimpleEntity? Start, SimpleEntity? Finish);
 internal sealed partial record TrainLegEntity(SimpleEntity? Start, SimpleEntity? Finish, int Miles) : LegEntity(Start, Finish);
 
 [OrmEntity]
-internal sealed partial record InboxViewEntity(int Id, AlertEntity? Current, MailAlertEntity? Email, TextAlertEntity? Message);
-
-[OrmEntity]
 internal partial record ViewEntity(int Id, SimpleEntity? Owner);
 
 [OrmEntity]

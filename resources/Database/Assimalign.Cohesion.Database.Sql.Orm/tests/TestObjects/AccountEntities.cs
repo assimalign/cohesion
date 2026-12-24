@@ -8,7 +8,7 @@ internal sealed record PersonName(string First, string Last);
 
 // Two classes for one table: the profile is a one-to-one relationship, and it is read only when a query includes it.
 [OrmEntity]
-internal partial class AccountEntity
+internal sealed partial class AccountEntity
 {
     public Guid Id { get; set; }
 
@@ -18,13 +18,7 @@ internal partial class AccountEntity
 }
 
 [OrmEntity]
-internal sealed partial class BusinessAccountEntity : AccountEntity
-{
-    public string? Company { get; set; }
-}
-
-[OrmEntity]
-internal partial class AccountProfileEntity
+internal sealed partial class AccountProfileEntity
 {
     public Guid Id { get; set; }
 
@@ -32,9 +26,6 @@ internal partial class AccountProfileEntity
 
     public AccountEntity? Account { get; set; }
 }
-
-[OrmEntity]
-internal sealed partial class BusinessProfileEntity : AccountProfileEntity;
 
 [OrmEntity]
 internal sealed partial record AccountSettingsEntity(Guid Id, AccountEntity? Account);
@@ -49,22 +40,3 @@ internal sealed partial class InvoiceEntity
 
     public AccountEntity? Account { get; set; }
 }
-
-internal enum InvoiceState
-{
-    Issued
-}
-
-internal enum PaymentState
-{
-    Received
-}
-
-[OrmEntity]
-internal sealed partial record BillEntity(int Id, InvoiceState State);
-
-[OrmEntity]
-internal sealed partial record PaymentEntity(int Id, PaymentState State);
-
-[OrmEntity]
-internal sealed partial record TransactionEntity(int Id, int Code, string Name);

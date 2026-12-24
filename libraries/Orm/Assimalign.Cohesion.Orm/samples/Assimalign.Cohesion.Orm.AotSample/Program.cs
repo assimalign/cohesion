@@ -124,10 +124,6 @@ internal static class Program
             referral.HasOne(r => r.Referred).WithMany(c => c.ReferredBy);
         });
 
-        model.Table<NotificationEntity>("Notifications");
-        model.Table<EmailNotificationEntity>(email => email.HasDiscriminator("kind", "email"));
-        model.Table<SmsNotificationEntity>(sms => sms.HasDiscriminator("kind", "sms"));
-
         Check("sql: tables, columns, a second table, foreign keys and a join table", Describe(model.Build()),
         [
             "Customer (Id, FirstName, NameLast, Status VARCHAR(20), Labels) key (Id)",
@@ -135,9 +131,6 @@ internal static class Program
             "Purchase (Id, Total, ShippedAt, CustomerId -> Customer) key (Id)",
             "Catalog (Sku) key (Sku)",
             "Referral (Since, ReferrerId -> Customer, ReferredId -> Customer) key (ReferrerId, ReferredId)",
-            "Notifications (Id, Kind) key (Id)",
-            "Notifications (Id, Kind = email, Address) key (Id)",
-            "Notifications (Id, Kind = sms, Phone) key (Id)",
             "PurchaseLine (ProductsSku -> Catalog, PurchasesId -> Purchase) key (ProductsSku, PurchasesId)",
         ]);
     }
@@ -154,18 +147,11 @@ internal static class Program
             referral.To(r => r.Referred, c => c.ReferredBy);
         });
 
-        model.Node<NotificationEntity>("Notifications");
-        model.Node<EmailNotificationEntity>(email => email.HasDiscriminator("kind", "email"));
-        model.Node<SmsNotificationEntity>(sms => sms.HasDiscriminator("kind", "sms"));
-
         Check("graph: nodes, edges and an edge with data", Describe(model.Build()),
         [
             "(:Customer {id, nameFirst, nameLast, addressStreet, addressLocationLatitude, addressLocationLongitude, status, labels}) key (id)",
             "(:Purchase {id, total, shippedAt}) key (id)",
             "(:Product {sku}) key (sku)",
-            "(:Notifications {id, kind}) key (id)",
-            "(:Notifications {id, kind = email, address}) key (id)",
-            "(:Notifications {id, kind = sms, phone}) key (id)",
             "(:Customer)-[:BOUGHT]->(:Purchase)",
             "(:Purchase)-[:PRODUCTS]->(:Product)",
             "(:Customer)-[:REFERRAL {since}]->(:Customer) key (from, to)",
@@ -207,17 +193,10 @@ internal static class Program
         model.Entry<CartEntity>(cart => cart.HasMany(c => c.Items).WithOne(i => i.Cart));
         model.Entry<CartItemEntity>(item => item.HasKey(i => i.Sku));
 
-        model.Entry<NotificationEntity>("notifications");
-        model.Entry<EmailNotificationEntity>(email => email.HasDiscriminator("kind", "email"));
-        model.Entry<SmsNotificationEntity>(sms => sms.HasDiscriminator("kind", "sms"));
-
         Check("key-value: an entry under the key of another one", Describe(model.Build()),
         [
             "carts/{id} = { id }",
             "carts/{id}/items/{sku} = { sku, quantity }",
-            "notifications/{id} = { id, kind }",
-            "notifications/{id} = { id, kind = email, address }",
-            "notifications/{id} = { id, kind = sms, phone }",
         ]);
     }
 

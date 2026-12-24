@@ -458,57 +458,6 @@ public class SqlSplitTableTests
         })).ShouldBe("UserEntity.Info.GivenName and UserEntity.Info.Surname are both stored as Surname. Give one of them another name.");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should refuse the second table of the base for a derived class")]
-    public void Build_WithSecondTableOfTheBase_ShouldThrow()
-        => RefuseBuild(model =>
-        {
-            model.Table<PetEntity>(pet =>
-            {
-                pet.SplitToTable("Details", p => p.Code);
-                pet.HasDiscriminator("type", 1);
-            });
-            model.Table<CatEntity>(cat =>
-            {
-                cat.SplitToTable("details", c => c.Lives);
-                cat.HasDiscriminator("type", 2);
-            });
-        }).ShouldBe("CatEntity is already stored in the table details. Name another table, or select everything for one table in a single call of SplitToTable.");
-
-    /// <summary>
-    /// An inherited selection belongs to the base whether it covers one value or the entire value object.
-    /// </summary>
-    /// <param name="path">The selected path to identify in the error.</param>
-    [Theory(DisplayName = "Cohesion Test [Orm.Sql] - SplitToTable: Should name the class that declares an inherited value")]
-    [InlineData("Size.Width")]
-    [InlineData("Size")]
-    public void SplitToTable_WithValueOfTheRoot_ShouldNameTheRoot(string path)
-    {
-        SqlModelBuilder model = new();
-        model.Table<VehicleEntity>();
-        model.Table<MotorCarEntity>();
-
-        Should.Throw<ArgumentException>(() => model.Table<RaceCarEntity>(race =>
-            race.SplitToTable("Details", path == "Size" ? r => r.Size : r => r.Size.Width))).Message.ShouldBe(
-            $"RaceCarEntity.{path} belongs to VehicleEntity, and both classes are stored in one place. Declare it on VehicleEntity, or give RaceCarEntity a name of its own. (Parameter 'members')");
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should refuse a second table below a base whose key is a relationship")]
-    public void Build_WithSecondTableBelowReferenceKey_ShouldThrow()
-        => RefuseBuild(model =>
-        {
-            model.Table<HubEntity>(hub => hub.HasMany(h => h.Parts).WithOne(p => p.Hub));
-            model.Table<PartEntity>(part =>
-            {
-                part.HasKey(p => p.Hub);
-                part.HasDiscriminator("kind", 1);
-            });
-            model.Table<BoltEntity>(bolt =>
-            {
-                bolt.SplitToTable("Lengths", b => b.Length);
-                bolt.HasDiscriminator("kind", 2);
-            });
-        }).ShouldBe("BoltEntity cannot be split, because BoltEntity.Hub is part of its key and is a relationship. Declare the key with stored properties.");
-
     internal static void ConfigureUser(SqlModelBuilder model)
         => model.Table<UserEntity>(user => user.SplitToTable("UserInfo", u => u.Info));
 

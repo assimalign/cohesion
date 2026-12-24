@@ -29,12 +29,11 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     }
 
     /// <summary>
-    /// Stores the entity in the same place as its base class when the base is declared too,
-    /// or else in a place named after the class.
+    /// Declares an entity with a node label named after its class.
     /// </summary>
     /// <typeparam name="TEntity">The entity class.</typeparam>
-    /// <param name="configure">Optional declarations for the key, discriminator, values and relationships.</param>
-    /// <exception cref="InvalidOperationException">The entity is already declared, a base class is declared late, the node derives from an edge, an inherited property is missing or has a different type, or the model is built.</exception>
+    /// <param name="configure">Optional declarations for the key, values and relationships.</param>
+    /// <exception cref="InvalidOperationException">The entity is already declared or the model is built.</exception>
     public void Node<TEntity>(Action<OrmEntityBuilder<TEntity, GraphEdgeBuilder>>? configure = null)
         where TEntity : class, IOrmEntity<TEntity>
         => AddNode(label: null, configure);
@@ -42,17 +41,12 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     /// <summary>
     /// Declares an entity with the selected node label.
     /// </summary>
-    /// <remarks>
-    /// A class with a name of its own is stored apart from its base and declares its own key and relationships.
-    /// Leave the name out or repeat the name given to the base to store both in one place.
-    /// Several classes can share a name. Each concrete class then needs <c>HasDiscriminator</c>.
-    /// </remarks>
     /// <typeparam name="TEntity">The entity class.</typeparam>
     /// <param name="label">The node label in the database.</param>
-    /// <param name="configure">Optional declarations for the key, discriminator, values and relationships.</param>
+    /// <param name="configure">Optional declarations for the key, values and relationships.</param>
     /// <exception cref="ArgumentNullException"><paramref name="label"/> is null.</exception>
     /// <exception cref="ArgumentException">The label is empty or white space.</exception>
-    /// <exception cref="InvalidOperationException">The entity is already declared, a base class is declared late, the node derives from an edge, an inherited property is missing or has a different type, or the model is built.</exception>
+    /// <exception cref="InvalidOperationException">The entity is already declared or the model is built.</exception>
     public void Node<TEntity>(string label, Action<OrmEntityBuilder<TEntity, GraphEdgeBuilder>>? configure = null)
         where TEntity : class, IOrmEntity<TEntity>
     {
@@ -67,7 +61,7 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     /// <param name="configure">The declarations for both ends and any key and property names.</param>
     /// <returns>The builder for naming the edge.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="configure"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The class is already declared, a base class is declared late, an end is missing, the edge class has more than two relationships, or the model is built.</exception>
+    /// <exception cref="InvalidOperationException">The class is already declared, an end is missing, the edge class has more than two relationships, or the model is built.</exception>
     public GraphEdgeBuilder Edge<TEdge>(Action<GraphEdgeBuilder<TEdge>> configure)
         where TEdge : class, IOrmEntity<TEdge>
     {
@@ -106,7 +100,7 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     /// <param name="model">The validated model of classes and relationships.</param>
     /// <returns>The model with graph nodes and edges.</returns>
     /// <exception cref="InvalidOperationException">A node key contains a relationship, an edge has an extra relationship,
-    /// two edges with overlapping ends share a name, a node label cannot distinguish its entities, or property names collide.</exception>
+    /// two edges between the same nodes share a name, two entities share a node label, or property names collide.</exception>
     protected override IOrmModel CreateModel(IOrmModel model)
     {
         List<GraphNode> nodes = [];
@@ -122,7 +116,7 @@ public sealed class GraphModelBuilder : OrmModelBuilder
 
         foreach (var place in nodes.GroupBy(node => node.Label))
         {
-            EnsureDiscriminators(place.Key, place.Select(node => node.Entity), StoredName, StringComparer.Ordinal);
+            EnsureOneEntity(place.Key, place.Select(node => node.Entity));
         }
 
         List<GraphEdge> edges = [];
@@ -145,28 +139,16 @@ public sealed class GraphModelBuilder : OrmModelBuilder
             }
         }
 
-        foreach (var group in edges.GroupBy(edge => edge.Name))
+        foreach (var group in edges.GroupBy(edge => (edge.Name, edge.From.Target, edge.To.Target)))
         {
-            List<GraphEdge> previous = [];
-            foreach (GraphEdge edge in group)
+            if (group.Take(2).ToArray() is [var first, var second])
             {
-                if (previous.Find(other => Overlap(other.From.Target, edge.From.Target) && Overlap(other.To.Target, edge.To.Target)) is { } repeated)
-                {
-                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.EdgeRepeated,
-                        Describe(repeated), Describe(edge), edge.Name));
-                }
-
-                previous.Add(edge);
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.EdgeRepeated,
+                    Describe(first), Describe(second), first.Name));
             }
         }
 
         return new GraphModel(model, nodes.AsReadOnly(), edges.AsReadOnly());
-
-        // A derived node is also a node of its base, but siblings never describe the same node.
-        static bool Overlap(IOrmEntityType first, IOrmEntityType second) => Includes(first, second) || Includes(second, first);
-
-        static bool Includes(IOrmEntityType parent, IOrmEntityType entity)
-            => parent == entity || entity.BaseType is { } ancestor && Includes(parent, ancestor);
 
         static string Describe(GraphEdge edge) => edge.Entity?.Type.Name ?? $"{edge.To.Source.Type.Name}.{edge.To.Name}";
     }
@@ -176,10 +158,8 @@ public sealed class GraphModelBuilder : OrmModelBuilder
 
     private IReadOnlyList<GraphProperty> CreateProperties(IOrmEntityType entity)
     {
-        IOrmTypeMember? discriminator = GetDiscriminator(entity, out object? value);
-        var members = discriminator is null ? entity.Values : entity.Values.Union([discriminator]);
-        EnsureUniqueNames(entity, members, StoredName, StringComparer.Ordinal);
-        return [.. members.Select(member => new GraphProperty(StoredName(member), member, member == discriminator ? value : null))];
+        EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
+        return [.. entity.Values.Select(member => new GraphProperty(StoredName(member), member))];
     }
 
     private string GetEdgeName(IOrmEntityNavigation navigation, string name)
@@ -188,12 +168,6 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     private void AddNode<TEntity>(string? label, Action<OrmEntityBuilder<TEntity, GraphEdgeBuilder>>? configure)
         where TEntity : class, IOrmEntity<TEntity>
     {
-        if (_edges.Keys.FirstOrDefault(edge => typeof(TEntity).IsSubclassOf(edge.Type)) is { } parent)
-        {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NodeOfEdge,
-                typeof(TEntity).Name, parent.Type.Name));
-        }
-
         OrmEntityBuilder<TEntity, GraphEdgeBuilder> node = new(this, label, (navigation, setName) => new GraphEdgeBuilder(navigation, setName));
         configure?.Invoke(node);
     }

@@ -39,7 +39,7 @@ public sealed class SqlTableBuilder<TEntity> : OrmEntityBuilder<TEntity, SqlRela
     /// <exception cref="ArgumentNullException"><paramref name="name"/>, <paramref name="members"/> or a selector is null.</exception>
     /// <exception cref="ArgumentException">
     /// The name is empty or white space, no selector is given, a selector does not select a stored property,
-    /// a selection belongs to the base entity, or a value is selected twice in this call or across calls to <c>SplitToTable</c>.
+    /// or a value is selected twice in this call or across calls to <c>SplitToTable</c>.
     /// </exception>
     /// <exception cref="InvalidOperationException">The model is already built.</exception>
     public SqlSplitTableBuilder SplitToTable(string name, params Expression<Func<TEntity, object?>>[] members)
@@ -79,7 +79,7 @@ public sealed class SqlTableBuilder<TEntity> : OrmEntityBuilder<TEntity, SqlRela
     /// <returns>The builder for naming the column.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="member"/> or <paramref name="sqlType"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="member"/> does not select one stored value declared by this entity, or <paramref name="sqlType"/> is empty or white space.
+    /// <paramref name="member"/> does not select one stored value of this entity, or <paramref name="sqlType"/> is empty or white space.
     /// </exception>
     /// <exception cref="InvalidOperationException">The model is already built.</exception>
     public OrmMemberBuilder Column(Expression<Func<TEntity, object?>> member, string sqlType)

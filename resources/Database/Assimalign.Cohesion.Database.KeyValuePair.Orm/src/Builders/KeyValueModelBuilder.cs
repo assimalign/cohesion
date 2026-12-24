@@ -29,12 +29,11 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
     }
 
     /// <summary>
-    /// Stores the entity in the same place as its base class when the base is declared too,
-    /// or else in a place named after the class.
+    /// Declares an entity with an entry named after its class.
     /// </summary>
     /// <typeparam name="TEntity">The entity class.</typeparam>
-    /// <param name="configure">Optional declarations for the key, discriminator, values and relationships.</param>
-    /// <exception cref="InvalidOperationException">The entity is already declared, a base class is declared late, an inherited property is missing or has a different type, or the model is built.</exception>
+    /// <param name="configure">Optional declarations for the key, values and relationships.</param>
+    /// <exception cref="InvalidOperationException">The entity is already declared or the model is built.</exception>
     public void Entry<TEntity>(Action<OrmEntityBuilder<TEntity, KeyValueChildBuilder>>? configure = null)
         where TEntity : class, IOrmEntity<TEntity>
         => AddEntry(name: null, configure);
@@ -42,17 +41,12 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
     /// <summary>
     /// Declares an entity with the selected entry name.
     /// </summary>
-    /// <remarks>
-    /// A class with a name of its own is stored apart from its base and declares its own key and relationships.
-    /// Leave the name out or repeat the name given to the base to store both in one place.
-    /// Several classes can share a name. Each concrete class then needs <c>HasDiscriminator</c>.
-    /// </remarks>
     /// <typeparam name="TEntity">The entity class.</typeparam>
     /// <param name="name">The entry name in the database.</param>
-    /// <param name="configure">Optional declarations for the key, discriminator, values and relationships.</param>
+    /// <param name="configure">Optional declarations for the key, values and relationships.</param>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="ArgumentException">The name is empty or white space.</exception>
-    /// <exception cref="InvalidOperationException">The entity is already declared, a base class is declared late, an inherited property is missing or has a different type, or the model is built.</exception>
+    /// <exception cref="InvalidOperationException">The entity is already declared or the model is built.</exception>
     public void Entry<TEntity>(string name, Action<OrmEntityBuilder<TEntity, KeyValueChildBuilder>>? configure = null)
         where TEntity : class, IOrmEntity<TEntity>
     {
@@ -67,7 +61,7 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
     /// <param name="declared">The distinct parts selected by <c>HasKey</c>, or an empty list.</param>
     /// <returns>The declared or conventional key with the parent prepended if missing, or an empty list if no key was found.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="InvalidOperationException">An entry has multiple parents, has a parent its base lacks or is under its own key.</exception>
+    /// <exception cref="InvalidOperationException">An entry has multiple parents or is under its own key.</exception>
     protected override IReadOnlyList<IOrmTypeMember> GetKey(IOrmEntityType entity, IReadOnlyList<IOrmTypeMember> declared)
     {
         var key = base.GetKey(entity, declared);
@@ -97,8 +91,8 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
     /// <param name="model">The validated model of classes and relationships.</param>
     /// <returns>The model with key-value entries and their parent keys.</returns>
     /// <exception cref="InvalidOperationException">
-    /// Entries cannot be distinguished at one key prefix, or an entry has an incompatible parent,
-    /// multiple parents, a repeated parent key, a many-to-many relationship or duplicate property names.
+    /// Two entities share a key prefix, or an entry has multiple parents, a repeated parent key,
+    /// a many-to-many relationship or duplicate property names.
     /// </exception>
     protected override IOrmModel CreateModel(IOrmModel model)
     {
@@ -124,16 +118,14 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
             }
 
             string prefix = GetPrefix(entity);
-            IOrmTypeMember? discriminator = GetDiscriminator(entity, out object? value);
-            var members = discriminator is null ? entity.Values : entity.Values.Union([discriminator]);
-            EnsureUniqueNames(entity, members, StoredName, StringComparer.Ordinal);
+            EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
             entries.Add(new KeyValueEntry(entity, prefix, GetPath(entity, prefix),
-                [.. members.Select(member => new KeyValueProperty(member, StoredName(member), member == discriminator ? value : null))]));
+                [.. entity.Values.Select(member => new KeyValueProperty(member, StoredName(member)))]));
         }
 
         foreach (var place in entries.GroupBy(entry => entry.GetPlace()))
         {
-            EnsureDiscriminators(place.First().Prefix, place.Select(entry => entry.Entity), StoredName, StringComparer.Ordinal);
+            EnsureOneEntity(place.First().Prefix, place.Select(entry => entry.Entity));
         }
 
         return new KeyValueModel(model, entries.AsReadOnly());
@@ -145,9 +137,6 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
         {
             [var first, var second, ..] => throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.ParentDeclaredTwice, entity.Type.Name, Describe(first), Describe(second))),
-            [var parent] when entity.BaseType is { } type && parent.Source == entity =>
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DerivedParent,
-                    entity.Type.Name, type.Type.Name, parent.Target.Type.Name)),
             [var parent] => parent,
             _ => null
         };

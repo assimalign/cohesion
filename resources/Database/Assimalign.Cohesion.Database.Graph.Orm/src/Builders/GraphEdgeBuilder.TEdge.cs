@@ -23,8 +23,7 @@ public sealed class GraphEdgeBuilder<TEdge>
 
     internal GraphEdgeBuilder(GraphModelBuilder model)
     {
-        // An edge always has its own identity, even when its class derives from another edge.
-        _edge = new OrmEntityBuilder<TEdge, GraphEdgeBuilder>(model, typeof(TEdge).FullName, (navigation, setName) => new GraphEdgeBuilder(navigation, setName));
+        _edge = new OrmEntityBuilder<TEdge, GraphEdgeBuilder>(model, name: null, (navigation, setName) => new GraphEdgeBuilder(navigation, setName));
     }
 
     /// <summary>

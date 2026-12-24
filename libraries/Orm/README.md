@@ -47,8 +47,8 @@ A database has two declarations, on purpose (decided 2026-12-22):
 - **The schema ships with the database project**, as a `.dacpac` does for SQL Server. A SQL schema is
   declared with `SqlSchemaBuilder` from `Assimalign.Cohesion.Database.Sql.Schema`.
 - **The model belongs to the client.** It says how the classes of one application map onto that
-  database, and it does not have to match it one to one: a value object spreads over columns, several
-  classes can share a table, and one class can use several tables.
+  database, and it does not have to match it one to one: a value object spreads over columns, two classes
+  can be the halves of one row, and one class can use several tables.
 
 A model never creates or changes a database.
 

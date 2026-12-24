@@ -40,8 +40,8 @@ generator at run time.
 
 A schema ships with its database project and creates the database. A model belongs to a client and
 describes how that client's classes map onto a database that exists (decided 2026-12-22). They are
-allowed to differ, because a model is not always one to one: a value object spreads over columns, several
-classes can share a table, and one class can use several tables. The alternative, one model builder that also
+allowed to differ, because a model is not always one to one: a value object spreads over columns, two classes
+can be the halves of one row, and one class can use several tables. The alternative, one model builder that also
 produces the schema, was dropped for that reason. The cost is that the two can drift apart, and nothing
 checks that yet.
 
@@ -120,27 +120,24 @@ type like an `Email`, which checks its text and has no property to set, is store
 - **There is no verb for a conversion**, unlike `HasConversion` in Entity Framework. The type knows how it converts, and
   the model says where the value goes.
 
-### Several classes in one place need a discriminator
+### Every class has a place of its own
 
-A place is a table, a collection, a node label or a key prefix. When objects of several classes are in one, each class
-names the value that tells its objects apart, as in `order.HasDiscriminator("type", "order")` (decided 2026-12-23).
+A place is a table, a collection, a node label or a key prefix. It holds the objects of one class, and a second class in
+it is refused: a query for orders would return customers as well, because nothing tells them apart.
 
-- **Each class has its own value on itself.** Entity Framework lists the values on the base class. Classes in one
-  collection often have no base class in common.
-- **The value has no default.** The database exists already. A value that is guessed from the name of the class would
-  match nothing in it, and every query would come back empty without an error.
-- **A forgotten one is refused.** Without it a query for orders would return customers as well.
-- **A derived class is stored with its base**, unless it has a name of its own. It has the place, the key, the names
-  and the relationships of its base and declares only what it adds, so the base is declared first. A list of
-  notifications can then hold e-mails and text messages. `BaseType` says so in the neutral model.
-- **A derived class with a name of its own is an entity of its own.** A query for its base does not find it.
-- **A property can hold the value.** The name can be that of a property or the one that was given to it with
-  `HasName`, as for `HasForeignKey`, and the property keeps its stored name. Without such a property the database
-  stores the value beside the others under exactly this name. What is stored comes from the class of the object and
-  never from the property, because a new object has not set it yet.
-- **A key is unique in its place**, and not in its class. An order 1 and a customer 1 cannot be in one collection. Where
-  each class has numbers of its own, a property that holds the discriminator can be a part of the key, as in
-  `HasKey(o => o.Type, o => o.Id)`.
+- **A derived class is an entity of its own.** It has the values of its base, and declares its own key and
+  relationships. A query for the base does not find it.
+- **An abstract class is not declared**, because it has no objects. Its concrete classes are.
+- **Document collections are the exception** (decided 2026-12-24). They often hold documents of several shapes, so there
+  [a discriminator tells the classes
+  apart](../../../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/DESIGN.md#several-classes-in-one-collection-need-a-discriminator).
+  Entity Framework does the same for SQL and puts a class and everything that derives from it into one table by default.
+  Here a list of notifications that holds e-mails and text messages is only possible with documents.
+- **SQL can put two classes into one row**, which is not the same: [each row is an object of
+  both](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#two-classes-can-be-the-halves-of-one-row).
+
+A database says in the constructor of its builder whether it stores a derived class with its base. Then `BaseType` says so
+in the neutral model.
 
 ### A relationship is a plain property
 
@@ -267,14 +264,13 @@ An entity describes what it holds in four lists:
 | `Navigations` | Every direction in which a relationship leads away from the entity: the properties in class order, then those without a property |
 
 A database attaches its columns, fields and properties to the items of `Values`, because that list has exactly what the
-class stores. One more can come from the declaration: the discriminator that `GetDiscriminator` returns is not in the
-list when no property holds it. `Members` is for code that builds or reads an object.
+class stores. `Members` is for code that builds or reads an object.
 
 `IOrmEntityNavigation` is one direction of a relationship, and `Inverse` is the other one. `IsOnDependent` tells
 which of the two [holds the reference](#one-side-holds-the-reference).
 
 An entity that is stored with its base has the objects of the base in these lists, and not copies of them. A database
-that attaches a column to `Id` of a notification has attached it to `Id` of every kind of notification.
+that attaches a field to `Id` of a notification has attached it to `Id` of every kind of notification.
 
 Every type is one object in the model, however often it is used, and `Types` lists each of them once. A generic value
 object counts twice when its type arguments differ only in whether they may be `null`, because its members differ
@@ -327,8 +323,8 @@ flowchart TD
     Ends --> Navigations["Put every relationship property into one relationship"]
     Navigations --> Sides["Decide which side holds each reference"]
     Sides --> Keys["Find the keys"]
-    Keys --> Discriminators["Check the abstract classes, and find where each discriminator is stored"]
-    Discriminators --> Neutral["The neutral model is complete"]
+    Keys --> Abstract["Check the abstract classes"]
+    Abstract --> Neutral["The neutral model is complete"]
     Neutral --> Create["CreateModel: the names, conventions and refusals of the database"]
     Create --> Model["The IOrmModel of the database"]
 ```
@@ -337,8 +333,7 @@ The shared checks run first, so `CreateModel` can rely on a complete model. It f
 application left out, and it is the place where a database refuses what it cannot hold. The keys come after the
 sides, because a key can only contain a reference that its entity holds. The key of one entity cannot ask for the key
 of another, because that one may not be known yet. A key that leads back to its own entity is refused: nobody could
-write it down. The discriminators come after the keys, because none of them can be the whole key. An abstract class has
-no objects of its own, so it needs another class that is stored with it.
+write it down. An abstract class has no objects of its own, so it is refused unless a concrete class is stored with it.
 
 `Build` returns what `CreateModel` returned, and from then on that is the `Model` of every type. A builder
 builds once. Every verb is refused afterwards, also on an object that a verb returned earlier. A `Build` that
@@ -353,7 +348,7 @@ What is wrong with a class is a build error. What is wrong with a model is an ex
 | --- | --- |
 | `COHORM0001` to `COHORM0010`, while the project compiles | A class marked `[OrmEntity]` cannot be described, or a model gives no entity. Three of them are warnings about a value that would be lost. The generator's [overview](../../../../analyzers/Assimalign.Cohesion.SourceGeneration.Orm/docs/OVERVIEW.md) lists them |
 | `InvalidOperationException` | The declarations do not make a model, or a verb is called after `Build` |
-| `ArgumentException` | A selector does not name a property of the entity, a name is empty, or the value of a discriminator is not a nonempty string, a whole number, a `bool` or an enum value |
+| `ArgumentException` | A selector does not name a property of the entity, or a name is empty |
 
 A wrong model is a mistake in the code of the application. Nobody catches it, so it has no exception type
 of its own. The message names the class and the property and, where it is not obvious, says what to write.
@@ -380,8 +375,8 @@ takes an expression tree.
 [`Assimalign.Cohesion.Orm.AotSample`](../samples/Assimalign.Cohesion.Orm.AotSample/Program.cs) guards the
 family. `.github/workflows/library-orm.yml` publishes it with NativeAOT, where every trim or AOT warning is an
 error, and runs it. The sample maps the same entities to SQL, Graph and Documents, a cart to Key-Value, and
-notifications that were written from models to all four, and it compares the results. It also converts a model to its
-entity and back.
+notifications that were written from models to one document collection, and it compares the results. It also converts a
+model to its entity and back.
 
 ## Adding a database
 
@@ -391,11 +386,11 @@ entity and back.
    verb such as `HasForeignKey<T>`, the class that holds the reference. Derive the entity builder as well when an
    entity needs verbs that the other databases do not have.
 2. In `CreateModel`, wrap the neutral model in an internal class that implements `IOrmModel`. For an entity `GetName`
-   returns the name of its place, and makes one with the convention of the database when the application chose none. An
-   entity that is stored with its base has the place of the topmost one. For a value or a relationship it returns the
-   chosen name or `null`. Check the names with `EnsureUniqueNames`. Override `GetKey` when the database has a say in the
-   key. `GetDiscriminator` returns the member that tells the objects of an entity apart, and the value it has for this
-   entity. `EnsureDiscriminators` checks every place that several entities share.
+   returns the name of its place, and makes one with the convention of the database when the application chose none. For
+   a value or a relationship it returns the chosen name or `null`. Check the names with `EnsureUniqueNames`, and every
+   place with `EnsureOneEntity`. Override `GetKey` when the database has a say in the key.
+   A database that can tell the classes in one place apart passes `storesDerivedWithBase` to the base constructor and
+   checks the places itself. An entity that is stored with its base then has the place of the topmost one.
    A database that stores a reference beside the values links `shared/References`, which finds the stored
    property that is the reference.
 3. Refuse there what the database cannot hold, with a message that says what to do.
@@ -421,10 +416,6 @@ entity and back.
     somebody else changed it. Until then an application would see the error of its database.
   - **What the model of an entity has.** `Update` leaves the other values as they are stored, so the build has to
     write down which of the values came from the model.
-  - **The discriminator in every statement**, and not only in a query. A find, a change, a removal and a reference that
-    leave it out can meet an object of another class with the same key. On three of the four databases one class
-    changed the row of another without an error. A query asks for the values that the model knows, so an object with
-    none or an unknown one is not returned.
 - **More of LINQ:** `Count`, `Any`, `First`, `join` and `group`. The compiler refuses them today, and for some it
   names a method of another type that does not help.
 - **A check of the model against the database.** A column that the schema renamed shows up at the first

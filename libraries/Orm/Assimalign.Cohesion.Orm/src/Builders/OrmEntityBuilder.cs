@@ -62,32 +62,6 @@ public class OrmEntityBuilder<TEntity, TRelationship>
     protected IOrmEntityType Entity => _entity;
 
     /// <summary>
-    /// Names the stored value that distinguishes this class from others in the same place.
-    /// </summary>
-    /// <remarks>
-    /// A place is a table, a collection, a node label or a key prefix. When several concrete classes share a place,
-    /// give each a value of its own under the same stored name and of the same type, as in
-    /// <c>email.HasDiscriminator("kind", "email")</c>. The classes share the keys of that place, so two objects
-    /// must have different keys even when their classes differ.
-    /// A direct property of this name holds the value. For a class that is stored with a base class, the property
-    /// has to be on the topmost of these classes. The build ignores case and checks property names before names
-    /// chosen with <c>HasName</c>. The property keeps its stored name.
-    /// Without such a property the database stores the value beside the properties under exactly this name.
-    /// </remarks>
-    /// <param name="name">The property or stored name of the discriminator.</param>
-    /// <param name="value">A nonempty string, a whole number, a Boolean or an enum value for this class.</param>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="ArgumentException">The name is empty or white space, or the value is empty or unsupported.</exception>
-    /// <exception cref="InvalidOperationException">The class is abstract or the model is already built.</exception>
-    public void HasDiscriminator(string name, object value)
-    {
-        _model.EnsureNotBuilt();
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentNullException.ThrowIfNull(value);
-        _entity.Discriminator = OrmDiscriminator.Create(typeof(TEntity), name, value);
-    }
-
-    /// <summary>
     /// Specifies the key in order, as in <c>line.HasKey(l => l.Order, l => l.Number)</c>.
     /// Each part counts once. A key can refer to relationships declared later in the model.
     /// Without this call the key is the property <c>Id</c>, or else the entity name followed by <c>Id</c>, ignoring case.

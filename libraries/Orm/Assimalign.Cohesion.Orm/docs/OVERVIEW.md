@@ -199,41 +199,14 @@ User (Id, InfoGivenName, InfoSurname) key (Id)
 UserNotification (Id, Message, UserId -> User) key (Id)
 ```
 
-### Several classes in one place
+### Derived classes
 
-One table, collection, node label or key prefix can hold objects of several classes. Each class then names the value
-that tells its objects apart. These two have no base class in common:
+Every class has a place of its own: a table, a node label or a key prefix. A class that derives from another entity is
+stored there with all the values of its base, and it needs its own key and relationships in the model.
 
-```csharp
-DocumentModelBuilder model = new();
-
-model.Collection<OrderEntity>("shop", order => order.HasDiscriminator("type", "order"));
-model.Collection<CustomerEntity>("shop", customer =>
-{
-    customer.HasDiscriminator("type", "customer");
-    customer.HasMany(c => c.Orders).WithOne(o => o.Customer);
-});
-
-IOrmModel built = model.Build();
-```
-
-```
-shop { checkedAt, id, total, type = order, customerId } key (id)
-shop { id, name, type = customer } key (id)
-```
-
-The classes share the keys of the place, so an order and a customer in `shop` need different ones. When the class has a
-property of this name, such as a `Type`, the property holds the value.
-
-A class that derives from another entity is stored with it when it has no name of its own. It has the key, the names
-and the relationships of its base, so a list of notifications can hold e-mails and text messages. The base is abstract
-here, and one that is not needs a value as well:
-
-```csharp
-model.Table<NotificationEntity>("Notifications");
-model.Table<EmailNotificationEntity>(email => email.HasDiscriminator("Kind", "email"));
-model.Table<TextNotificationEntity>(text => text.HasDiscriminator("Kind", "text"));
-```
+Document collections are different, because one collection can hold several classes. The [documents
+package](../../../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/OVERVIEW.md#several-classes-in-one-collection)
+has an example.
 
 ## Reading and saving
 
@@ -279,7 +252,7 @@ Entity Framework, `Add` takes along the related entities that are new, and an en
 | `OrmEntityMember` | One of these values: its path, its type, what it is stored as and whether it is required |
 | `IOrmImplicitModelOperators<T, TEntity>` | The casts between a model and the entity that is written from it, for generic code |
 | `OrmModelBuilder` | The base of every database's builder: the shared checks, the neutral model and `Build` |
-| `OrmEntityBuilder<TEntity, TRelationship>` | What every database can declare about an entity: `HasKey`, `HasDiscriminator`, `Member`, `HasOne`, `HasMany` |
+| `OrmEntityBuilder<TEntity, TRelationship>` | What every database can declare about an entity: `HasKey`, `Member`, `HasOne`, `HasMany` |
 | `OrmRelationshipBuilder<TEntity, TRelated, TRelationship>` | The other end of a relationship: `WithOne`, `WithMany` |
 | `OrmMemberBuilder` | The name that a value is stored under: `HasName` |
 | `IOrmModel` | The classes an application stores and how they relate: `Types`, `Entities`, `Relationships` |

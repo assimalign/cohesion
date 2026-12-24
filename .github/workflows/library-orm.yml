@@ -69,7 +69,7 @@ jobs:
 
   # The family's NativeAOT guard, published for linux-x64 and run. The sample maps the same classes
   # to SQL, Graph and Documents, a cart to Key-Value, and notifications written from models to
-  # all four. It converts a model to its entity and back, checks each layout and makes the builders
+  # one collection. It converts a model to its entity and back, checks each layout and makes the builders
   # refuse incomplete models. It exits 1 when a check fails, so a trimmed or
   # AOT-compiled build that loses a code path fails the job, not only the build. The publish step
   # also fails on any IL2xxx/IL3xxx warning in its output, whatever the project promotes to an error.

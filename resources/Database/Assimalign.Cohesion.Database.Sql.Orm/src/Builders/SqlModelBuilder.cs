@@ -32,12 +32,11 @@ public sealed class SqlModelBuilder : OrmModelBuilder
     }
 
     /// <summary>
-    /// Stores the entity in the same place as its base class when the base is declared too,
-    /// or else in a place named after the class.
+    /// Declares an entity with a table named after its class.
     /// </summary>
     /// <typeparam name="TEntity">The entity class.</typeparam>
-    /// <param name="configure">Optional declarations for the key, discriminator, values and relationships.</param>
-    /// <exception cref="InvalidOperationException">The entity is already declared, a base class is declared late, an inherited property is missing or has a different type, or the model is built.</exception>
+    /// <param name="configure">Optional declarations for the key, values and relationships.</param>
+    /// <exception cref="InvalidOperationException">The entity is already declared or the model is built.</exception>
     public void Table<TEntity>(Action<SqlTableBuilder<TEntity>>? configure = null)
         where TEntity : class, IOrmEntity<TEntity>
         => AddTable(name: null, configure);
@@ -46,18 +45,15 @@ public sealed class SqlModelBuilder : OrmModelBuilder
     /// Declares an entity with the selected table name.
     /// </summary>
     /// <remarks>
-    /// A class with a name of its own is stored apart from its base and declares its own key and relationships.
-    /// Leave the name out or repeat the name given to the base to store both in one place.
-    /// Several classes can share a name. Each concrete class then needs <c>HasDiscriminator</c>.
-    /// Two classes in a one-to-one relationship in the same table share a row and need no discriminator
-    /// when the key of one is the foreign key to the other, as in <c>HasForeignKey&lt;ProfileEntity&gt;("Id")</c>.
+    /// Two classes can only use one table when each row is one object of both. They need a one-to-one relationship, and
+    /// the key of one has to be the foreign key to the other, as in <c>HasForeignKey&lt;ProfileEntity&gt;("Id")</c>.
     /// </remarks>
     /// <typeparam name="TEntity">The entity class.</typeparam>
     /// <param name="name">The table name in the database.</param>
-    /// <param name="configure">Optional declarations for the key, discriminator, values and relationships.</param>
+    /// <param name="configure">Optional declarations for the key, values and relationships.</param>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="ArgumentException">The name is empty or white space.</exception>
-    /// <exception cref="InvalidOperationException">The entity is already declared, a base class is declared late, an inherited property is missing or has a different type, or the model is built.</exception>
+    /// <exception cref="InvalidOperationException">The entity is already declared or the model is built.</exception>
     public void Table<TEntity>(string name, Action<SqlTableBuilder<TEntity>>? configure = null)
         where TEntity : class, IOrmEntity<TEntity>
     {
@@ -70,20 +66,16 @@ public sealed class SqlModelBuilder : OrmModelBuilder
     /// </summary>
     /// <param name="model">The validated model of classes and relationships.</param>
     /// <returns>The model with SQL tables, columns, foreign keys and join tables.</returns>
-    /// <exception cref="InvalidOperationException">Keys, foreign keys or split tables are invalid, a table has conflicting declarations, or its entities cannot be distinguished.</exception>
+    /// <exception cref="InvalidOperationException">Keys, foreign keys or split tables are invalid, or a table has conflicting declarations.</exception>
     protected override IOrmModel CreateModel(IOrmModel model)
     {
         List<SqlTable> tables = [];
         Dictionary<IOrmEntityType, SqlTable> primary = [];
         foreach (IOrmEntityType entity in model.Entities)
         {
-            IOrmTypeMember? discriminator = GetDiscriminator(entity, out object? value);
-            var members = discriminator is null ? entity.Values : entity.Values.Union([discriminator]);
-            var moved = GetSplitTables(entity).SelectMany(split => split.Values);
-            var remaining = members.Except(moved).ToArray();
+            var remaining = entity.Values.Except(GetSplitTables(entity).SelectMany(split => split.Values)).ToArray();
             EnsureUniqueNames(entity, remaining, StoredName, StringComparer.OrdinalIgnoreCase);
-            SqlTable table = new(GetName(entity, name => name), entity,
-                [.. remaining.Select(member => CreateColumn(member, StoredName(member), member == discriminator ? value : null))]);
+            SqlTable table = new(GetName(entity, name => name), entity, [.. remaining.Select(member => CreateColumn(member, StoredName(member)))]);
             primary.Add(entity, table);
             tables.Add(table);
             tables.AddRange(CreateSplitTables(entity, table));
@@ -95,13 +87,12 @@ public sealed class SqlModelBuilder : OrmModelBuilder
             AddForeignKeys(model, table, primary);
         }
 
-        foreach (var place in primary.Values.GroupBy(table => table.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (var place in tables.GroupBy(table => table.Name, StringComparer.OrdinalIgnoreCase))
         {
-            CheckSharedRows(place, primary);
+            EnsureOneRow([.. place]);
         }
 
         AddJoins(model, tables, primary);
-        SqlTable.EnsureCompatible(tables);
         return new SqlModel(model, tables.AsReadOnly());
     }
 
@@ -112,10 +103,7 @@ public sealed class SqlModelBuilder : OrmModelBuilder
     internal void SetColumnType(IOrmTypeMember value, string sqlType) => _columnTypes[value] = sqlType;
 
     internal IEnumerable<SqlSplitTableBuilder> GetSplitTables(IOrmEntityType entity)
-    {
-        var own = GetOwnSplitTables(entity);
-        return entity.BaseType is { } parent ? GetSplitTables(parent).Concat(own) : own;
-    }
+        => _splitTables.Where(split => split.Entity == entity).Select(split => split.Table);
 
     internal void AddSplitTable(IOrmEntityType entity, SqlSplitTableBuilder table) => _splitTables.Add((entity, table));
 
@@ -135,35 +123,24 @@ public sealed class SqlModelBuilder : OrmModelBuilder
         return names.FirstOrDefault(name => !seen.Add(name));
     }
 
-    private SqlColumn CreateColumn(IOrmTypeMember member, string name, object? discriminatorValue = null)
-        => new(name, _columnTypes.GetValueOrDefault(member), member, discriminatorValue);
-
-    private IEnumerable<SqlSplitTableBuilder> GetOwnSplitTables(IOrmEntityType entity)
-        => _splitTables.Where(split => split.Entity == entity).Select(split => split.Table);
+    private SqlColumn CreateColumn(IOrmTypeMember member, string name) => new(name, _columnTypes.GetValueOrDefault(member), member);
 
     private IEnumerable<SqlTable> CreateSplitTables(IOrmEntityType entity, SqlTable primary)
     {
-        // Inherited tables were emitted with their owner, including its default key column names.
-        var splits = GetOwnSplitTables(entity).ToArray();
+        var splits = GetSplitTables(entity).ToArray();
         string type = entity.Type.Name;
         if (splits.Length > 0 && entity.Key.OfType<IOrmEntityNavigation>().FirstOrDefault() is { } reference)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitKeyRelationship, type, reference.Name));
         }
 
-        if (RepeatedColumnName(GetSplitTables(entity).Select(split => split.Name).Prepend(primary.Name)) is { } taken)
+        if (RepeatedColumnName(splits.Select(split => split.Name).Prepend(primary.Name)) is { } taken)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitTableRepeated, type, taken));
         }
 
         foreach (SqlSplitTableBuilder split in splits)
         {
-            if (GetDiscriminator(entity, out _) is { } discriminator && split.Values.Contains(discriminator))
-            {
-                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorInSplitTable,
-                    type, discriminator.Name, split.Name));
-            }
-
             if (split.Values.FirstOrDefault(entity.Key.Contains) is { } selected)
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitKeySelected, type, selected.Name, split.Name));
@@ -210,12 +187,6 @@ public sealed class SqlModelBuilder : OrmModelBuilder
                 .FirstOrDefault(member => key.Column.Equals(StoredName(member), StringComparison.OrdinalIgnoreCase));
             if (property is { } value)
             {
-                if (!entity.Values.Contains(value))
-                {
-                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorIsForeignKey,
-                        key.Column, table.Name, Describe(declared)));
-                }
-
                 bool canHold = ReferenceValue.CanHold(reference, value, out var mismatch);
                 if (mismatch is { } types)
                 {
@@ -266,43 +237,52 @@ public sealed class SqlModelBuilder : OrmModelBuilder
         return new SqlForeignKey(name, defaultName, reference, target, target.GetColumn(key));
     }
 
-    private void CheckSharedRows(IGrouping<string, SqlTable> place, Dictionary<IOrmEntityType, SqlTable> primary)
+    // A table has the rows of one class. A further class has to be a part of the same rows: its key refers to them.
+    private static void EnsureOneRow(IReadOnlyList<SqlTable> place)
     {
-        // Classes that inherit the same reference compete for the same part of the row.
-        var parts = place.ToLookup(table => table.SharedKey);
-        foreach (var part in parts)
+        string name = place[0].Name;
+        if (place.Count > 1 && place.FirstOrDefault(table => table.IsSecond) is { } second)
         {
-            // Giving two halves of a single row different discriminators would force them into separate rows.
-            foreach (var key in part.SelectMany(table => table.ForeignKeys))
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitTableShared,
+                second.Entity!.Type.Name, second.Name, place.First(table => table != second).Entity!.Type.Name));
+        }
+
+        SqlTable[] owners = [.. place.Where(table => table.SharedKey is null)];
+        if (owners.Length == 0)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowWithoutOwner,
+                place[0].Entity!.Type.Name, place[1].Entity!.Type.Name, name));
+        }
+
+        foreach (var key in owners.SelectMany(table => table.ForeignKeys))
+        {
+            var source = key.Navigation.Source;
+            var target = key.Navigation.Target;
+            if (!key.Navigation.Inverse.IsCollection && source != target && owners.Contains(key.Table)
+                && source.Key.Count == 1 && key.Table.Key is [var id])
             {
-                var source = key.Navigation.Source;
-                var target = key.Navigation.Target;
-                if (!key.Navigation.Inverse.IsCollection && source != target && part.Contains(key.Table)
-                    && source.BaseType is null && target.BaseType is null && source.Key.Count == 1 && key.Table.Key is [var id]
-                    && GetDiscriminator(source, out _) is null && GetDiscriminator(target, out _) is null)
-                {
-                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowNotShared,
-                        source.Type.Name, target.Type.Name, place.Key, id));
-                }
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowNotShared,
+                    source.Type.Name, target.Type.Name, name, id));
+            }
+        }
+
+        EnsureOneEntity(name, owners.Select(table => table.Entity!));
+        Dictionary<string, SqlTable> columns = new(StringComparer.OrdinalIgnoreCase);
+        foreach (SqlTable table in place)
+        {
+            if (!table.Key.SequenceEqual(owners[0].Key, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowKeyDiffers,
+                    owners[0].Entity!.Type.Name, table.Entity!.Type.Name, name, owners[0].Key[0], table.Key[0]));
             }
 
-            EnsureDiscriminators(place.Key, part.Select(table => table.Entity!), StoredName, StringComparer.OrdinalIgnoreCase);
-            if (part.Key is not { } reference)
+            foreach (string column in table.Values.Select(value => value.Name).Concat(table.ForeignKeys.Select(key => key.Column))
+                .Except(table.Key, StringComparer.OrdinalIgnoreCase))
             {
-                continue;
-            }
-
-            // Both parts of a row read one value from a shared discriminator column.
-            var other = parts[primary[reference.Target].SharedKey].SelectMany(table => table.Values)
-                .Where(column => column.DiscriminatorValue is not null)
-                .ToLookup(column => column.Name, column => column.DiscriminatorValue, StringComparer.OrdinalIgnoreCase);
-            foreach (var table in part)
-            {
-                if (table.Values.FirstOrDefault(column => column.DiscriminatorValue is not null) is { } kind
-                    && other.Contains(kind.Name) && !other[kind.Name].Contains(kind.DiscriminatorValue))
+                if (!columns.TryAdd(column, table))
                 {
-                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowDiscriminatorDiffers,
-                        table.Entity!.Type.Name, reference.Target.Type.Name, kind.DiscriminatorValue, kind.Name));
+                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowColumnRepeated,
+                        columns[column].Entity!.Type.Name, table.Entity!.Type.Name, column, name));
                 }
             }
         }

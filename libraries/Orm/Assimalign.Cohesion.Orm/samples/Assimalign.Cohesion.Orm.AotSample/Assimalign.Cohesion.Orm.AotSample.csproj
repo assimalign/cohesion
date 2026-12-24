@@ -3,8 +3,8 @@
 		<RootNamespace>Assimalign.Cohesion.Orm.AotSample</RootNamespace>
 		<!--
 		    The NativeAOT guard for the Orm family. It maps the same [OrmEntity] classes to SQL, Graph
-		    and Documents, a cart to Key-Value, and notifications written from models to all four, each
-		    kind with its discriminator. It converts a model to its entity and back, checks each layout
+		    and Documents, a cart to Key-Value, and notifications written from models to one collection,
+		    each kind with its discriminator. It converts a model to its entity and back, checks each layout
 		    and makes the builders refuse incomplete models. That runs what trimming could break: the
 		    members and casts the source generator wrote, the property selectors, the operators in
 		    filters, and the message resources. It prints one line per check and exits 1 when any fails,

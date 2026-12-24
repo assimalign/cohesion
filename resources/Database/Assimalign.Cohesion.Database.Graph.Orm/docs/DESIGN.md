@@ -59,25 +59,19 @@ A property that repeats the key of the other node, such as `CourseId` beside `Co
 as it is in SQL and Documents. It is stored in the node beside the edge, and nothing keeps the two equal. Setting only
 the `CourseId` creates no edge.
 
-### A property tells the classes of one label apart
+### A label holds one class
 
-Several node classes can have one label. They need [a
-discriminator](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#several-classes-in-one-place-need-a-discriminator), and it
-is a property of the node, as in every other database.
-
-- **Why not a second label.** Reading `:Email` is faster than reading `:Notification` with a `kind`. But a graph type,
-  which is how a schema declares the graph, allows a second label only for an abstract base class, and it refuses edges
-  to one (`CG03011`). A property works with every schema.
-- **An edge class has none.** Its name tells it apart, and so do its ends.
+Two node classes with one label are refused, because nothing would tell their nodes apart. A class that derives from
+another entity has a label and edges of its own. A second label for each class would not help: a graph type, which is how
+a schema declares the graph, allows one only for an abstract base class, and it refuses edges to that one (`CG03011`).
 
 ## What the builder refuses
 
 - An edge without a `From` or a `To` end.
 - An edge class with another relationship.
 - A node whose key contains a reference.
-- Two edges with one name that run from the same node class to the same node class. The message asks for `ToEdge`. A
-  node of a derived class counts as one of its base too, because its objects have the edges of both.
-- Node classes with one label that do not tell their nodes apart, and a node class that derives from an edge class.
+- Two edges with one name that run from the same node class to the same node class. The message asks for `ToEdge`.
+- Two node classes with one label.
 - Two values of one node or of one edge with the same property name. Case counts.
 
 One edge name between other nodes, or in the other direction, is allowed, because the ends tell the edges apart.
@@ -95,13 +89,6 @@ worked. The next step has to know this:
   four properties each worked, and one of 15,000 failed.
 - **It has no type for a `Guid` or a date.** Both have to be stored as text whose order is the order of the
   values.
-
-A label with several classes was tried in the same way (2026-12-23):
-
-- **An `Add` sets the discriminator in `ON CREATE`**, and not in the braces of the `MERGE`. There it created a second
-  node with the same key. For an update and a removal it belongs in the braces.
-- **The key comes before the discriminator** in a condition. The other way around the engine used the index of the
-  discriminator and took twenty times as long.
 
 ## Not here yet
 

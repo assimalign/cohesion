@@ -46,8 +46,8 @@ public sealed class SqlRelationshipBuilder
     /// By default the reference is the stored property named after the relationship or the related entity,
     /// or else a column of its own named after the relationship. The name of a direct stored property
     /// selects that property's column, even when it has been renamed. Property names are matched without regard to case.
-    /// Two classes in a one-to-one relationship in the same table share a row and need no discriminator
-    /// when the key of one is the foreign key to the other, as in <c>HasForeignKey&lt;ProfileEntity&gt;("Id")</c>.
+    /// Two classes in a one-to-one relationship can share the rows of one table when the key of one is the foreign key
+    /// to the other, as in <c>HasForeignKey&lt;ProfileEntity&gt;("Id")</c>.
     /// See <see cref="OrmRelationshipBuilder{TEntity, TRelated, TRelationship}.WithOne"/> for how the build chooses the dependent class.
     /// </remarks>
     /// <typeparam name="TDependent">The class that holds the reference.</typeparam>

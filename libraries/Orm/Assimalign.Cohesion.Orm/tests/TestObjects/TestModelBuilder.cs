@@ -6,6 +6,14 @@ namespace Assimalign.Cohesion.Orm.Tests;
 
 internal sealed class TestModelBuilder : OrmModelBuilder
 {
+    private readonly bool _storesDerivedWithBase;
+
+    public TestModelBuilder(bool storesDerivedWithBase = false)
+        : base(storesDerivedWithBase)
+    {
+        _storesDerivedWithBase = storesDerivedWithBase;
+    }
+
     public List<IOrmModel> ModelsDuringBuild { get; } = [];
 
     public OrmEntityBuilder<TEntity, Action<string, Type?>> Entity<TEntity>(Action<OrmEntityBuilder<TEntity, Action<string, Type?>>>? configure = null)
@@ -21,8 +29,6 @@ internal sealed class TestModelBuilder : OrmModelBuilder
     }
 
     public List<(IOrmEntityType Entity, IReadOnlyList<IOrmTypeMember> Declared)> Keys { get; } = [];
-
-    public static IOrmTypeMember? Discriminator(IOrmEntityType entity, out object? value) => GetDiscriminator(entity, out value);
 
     /// <summary>
     /// Exposes the database naming convention for tests of inherited names.
@@ -44,23 +50,21 @@ internal sealed class TestModelBuilder : OrmModelBuilder
     protected override IOrmModel CreateModel(IOrmModel model)
     {
         ModelsDuringBuild.AddRange(model.Types.Select(type => type.Model));
-        string StoredName(IOrmTypeMember member) => GetName(member) ?? $"by convention: {member.Name}";
-
         Dictionary<object, string> names = [];
         foreach (IOrmEntityType entity in model.Entities)
         {
             names.Add(entity, GetName(entity, name => $"by convention: {name}"));
             foreach (IOrmTypeMember value in entity.Values)
             {
-                names.TryAdd(value, StoredName(value));
+                names.TryAdd(value, GetName(value) ?? $"by convention: {value.Name}");
             }
 
             EnsureUniqueNames(entity, entity.Values, value => names[value], StringComparer.Ordinal);
         }
 
-        foreach (var place in model.Entities.GroupBy(entity => names[entity]))
+        foreach (var place in model.Entities.Where(_ => !_storesDerivedWithBase).GroupBy(entity => names[entity]))
         {
-            EnsureDiscriminators(place.Key, place, StoredName, StringComparer.Ordinal);
+            EnsureOneEntity(place.Key, place);
         }
 
         foreach (IOrmEntityNavigation relationship in model.Relationships)

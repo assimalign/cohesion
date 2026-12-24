@@ -21,10 +21,13 @@ namespace Assimalign.Cohesion.Database.Documents.Orm;
 /// </remarks>
 public sealed class DocumentModelBuilder : OrmModelBuilder
 {
+    private readonly Dictionary<IOrmEntityType, (string Name, object Value)> _discriminators = [];
+
     /// <summary>
     /// Initializes a builder for document collections and reference fields.
     /// </summary>
     public DocumentModelBuilder()
+        : base(storesDerivedWithBase: true)
     {
     }
 
@@ -35,7 +38,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
     /// <typeparam name="TEntity">The entity class.</typeparam>
     /// <param name="configure">Optional declarations for the key, discriminator, values and relationships.</param>
     /// <exception cref="InvalidOperationException">The entity is already declared, a base class is declared late, an inherited property is missing or has a different type, or the model is built.</exception>
-    public void Collection<TEntity>(Action<OrmEntityBuilder<TEntity, DocumentReferenceBuilder>>? configure = null)
+    public void Collection<TEntity>(Action<DocumentCollectionBuilder<TEntity>>? configure = null)
         where TEntity : class, IOrmEntity<TEntity>
         => AddCollection(name: null, configure);
 
@@ -45,7 +48,8 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
     /// <remarks>
     /// A class with a name of its own is stored apart from its base and declares its own key and relationships.
     /// Leave the name out or repeat the name given to the base to store both in one place.
-    /// Several classes can share a name. Each concrete class then needs <c>HasDiscriminator</c>.
+    /// Several classes can share a name. Each concrete class then needs
+    /// <see cref="DocumentCollectionBuilder{TEntity}.HasDiscriminator"/>.
     /// </remarks>
     /// <typeparam name="TEntity">The entity class.</typeparam>
     /// <param name="name">The collection name in the database.</param>
@@ -53,7 +57,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="ArgumentException">The name is empty or white space.</exception>
     /// <exception cref="InvalidOperationException">The entity is already declared, a base class is declared late, an inherited property is missing or has a different type, or the model is built.</exception>
-    public void Collection<TEntity>(string name, Action<OrmEntityBuilder<TEntity, DocumentReferenceBuilder>>? configure = null)
+    public void Collection<TEntity>(string name, Action<DocumentCollectionBuilder<TEntity>>? configure = null)
         where TEntity : class, IOrmEntity<TEntity>
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -66,20 +70,16 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
     /// <param name="model">The validated model of classes and relationships.</param>
     /// <returns>The model with document collections and reference fields.</returns>
     /// <exception cref="InvalidOperationException">A field name conflicts with a value, a reference or a nested object,
-    /// the key names a field twice, or the collection cannot distinguish its entities.</exception>
+    /// the key names a field twice, a discriminator is invalid, or the collection cannot distinguish its entities.</exception>
     protected override IOrmModel CreateModel(IOrmModel model)
     {
-        string StoredName(IOrmTypeMember value) => GetName(value) ?? ToCamelCase(value.Name);
-
         List<DocumentCollection> collections = [];
         foreach (IOrmEntityType entity in model.Entities)
         {
             string name = GetName(entity, type => PluralName.Get(ToCamelCase(type)));
-            IOrmTypeMember? discriminator = GetDiscriminator(entity, out object? value);
-            var members = discriminator is null ? entity.Values : entity.Values.Union([discriminator]);
-            EnsureUniqueNames(entity, members, StoredName, StringComparer.Ordinal);
-            List<DocumentField> fields = [.. members.Select(member => new DocumentField(member, StoredName(member),
-                DiscriminatorValue: member == discriminator ? value : null))];
+            EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
+            List<DocumentField> fields = [.. entity.Values.Select(member => new DocumentField(member, StoredName(member)))];
+            AddDiscriminator(entity, fields);
 
             // Only the declaring document holds the array of keys in a many-to-many relationship.
             Dictionary<string, IOrmEntityNavigation> references = new(StringComparer.Ordinal);
@@ -105,18 +105,18 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
                 {
                     fields.Add(new DocumentField(reference, field, reference));
                 }
-                else if (!entity.Values.Contains(fields[index].Member))
+                else if (fields[index].Member is not { } value)
                 {
                     throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorIsReference,
                         field, name, Describe(relationship)));
                 }
-                else if (ReferenceValue.CanHold(reference, fields[index].Member, out var mismatch))
+                else if (ReferenceValue.CanHold(reference, value, out var mismatch))
                 {
                     fields[index] = fields[index] with { Reference = reference };
                 }
                 else
                 {
-                    string member = $"{entity.Type.Name}.{fields[index].Member.Name}";
+                    string member = $"{entity.Type.Name}.{value.Name}";
                     if (mismatch is { } types)
                     {
                         throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ReferenceTypeDiffers,
@@ -136,7 +136,7 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
                 {
                     string member = field.Member is IOrmEntityNavigation
                         ? Describe(references[field.Name])
-                        : $"{entity.Type.Name}.{field.Member.Name}";
+                        : $"{entity.Type.Name}.{field.Member?.Name ?? field.Name}";
                     throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.FieldIsObject,
                         member, field.Name, entity.Type.Name));
                 }
@@ -154,20 +154,84 @@ public sealed class DocumentModelBuilder : OrmModelBuilder
 
         foreach (var place in collections.GroupBy(collection => collection.Name))
         {
-            EnsureDiscriminators(place.Key, place.Select(collection => collection.Entity), StoredName, StringComparer.Ordinal);
+            DocumentCollection.EnsureDistinct([.. place], model.Entities);
         }
 
         return new DocumentModel(model, collections.AsReadOnly());
+    }
+
+    internal void SetDiscriminator(IOrmEntityType entity, string name, object value)
+    {
+        EnsureNotBuilt();
+        _discriminators[entity] = (name, value);
     }
 
     private static string Describe(IOrmEntityNavigation navigation) => $"{navigation.Source.Type.Name}.{navigation.Name}";
 
     private static string ToCamelCase(string path) => string.Join('.', path.Split('.').Select(JsonNamingPolicy.CamelCase.ConvertName));
 
-    private void AddCollection<TEntity>(string? name, Action<OrmEntityBuilder<TEntity, DocumentReferenceBuilder>>? configure)
+    private string StoredName(IOrmTypeMember value) => GetName(value) ?? ToCamelCase(value.Name);
+
+    // Marks the property that holds the discriminator, or adds a field of its own beside the properties.
+    private void AddDiscriminator(IOrmEntityType entity, List<DocumentField> fields)
+    {
+        if (!_discriminators.TryGetValue(entity, out var discriminator))
+        {
+            return;
+        }
+
+        IOrmEntityType root = entity;
+        while (root.BaseType is { } parent)
+        {
+            root = parent;
+        }
+
+        // Objects of every class stored together are told apart by the same field, so the topmost class has to have it.
+        if (FindProperty(root) is not { } property)
+        {
+            if (FindProperty(entity) is { } derived)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorOnDerived,
+                    entity.Type.Name, derived.Name, root.Type.Name));
+            }
+
+            if (fields.Find(field => field.Name == discriminator.Name) is { Member: { } other })
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorNameTaken,
+                    entity.Type.Name, other.Name, discriminator.Name));
+            }
+
+            fields.Add(new DocumentField(null, discriminator.Name, DiscriminatorValue: discriminator.Value));
+            return;
+        }
+
+        if (root.Key is [var key] && key == property)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorIsKey, root.Type.Name, property.Name));
+        }
+
+        Type stored = ((IOrmScalarType)property.Type).StoredType;
+        if (discriminator.Value.GetType() != stored)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorMemberDiffers,
+                entity.Type.Name, property.Name, stored.Name, discriminator.Value, discriminator.Value.GetType().Name));
+        }
+
+        int index = fields.FindIndex(field => field.Member == property);
+        fields[index] = fields[index] with { DiscriminatorValue = discriminator.Value };
+
+        IOrmTypeMember? FindProperty(IOrmEntityType type)
+        {
+            var direct = type.Values.Where(value => !value.Name.Contains('.'));
+            return direct.FirstOrDefault(value => discriminator.Name.Equals(value.Name, StringComparison.OrdinalIgnoreCase))
+                ?? direct.FirstOrDefault(value => discriminator.Name.Equals(GetName(value), StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private void AddCollection<TEntity>(string? name, Action<DocumentCollectionBuilder<TEntity>>? configure)
         where TEntity : class, IOrmEntity<TEntity>
     {
-        OrmEntityBuilder<TEntity, DocumentReferenceBuilder> collection = new(this, name, (navigation, setName) => new DocumentReferenceBuilder(navigation, setName));
+        DocumentCollectionBuilder<TEntity> collection = new(this, name);
         configure?.Invoke(collection);
     }
 }

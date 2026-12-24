@@ -6,8 +6,7 @@
 public interface IOrmTypeMember
 {
     /// <summary>
-    /// Gets the property name, the path of a flattened value, the name given to <c>HasDiscriminator</c> when no
-    /// property holds the discriminator, or the target name of a navigation without a property.
+    /// Gets the property name, the path of a flattened value or the target name of a navigation without a property.
     /// </summary>
     string Name { get; }
 
