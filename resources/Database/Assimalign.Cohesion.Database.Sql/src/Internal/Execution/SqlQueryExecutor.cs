@@ -95,14 +95,14 @@ internal sealed partial class SqlQueryExecutor
             if (copy.Query is null) { return ExecuteCopyAsync(copy, statement, destination, cancellationToken); }
         }
         var definitions = session?.CurrentTransaction?.ReplacementDefinitions ?? _definitions;
-        if (request.Statement.SqlExpression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression or SqlCopyToExpression)
+        if (request.Statement.SqlExpression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression or SqlCopyToExpression or SqlCreateTableAsExpression)
         { definitions = definitions.ForStatement(); }
         var functions = definitions.CaptureFunctions(out var valueSpillMode);
         BeforePlan?.Invoke(request);
         SqlPlanCache.Key key = default;
         SqlPlanCache.Binding? binding = null;
         if (cache is not null && request.Statement.SqlExpression is SqlSelectExpression select &&
-            cache.TryKey(select, parameters, _catalog, functions, statement, out key))
+            cache.TryKey(select, parameters, _catalog, functions, statement, out key) && definitions.RetiredImage is null)
         {
             if (cache.Find(key, _catalog) is { } entry && _catalog.BindingGeneration == key.Generation)
             {

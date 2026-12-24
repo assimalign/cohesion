@@ -130,6 +130,12 @@ public sealed class SqlBindingConcurrencyTests
             await using var third = await database.CreateSessionAsync(CancellationToken.None);
             await QueryAsync(first, "CREATE FUNCTION review_sql(p TEXT) RETURNS INTEGER IMMUTABLE RETURN review_gate(1)");
             await CreateUnboundTableAsync(database, "cold", function);
+            if (binding == "refresh")
+            {
+                // Leave a real load pending so these callers compete to prepare its default body.
+                await database.Catalog.CreateDomainAsync(new SqlCatalogDomain("fresh", "INTEGER", null, false,
+                    null, null, [], DatabaseObjectOwner.Adhoc, null), CancellationToken.None);
+            }
             string sql = binding switch
             {
                 "refresh" => "SELECT review_sql('a') FROM INFORMATION_SCHEMA.TABLES",

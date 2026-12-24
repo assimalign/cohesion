@@ -190,10 +190,10 @@ public sealed partial class SqlTableRewriteTests
         await ExecAsync(session, "ALTER TABLE t ADD COLUMN n INT", timeout.Token);
 
         // Act
-        var failure = await Should.ThrowAsync<SqlCatalogException>(() => database.RewriteTableAsync(previous, timeout.Token).AsTask());
+        var failure = await Should.ThrowAsync<SqlDefinitionChangedException>(() => database.RewriteTableAsync(previous, timeout.Token).AsTask());
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04064");
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04006");
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         await database.RewriteTableAsync(Table(database), timeout.Token);
     }

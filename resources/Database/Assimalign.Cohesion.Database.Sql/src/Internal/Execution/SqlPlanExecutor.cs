@@ -1190,6 +1190,7 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch when (!applyStarted && !_storage.IsOffline)
         {
             // Unwritten failures release even the retained wait grants. Previous
@@ -1751,10 +1752,9 @@ internal sealed partial class SqlPlanExecutor
     /// <remarks>
     /// <para>
     /// The statement takes the table's Exclusive lock, so in-flight row writers finish
-    /// first and later ones see the new definition (a writer bound to the old one fails
-    /// with "changed while the statement was waiting"), and the constraint checks read
-    /// a stable definition. It takes the gate only for the catalog bracket and scans
-    /// no rows, so the work is O(1) in the table's size.
+    /// first. A writer waiting with the old definition replans after the grant. The
+    /// constraint checks read a stable definition. The statement takes the gate only
+    /// for the catalog bracket and scans no rows, so the work is O(1) in the table's size.
     /// </para>
     /// <para>
     /// The one durable step is the catalog commit. A crash before it leaves the old
@@ -1982,8 +1982,7 @@ internal sealed partial class SqlPlanExecutor
                 if (table.FindColumn(name) is null ||
                     planned.GetPhysicalOrdinal(FindColumnOrdinal(planned, name)) != table.GetPhysicalOrdinal(FindColumnOrdinal(table, name)))
                 {
-                    throw new SqlExecutionException(SqlExecutionException.SerializationFailureCode, string.Format(CultureInfo.CurrentCulture,
-                        ErrorMessages.SqlCatalogRenameCoreAsyncSqlCatalog, table.Schema, table.Name));
+                    throw new SqlDefinitionChangedException(table);
                 }
             }
         }
@@ -2105,7 +2104,7 @@ internal sealed partial class SqlPlanExecutor
     {
         if (!_catalog.TryGetTable(expected.Schema, expected.Name, out SqlCatalogTable current))
         {
-            throw new SqlExecutionException(SqlExecutionException.UndefinedTableCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.TableMissing, expected.Schema, expected.Name));
+            throw new SqlDefinitionChangedException(expected);
         }
 
         return current;
@@ -2117,8 +2116,7 @@ internal sealed partial class SqlPlanExecutor
         // drop/recreate during the wait must never authorize changes to the new object.
         if (expected.ObjectId != current.ObjectId)
         {
-            throw new SqlExecutionException(SqlExecutionException.SerializationFailureCode,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.TableIdentityReplaced, expected.Schema, expected.Name));
+            throw new SqlDefinitionChangedException(expected);
         }
     }
 

@@ -50,9 +50,10 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// a <c>COMMIT</c> of a transaction the kernel ended rolls it back and throws <c>CS04005</c>.
 /// </para>
 /// <para>
-/// A target table definition changed during a lock wait invalidates the bound statement plan.
-/// Execution throws <see cref="DatabaseTransactionAbortedException"/> with diagnostic
-/// <c>CS04006</c>; retry in a fresh transaction. Adjacent FK changes rebuild before row reads.
+/// A changed definition during a lock wait causes the engine to replan the statement.
+/// If the transaction's snapshot still requires a replaced table, execution throws
+/// <see cref="DatabaseTransactionAbortedException"/> with <c>CS04006</c>. The transaction
+/// remains usable. Run that statement in a new transaction.
 /// </para>
 /// <para>
 /// <b>Shape (concrete-types plan, phase 4, #1260).</b> A public sealed leaf of the root's language
@@ -84,6 +85,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     // configures only the current block, never the session or a pooled connection's default.
     private readonly IsolationLevel _isolationLevel = IsolationLevel.Snapshot;
     private SqlStatementMetrics? _lastStatementMetrics;
+    private (ulong Definition, ulong Storage)? _failedGeneration;
     private TimeSpan? _statementTimeout;
     private CancellationTokenSource? _statementTimer;
     private CancellationToken _statementCallerToken;
@@ -376,6 +378,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         // before it runs leaves the previous statement's, which never classify this one.
         var previousMetrics = _lastStatementMetrics;
         long readerEpoch = EnterStatementExecution(request);
+        _failedGeneration = null;
         try
         {
             if (IsSelfCommitting(request) && CurrentTransaction is null)
@@ -396,7 +399,15 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 admission.GetAwaiter().GetResult();
             }
             using var ddl = EnterDdlStatement(request);
-            return await ExecuteStatementAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false);
+            while (true)
+            {
+                try { return await ExecuteStatementAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false); }
+                catch (SqlDefinitionChangedException) when ((!IsSelfCommitting(request) || CurrentTransaction is not null)
+                    && CanRebind(request, previousMetrics))
+                {
+                    PrepareRetry(cancellationToken);
+                }
+            }
         }
         catch (Exception exception) when (_database.TranslateFailure(exception, selfCommitted: SelfCommitted(request, previousMetrics)) is var translated
             && !ReferenceEquals(translated, exception))
@@ -577,7 +588,32 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private async ValueTask<DatabaseResult> ExecuteMetadataStatementAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt)
     {
         using var metadata = await EnterMetadataStatementAsync(request, cancellationToken).ConfigureAwait(false);
-        return await ExecuteStatementCoreAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false);
+        var previousMetrics = _lastStatementMetrics;
+        while (true)
+        {
+            try { return await ExecuteStatementCoreAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false); }
+            catch (SqlDefinitionChangedException) when (CanRebind(request, previousMetrics))
+            {
+                PrepareRetry(cancellationToken);
+            }
+        }
+    }
+
+    private bool CanRebind(SqlQueryRequest request, SqlStatementMetrics? previousMetrics)
+    {
+        if (SelfCommitted(request, previousMetrics)) { return false; }
+        // Twice in the same catalog means the transaction still sees a retired owner.
+        var generation = _database.Catalog.BindingGeneration;
+        if (_failedGeneration == generation) { return false; }
+        _failedGeneration = generation;
+        return true;
+    }
+
+    private void PrepareRetry(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ReleaseStatementResources(_lastStatementMetrics);
+        ResultPreparation?.Reset();
     }
 
     private static bool IsDefinition(SqlQueryRequest request)
@@ -683,6 +719,8 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
 
             try
             {
+                if (transaction.ReplacementDefinitions?.RetiredImage is not null)
+                { throw new SqlExecutionException(SqlExecutionException.SerializationFailureCode, ErrorMessages.FunctionReplacementConflict); }
                 await transaction.StartDataStatementAsync().ConfigureAwait(false);
                 // Fence the transaction before any definition work, including
                 // staged function replacements and refused DDL attempts.
@@ -892,6 +930,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 .Stage(_coordinator, cancellationToken);
             return result;
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch
         {
             if (!_database.IsOffline && transaction.Context.State == TransactionState.Active &&
@@ -925,6 +964,12 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             { return await RefuseEndedReadAsync(result, transaction.CreateStatementRefusal()).ConfigureAwait(false); }
             await _coordinator.ReleaseSavepointAsync(context, marker).ConfigureAwait(false);
             return result;
+        }
+        catch (SqlDefinitionChangedException) when (context.State == TransactionState.Active && !_database.IsOffline)
+        {
+            // The statement continues with another plan. Keep its row and table grants.
+            await _coordinator.ReleaseSavepointAsync(context, marker).ConfigureAwait(false);
+            throw;
         }
         catch
         {
@@ -967,14 +1012,14 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 ErrorMessages.ExplainAnalyzeSelectOnly, location: explain.Location);
         }
         var parameters = SqlQueryExecutor.NormalizeParameters(request.Parameters);
+        _database.Definitions.EnsureDefinitions(cancellationToken);
         var definitions = (CurrentTransaction?.ReplacementDefinitions ?? _database.Definitions).ForStatement();
-        definitions.EnsureDefinitions(cancellationToken);
         var functions = definitions.CaptureFunctions(out var valueSpillMode);
         var planner = new SqlPlanner(_database.Catalog, parameters, functions, cancellationToken, scope);
         try
         {
             using var jsonPlanning = SqlJsonPathExecution.BeginPlanning(scope.Metrics, _database.Definitions.StatementMemoryBudget, cancellationToken);
-            var plan = planner.Plan(explain.Statement, scope.Snapshot, expressionNestingLimit: _parserOptions.ExpressionNestingLimit);
+            var plan = planner.Plan(explain.Statement, scope.Snapshot, out _, _parserOptions.ExpressionNestingLimit, definitions);
             var sequenceUsage = plan.SequenceUsage;
             if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
             var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, definitions, valueSpillMode, planner.UsesSqlFunctions && definitions.HasQueryFunctions);

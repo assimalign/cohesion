@@ -224,7 +224,7 @@ internal sealed partial class SqlCatalog
         {
             ThrowIfOffline(); cancellationToken.ThrowIfCancellationRequested();
             var slot = GetSlot(expected.Schema, expected.Name);
-            if (!ReferenceEquals(slot.Table, expected)) { throw new SqlCatalogException("CS04064", ErrorMessages.SequenceChanged); }
+            if (!ReferenceEquals(slot.Table, expected)) { throw new SqlDefinitionChangedException(expected); }
             ValidateColumns(updated.Schema, updated.Name, updated.Columns, updated.PrimaryKeyColumns);
             Write(unchecked((long)expected.ObjectId), cancellationToken, transaction =>
             {

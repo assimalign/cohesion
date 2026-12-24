@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,8 +7,8 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Client;
-using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -20,12 +19,12 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection("SQL execution diagnostic interleavings")]
 public sealed class SqlExecutionDiagnosticInterleavingTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - DDL: a replaced table is retryable locally and over the wire (#1653)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - DDL: a replaced table is rebound locally and over the wire (#1653)")]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task ExecuteAsync_TableReplacedDuringLockWait_ShouldCarrySerializationFailure(bool wire, bool rename)
+    public async Task ExecuteAsync_TableReplacedDuringLockWait_ShouldUseReplacement(bool wire, bool rename)
     {
         // Arrange: the lock-wait event orders replacement after binding and before execution resumes.
         await using var harness = await ServerTestHarness.StartAsync();
@@ -49,39 +48,36 @@ public sealed class SqlExecutionDiagnosticInterleavingTests
             var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             waits.Observed = written => { if (written.EventName == "LockWaitStart") { waiting.TrySetResult(); } };
             await database.Coordinator.LockManager.AcquireAsync(holder.Sequence, LockResource.Object(table.ObjectId), LockMode.Exclusive, TestTimeout.Token());
-            Task<IReadOnlyList<Diagnostic>> failed = CaptureAsync();
+            SqlCatalogTable replacement;
+            var pending = ExecuteAsync();
             try
             {
                 // Act
                 await waiting.Task.WaitAsync(TestTimeout.Token());
                 await database.Catalog.DropTableAsync("dbo", "replacement", TestTimeout.Token());
-                var replacement = await database.Catalog.CreateTableAsync("dbo", "replacement",
+                replacement = await database.Catalog.CreateTableAsync("dbo", "replacement",
                     [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32))], [], TestTimeout.Token());
                 replacement.ObjectId.ShouldNotBe(table.ObjectId);
             }
             finally { await database.Coordinator.RollbackAsync(holder, CancellationToken.None); }
 
             // Assert
-            var diagnostic = (await failed).ShouldHaveSingleItem();
-            diagnostic.Code.ShouldBe("CS04064");
-            diagnostic.Start.ShouldBe(0);
-            diagnostic.End.ShouldBe(sql.Length);
-            database.Catalog.TryGetTable("dbo", "replacement", out _).ShouldBeTrue();
-            await database.Catalog.DropTableAsync("dbo", "replacement", TestTimeout.Token());
+            (await pending).ShouldBe(0);
+            if (wire) { connection.IsOpen.ShouldBeTrue(); }
+            database.Catalog.TryGetTable("dbo", "replacement", out _).ShouldBeFalse();
+            database.Catalog.TryGetTable("dbo", "renamed", out var renamed).ShouldBe(rename);
+            if (rename)
+            {
+                renamed.ObjectId.ShouldBe(replacement.ObjectId);
+                await database.Catalog.DropTableAsync("dbo", "renamed", TestTimeout.Token());
+            }
             replacements++;
             elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(30));
         } while (elapsed.Elapsed < TimeSpan.FromSeconds(1) || replacements < 2);
         replacements.ShouldBeGreaterThanOrEqualTo(2);
 
-        async Task<IReadOnlyList<Diagnostic>> CaptureAsync()
-        {
-            if (wire)
-            {
-                var error = await Should.ThrowAsync<SqlClientException>(async () => await connection.ExecuteAsync(sql, cancellationToken: TestTimeout.Token()));
-                error.ConnectionUsable.ShouldBeTrue();
-                return error.Diagnostics;
-            }
-            return (await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: TestTimeout.Token()))).Diagnostics;
-        }
+        async Task<long> ExecuteAsync() => wire
+            ? await connection.ExecuteAsync(sql, cancellationToken: TestTimeout.Token())
+            : (await session.ExecuteAsync(sql, cancellationToken: TestTimeout.Token())).AffectedCount;
     }
 }

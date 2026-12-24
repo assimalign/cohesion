@@ -39,13 +39,13 @@ internal sealed class SqlSequenceExecution : IDisposable
     {
         var execution = Current;
         if (column.Identity is not null && execution is null)
-        { throw new SqlPlanningException("CS04067", ErrorMessages.SequenceChanged); }
+        { throw new SqlDefinitionChangedException(ErrorMessages.SequenceChanged, "CS04067"); }
         for (int index = 0; index < column.DefaultFunctionCalls.Count; index++)
         {
             string dependency = column.DefaultFunctionCalls[index];
             if (dependency.StartsWith("S:", StringComparison.Ordinal) && ulong.TryParse(dependency.AsSpan(2), out ulong id) &&
                 (execution is null || !execution.HasGrant(id)))
-            { throw new SqlPlanningException("CS04067", ErrorMessages.SequenceChanged); }
+            { throw new SqlDefinitionChangedException(ErrorMessages.SequenceChanged, "CS04067"); }
         }
     }
 
@@ -207,7 +207,7 @@ internal sealed class SqlSequenceExecution : IDisposable
         SqlCatalogSequence? sequence = null;
         for (int i = 0; i < _sequences.Count; i++)
         { var candidate = _sequences[i]; if (candidate.IsIdentity && candidate.OwnerTableId == tableId && string.Equals(candidate.OwnerColumn, column, StringComparison.OrdinalIgnoreCase)) { sequence = candidate; break; } }
-        if (sequence is null) { throw new SqlPlanningException("CS04067", ErrorMessages.SequenceChanged); }
+        if (sequence is null) { throw new SqlDefinitionChangedException(ErrorMessages.SequenceChanged, "CS04067"); }
         long value = _catalog.AllocateSequence(sequence.ObjectId, _cancellationToken);
         _session.Values[sequence.ObjectId] = value;
         _session.Last = sequence.ObjectId;

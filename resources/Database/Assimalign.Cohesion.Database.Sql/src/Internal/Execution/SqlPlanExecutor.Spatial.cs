@@ -170,7 +170,7 @@ internal sealed partial class SqlPlanExecutor
                     { return Exact("invalid or NULL use_spheroid"); }
                 }
             }
-            catch (DatabaseException) { return Exact("invalid spatial argument"); }
+            catch (DatabaseException failure) when (failure is not SqlDefinitionChangedException) { return Exact("invalid spatial argument"); }
             catch (ArithmeticException) { return Exact("numeric argument out of range"); }
 
             var grid = SqlSpatialIndex.Grid(spatial, column);

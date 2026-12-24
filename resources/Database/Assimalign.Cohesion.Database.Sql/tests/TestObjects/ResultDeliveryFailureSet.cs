@@ -46,6 +46,7 @@ internal sealed class ResultDeliveryFailureSet : DatabaseResultSet
         }
         if (_failure == "delivery") { throw DatabaseException.CreateEngineFailure("CS05045", "Injected uncoded failure."); }
         if (_failure == "uncoded") { throw new DatabaseTypeException("Injected uncoded failure."); }
+        if (_failure == "definition") { throw new SqlDefinitionChangedException("Injected definition change."); }
         if (_failure == "dispose") { yield break; }
         RowsVisited++;
         yield return new SqlMaterializedRow([_failure switch

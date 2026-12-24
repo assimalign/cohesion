@@ -122,7 +122,7 @@ public sealed class SqlFunctionIndexTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - A writer planned before replacement should never insert using a stale partial predicate")]
-    public async Task ExecuteAsync_ReplacedWhileReadingInsertSource_ShouldRefuseStaleIndexMaintenance()
+    public async Task ExecuteAsync_ReplacedWhileReadingInsertSource_ShouldMaintainCurrentPredicate()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -159,10 +159,8 @@ public sealed class SqlFunctionIndexTests
         finally { resume.Set(); }
 
         // Assert
-        var failure = await Should.ThrowAsync<DatabaseException>(() => inserting.WaitAsync(timeout.Token));
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04064");
-        (await RowsAsync(writer, "SELECT k FROM scores")).ShouldBeEmpty();
-        await ExecuteAsync(writer, "INSERT INTO scores VALUES(10,0)");
+        (await inserting.WaitAsync(timeout.Token)).AffectedCount.ShouldBe(1);
+        (await RowsAsync(writer, "SELECT k,n FROM scores")).ShouldHaveSingleItem().ShouldBe(new object?[] { 10, 0 });
         await SqlConstraintAssertions.ThrowAsync(() => ExecuteAsync(writer, "INSERT INTO scores VALUES(10,1)"));
     }
 }

@@ -23,8 +23,12 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken token, SqlDatabaseSession? owner, Location? location)
     {
         var previous = _functionExecution.Value;
-        statement.CaptureCatalogSnapshot(_catalog);
-        var tables = _catalog.CaptureTruncateReadSnapshot(statement.Snapshot) ?? statement.RequireCatalogSnapshot();
+        // Read the catalog first. If publication intervened, the bindings now have their
+        // own image. A transaction's BEGIN image serves only its system relations.
+        var current = _catalog.CaptureSnapshot();
+        var basis = _definitions.RetiredImage ?? current;
+        statement.Metrics.CatalogSnapshot ??= basis;
+        var tables = _catalog.CaptureTruncateReadSnapshot(statement.Snapshot, basis)!;
         var image = new SqlPlanner.ViewImage(tables, new SqlBindingEntry<SqlFunctionEnvironment>(_definitions.Functions));
         _functionExecution.Value = new FunctionExecution(this, statement, image, new());
         try

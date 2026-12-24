@@ -371,6 +371,7 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch when (!applying && !_storage.IsOffline)
         {
             locks.ReleaseSince(initialMark);

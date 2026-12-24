@@ -29,7 +29,7 @@ internal sealed partial class SqlPlanExecutor
             }
             return await CompleteAsync(0).ConfigureAwait(false);
         }
-        if (plan.Source is null) { throw new SqlCatalogException("CS04064", ErrorMessages.TableAsTargetChanged); }
+        if (plan.Source is null) { throw new SqlDefinitionChangedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementTableChanged, plan.Schema, plan.Name)); }
 
         // Lock/latch order: session DDL admission -> metadata lease -> reserved owner X
         // -> coordinator apply gate -> data page latches. Take the catalog writer for

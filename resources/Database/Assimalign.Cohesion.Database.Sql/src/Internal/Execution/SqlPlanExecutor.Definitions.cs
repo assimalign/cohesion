@@ -67,7 +67,7 @@ internal sealed partial class SqlPlanExecutor
                     var replacement = updated == current ? type : new SqlCatalogDomain(type.Name, "ENUM", null, false, null, null,
                         [], type.Owner, type.OwningSchema) { Enum = updated };
                     var candidate = _definitions.PrepareEnum(type, replacement, cancellationToken);
-                    await SelfCommitAsync(statement, _catalog.AlterEnumAsync(type, replacement, environment.Types.EnumBinding!, generation, statement.ScriptReceipt,
+                    await SelfCommitAsync(statement, _catalog.AlterEnumAsync(type, replacement, generation, statement.ScriptReceipt,
                         () => _definitions.Publish(candidate), cancellationToken)).ConfigureAwait(false);
                 }
                 return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);

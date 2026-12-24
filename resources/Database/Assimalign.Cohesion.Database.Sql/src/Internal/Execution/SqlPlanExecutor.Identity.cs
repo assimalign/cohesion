@@ -54,7 +54,7 @@ internal sealed partial class SqlPlanExecutor
         if (!_catalog.HasSequences) { return; }
         var owners = tables.Select(table => table.ObjectId).ToHashSet();
         if (_catalog.Sequences.Any(sequence => owners.Contains(sequence.OwnerTableId) && !grants.Contains(sequence.ObjectId)))
-        { throw new SqlPlanningException("CS04067", ErrorMessages.SequenceChanged); }
+        { throw new SqlDefinitionChangedException(ErrorMessages.SequenceChanged, "CS04067"); }
     }
 
     // Acquire owned sequence X grants by id, then table X. Catalog allocation

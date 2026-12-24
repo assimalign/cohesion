@@ -114,7 +114,7 @@ internal sealed partial class SqlPlanner
                 // stale writers before they can mutate a replacement owner.
                 if (expression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression or SqlCreateTableAsExpression)
                 {
-                    planner.UseTruncateSnapshot(snapshot);
+                    planner.UseTruncateSnapshot(snapshot, definitions);
                 }
                 using var nesting = new SqlFunctionNesting.PlanningScope(expressionNestingLimit);
                 bool insertSelect = expression is SqlInsertExpression { SelectSource: not null };

@@ -243,7 +243,7 @@ through identity type changes, bounded backfill refusal, hidden orphan names and
 and the intentional inclusion of identity generators in INFORMATION_SCHEMA.SEQUENCES with
 8/16/32/64-bit precision. Existing diagnostic identities and grammar remain unchanged.
 If a live FK action introduces an unplanned SET DEFAULT sequence dependency, execution
-returns retryable CS04067 (40001) before evaluating that default or mutating rows so the caller can replan.
+replans with the required sequence grant before evaluating the default or mutating rows.
 Ignored VALUES and MERGE INSERT inputs also convert unknown literals under CAST and report
 existing constant-fold failures before discard; typed numeric casts and volatile inputs
 remain unevaluated. The parser corpus retains these CAST forms for engine validation.
@@ -503,7 +503,7 @@ statement atomicity. Grammar, diagnostic transport and disk formats are unchange
 
 ## Parent replacement visibility (#1265)
 
-DIALECT.md records retryable FK probes by replacement ObjectId across renames. Empty input,
+DIALECT.md records FK probes of a replaced parent, by ObjectId across renames. Empty input,
 MATCH SIMPLE null keys and input-satisfied self-keys require no parent probe; read-committed
 ON CONFLICT uses refreshed probe visibility. Engine conformance cases exercise empty UPDATE,
 empty INSERT SELECT and all-null FK inserts across a retained parent rewrite. Grammar, AST,
@@ -1755,8 +1755,8 @@ comparison, distinct, LIKE and BETWEEN rungs still refuse chaining once at the s
 bind above COLLATE (gram.y:910), and NOT EXISTS resumes the ordinary NOT operand
 grammar before choosing the compact leaf. DIALECT.md specifies behavior.
 
-Concurrent FK catalog refresh is engine-owned. DIALECT records retryable CS04006
-for an invalidated target plan; adjacent definition changes rebuild before row reads.
+The engine refreshes adjacent FK definitions before row reads and replans a changed target.
+DIALECT describes CS04006 when a snapshot still requires a retired owner.
 
 ## Temporal text conformance (#1422)
 

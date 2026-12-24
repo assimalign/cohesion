@@ -51,6 +51,7 @@ internal sealed partial class SqlPlanExecutor
             }, durable: false, cancellationToken).ConfigureAwait(false);
         }
         catch (SqlCascadeLockRetry) { throw; } // arbitration owns release/restart
+        catch (SqlDefinitionChangedException) { throw; }
         catch when (!applying && !_storage.IsOffline)
         {
             statement.Coordinator.LockManager.ReleaseSince(initialMark);

@@ -315,10 +315,10 @@ public sealed class SqlCatalogSchedulingTests
                         () => catalog.Domains.Count == 0);
                 }
                 var updated = EnumType(["one", "two"]);
-                var binding = new SqlCatalog.EnumBinding();
+                var binding = new SqlBoundTableCache(catalog).ForStatement();
                 ulong generation = catalog.DdlGeneration;
-                return (() => catalog.AlterEnumAsync(initial, updated, binding, generation, null, static () => { }, token).AsTask(),
-                    () => catalog.Domains.Single() == updated && catalog.RetiredEnumImage(binding) is not null);
+                return (() => catalog.AlterEnumAsync(initial, updated, generation, null, static () => { }, token).AsTask(),
+                    () => catalog.Domains.Single() == updated && binding.RetiredImage is not null);
             case "begin-script":
                 return (() => catalog.BeginScriptAsync("seed", hash, 1, token).AsTask(), () => catalog.Scripts.Count == 1);
             case "complete-statement":

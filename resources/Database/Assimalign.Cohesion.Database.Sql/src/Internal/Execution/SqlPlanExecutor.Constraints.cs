@@ -387,9 +387,7 @@ internal sealed partial class SqlPlanExecutor
     {
         if (!_catalog.TryGetTable(expected.Schema, expected.Name, out var current) || !ReferenceEquals(expected, current))
         {
-            string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementTableChanged, expected.Schema, expected.Name);
-            throw new DatabaseTransactionAbortedException(message,
-                [new Diagnostic { Code = "CS04006", Severity = DiagnosticSeverity.Error, Message = message }]);
+            throw new SqlDefinitionChangedException(expected);
         }
     }
 
@@ -738,10 +736,7 @@ internal sealed partial class SqlPlanExecutor
                     // under RC probes with refreshed visibility after arbitration waits.
                     if (_catalog.SnapshotPredatesReplacement(parent, foreignKeySnapshot ?? statement.Snapshot))
                     {
-                        string message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                            ErrorMessages.StatementTableChanged, parent.Schema, parent.Name);
-                        throw new DatabaseTransactionAbortedException(message,
-                            [new Diagnostic { Code = "CS04006", Severity = DiagnosticSeverity.Error, Message = message }]);
+                        throw new SqlDefinitionChangedException(parent);
                     }
                     snapshotChecked = true;
                 }

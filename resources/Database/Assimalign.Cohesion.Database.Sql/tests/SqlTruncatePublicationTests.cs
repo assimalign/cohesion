@@ -70,12 +70,11 @@ public sealed partial class SqlTruncatePublicationTests
             // Act
             await transaction.CommitAsync(timeout.Token);
             await dropping;
-            var failure = await Should.ThrowAsync<DatabaseException>(async () => await truncating);
+            await truncating;
 
             // Assert
-            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04064");
             (await RowsAsync(a, "SELECT id FROM c ORDER BY id", timeout.Token)).Select(row => row[0]).ShouldBe(new object?[] { 1, 2 });
-            (await RowsAsync(a, "SELECT id FROM p", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
+            (await RowsAsync(a, "SELECT id FROM p", timeout.Token)).ShouldBeEmpty();
             await ExecAsync(t, "TRUNCATE p CASCADE", timeout.Token);
             (await RowsAsync(a, "SELECT id FROM c ORDER BY id", timeout.Token)).Count.ShouldBe(2);
         }
@@ -83,12 +82,12 @@ public sealed partial class SqlTruncatePublicationTests
         {
             if (transaction.State == TransactionState.Active) { await transaction.RollbackAsync(CancellationToken.None); }
             if (dropping is not null) { try { await dropping; } catch (Exception) { /* Preserve the assertion failure. */ } }
-            if (truncating is not null) { try { await truncating; } catch (Exception) { /* Observe the expected conflict on every exit. */ } }
+            if (truncating is not null) { try { await truncating; } catch (Exception) { /* Observe the started operation on every exit. */ } }
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - TRUNCATE: the closure is rechecked at publication (#1716)")]
-    public async Task ExecuteAsync_AddedDependentAfterPreparation_ShouldRefusePublication()
+    [Fact(DisplayName = "Cohesion Test [Sql] - TRUNCATE: a dependent added before publication joins the closure (#1716)")]
+    public async Task ExecuteAsync_AddedDependentAfterPreparation_ShouldTruncateIt()
     {
         // Arrange: publish directly to bypass the executor's table locks.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -100,26 +99,26 @@ public sealed partial class SqlTruncatePublicationTests
         await ExecAsync(session, "INSERT INTO p VALUES (1)", timeout.Token);
         await ExecAsync(session, "INSERT INTO c VALUES (1)", timeout.Token);
         int prepared = 0;
+        ulong added = 0;
         SqlPlanExecutor.TruncatePrepared = () =>
         {
+            if (++prepared > 1) { return; }
             database.Catalog.CreateTableAsync("dbo", "added", database.Catalog.Tables.Single(table => table.Name == "c").Columns,
                 primaryKeyColumns: null, timeout.Token,
                 constraints: [new SqlCatalogConstraint("added_fk", SqlCatalogConstraintKind.Reference, ["id"], "dbo", "p", ["id"])])
                 .GetAwaiter().GetResult();
-            prepared++;
+            added = database.Catalog.Tables.Single(table => table.Name == "added").ObjectId;
         };
-        try
-        {
-            // Act / Assert
-            var failure = await Should.ThrowAsync<DatabaseException>(() => ExecAsync(session, "TRUNCATE p CASCADE", timeout.Token));
-            var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
-            diagnostic.Code.ShouldBe("CS04064");
-            diagnostic.Message.ShouldBe(ErrorMessages.TruncateClosureChanged);
-            prepared.ShouldBe(1);
-        }
+
+        // Act
+        try { await ExecAsync(session, "TRUNCATE p CASCADE", timeout.Token); }
         finally { SqlPlanExecutor.TruncatePrepared = null; }
-        (await RowsAsync(session, "SELECT * FROM c", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
-        (await RowsAsync(session, "SELECT * FROM p", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
+
+        // Assert: truncation gives every table of the closure a new identity.
+        prepared.ShouldBe(2);
+        database.Catalog.Tables.Single(table => table.Name == "added").ObjectId.ShouldNotBe(added);
+        (await RowsAsync(session, "SELECT * FROM c", timeout.Token)).ShouldBeEmpty();
+        (await RowsAsync(session, "SELECT * FROM p", timeout.Token)).ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - FK DDL: an obsolete parent lock cannot validate uncommitted replacement rows (#1716)")]
@@ -145,6 +144,7 @@ public sealed partial class SqlTruncatePublicationTests
         listener.Observed = written => { if (written.EventName == "LockWaitStart") { waiting.TrySetResult(); } };
         Task? adding = null;
         int locked = 0;
+        var retry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             prepared.Wait(timeout.Token);
@@ -153,6 +153,8 @@ public sealed partial class SqlTruncatePublicationTests
                 // ALTER has the retired owner's X lock; the replacement accepts this writer.
                 ExecAsync(writer, "INSERT INTO p VALUES (10)", timeout.Token).GetAwaiter().GetResult();
                 locked++;
+                SqlPlanExecutor.ReferencedTablesLocked = null;
+                listener.Observed = written => { if (written.EventName == "LockWaitStart") { retry.TrySetResult(); } };
             };
             adding = ExecAsync(alter, "ALTER TABLE d ADD CONSTRAINT fk FOREIGN KEY(id) REFERENCES p(id)", timeout.Token);
             await waiting.Task.WaitAsync(timeout.Token);
@@ -160,12 +162,14 @@ public sealed partial class SqlTruncatePublicationTests
             // Act
             release.Set();
             await truncating;
+            await retry.Task.WaitAsync(timeout.Token);
+            adding.IsCompleted.ShouldBeFalse();
+            await uncommitted.RollbackAsync(timeout.Token);
             var failure = await Should.ThrowAsync<DatabaseException>(async () => await adding);
 
             // Assert
-            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04064");
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03039");
             locked.ShouldBe(1);
-            await uncommitted.RollbackAsync(timeout.Token);
             database.Catalog.Tables.Single(table => table.Name == "d").Constraints.ShouldBeEmpty();
             (await RowsAsync(alter, "SELECT * FROM p", timeout.Token)).ShouldBeEmpty();
             (await RowsAsync(alter, "SELECT * FROM d", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(10);
@@ -175,6 +179,7 @@ public sealed partial class SqlTruncatePublicationTests
             SqlPlanExecutor.TruncatePrepared = null;
             SqlPlanExecutor.ReferencedTablesLocked = null;
             release.Set();
+            if (uncommitted.State == TransactionState.Active) { await uncommitted.RollbackAsync(CancellationToken.None); }
             try { await truncating; } catch (Exception) { /* Preserve the primary failure. */ }
             if (adding is not null) { try { await adding; } catch (Exception) { /* Observe the conflict. */ } }
         }

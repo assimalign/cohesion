@@ -200,10 +200,10 @@ public sealed partial class SqlTableRewriteTests
             try { await inserting; }
             catch (DatabaseException error) { failure = error; }
 
-            // Assert: retry preparation, then abort the snapshot that predates O2.
+            // Assert: rebind the parent and check the replacement without the deleted key.
             discoveries.ShouldBeGreaterThanOrEqualTo(2);
-            failure.ShouldBeOfType<DatabaseTransactionAbortedException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04006");
-            _output.WriteLine($"child INSERT discoveries={discoveries}; retryable refusal={failure.Diagnostics[0].Code}");
+            failure.ShouldBeOfType<SqlConstraintViolationException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03039");
+            _output.WriteLine($"child INSERT discoveries={discoveries}; foreign key refusal={failure.Diagnostics[0].Code}");
             (await RowsAsync(session, "SELECT * FROM child", timeout.Token)).ShouldBeEmpty();
             (await RowsAsync(session, "SELECT * FROM t", timeout.Token)).ShouldBeEmpty();
         }

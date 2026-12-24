@@ -35,7 +35,6 @@
   <data name="UpsertStar" xml:space="preserve"><value>'*' is not allowed in ON CONFLICT DO UPDATE.</value></data>
   <data name="UpsertRepeatedRow" xml:space="preserve"><value>ON CONFLICT DO UPDATE cannot affect a row a second time.</value></data>
   <data name="UpsertSnapshotConflict" xml:space="preserve"><value>Write-write conflict on '{0}.{1}': ON CONFLICT reached a row version this transaction's snapshot does not see. Retry the transaction.</value></data>
-  <data name="UpsertIndexesChanged" xml:space="preserve"><value>ON CONFLICT unique index definitions on '{0}.{1}' changed while the statement was waiting. Retry the transaction.</value></data>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
   </resheader>
@@ -66,7 +65,6 @@
   <data name="PartialPredicateInvalid" xml:space="preserve"><value>An index predicate must be immutable and row-local; parameters, sequences, subqueries, aggregates and windows are prohibited.</value></data>
   <data name="PartialPredicateUnprepared" xml:space="preserve"><value>Index predicate membership was not prepared before applying the write.</value></data>
   <data name="FunctionIndexBusy" xml:space="preserve"><value>Cannot validate partial index '{0}' while its table is busy. Retry the function replacement in a new transaction.</value></data>
-  <data name="FunctionIndexStale" xml:space="preserve"><value>Function definitions changed before the write to partial index '{0}'. Retry the statement in a new transaction.</value></data>
   <data name="FunctionIndexMembership" xml:space="preserve"><value>Replacing the function would change which rows belong to partial index '{0}' on '{1}.{2}'. Drop the index before replacing the function, then recreate it.</value></data>
   <data name="PartialPredicateCastUnavailable" xml:space="preserve"><value>whose reachable cast from {0} to {1} is application-registered and has no immutable contract</value></data>
   <data name="PartialPredicateDomainUnavailable" xml:space="preserve"><value>whose domain {0} no longer has an immutable check</value></data>
@@ -269,7 +267,7 @@
     <value>Table '{0}.{1}' does not exist.</value>
   </data>
   <data name="EngineNamespaceMissing" xml:space="preserve"><value>Schema '{0}' does not exist.</value></data>
-  <data name="NamespaceChanged" xml:space="preserve"><value>Schema '{0}' changed while DROP SCHEMA was waiting. Retry the statement.</value></data>
+  <data name="NamespaceChanged" xml:space="preserve"><value>The objects of schema '{0}' changed while DROP SCHEMA was waiting.</value></data>
   <data name="NamespaceExists" xml:space="preserve"><value>Schema '{0}' already exists.</value></data>
   <data name="EngineNamespaceDependentObjects" xml:space="preserve"><value>Cannot drop schema '{0}' because other objects depend on it. Use DROP SCHEMA ... CASCADE to drop the dependent objects too.</value></data>
   <data name="DefaultNamespaceProtected" xml:space="preserve"><value>Cannot drop schema 'dbo': code-first provisioning depends on this pre-existing SQL namespace.</value></data>
@@ -320,7 +318,6 @@
   <data name="ColumnNameMissing" xml:space="preserve"><value>Table '{0}.{1}' has no column named '{2}'.</value></data>
   <data name="WriteIndexUnavailable" xml:space="preserve"><value>Index '{0}' on '{1}.{2}' is unavailable; writes cannot bypass its constraints.</value></data>
   <data name="TableProvisioningCollision" xml:space="preserve"><value>Table '{0}.{1}' already exists; schema provisioning cannot adopt it.</value></data>
-  <data name="TruncateClosureChanged" xml:space="preserve"><value>The foreign-key set of TRUNCATE changed while the statement was waiting. Retry the statement.</value></data>
   <data name="TruncateForeignKeyDependent" xml:space="preserve"><value>TRUNCATE must also include referencing table '{0}.{1}'; include it explicitly or specify CASCADE.</value></data>
   <data name="TruncateExplicitTransaction" xml:space="preserve"><value>TRUNCATE cannot execute inside an explicit transaction.</value></data>
   <data name="TableForeignKeyDependent" xml:space="preserve"><value>Table '{0}' is referenced by a foreign key and cannot be dropped.</value></data>
@@ -328,8 +325,6 @@
   <data name="ExecutionIndexExists" xml:space="preserve"><value>An index named '{0}' already exists on '{1}.{2}'.</value></data>
   <data name="ExecutionIndexMissing" xml:space="preserve"><value>No index named '{0}' exists on '{1}.{2}'.</value></data>
   <data name="TableAsOutputNames" xml:space="preserve"><value>CREATE TABLE AS requires a complete list of nonblank, distinct output names; alias every unnamed expression or supply the complete column-name list.</value></data>
-  <data name="TableAsTargetChanged" xml:space="preserve"><value>The CREATE TABLE AS destination changed while the statement was being planned. Retry the statement.</value></data>
-  <data name="TableIdentityReplaced" xml:space="preserve"><value>Table '{0}.{1}' was replaced while waiting for a DDL lock. Retry the statement.</value></data>
   <data name="ColumnBinaryRequired" xml:space="preserve"><value>Column '{0}' requires binary data.</value></data>
   <data name="DateConversionUnsupported" xml:space="preserve"><value>Cannot convert {0} to DATE.</value></data>
   <data name="TimeConversionUnsupported" xml:space="preserve"><value>Cannot convert {0} to TIME.</value></data>
@@ -513,7 +508,7 @@
   <data name="TransactionFailureCause" xml:space="preserve"><value> Cause: {0}</value></data>
   <data name="FunctionReplacementTransaction" xml:space="preserve"><value>A transaction can replace one existing SQL function. Run data changes, SET CONSTRAINTS and other definition changes in separate transactions.</value></data>
   <data name="FunctionReplacementConflict" xml:space="preserve"><value>The catalog changed while the function replacement was pending. Retry the replacement in a new transaction.</value></data>
-  <data name="StatementTableChanged" xml:space="preserve"><value>Table '{0}.{1}' changed while the statement was waiting. Retry the statement in a fresh transaction.</value></data>
+  <data name="StatementTableChanged" xml:space="preserve"><value>Table '{0}.{1}' was replaced after this transaction began. Run the statement in a new transaction.</value></data>
   <data name="ResultHeaderTooLarge" xml:space="preserve"><value>The encoded result header is {0} bytes, exceeding the wire payload limit of {1} bytes.</value></data>
   <data name="ColumnTextConversionFailed" xml:space="preserve"><value>Column '{0}': cannot store text as {1}. {2}</value></data>
   <data name="TemporalDateTextInvalid" xml:space="preserve"><value>DATE text must be a valid ISO 8601 date, yyyy-mm-dd.</value></data>
@@ -654,7 +649,6 @@
   <data name="SqlCatalogLoadDefinitionSqlCatalog3" xml:space="preserve"><value>Missing SQL domain definition.</value></data>
   <data name="SqlCatalogLoadDefinitionSqlCatalog4" xml:space="preserve"><value>Duplicate SQL domain '{0}'.</value></data>
   <data name="SqlCatalogLoadDefinitionSqlCatalog5" xml:space="preserve"><value>Malformed SQL definition: {0}</value></data>
-  <data name="SqlCatalogRenameCoreAsyncSqlCatalog" xml:space="preserve"><value>Table '{0}.{1}' changed while the statement was waiting. Retry the statement.</value></data>
   <data name="SqlCatalogRenameCoreAsyncSqlCatalog2" xml:space="preserve"><value>Rename of '{0}' requires every rewritten CHECK definition.</value></data>
   <data name="CatalogSaveScriptStateAsyncSqlCatalog" xml:space="preserve"><value>Invalid script-set reconciliation marker.</value></data>
   <data name="SqlCatalogColumnArgument" xml:space="preserve"><value>Only string columns may declare a collation.</value></data>

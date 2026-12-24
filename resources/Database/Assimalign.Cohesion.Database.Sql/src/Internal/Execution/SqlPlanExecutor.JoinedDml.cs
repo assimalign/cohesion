@@ -307,6 +307,7 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch when (!applyStarted && !_storage.IsOffline)
         {
             // Unwritten failures release even the retained wait grants. Previous
