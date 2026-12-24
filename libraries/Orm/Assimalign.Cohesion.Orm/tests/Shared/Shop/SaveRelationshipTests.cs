@@ -332,6 +332,21 @@ public abstract class SaveRelationshipTests<TData> : SaveTestBase<TData> where T
         spare.MemberId.ShouldBe(1);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Orm] - Save: Should pass a one-to-one relationship on when another entity gives it up in the same save")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveChangesAsync_OneToOnePassedOn_StoresBoth(bool isTakerLoadedFirst)
+    {
+        await using IOrmContext crews = Data.CreateCrews();
+        BadgeEntity[] badges = [(await crews.Badges.FindAsync([isTakerLoadedFirst ? "A1" : "B2"]))!, (await crews.Badges.FindAsync([isTakerLoadedFirst ? "B2" : "A1"]))!];
+        badges.Single(badge => badge.Code == "A1").MemberId = 2;
+        badges.Single(badge => badge.Code == "B2").MemberId = 3;
+
+        (await crews.SaveChangesAsync()).ShouldBe(2);
+
+        (await SaveData.ReadAsync(Data.CreateCrews(), c => c.Badges.OrderBy(b => b.Code), b => $"{b.Code} {b.MemberId}")).ShouldBe(["A1 2", "B2 3", "X0 "]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Save: Should refuse two different objects for one relationship")]
     public async Task SaveChangesAsync_ContradictingSides_Throws()
     {

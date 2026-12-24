@@ -34,6 +34,22 @@ internal sealed record DocumentRow(EntityMap Map, string? Action, object?[] Valu
         };
     }
 
+    /// <summary>
+    /// Frees the one-to-one references that another document takes over in the same save. A unique index allows no two at any
+    /// time.
+    /// </summary>
+    /// <param name="changes">The changes of all entities.</param>
+    /// <returns>The rows, which can also be those of <see cref="Create"/>.</returns>
+    public static IEnumerable<DocumentRow> CreateReleases(IEnumerable<EntityChange> changes)
+    {
+        var references = changes.Where(change => change.State != EntityState.Removed).SelectMany(change => change.Map.Links
+            .Where(link => link.IsOnSource && !link.Inverse.IsCollection && change.Written.Contains(link.SourceSlots[0]))
+            .Select(link => (Change: change, link.Navigation, Slot: link.SourceSlots[0]))).ToArray();
+        var taken = references.Select(reference => (reference.Navigation, Value: reference.Change.Row[reference.Slot])).ToHashSet();
+        return references.Where(reference => reference.Change.GetStored(reference.Slot) is { } stored && taken.Contains((reference.Navigation, stored)))
+            .Select(reference => new DocumentRow(reference.Change.Map, $"UPDATE SET t{reference.Change.Map.Slots[reference.Slot].Access} = MISSING", [reference.Change.Id]));
+    }
+
     private static Dictionary<string, object?> CreateDocument(EntityChange change, ILookup<EntityLink, (EntityLink, EntityChange Related, bool)> ids)
     {
         var fields = GetFields(change, "").Concat(ids.Select(link => (link.Key.Field, (object?)link.Select(pair => pair.Related.Id).ToArray<object?>())));

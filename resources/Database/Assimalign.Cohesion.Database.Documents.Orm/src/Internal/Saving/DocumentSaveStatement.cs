@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -24,15 +23,12 @@ internal sealed record DocumentSaveStatement(EntityMap Map, string Text, QuerySt
     public static IReadOnlyList<DocumentSaveStatement> Create(SavePlan plan)
     {
         var pairs = plan.Pairs.ToLookup(pair => pair.Key.Source, pair => (pair.Key.Link, pair.Key.Target, pair.Value.IsAdded));
-        // A unique index holds after every document, so what can free a value goes before what can take it.
-        return [.. plan.Changes.Values.Select(change => DocumentRow.Create(change, pairs[change])).OfType<DocumentRow>()
-            .OrderBy(row => row.Action switch
-            {
-                "DELETE" => 0,
-                { } action when action.Contains("= MISSING", StringComparison.Ordinal) => 1,
-                { } => 2,
-                null => 3
-            }).GroupBy(row => (row.Map, row.Action), row => row.Values).SelectMany(rows => Create(rows.Key.Map, rows.Key.Action, rows))];
+        // A unique index holds after every document, so what only frees values goes first, and what only takes them last.
+        return [.. DocumentRow.CreateReleases(plan.Changes.Values)
+            .Concat(plan.Changes.Values.Select(change => DocumentRow.Create(change, pairs[change])).OfType<DocumentRow>())
+            .DistinctBy(row => (row.Map, row.Action, Id: row.Values[0]))
+            .OrderBy(row => row.Action switch { "DELETE" => 0, null => 3, _ => row.Values.Length == 1 ? 1 : 2 })
+            .GroupBy(row => (row.Map, row.Action), row => row.Values).SelectMany(rows => Create(rows.Key.Map, rows.Key.Action, rows))];
     }
 
     private static IEnumerable<DocumentSaveStatement> Create(EntityMap map, string? action, IEnumerable<object?[]> rows)
