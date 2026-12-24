@@ -130,9 +130,11 @@ The public names are `engine/<escaped engine>`,
 `database/<escaped engine>/<escaped database>`, and `database.accepting`.
 Each segment is URI-escaped separately. Engine registration rejects invalid UTF-16.
 For open, offline, failed-open and pending databases, the component uses the invariant upper
-case of the whole database name, then lowers ASCII letters. If a non-ASCII character would
-become an ASCII letter, it keeps its original spelling. This keeps `ſ` distinct from `s` and
-gives the built-in engines' ASCII names their lower-case storage spelling.
+case of the whole database name, then lowers ASCII letters. This gives the built-in engines'
+ASCII names their lower-case storage spelling. A character keeps its original spelling when
+`DatabaseName` tells it apart from its own upper case, so two databases never share a component.
+`ſ` is such a character. So are the cased letters outside the Basic Multilingual Plane, such as
+Deseret, where .NET on Windows runs without ICU.
 Engine observations retain engine-scoped state, workers and counts, excluding provisioning.*,
 offline.* and failedOpen.* database detail. Running is Healthy, Faulted is Degraded, and Disposed or unknown
 is Unhealthy. Database status preserves Offline over journal admission pause over provisioning
