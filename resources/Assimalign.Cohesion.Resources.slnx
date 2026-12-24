@@ -252,6 +252,17 @@
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Language/tests/">
 		<Project Path="Database/Assimalign.Cohesion.Database.Graph.Language/tests/Assimalign.Cohesion.Database.Graph.Language.Tests.csproj" />
 	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Schema/" />
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Schema/docs/">
+		<File Path="Database/Assimalign.Cohesion.Database.Graph.Schema/docs/DESIGN.md" />
+		<File Path="Database/Assimalign.Cohesion.Database.Graph.Schema/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Schema/src/">
+		<Project Path="Database/Assimalign.Cohesion.Database.Graph.Schema/src/Assimalign.Cohesion.Database.Graph.Schema.csproj" />
+	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Schema/tests/">
+		<Project Path="Database/Assimalign.Cohesion.Database.Graph.Schema/tests/Assimalign.Cohesion.Database.Graph.Schema.Tests.csproj" />
+	</Folder>
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Hosting/">
 		<File Path="Database/Assimalign.Cohesion.Database.Hosting/README.md" />
 	</Folder>

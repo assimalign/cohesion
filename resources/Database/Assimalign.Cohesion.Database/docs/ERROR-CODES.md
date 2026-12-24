@@ -628,6 +628,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG03016 | Verify cannot open the declared database because it is missing or creation did not finish |
 | CG03017 | A script returned pending statements in Verify mode |
 | CG03018 | A script returned no list, a null or blank entry, or a statement left a transaction open |
+| CG03101 | Graph schema declaration — duplicate node label, relationship type or index name, missing edge endpoint, or unsupported property type |
 | CG04007 | Transactions/locking |
 | CG04022 | Transactions/locking |
 | CG04023 | Transactions/locking |

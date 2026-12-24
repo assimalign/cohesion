@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="DuplicateLabel" xml:space="preserve"><value>Node label '{0}' is declared more than once.</value></data>
+  <data name="DuplicateRelationshipType" xml:space="preserve"><value>Relationship type '{0}' is declared more than once.</value></data>
+  <data name="MissingSource" xml:space="preserve"><value>Edge '{0}' has no declared source node '{1}'.</value></data>
+  <data name="MissingTarget" xml:space="preserve"><value>Edge '{0}' has no declared target node '{1}'.</value></data>
+  <data name="UnsupportedNodeProperty" xml:space="preserve"><value>Property '{0}' of node '{1}' is a {2}. A graph property cannot store that type.</value></data>
+  <data name="UnsupportedEdgeProperty" xml:space="preserve"><value>Property '{0}' of edge '{1}' is a {2}. A graph property cannot store that type.</value></data>
+  <data name="DuplicateIndex" xml:space="preserve"><value>Index '{0}' is declared more than once.</value></data>
+  <data name="DirectMemberRequired" xml:space="preserve"><value>Select a field or property directly on the parameter.</value></data>
+  <data name="FullTextPropertiesRequired" xml:space="preserve"><value>A full-text index needs at least one property.</value></data>
+  <data name="DuplicateFullTextProperty" xml:space="preserve"><value>Property '{0}' occurs twice in the full-text index.</value></data>
+</root>
