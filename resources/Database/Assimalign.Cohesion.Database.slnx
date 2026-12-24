@@ -383,6 +383,9 @@
 		<File Path="Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Orm/samples/">
+		<Project Path="Assimalign.Cohesion.Database.Sql.Orm/samples/Assimalign.Cohesion.Database.Sql.Orm.AotSample/Assimalign.Cohesion.Database.Sql.Orm.AotSample.csproj" />
+	</Folder>
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Orm/src/">
 		<Project Path="Assimalign.Cohesion.Database.Sql.Orm/src/Assimalign.Cohesion.Database.Sql.Orm.csproj" />
 	</Folder>

@@ -440,6 +440,9 @@
 		<File Path="Database/Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md" />
 		<File Path="Database/Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Sql.Orm/samples/">
+		<Project Path="Database/Assimalign.Cohesion.Database.Sql.Orm/samples/Assimalign.Cohesion.Database.Sql.Orm.AotSample/Assimalign.Cohesion.Database.Sql.Orm.AotSample.csproj" />
+	</Folder>
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Sql.Orm/src/">
 		<Project Path="Database/Assimalign.Cohesion.Database.Sql.Orm/src/Assimalign.Cohesion.Database.Sql.Orm.csproj" />
 	</Folder>
