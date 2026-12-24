@@ -10,6 +10,7 @@ on:
       - "scripts/build/Test-CohesionSharedSource.ps1"
       - "libraries/Core/**"
       - "libraries/ObjectMapping/**"
+      - "libraries/Orm/Assimalign.Cohesion.Orm/src/**"
       - "libraries/DependencyInjection/Assimalign.Cohesion.DependencyInjection/**"
       - "libraries/Http/Assimalign.Cohesion.Http.ClientFactory/**"
       # Owner decision 34 (#1380): the Web feature packages declare the builder.Services.Add<Feature>
@@ -94,6 +95,7 @@ jobs:
             "Assimalign.Cohesion.SourceGeneration",
             "Assimalign.Cohesion.SourceGeneration.Database",
             "Assimalign.Cohesion.SourceGeneration.Fabric",
+            "Assimalign.Cohesion.SourceGeneration.Orm",
             "Assimalign.Cohesion.SourceGeneration.Web"
           ]]
     steps:

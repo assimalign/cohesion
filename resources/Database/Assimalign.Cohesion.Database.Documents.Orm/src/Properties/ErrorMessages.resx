@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="ReferenceFieldRepeated" xml:space="preserve"><value>{0} and {1} both use the field {2} of {3}. Give each relationship its own field with HasField.</value></data>
+  <data name="FieldIsObject" xml:space="preserve"><value>{0} is stored as {1}, and other values of {2} are inside an object with that name. Give one of them another name.</value></data>
+  <data name="KeyFieldRepeated" xml:space="preserve"><value>The key of {0} names the field {1} twice.</value></data>
+  <data name="DependentMissing" xml:space="preserve"><value>{0} and {1} are one-to-one. Name the class that has the field as well: HasField&lt;{0}&gt;("{2}") or HasField&lt;{1}&gt;("{2}").</value></data>
+  <data name="ReferenceTypeDiffers" xml:space="preserve"><value>{0} cannot be the reference of {1}, because it is stored as {2} and the key of {3} as {4}. Give both the same type, or name another field with HasField.</value></data>
+  <data name="DiscriminatorIsReference" xml:space="preserve"><value>The field {0} of {1} is the discriminator, so it cannot hold the reference for {2}. Name another field with HasField.</value></data>
+</root>

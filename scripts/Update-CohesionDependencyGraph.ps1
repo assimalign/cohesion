@@ -361,7 +361,10 @@ Add-Line '```mermaid'
 Add-Line 'flowchart LR'
 $libIds = @{}
 $i = 0
-$graphAreas = @($layeredAreas + @($layeredAreas | ForEach-Object { @(Get-AreaTargets $_) } | Where-Object { $_ -like 'libraries/*' }) | Sort-Object -Unique)
+# libraries/Orm may reference resources/Database until the ORM has a permanent home: the temporary
+# COHLIB001 exception in .claude/rules/build-system.md. It is the only edge into resources/** drawn here.
+function Test-OrmException { param([string] $Area, [string] $Target) return ($Area -eq 'libraries/Orm' -and $Target -eq 'resources/Database') }
+$graphAreas = @($layeredAreas + @($layeredAreas | ForEach-Object { $area = $_; @(Get-AreaTargets $area) | Where-Object { $_ -like 'libraries/*' -or (Test-OrmException $area $_) } }) | Sort-Object -Unique)
 foreach ($area in $graphAreas) { $libIds[$area] = "L$i"; $i++ }
 foreach ($area in $graphAreas) {
     $label = $area -replace '^libraries/', ''
@@ -370,7 +373,7 @@ foreach ($area in $graphAreas) {
 # Harnesses sit outside the shipped graph, so a library area with an edge into resources/** here
 # is a shipped library referencing a resource: the direction COHLIB001 fails the build for. The
 # document would otherwise assert a boundary its own data contradicts.
-$resourceDependents = @($layeredAreas | Where-Object { @(Get-AreaTargets $_) -like 'resources/*' })
+$resourceDependents = @($layeredAreas | Where-Object { $area = $_; @(Get-AreaTargets $area | Where-Object { $_ -like 'resources/*' -and -not (Test-OrmException $area $_) }).Count -gt 0 })
 if ($resourceDependents.Count -gt 0) {
     throw "Shipped library areas reference resources/**, which COHLIB001 forbids: $($resourceDependents -join ', '). Define the seam in libraries/ and let the resource implement it."
 }
@@ -382,6 +385,8 @@ foreach ($area in $layeredAreas) {
 Add-Line '```'
 Add-Line ''
 Add-Line 'No shipped library references `resources/**`: resources consume libraries, never the reverse.'
+Add-Line 'The one exception is temporary: `libraries/Orm` references `resources/Database` until the ORM has'
+Add-Line 'a permanent home.'
 Add-Line 'Test projects and the fixtures that drive real resource runtimes may, and are listed under'
 Add-Line '*Harnesses*. `COHLIB001` enforces that direction for `libraries/**`, `fabric/**`, and `sdks/**`.'
 Add-Line 'An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its own area.'

@@ -1,0 +1,37 @@
+<Solution>
+	<Configurations>
+		<Platform Name="Any CPU" />
+		<Platform Name="x64" />
+		<Platform Name="x86" />
+	</Configurations>
+	<Folder Name="/Orm/">
+		<File Path="Directory.Build.props" />
+		<File Path="Directory.Build.targets" />
+		<File Path="README.md" />
+	</Folder>
+	<Folder Name="/Orm/Assimalign.Cohesion.Orm/" />
+	<Folder Name="/Orm/Assimalign.Cohesion.Orm/docs/">
+		<File Path="Assimalign.Cohesion.Orm/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Orm/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Orm/Assimalign.Cohesion.Orm/samples/" />
+	<Folder Name="/Orm/Assimalign.Cohesion.Orm/samples/Assimalign.Cohesion.Orm.AotSample/">
+		<Project Path="Assimalign.Cohesion.Orm/samples/Assimalign.Cohesion.Orm.AotSample/Assimalign.Cohesion.Orm.AotSample.csproj" />
+	</Folder>
+	<Folder Name="/Orm/Assimalign.Cohesion.Orm/shared/" />
+	<Folder Name="/Orm/Assimalign.Cohesion.Orm/shared/Naming/">
+		<File Path="Assimalign.Cohesion.Orm/shared/Naming/PluralName.cs" />
+	</Folder>
+	<Folder Name="/Orm/Assimalign.Cohesion.Orm/shared/References/">
+		<File Path="Assimalign.Cohesion.Orm/shared/References/ReferenceValue.cs" />
+	</Folder>
+	<Folder Name="/Orm/Assimalign.Cohesion.Orm/shared/Selectors/">
+		<File Path="Assimalign.Cohesion.Orm/shared/Selectors/PropertySelector.cs" />
+	</Folder>
+	<Folder Name="/Orm/Assimalign.Cohesion.Orm/src/">
+		<Project Path="Assimalign.Cohesion.Orm/src/Assimalign.Cohesion.Orm.csproj" />
+	</Folder>
+	<Folder Name="/Orm/Assimalign.Cohesion.Orm/tests/">
+		<Project Path="Assimalign.Cohesion.Orm/tests/Assimalign.Cohesion.Orm.Tests.csproj" />
+	</Folder>
+</Solution>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Orm.Documents</RootNamespace>
+		<Description>The Cohesion ORM for Documents databases: maps entities to collections and relationships to reference fields.</Description>
+		<!-- The area's home and names are temporary, so nothing here ships yet. The release inventory
+		     guard reads this from the project file, so it cannot move to Directory.Build.props. -->
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+
+	<!-- Deviates from the repo library boundary rule (COHLIB001) per design decision: the ORM reaches a database
+	     through its client, and the ORM stays under libraries/ only until it has a permanent home. The model
+	     does not call the client yet. -->
+	<ItemGroup>
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Documents.Client" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Orm" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Naming" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="References" />
+	</ItemGroup>
+
+</Project>

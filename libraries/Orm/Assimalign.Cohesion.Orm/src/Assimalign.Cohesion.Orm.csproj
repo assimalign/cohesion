@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<RootNamespace>Assimalign.Cohesion.Orm</RootNamespace>
+		<Description>The base of the Cohesion ORM: the entity mark, the neutral model, the abstract model builder each database derives its own from, and the contracts for a context, its sets and its queries.</Description>
+		<!-- The area's home and names are temporary, so nothing here ships yet. The release inventory
+		     guard reads this from the project file, so it cannot move to Directory.Build.props. -->
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="References" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Selectors" />
+	</ItemGroup>
+
+	<!-- Describes every class marked [OrmEntity], and writes entities and their casts from listed models.
+	     Named here so that the library's package carries it. -->
+	<ItemGroup>
+		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Orm" />
+	</ItemGroup>
+
+</Project>

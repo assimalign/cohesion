@@ -25,6 +25,7 @@ Public API reference belongs in [cohesion-docs](https://github.com/assimalign/co
 | `ObjectValidation` | Object validation rules and evaluation. |
 | `OpenApi` | OpenAPI document model, reading, and writing. |
 | `OpenTelemetry` | Telemetry and instrumentation. |
+| `Orm` | Maps entity classes to the Cohesion databases. Temporary: its database packages reference `resources/Database/` until the ORM has a permanent home. |
 | `Resilience` | Resilience pipeline (retry, circuit breaking, timeouts). |
 | `Security` | TLS, certificate management, and cryptographic helpers. |
 

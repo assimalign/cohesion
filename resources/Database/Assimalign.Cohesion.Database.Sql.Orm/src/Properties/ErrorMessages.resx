@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="ForeignKeyTargetInvalid" xml:space="preserve"><value>{0} cannot refer to {1} with a foreign key, because the key of {1} is a relationship or has several columns. Declare the key of {1} with one stored property.</value></data>
+  <data name="ForeignKeyInSplitTable" xml:space="preserve"><value>{0}.{1} is the foreign key to {2}, and a foreign key cannot be in a second table. Map {3} to a class of its own.</value></data>
+  <data name="ForeignKeyOnManyToMany" xml:space="preserve"><value>{0} and {1} are many-to-many, so a join table holds the relationship. Name it with HasJoinTable.</value></data>
+  <data name="JoinTableOnForeignKey" xml:space="preserve"><value>{0} and {1} are not many-to-many, so a foreign key holds the relationship. Name it with HasForeignKey.</value></data>
+  <data name="SplitMembersMissing" xml:space="preserve"><value>Select at least one property of {0} to store in {1}.</value></data>
+  <data name="SplitMemberRepeated" xml:space="preserve"><value>{0}.{1} is already in {2}.</value></data>
+  <data name="SplitKeyMissing" xml:space="preserve"><value>Name at least one key column for {0}.</value></data>
+  <data name="SplitTableRepeated" xml:space="preserve"><value>{0} is already stored in the table {1}. Name another table, or select everything for one table in a single call of SplitToTable.</value></data>
+  <data name="SplitKeySelected" xml:space="preserve"><value>{0}.{1} is part of the key, and the key is in every table of {0}. Name its column in {2} with HasKey.</value></data>
+  <data name="SplitKeyRelationship" xml:space="preserve"><value>{0} cannot be split, because {0}.{1} is part of its key and is a relationship. Declare the key with stored properties.</value></data>
+  <data name="SplitKeyCount" xml:space="preserve"><value>The key of {0} has {1} column(s), but HasKey names {2} for {3}.</value></data>
+  <data name="ForeignKeyColumnRepeated" xml:space="preserve"><value>{0} and {1} both use the column {2} of {3}. Give each relationship its own column with HasForeignKey.</value></data>
+  <data name="JoinTableRepeated" xml:space="preserve"><value>{0} and {1} both use the table {2}. Name one of them with HasJoinTable.</value></data>
+  <data name="JoinColumnRepeated" xml:space="preserve"><value>{0} would give the table {1} the column {2} twice. Map {1} to a class of its own.</value></data>
+  <data name="JoinTableTaken" xml:space="preserve"><value>{0} uses the table {1}, and {2} is mapped to it with another key. If {2} is the join table, remove the property {0} and its inverse, and use the relationships of {2}. Otherwise name the join table with HasJoinTable.</value></data>
+  <data name="KeyColumnRepeated" xml:space="preserve"><value>The key of {0} names the column {1} twice.</value></data>
+  <data name="SplitKeyColumnRepeated" xml:space="preserve"><value>{0} would give the table {1} the column {2} twice. Name the key columns of {1} with HasKey.</value></data>
+  <data name="DependentMissing" xml:space="preserve"><value>{0} and {1} are one-to-one. Name the class that has the column as well: HasForeignKey&lt;{0}&gt;("{2}") or HasForeignKey&lt;{1}&gt;("{2}").</value></data>
+  <data name="ForeignKeyTypeDiffers" xml:space="preserve"><value>{0} cannot be the foreign key of {1}, because it is stored as {2} and the key of {3} as {4}. Give both the same type, or name another column with HasForeignKey.</value></data>
+  <data name="DiscriminatorInSplitTable" xml:space="preserve"><value>{0}.{1} is the discriminator, so it cannot be in a second table. Leave it out of {2}.</value></data>
+  <data name="DiscriminatorIsForeignKey" xml:space="preserve"><value>The column {0} of {1} is the discriminator, so it cannot be the foreign key for {2}. Name another column with HasForeignKey.</value></data>
+  <data name="TableKeyDiffers" xml:space="preserve"><value>{0} and {1} both use the table {2}, but their key columns are ({3}) and ({4}). Use another table, or give both the same key columns in the same order; the same key is then the same row for both.</value></data>
+  <data name="ColumnTypeDiffers" xml:space="preserve"><value>{0} and {1} both use the column {2} of {3}, one as {4} and the other as {5}. Give one of the columns another name, or use another table.</value></data>
+  <data name="ColumnSqlTypeDiffers" xml:space="preserve"><value>{0} and {1} both use the column {2} of {3}, one as {4} and the other as {5}. Specify the same SQL type with Column, or give one of the columns another name.</value></data>
+  <data name="RowDiscriminatorDiffers" xml:space="preserve"><value>{0} is in one row with {1}, and no class there has the value {2} in {3}. Use the value of the class it belongs to, or another column.</value></data>
+  <data name="RowNotShared" xml:space="preserve"><value>{0} and {1} are both stored in {2} and are one-to-one. If each row is one object of both, make the key of one its foreign key: HasForeignKey&lt;{0}&gt;("{3}") or HasForeignKey&lt;{1}&gt;("{3}"). Otherwise give each of them a value with HasDiscriminator, or use another table.</value></data>
+</root>
