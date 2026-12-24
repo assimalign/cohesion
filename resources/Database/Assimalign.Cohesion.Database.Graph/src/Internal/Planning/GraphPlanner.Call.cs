@@ -39,14 +39,14 @@ internal sealed partial class GraphPlanner
         GraphPlan inner;
         if (body.Composite is not null)
         {
-            composite = planner.PlanComposite(body, _parameters, false, token, imports, work, tokens, imports);
+            composite = planner.PlanCompositeBody(body, _parameters, false, token, imports, work, tokens, imports);
             inner = new GraphPlan(body, []) { Projections = composite.Projections, Parameters = _parameters };
             outputShapes = composite.Shapes;
         }
         else
         {
             var shapes = new List<GraphBindingShape>();
-            inner = planner.Plan(body, _parameters, token: token, normalizedParameters: true, resultShapes: shapes,
+            inner = planner.PlanBody(body, _parameters, token: token, resultShapes: shapes,
                 inputShapes: imports, tokens: tokens, callImports: imports);
             // Preserve literal metadata even when OPTIONAL emits only NULL, as composites do.
             for (int i = 0; i < shapes.Count; i++)

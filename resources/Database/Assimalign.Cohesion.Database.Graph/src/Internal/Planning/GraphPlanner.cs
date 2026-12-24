@@ -1,14 +1,13 @@
 using System;
-using System.Collections.Generic;
 using System.Collections.Frozen;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using Assimalign.Cohesion.Database.Execution.Internal;
+
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
-
-using Assimalign.Cohesion.Database.Graph.Protocol;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
@@ -18,7 +17,7 @@ internal sealed partial class GraphPlanner
 {
     private readonly GraphDatabase _database;
     private readonly TransactionSnapshot _snapshot;
-    private IReadOnlyDictionary<string, object?>? _parameters;
+    private GraphParameters? _parameters;
     private bool _parsed;
     private Dictionary<GqlNamedFunctionCallExpression, GraphFunction>? _functions;
     // Lexical and correlated caches share one reference for ordinary statements.
@@ -49,22 +48,32 @@ internal sealed partial class GraphPlanner
     /// <param name="parameters">The named bindings; normalization and validation precede execution.</param>
     /// <param name="paths">Whether path-request projection shape takes precedence over duplicate column names.</param>
     /// <param name="token">Cancellation observed while validating and indexing expression structure.</param>
-    /// <param name="normalizedParameters">Whether these are the statement's already captured bindings for replanning.</param>
-    /// <param name="resultShapes">Optional composite-only output shape collection.</param>
-    /// <param name="inputShapes">The projected bindings passed from an earlier NEXT segment.</param>
-    /// <param name="tokens">Optional statement-wide token resolution shared by composite operands.</param>
-    /// <param name="callImports">Invocation constants retained across inner projection boundaries.</param>
     /// <returns>The plan.</returns>
     /// <exception cref="DatabaseException">The statement is invalid (<c>CG05001</c>, <c>CG03003</c>, <c>CG01015</c>).</exception>
-    internal GraphPlan Plan(GqlQueryExpression query, IReadOnlyDictionary<string, object?>? parameters = null, bool paths = false, CancellationToken token = default, bool normalizedParameters = false, List<GraphBindingShape>? resultShapes = null, IReadOnlyDictionary<string, GraphBindingShape>? inputShapes = null, GraphTokenResolver? tokens = null, IReadOnlyDictionary<string, GraphBindingShape>? callImports = null)
+    internal GraphPlan Plan(GqlQueryExpression query, IReadOnlyDictionary<string, object?>? parameters = null,
+        bool paths = false, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        GraphParameters? bindings;
+        try { bindings = GraphParameters.Normalize(parameters, query.Location); }
+        catch (GraphPlanningException exception) when (exception.Diagnostics[0].Start is null && query.Location is not null)
+        {
+            throw exception.At(query.Location);
+        }
+        return PlanBody(query, bindings, paths, token);
+    }
+
+    internal GraphPlan PlanBody(GqlQueryExpression query, GraphParameters? parameters, bool paths = false,
+        CancellationToken token = default, List<GraphBindingShape>? resultShapes = null,
+        IReadOnlyDictionary<string, GraphBindingShape>? inputShapes = null, GraphTokenResolver? tokens = null,
+        IReadOnlyDictionary<string, GraphBindingShape>? callImports = null)
     {
         using var ownedTokens = tokens is null ? new GraphTokenResolver(_database.Catalog, _snapshot) : null;
         tokens ??= ownedTokens!;
         try
         {
             token.ThrowIfCancellationRequested();
-            _parameters = normalizedParameters ? parameters : ParameterBindings.Normalize(parameters, name => new GraphPlanningException(
-                "CG01014", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), query.Location), GraphCompositeValues.ValidateParameterTypes);
+            _parameters = parameters;
             if (_nativeExpressions is ReductionPlanningState previous) { previous.Work = null; }
             if (_nativeExpressions is CorrelatedPlanningState correlated) { correlated.Subplans = null; correlated.Anti = null; }
             GraphPlan? plan = null;
@@ -94,7 +103,6 @@ internal sealed partial class GraphPlanner
         IReadOnlyList<GqlStage>? boundStages = null, List<GraphBindingShape>? resultShapes = null,
         IReadOnlyDictionary<string, GraphBindingShape>? inputShapes = null, GraphTokenResolver? tokens = null, bool statementWrites = false, IReadOnlyDictionary<string, GraphBindingShape>? callImports = null)
     {
-        if (_parameters is not null) { _parameters = new Dictionary<string, object?>(_parameters, StringComparer.Ordinal); }
         var query = statement;
         var stages = boundStages ?? statement.Stages;
         var planned = new List<GraphStagePlan>();
@@ -110,7 +118,6 @@ internal sealed partial class GraphPlanner
         int reportedWarnings = 0;
         if (pathsRequest && writes)
         { throw new GraphPlanningException("CG05001", ErrorMessages.PathProjectionRequired, statement.Location); }
-        var snapshotted = new HashSet<string>(StringComparer.Ordinal);
         var variables = new Dictionary<string, BindingKind>(StringComparer.Ordinal);
         var declarations = new List<string>();
         var mandatoryVariables = new HashSet<string>(StringComparer.Ordinal);
@@ -165,7 +172,7 @@ internal sealed partial class GraphPlanner
                 if (stageIndex != 0 && stages[stageIndex - 1] is not GqlNextStage)
                 { throw new GraphPlanningException("CG05001", ErrorMessages.StageUnsupported, stage.Location); }
                 var shared = ReductionState.SharedWork ??= ReductionState.Work ?? new GraphReductionWork(token);
-                var composite = PlanComposite(new GqlQueryExpression(compositeStage.Query, stage.Location), _parameters,
+                var composite = PlanCompositeBody(new GqlQueryExpression(compositeStage.Query, stage.Location), _parameters,
                     pathsRequest && stageIndex == stages.Count - 1, token, CompositeInputShapes(), shared, tokens, callImports);
                 compositeWarnings!.AddRange(tokens.Warnings.Skip(reportedWarnings));
                 reportedWarnings = tokens.Warnings.Count;
@@ -1160,8 +1167,7 @@ internal sealed partial class GraphPlanner
                     case GqlParameterExpression parameter:
                         object? bound = GraphExpressionEvaluator.Parameter(parameter, _parameters);
                         if (forValue && bound is byte[]) { break; }
-                        if (snapshotted.Add(parameter.Name))
-                        { ((Dictionary<string, object?>)_parameters!)[parameter.Name] = GraphCompositeValues.Snapshot(bound, parameter.Location); }
+                        _parameters!.Capture(parameter.Name, bound, parameter.Location);
                         break;
                     case GqlPropertyExpression property:
                         ValidateMemberOwner(property.Variable, property, property.Property);
@@ -1827,7 +1833,10 @@ internal sealed partial class GraphPlanner
         foreach (var expression in properties.Values)
         {
             if (expression is GqlParameterExpression parameter)
-            { GraphCompositeValues.Snapshot(GraphExpressionEvaluator.Parameter(parameter, _parameters), parameter.Location); }
+            {
+                var bound = GraphExpressionEvaluator.Parameter(parameter, _parameters);
+                _parameters!.Capture(parameter.Name, bound, parameter.Location);
+            }
             if (expression is GqlLiteralExpression or GqlParameterExpression) { GraphExpressionEvaluator.Scalar(expression, _parameters); }
         }
         if (!creating) { return; }
@@ -2131,7 +2140,7 @@ internal sealed partial class GraphPlanner
         private static readonly Dictionary<string, FirstValue> _none = new(StringComparer.Ordinal);
         private readonly GraphDatabase _database;
         private readonly TransactionSnapshot _snapshot;
-        private readonly IReadOnlyDictionary<string, object?>? _parameters;
+        private readonly GraphParameters? _parameters;
         private readonly GqlExpression? _predicate;
         private Dictionary<string, List<(string Key, ulong Id, bool Text)>>? _indexedKeys;
         private Dictionary<string, Dictionary<string, FirstValue>>? _equalities;
@@ -2143,7 +2152,7 @@ internal sealed partial class GraphPlanner
         /// <param name="snapshot">The snapshot the index list observes.</param>
         /// <param name="predicate">The clause's <c>WHERE</c> predicate, if any.</param>
         /// <param name="parameters">The normalized bindings used for scalar equality values.</param>
-        public AnchorSources(GraphDatabase database, TransactionSnapshot snapshot, GqlExpression? predicate, IReadOnlyDictionary<string, object?>? parameters)
+        public AnchorSources(GraphDatabase database, TransactionSnapshot snapshot, GqlExpression? predicate, GraphParameters? parameters)
         {
             _database = database;
             _snapshot = snapshot;

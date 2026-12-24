@@ -288,7 +288,7 @@ internal static partial class GraphValueExpressions
     }
 
     // Access consumes a container level; accessing an entity produces a scalar property.
-    internal static bool MayReturn(GqlExpression expression, IReadOnlyDictionary<string, object?>? parameters, bool entity, Func<string, int, bool, bool>? variableShape = null, int initialAccesses = 0, Func<GqlNamedFunctionCallExpression, GraphFunctionType>? functionType = null, Func<GqlNamedFunctionCallExpression, GqlExpression?>? nativeExpression = null, GraphReductionAnalysis? analysis = null)
+    internal static bool MayReturn(GqlExpression expression, GraphParameters? parameters, bool entity, Func<string, int, bool, bool>? variableShape = null, int initialAccesses = 0, Func<GqlNamedFunctionCallExpression, GraphFunctionType>? functionType = null, Func<GqlNamedFunctionCallExpression, GqlExpression?>? nativeExpression = null, GraphReductionAnalysis? analysis = null)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         var pending = new Stack<(GqlExpression Expression, int Accesses)>();
@@ -350,7 +350,7 @@ internal static partial class GraphValueExpressions
                     foreach (var child in Children(value)) { pending.Push((child, Math.Max(0, accesses - 1))); }
                     break;
                 case GqlParameterExpression parameter when !entity:
-                    if (parameters is not null && parameters.TryGetValue(parameter.Name, out var binding) && MayContain(binding, accesses)) { return true; }
+                    if (parameters?.MayContain(parameter.Name, accesses) == true) { return true; }
                     break;
                 case GqlLiteralExpression literal when !entity:
                     if (MayContain(literal.Value, accesses)) { return true; }
@@ -472,7 +472,7 @@ internal static partial class GraphValueExpressions
 
     // A missing/NULL element has no known scalar type. Mixed container/scalar
     // branches defer container validation to evaluation (CG02013).
-    internal static bool IsKnownScalar(GqlExpression expression, IReadOnlyDictionary<string, object?>? parameters,
+    internal static bool IsKnownScalar(GqlExpression expression, GraphParameters? parameters,
         Func<string, int, bool> variableScalar, int accesses, Func<GqlNamedFunctionCallExpression, GraphFunctionType>? functionType = null, Func<GqlNamedFunctionCallExpression, GqlExpression?>? nativeExpression = null, GraphReductionAnalysis? analysis = null)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -523,7 +523,7 @@ internal static partial class GraphValueExpressions
                     if (!ScalarValue(literal.Value, depth)) { return false; }
                     break;
                 case GqlParameterExpression parameter:
-                    if (parameters is null || !parameters.TryGetValue(parameter.Name, out var binding) || !ScalarValue(binding, depth)) { return false; }
+                    if (parameters?.IsScalar(parameter.Name, depth) != true) { return false; }
                     break;
                 case GqlListExpression or GqlMapExpression:
                     var children = Children(value).ToArray();
@@ -555,7 +555,7 @@ internal static partial class GraphValueExpressions
         => IsGroup(expression.Projection ?? new GqlVariableExpression(expression.Variable),
             (name, access) => name == expression.Variable ? IsGroup(expression.List, outer, access + 1, native, analysis) : outer(name, access), depth - 1, native, analysis);
 
-    private static bool ComprehensionMayReturn(GqlListComprehensionExpression expression, IReadOnlyDictionary<string, object?>? parameters,
+    private static bool ComprehensionMayReturn(GqlListComprehensionExpression expression, GraphParameters? parameters,
         bool entity, Func<string, int, bool, bool>? outer, int depth, Func<GqlNamedFunctionCallExpression, GraphFunctionType>? functions,
         Func<GqlNamedFunctionCallExpression, GqlExpression?>? native, GraphReductionAnalysis? analysis)
         => MayReturn(expression.Projection ?? new GqlVariableExpression(expression.Variable), parameters, entity,
@@ -569,7 +569,7 @@ internal static partial class GraphValueExpressions
             (name, access) => name == expression.Variable ? EntityShape(expression.List, outer, access + 1, token, functions, native, analysis) : outer(name, access),
             depth - 1, token, functions, native, analysis);
 
-    private static bool ComprehensionScalar(GqlListComprehensionExpression expression, IReadOnlyDictionary<string, object?>? parameters,
+    private static bool ComprehensionScalar(GqlListComprehensionExpression expression, GraphParameters? parameters,
         Func<string, int, bool> outer, int depth, Func<GqlNamedFunctionCallExpression, GraphFunctionType>? functions,
         Func<GqlNamedFunctionCallExpression, GqlExpression?>? native, GraphReductionAnalysis? analysis)
         => IsKnownScalar(expression.Projection ?? new GqlVariableExpression(expression.Variable), parameters,
@@ -586,7 +586,7 @@ internal static partial class GraphValueExpressions
         return false;
     }
 
-    private static bool ScalarValue(object? value, int accesses)
+    internal static bool ScalarValue(object? value, int accesses)
     {
         var pending = new Stack<(object? Value, int Accesses)>();
         pending.Push((value, accesses));
@@ -596,28 +596,48 @@ internal static partial class GraphValueExpressions
             {
                 if (item.Value is null || GraphCompositeValues.IsComposite(item.Value)) { return false; }
             }
-            else if (item.Value is object?[] { Length: > 0 } list)
-            { foreach (var child in list) { pending.Push((child, item.Accesses - 1)); } }
-            else if (item.Value is IReadOnlyDictionary<string, object?> { Count: > 0 } map)
-            { foreach (var child in map.Values) { pending.Push((child, item.Accesses - 1)); } }
-            else { return false; }
+            else if (!PushChildren(item.Value, item.Accesses - 1, pending, "scalar")) { return false; }
         }
         return true;
     }
 
-    private static bool MayContain(object? value, int accesses)
+    internal static bool MayContain(object? value, int accesses)
     {
-        var pending = new Stack<(object? Value, int Accesses)>(); pending.Push((value, accesses));
+        var pending = new Stack<(object? Value, int Accesses)>();
+        pending.Push((value, accesses));
         while (pending.TryPop(out var item))
         {
             if (item.Accesses == 0)
             {
                 if (GraphCompositeValues.IsComposite(item.Value) || item.Value is byte or ushort or uint or ulong) { return true; }
             }
-            else if (item.Value is object?[] list)
-            { foreach (var child in list) { pending.Push((child, item.Accesses - 1)); } }
-            else if (item.Value is IReadOnlyDictionary<string, object?> map)
-            { foreach (var child in map.Values) { pending.Push((child, item.Accesses - 1)); } }
+            else { PushChildren(item.Value, item.Accesses - 1, pending, "composite"); }
+        }
+        return false;
+    }
+
+    // An empty or missing level cannot prove that a subscript always yields a scalar.
+    private static bool PushChildren(object? value, int accesses,
+        Stack<(object? Value, int Accesses)> pending, string question)
+    {
+        var visit = GraphQueryMemory.CallContainerTestHook;
+        if (value is object?[] { Length: > 0 } list)
+        {
+            foreach (var child in list)
+            {
+                visit?.Invoke(list, question);
+                pending.Push((child, accesses));
+            }
+            return true;
+        }
+        if (value is IReadOnlyDictionary<string, object?> { Count: > 0 } map)
+        {
+            foreach (var child in map.Values)
+            {
+                visit?.Invoke(map, question);
+                pending.Push((child, accesses));
+            }
+            return true;
         }
         return false;
     }

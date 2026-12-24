@@ -49,7 +49,7 @@ internal static class GraphValueMemory
     };
 
     internal static void PushChildren(object value, Stack<object?> pending, CancellationToken token = default,
-        Func<object, string, bool>? visit = null)
+        Func<object, string, bool>? visit = null, string action = "retain")
     {
         switch (value)
         {
@@ -76,7 +76,7 @@ internal static class GraphValueMemory
             case IReadOnlyDictionary<string, object?> map:
                 foreach (var pair in map)
                 {
-                    visit?.Invoke(value, "retain");
+                    visit?.Invoke(value, action);
                     token.ThrowIfCancellationRequested();
                     pending.Push(pair.Key); pending.Push(pair.Value);
                 }
@@ -88,7 +88,7 @@ internal static class GraphValueMemory
             case IList list:
                 for (int i = 0; i < list.Count; i++)
                 {
-                    visit?.Invoke(value, "retain");
+                    visit?.Invoke(value, action);
                     token.ThrowIfCancellationRequested();
                     pending.Push(list[i]);
                 }
