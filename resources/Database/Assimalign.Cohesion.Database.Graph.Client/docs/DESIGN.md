@@ -449,8 +449,7 @@ The package exposes the following concrete types.
 The two exchanges stay internal sealed leaves of the shared bases: `GraphExecuteExchange` of
 `DatabaseProtocolExchange<GraphResultSet>` and `GraphPathsExchange` of
 `DatabaseProtocolExchange<bool>`. `GraphResultSet.Columns` and its rows are never null (`database-area.md`,
-rule 9): a statement without a result header yields empty ones. Studio's graph workspace was
-retyped to the sealed types.
+rule 9): a statement without a result header yields empty ones.
 
 ## Duplex transport composition
 

@@ -29,7 +29,7 @@ not an edge.
 
 | | Count |
 | --- | --- |
-| Projects indexed | 615 |
+| Projects indexed | 614 |
 | Shipped library/resource projects | 240 |
 | Library areas | 21 |
 | Resource areas | 18 |
@@ -1156,7 +1156,7 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 | `Assimalign.Cohesion.Web` | 64 | Assimalign.Cohesion.ConfigurationStore.Hosting.Tests, Assimalign.Cohesion.Database, Assimalign.Cohesion.Database.Hosting.Tests, Assimalign.Cohesion.IdentityHub.Hosting, … |
 | `Assimalign.Cohesion.Connections` | 46 | Assimalign.Cohesion.Amqp, Assimalign.Cohesion.Amqp.Connections, Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Connections.InMemory, … |
 | `Assimalign.Cohesion.Web.Routing` | 39 | Assimalign.Cohesion.Fabric.ResourceManager.Hosting, Assimalign.Cohesion.Ide.Web.WebFixture, Assimalign.Cohesion.IntegrationCheck, Assimalign.Cohesion.SourceGeneration.Web.Tests, … |
-| `Assimalign.Cohesion.Connections.Tcp` | 38 | Assimalign.Cohesion.Amqp.Connections.AotSample, Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Connections.Tcp.Tests, Assimalign.Cohesion.Database.Blob.Client.Tests, … |
+| `Assimalign.Cohesion.Connections.Tcp` | 37 | Assimalign.Cohesion.Amqp.Connections.AotSample, Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Connections.Tcp.Tests, Assimalign.Cohesion.Database.Blob.Client.Tests, … |
 | `Assimalign.Cohesion.Web.Hosting` | 34 | Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.Fabric.InProcess.WebFixture, Assimalign.Cohesion.Fabric.ResourceManager.Hosting, … |
 | `Assimalign.Cohesion.Connections.InMemory` | 33 | Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Amqp.Tests, Assimalign.Cohesion.Connections.InMemory.Tests, Assimalign.Cohesion.Connections.Security.Tests, … |
 | `Assimalign.Cohesion.Hosting` | 30 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.Database.Testing, … |
@@ -1169,13 +1169,13 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 | `Assimalign.Cohesion.Http.Connections` | 21 | Assimalign.Cohesion.Connections.NamedPipes.Tests, Assimalign.Cohesion.Connections.Tcp.Tests, Assimalign.Cohesion.Http.Connections.Examples.Http1, Assimalign.Cohesion.Http.Connections.Examples.Http2, … |
 | `Assimalign.Cohesion.Database` | 20 | Assimalign.Cohesion.Database.Blob, Assimalign.Cohesion.Database.Blob.Tests, Assimalign.Cohesion.Database.Client.Tests, Assimalign.Cohesion.Database.Documents, … |
 | `Assimalign.Cohesion.FileSystem` | 17 | Assimalign.Cohesion.Configuration.FileSystem, Assimalign.Cohesion.Configuration.FileSystem.Tests, Assimalign.Cohesion.Configuration.Ini.Tests, Assimalign.Cohesion.Configuration.Json.Tests, … |
-| `Assimalign.Cohesion.Database.Sql` | 16 | Assimalign.Cohesion.Database.Client.Tests, Assimalign.Cohesion.Database.Hosting.Tests, Assimalign.Cohesion.Database.Sql.AotSample, Assimalign.Cohesion.Database.Sql.Benchmarks, … |
 | `Assimalign.Cohesion.Connections.Security` | 15 | Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Connections.Security.Tests, Assimalign.Cohesion.Database.Client.Tests, Assimalign.Cohesion.Database.Sql.Tests, … |
 | `Assimalign.Cohesion.Database.Protocol` | 15 | Assimalign.Cohesion.Database, Assimalign.Cohesion.Database.Blob, Assimalign.Cohesion.Database.Blob.Client, Assimalign.Cohesion.Database.Blob.Protocol, … |
-| `Assimalign.Cohesion.Database.Blob` | 13 | Assimalign.Cohesion.Database.Blob.Client.StreamingFixture, Assimalign.Cohesion.Database.Blob.Client.Tests, Assimalign.Cohesion.Database.Blob.StreamingFixture, Assimalign.Cohesion.Database.Blob.Tests, … |
-| `Assimalign.Cohesion.Database.Graph` | 13 | Assimalign.Cohesion.Database.Graph.AotSample, Assimalign.Cohesion.Database.Graph.Client.Tests, Assimalign.Cohesion.Database.Graph.RecoveryFixture, Assimalign.Cohesion.Database.Graph.Schema.Migrations, … |
+| `Assimalign.Cohesion.Database.Sql` | 15 | Assimalign.Cohesion.Database.Client.Tests, Assimalign.Cohesion.Database.Hosting.Tests, Assimalign.Cohesion.Database.Sql.AotSample, Assimalign.Cohesion.Database.Sql.Benchmarks, … |
 | `Assimalign.Cohesion.Web.Authentication` | 13 | Assimalign.Cohesion.IntegrationCheck, Assimalign.Cohesion.Web.AotGuard, Assimalign.Cohesion.Web.Authentication.Bearer, Assimalign.Cohesion.Web.Authentication.Certificate, … |
 | `Assimalign.Cohesion.Configuration` | 12 | Assimalign.Cohesion.Configuration.CommandLine, Assimalign.Cohesion.Configuration.EnvironmentVariables, Assimalign.Cohesion.Configuration.FileSystem, Assimalign.Cohesion.Configuration.FileSystem.Tests, … |
+| `Assimalign.Cohesion.Database.Blob` | 12 | Assimalign.Cohesion.Database.Blob.Client.StreamingFixture, Assimalign.Cohesion.Database.Blob.Client.Tests, Assimalign.Cohesion.Database.Blob.StreamingFixture, Assimalign.Cohesion.Database.Blob.Tests, … |
+| `Assimalign.Cohesion.Database.Graph` | 12 | Assimalign.Cohesion.Database.Graph.AotSample, Assimalign.Cohesion.Database.Graph.Client.Tests, Assimalign.Cohesion.Database.Graph.RecoveryFixture, Assimalign.Cohesion.Database.Graph.Schema.Migrations, … |
 
 ## Harnesses
 

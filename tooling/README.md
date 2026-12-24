@@ -11,7 +11,6 @@ Repository maintenance scripts live in [root scripts](../scripts/README.md).
 | [IDE Database tool](Ide/Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md) | SQL, OQL and GQL query documents, key scans and multi-file Blob uploads over TCP. |
 | [IDE Web APIs tool](Ide/Assimalign.Cohesion.Ide.Web/docs/OVERVIEW.md) | Local route and OpenAPI browsing, HTTP requests and response display. |
 | [Templates](templates/README.md) | `Assimalign.Cohesion.Templates` supplies `dotnet new` templates for libraries, applications and standalone resources. |
-| [Database Studio](Studio/Assimalign.Cohesion.Database.Studio/README.md) | Throw-away, Windows-only MAUI editor for exercising the Database engines as a consumer. Not shipped: `IsPackable=false`, in no solution or CI matrix. |
 
 ## IDE tools
 

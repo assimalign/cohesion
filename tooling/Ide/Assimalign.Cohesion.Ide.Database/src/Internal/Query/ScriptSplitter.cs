@@ -10,7 +10,7 @@ internal readonly record struct ScriptStatement(string Text, TextRange Range);
 
 internal static class ScriptSplitter
 {
-    // Studio's token boundaries preserve quoted semicolons, nested block comments and
+    // The engines' token boundaries preserve quoted semicolons, nested block comments and
     // all line terminators. Only GQL consumes the start of a "--" comment after "<".
     public static List<ScriptStatement> Split(QueryRequest request, CancellationToken cancellationToken = default)
     {

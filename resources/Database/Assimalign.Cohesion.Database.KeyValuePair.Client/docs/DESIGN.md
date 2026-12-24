@@ -221,7 +221,7 @@ The package exposes the following concrete types.
   (rule 9). `GetAsync` returns null for a key with no visible entry: null means absent there, which
   the rule leaves alone.
 - **What changed for a caller.** `IKeyValueClient` and `IKeyValueConnection` become
-  `KeyValueClient` and `KeyValueConnection` (Studio's key-value workspace was retyped), and an
+  `KeyValueClient` and `KeyValueConnection`, and an
   observer overrides `protected` hooks instead of implementing public ones. An observer cannot
   forward to another observer instance: outside this assembly the hooks are protected (CS1540),
   so an application that needs several sinks fans out inside one subclass (owner decision 38, 2026-10-07).

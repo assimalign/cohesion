@@ -555,5 +555,4 @@ The shared view vocabulary lets a shell render these actions without model-speci
 
 Current clients send a principal without credential evidence. The Visual Studio shell reads
 connection settings on startup and keeps form additions in the host session. Integration with
-IDE secret stores and wire listing to discover databases remain deferred. Database Studio
-remains separate.
+IDE secret stores and wire listing to discover databases remain deferred.
