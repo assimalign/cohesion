@@ -28,11 +28,15 @@ public interface IOrmContext : IAsyncDisposable
     /// Success clears the noted changes.
     /// </summary>
     /// <remarks>
-    /// On failure nothing is stored and all changes remain noted for another attempt.
-    /// On cancellation the changes may or may not have been stored.
+    /// When the save fails, nothing is stored and all changes remain noted for another attempt. After
+    /// <see cref="OrmErrorCode.OutcomeUnknown"/> and after a cancellation, the changes may or may not be stored.
     /// </remarks>
     /// <param name="cancellationToken">A token to cancel the save.</param>
     /// <returns>The number of entities saved.</returns>
+    /// <exception cref="OrmException">The changes were not stored. <see cref="OrmException.Code"/> tells why.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The changes contradict each other, or do not tell enough to store them. Or the context is in use by another save or by a query.
+    /// </exception>
     /// <exception cref="OperationCanceledException">The save was cancelled.</exception>
     ValueTask<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

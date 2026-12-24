@@ -16,6 +16,7 @@ namespace Assimalign.Cohesion.Orm;
 /// <c>select</c> to these methods. The query implements neither <c>IQueryable&lt;T&gt;</c> nor
 /// <c>IAsyncEnumerable&lt;T&gt;</c> so unsupported operators fail to compile. An expression the database
 /// cannot evaluate throws <see cref="NotSupportedException"/> when the query is sent. It never runs in memory.
+/// When the database refuses a query, the exception of its client reaches the caller.
 /// </remarks>
 public interface IOrmQuery<T>
 {
@@ -121,6 +122,7 @@ public interface IOrmQuery<T>
     /// <param name="cancellationToken">A token to cancel the query.</param>
     /// <returns>All results in query order.</returns>
     /// <exception cref="NotSupportedException">The database cannot evaluate an expression in the query.</exception>
+    /// <exception cref="InvalidOperationException">The context is saving, or a stored value does not fit its property.</exception>
     /// <exception cref="OperationCanceledException">The query was cancelled.</exception>
     ValueTask<List<T>> ToListAsync(CancellationToken cancellationToken = default);
 
@@ -130,6 +132,7 @@ public interface IOrmQuery<T>
     /// <param name="cancellationToken">A token to cancel the query.</param>
     /// <returns>The first result, or the default value of <typeparamref name="T"/> if there are none.</returns>
     /// <exception cref="NotSupportedException">The database cannot evaluate an expression in the query.</exception>
+    /// <exception cref="InvalidOperationException">The context is saving, or a stored value does not fit its property.</exception>
     /// <exception cref="OperationCanceledException">The query was cancelled.</exception>
     ValueTask<T?> FirstOrDefaultAsync(CancellationToken cancellationToken = default);
 
@@ -143,5 +146,6 @@ public interface IOrmQuery<T>
     /// <returns>An asynchronous sequence of the results in query order.</returns>
     /// <exception cref="OperationCanceledException">Enumeration was cancelled.</exception>
     /// <exception cref="NotSupportedException">The database cannot evaluate an expression when enumeration begins.</exception>
+    /// <exception cref="InvalidOperationException">The context is saving, or a stored value does not fit its property.</exception>
     IAsyncEnumerable<T> AsAsyncEnumerable();
 }

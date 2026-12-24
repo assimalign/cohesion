@@ -199,7 +199,7 @@ architecture test is deferred until implementation.
 |---|---|---|
 | SQL | `Assimalign.Cohesion.Database.Sql` | Ships the SQL engine, declared scripts and recovery, the model's wire-protocol server (`SqlDatabaseServer`), its model builder verbs and a reference to Sql.Protocol for the protocol family; declared dialect in `Sql.Language`; includes its Catalog and Storage components |
 | SQL client | `Assimalign.Cohesion.Database.Sql.Client` | SQL commands, typed result sets and affected counts |
-| SQL ORM | `Assimalign.Cohesion.Database.Sql.Orm` | Maps an application's [entity classes](Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md) to tables, over the SQL client and the shared [`Assimalign.Cohesion.Orm`](../../libraries/Orm/README.md); not released yet |
+| SQL ORM | `Assimalign.Cohesion.Database.Sql.Orm` | Queries and saves an application's [entity classes](Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md) through a context, over the SQL client and the shared [`Assimalign.Cohesion.Orm`](../../libraries/Orm/README.md); not released yet |
 | SQL language | `Assimalign.Cohesion.Database.Sql.Language` | [Declared SQL dialect](Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md), parser, AST and diagnostics |
 | TCP composition | `Assimalign.Cohesion.Database.Tcp` | Plain TCP and TLS listeners for all five engines through Connections.Tcp and Connections.Security |
 | SQL schema | `Assimalign.Cohesion.Database.Sql.Schema` | Thin SQL schema declarations, compiled relational object shapes, canonical serialization, validation, and migration planning; shared by the migrations add-on and SDK Tasks, with direct references only to the area root, `Database.Sql.Language` (parsing stored DEFAULT text) and `Database.Types` |

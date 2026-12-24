@@ -31,7 +31,7 @@ internal sealed class SqlEntitySet<T> : SqlQuery<T>, IOrmQuerySet<T>
 
         EntityKey key = EntityKey.Create([.. keys.Select(GetStored)], [.. Enumerable.Range(0, keys.Length)])
             ?? throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyMissing, typeof(T).Name), nameof(keys));
-        if (Context.TryFind(Map, key, out object? known))
+        if (Context.Tracker.TryFind(Map, key, out object? known))
         {
             return (T?)known;
         }
@@ -40,11 +40,23 @@ internal sealed class SqlEntitySet<T> : SqlQuery<T>, IOrmQuerySet<T>
         return found.FirstOrDefault();
     }
 
-    public void Add(T entity) => throw new NotImplementedException();
+    public void Add(T entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        Context.Tracker.Add(Map, entity);
+    }
 
-    public void Update(T entity) => throw new NotImplementedException();
+    public void Update(T entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        Context.Tracker.Update(Map, entity);
+    }
 
-    public void Remove(T entity) => throw new NotImplementedException();
+    public void Remove(T entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        Context.Tracker.Remove(Map, entity);
+    }
 
     private object? GetStored(object? value, int part)
     {

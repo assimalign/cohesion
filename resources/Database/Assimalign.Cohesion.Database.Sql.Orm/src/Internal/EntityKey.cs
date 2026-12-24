@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 /// </summary>
 internal readonly struct EntityKey : IEquatable<EntityKey>
 {
-    private EntityKey(object[] parts)
+    public EntityKey(params object[] parts)
     {
         Parts = parts;
     }

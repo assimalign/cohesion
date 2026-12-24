@@ -37,6 +37,12 @@ internal sealed class SqlTable
 
     public IReadOnlyList<string> Key { get; set; } = [];
 
+    /// <summary>
+    /// Gets or sets the place among the tables, where a table comes after those it refers to. Classes with the same table
+    /// share its place.
+    /// </summary>
+    public int Place { get; set; }
+
     public SqlColumn GetColumn(IOrmTypeMember value) => Values.First(column => column.Value == value);
 
     public SqlColumn? FindColumn(string name) => Values.FirstOrDefault(column => column.Name.Equals(name, StringComparison.OrdinalIgnoreCase));

@@ -159,6 +159,14 @@ public class SqlSharedTableTests
             model.Table<AccountProfileEntity>("Account", profile => profile.HasOne(p => p.Account).WithOne().HasForeignKey<AccountProfileEntity>("Id"));
         }).ShouldBe("AccountEntity and AccountProfileEntity are both stored in Account, and the key of each is the foreign key to the other. Give one of these relationships a foreign key of its own.");
 
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should require a table whose key does not depend on another row")]
+    public void Build_WithKeysOfTwoTablesReferringToEachOther_ShouldThrow()
+        => Refuse(model =>
+        {
+            model.Table<AccountEntity>(account => account.HasOne(a => a.Profile).WithOne().HasForeignKey<AccountEntity>("Id"));
+            model.Table<AccountProfileEntity>(profile => profile.HasOne(p => p.Account).WithOne().HasForeignKey<AccountProfileEntity>("Id"));
+        }).ShouldBe("The key of AccountEntity is the foreign key to another row, whose key leads back to AccountEntity, so no row could be the first one. Give one of these relationships a foreign key of its own.");
+
     [Theory(DisplayName = "Cohesion Test [Orm.Sql] - Build: Should keep a second table to one class")]
     [InlineData(true)]
     [InlineData(false)]

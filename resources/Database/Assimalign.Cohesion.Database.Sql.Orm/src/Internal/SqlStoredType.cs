@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -98,6 +99,15 @@ internal sealed class SqlStoredType
             && !_numbers.Contains(string.Concat(columnType.TrimStart().TakeWhile(char.IsAsciiLetterOrDigit)), StringComparer.OrdinalIgnoreCase);
         return FindSent(isName ? typeof(string) : element) is { } sent ? new SqlStoredType(type, element, sent, columnType, isName) : null;
     }
+
+    /// <summary>
+    /// Compares two stored values, and the items of two arrays.
+    /// </summary>
+    /// <param name="left">A stored value.</param>
+    /// <param name="right">Another stored value of the same type.</param>
+    /// <returns>Whether they are the same value.</returns>
+    public static bool AreEqual(object? left, object? right) => left is byte[] bytes && right is byte[] others
+        ? bytes.AsSpan().SequenceEqual(others) : StructuralComparisons.StructuralEqualityComparer.Equals(left, right);
 
     public object? ToSent(object? value) => value switch
     {

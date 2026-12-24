@@ -112,20 +112,34 @@ internal sealed class SqlEntityMap
     }
 
     /// <summary>
-    /// Reads the stored values of an entity. A foreign key without a property is the key of the related entity.
+    /// Reads the stored values of an entity.
     /// </summary>
     /// <param name="entity">The entity.</param>
-    /// <returns>The values in the order of <see cref="Slots"/>.</returns>
+    /// <returns>The values in the order of <see cref="Slots"/>. A foreign key without a property has none.</returns>
     public object?[] Read(object entity)
     {
         object?[] row = new object?[Slots.Count];
         Accessor.GetValues(entity, row.AsSpan(0, Accessor.Values.Count));
-        foreach (SqlLink link in Links.Where(link => link.IsOnSource && link.Index >= 0 && link.SourceSlots[0] >= Accessor.Values.Count))
+        return row;
+    }
+
+    /// <summary>
+    /// Reads the key of an entity. A related entity counts more than the property for its key.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <returns>The stored key, or <see langword="null"/> when a part of it has no value.</returns>
+    public EntityKey? FindKey(object entity)
+    {
+        object?[] row = Read(entity);
+        foreach (SqlLink link in Links.Where(link => link.IsOnSource && link.Index >= 0 && Key.Contains(link.SourceSlots[0])))
         {
-            row[link.SourceSlots[0]] = Accessor.GetNavigation(entity, link.Index) is { } other ? link.Target.Read(other)[link.TargetSlots[0]] : null;
+            if (Accessor.GetNavigation(entity, link.Index) is { } other)
+            {
+                row[link.SourceSlots[0]] = link.Target.FindKey(other)?.Parts[0];
+            }
         }
 
-        return row;
+        return EntityKey.Create(row, Key);
     }
 
     /// <summary>
@@ -134,8 +148,22 @@ internal sealed class SqlEntityMap
     /// <param name="entity">The entity.</param>
     /// <returns>The stored key.</returns>
     /// <exception cref="InvalidOperationException">A part of the key has no value.</exception>
-    public EntityKey GetKey(object entity) => EntityKey.Create(Read(entity), Key) ?? throw new InvalidOperationException(
+    public EntityKey GetKey(object entity) => FindKey(entity) ?? throw new InvalidOperationException(
         string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyMissing, Accessor.Type.Name));
+
+    /// <summary>
+    /// Refuses an object of a derived class, because its other values would be lost.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <exception cref="InvalidOperationException">The object has another class.</exception>
+    public void EnsureClass(object entity)
+    {
+        if (entity.GetType() != Accessor.Type)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.EntityClassDiffers,
+                entity.GetType().Name, Accessor.Type.Name));
+        }
+    }
 
     public override string ToString() => $"{Accessor.Type.Name} in {Table.Name}";
 

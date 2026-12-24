@@ -2,9 +2,12 @@
 
 ## Design intent
 
-Map classes to a SQL database that somebody else declared. The defaults are the names a schema has by
-default, so a client whose classes match the tables writes no names at all. A client whose classes do not can
-replace every one of them except the columns of a join table.
+Read and save the entities of an application in a SQL database that somebody else declared. Who knows Entity Framework
+should find what they expect: a context, sets, `Include`, and one call that saves everything. Where this package is
+different, this document says why.
+
+The defaults of the model are the names a schema has by default, so a client whose classes match the tables writes no
+names at all. A client whose classes do not can replace every one of them except the columns of a join table.
 
 ## Where it sits
 
@@ -33,7 +36,7 @@ flowchart LR
 
 `Column(member, sqlType)` also records the SQL type of a column.
 
-## Decisions
+## The model
 
 ### The defaults follow `SqlSchemaBuilder`
 
@@ -149,31 +152,201 @@ need to know them.
 - In `SplitToTable`: a value of the key, a property that is a foreign key, a value that is in a second table
   already, a table that the entity uses already, and a key column with the name of another column.
 - A second table for an entity whose key holds a relationship.
+- A value of a type that SQL does not have, such as `Uri`.
+- Keys that are foreign keys to each other in a circle, because no row could be the first one.
 
-## What the engine asks of the queries
+## The context
 
-The contracts of the base were tried on the real engine with code that was thrown away (2026-12-22). Everything
-worked. The next step has to know this:
+### An abstract class, as in Entity Framework
 
-- **An `Include` must not become a correlated subquery.** The engine uses no index for one and reads the related
-  table again for every row. For a page of 50 out of 1,000 users that took seconds. One table expression for each
-  relationship, in the same single statement, took milliseconds.
-- **A save takes one request for each statement**, because the engine accepts one statement in a request. It is
-  `BEGIN`, a statement for each table and kind of change, and `COMMIT`.
-- **A save can fail although nothing is wrong with it.** Adding a notification to a user that somebody else is
-  changing ends in `CS04005`, and works when it is tried again.
-- **An `Include` can be too large for one statement.** One of 7 MiB worked and one of 14 MiB failed with `CS05067`,
-  because a statement may use 64 MiB of memory. The same rows worked as a query of their own.
+`SqlContext` is to this package what `DbContext` is to Entity Framework. The application derives from it, declares its
+tables in `ConfigureModel`, and offers its sets as properties. The rest of the application asks for the derived class.
+
+- **The sets are properties with a body.** Entity Framework finds the properties with a setter by reflection and fills
+  them, which a trimmed application cannot do.
+- **The model is built once for each class of context**, when it is first needed. So the declarations cannot depend on
+  the object.
+- **The class is not in the base.** A context for documents declares collections and sends other requests. What both
+  would share is internal here, and can become shared source when there is a second context.
+
+### No factory, and no pool of contexts
+
+Entity Framework has a factory for code that needs several contexts or runs queries side by side. It has a pool because
+its context sets up services when it is created. Neither is needed here:
+
+- **What is expensive is an open connection**, and `SqlClient` keeps those. One client serves the whole application, and
+  every context gets it in the constructor.
+- **A context is only a memory.** Creating one opens nothing and looks nothing up.
+- **A query takes a connection while it runs, and gives it back.** Queries of one context can run at the same time, and a
+  context that lives for long does not keep a connection from others.
+
+Only a save needs the context for itself. While it runs, every other call on the context is refused, and a save is
+refused while a query runs. Otherwise it could store half of a change.
+
+### The context remembers what it loaded
+
+- **A row is one object**, whichever query returns it.
+- **An entity that is loaded again keeps its values**, because the application can have changed them. A list gets the
+  new rows then, and keeps what the application put in or took out.
+- **A save compares every entity with a copy of its stored values.** An entity that reports its own changes would need
+  code in each property. The price is that a save looks at every loaded entity.
+- **`FindAsync` answers as if everything was already saved.** It finds an added entity and no removed one, and asks the
+  database only for what the context does not know.
+- **`Update` is for an object from somewhere else**, such as one that was converted from the model in a request. It writes
+  every value except those that the model does not have.
+
+## Queries
+
+### One statement for a query and everything it includes
+
+Each `Include` is a table expression, and the rows of all of them follow each other in one `UNION ALL`. The context puts
+them together by their keys. The alternatives cost more:
+
+- A join repeats every user for each notification, and multiplies two lists of the same user.
+- A subquery for each user finds no index in this engine and reads the related table again every time. For a page of 50
+  out of 1,000 users that took seconds instead of milliseconds.
+- A statement for each relationship needs a round trip for each, because the engine takes one statement in a request.
+
+`Any`, `Count` and the other functions of a related list are a grouped table that is joined once, for the same reason.
+
+### SQL evaluates an expression, or the query is refused
+
+Nothing in a `Where` or an `OrderBy` is evaluated in memory, which would load more rows than the query asks for. The
+exception says which part SQL cannot evaluate. In a `Select`, SQL provides every value, and C# creates the objects and
+chooses between them, because SQL has no objects.
+
+What does not use the entity is evaluated before, and its result is sent as a parameter. No value ever becomes part of
+the text of a statement.
+
+### A condition finds what it would find in a list
+
+The tests evaluate each condition in SQL and in C#, and compare the entities that both find.
+
+- **SQL knows a third result besides true and false**, for a comparison with `null`. A condition gets the additional
+  checks that make `!=`, `!` and a comparison of two missing values behave as in C#.
+- **What cannot be made the same is refused.** `Math.Round` rounds a half to the even number in C# and away from zero in
+  SQL, so it needs `MidpointRounding.AwayFromZero`. An enum that is stored by its name has no order.
+- **A missing related entity or value object counts as `null`**, and so does everything in it. C# would throw. Entity
+  Framework does the same.
+- **Texts are compared by their characters.** `Contains`, `StartsWith` and `==` do not depend on a culture, and only
+  `StringComparison.Ordinal` and `OrdinalIgnoreCase` are accepted.
+
+### A list of keys uses the index
+
+`ids.Contains(u.Id)` is a join with the list and not an `IN`. For several values this engine uses an index only in a join.
+When the column does not come straight from the table of the query, the condition compares each row.
+
+### Values are read strictly
+
+A column may have another type than the property as long as nothing is lost, such as `INT` for a `long`. Otherwise the
+query fails and names the property. The message has the type of the stored value and not the value, because messages end
+up in logs.
+
+- **A missing row in a second table is an object with empty values** there. When one of them is required, the query fails.
+- **The second half of a row is there when it has a value.** A required property in it decides. Without one, any value
+  does, and a half without a column of its own is never there.
+
+## Saving
+
+A save has these steps:
+
+1. Compare all entities and their relationships with what is stored. New entities that they lead to are added.
+2. Give the foreign keys the keys of the related entities.
+3. Collect one change for each row. Entities that share a row share its change.
+4. Order the changes so that the foreign keys and the unique values allow each one.
+5. Send them between `BEGIN` and `COMMIT`. A single statement needs no transaction.
+6. Take over what is stored now, also in the properties of the entities.
+
+The entities stay as they are until the last step, so a failed save can be corrected and repeated.
+
+### What is written
+
+Only the changed columns of a loaded entity. Up to 500 new rows of a table are one `INSERT`, and more of them in one
+statement did not make it faster. Any other change is a statement of its own.
+
+An entity has a row in a second table only when it has a value there. The row comes and goes with the value.
+
+### Both sides of a relationship can change it
+
+Two entities can be connected through the reference, through the list, or through a property that is the foreign key.
+What changed counts more than what stayed, and a changed reference counts more than the property for its key. Two sides
+that name different entities are refused.
+
+- **What leaves a relationship** loses its foreign key. If that is part of its key, as with the lines of an order, the
+  entity is removed. If it is required, the save is refused. Entity Framework 6 had this rule. Entity Framework Core
+  removes the entity in both cases, and nothing in the code says so.
+- **A list that was not loaded cannot be compared.** A changed many-to-many list of an entity from `Update` is refused,
+  because the save would not know which rows to delete.
+
+### What depends on a removed entity is left to the database
+
+The save deletes the row of the entity, its rows in second tables and join tables, and the other half of its row. For
+everything else that refers to it, the `ON DELETE` of the foreign key decides. Entity Framework also removes the loaded
+entities that need it, so its result depends on earlier queries.
+
+### A conflict is tried again
+
+When two transactions want the same rows, the engine refuses one of them. That happens without a mistake: a new
+notification waits for a running change of its user, and fails afterwards. So the save repeats itself up to five times.
+What it writes does not depend on what it reads, so a repeated save stores the same.
+
+**The last save wins.** Nothing detects that somebody else changed an entity after it was loaded.
+
+### Which error says what
+
+- **A failed save throws an `OrmException`**, so that an application does not need the error codes of the engine. The
+  exception of the client is inside.
+- **A connection that breaks during the last statement leaves the result open.** The changes may be stored or not, and the
+  code is `OutcomeUnknown`. A cancellation at that moment leaves it open as well.
+- **A mistake in the code is an `InvalidOperationException`** before anything is sent, such as a changed key.
+- **A query throws the exception of the client.** There is nothing to correct in an entity when a query fails.
+
+## What it costs
+
+Measured on 2026-12-24 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
+
+| Work | With the client | With a context |
+| --- | --- | --- |
+| Find a row by its key | 0.07 ms | 0.12 ms |
+| Insert a row | 0.06 ms | 0.12 ms |
+| A page of 20 out of 3,000, with three conditions, a join and an order | 8.6 ms | 9.2 ms |
+| Read 1,000 rows | 4.5 ms | 6.0 ms |
+| Read 10,000 rows of three tables | 33 ms in three queries | 96 ms in one |
+
+Translating a query is part of these numbers, and it takes less than 0.1 ms. That is why translated queries are not kept.
+
+- **A save compares about 300 entities in a millisecond.** With 10,000 loaded entities a single change takes 35 ms, so a
+  long job should create a new context now and then.
+- **The schema should have an index on every foreign key**, and on the second column of a join table. With 20,000 orders,
+  a customer with its orders took 1.7 ms instead of 24 ms, and removing a customer 0.5 ms instead of 15 ms.
+- **`Any` and `Count` read the related table for all entities**, also when the query finds one of them. Counting the
+  orders of one customer took 40 ms there, with or without the index. A query for its orders took 0.4 ms.
+
+## AOT posture
+
+Nothing looks a member up at run time, and no code is generated then. The expressions of a query are read, and the few
+that C# has to evaluate are interpreted.
+
+[`Assimalign.Cohesion.Database.Sql.Orm.AotSample`](../samples/Assimalign.Cohesion.Database.Sql.Orm.AotSample/Program.cs)
+saves, queries and changes a small shop on the engine. `.github/workflows/resource-database.yml` publishes it with
+NativeAOT, where every trim or AOT warning is an error, and runs it.
 
 ## Not here yet
 
+- **Keys and defaults that the database generates.** A save does not read anything back, so the application sets them.
+- **A check whether somebody else changed a row** since it was loaded.
+- **A transaction around several saves and queries.** Each save is a transaction of its own.
+- **Functions of a whole query**, such as `Count`, `Any` or `Max`, and `join` and `group`. The compiler refuses them.
+- **A list in a `Select`.** Load it with `Include`, or select its count.
+- **New rows that refer to each other in a circle**, such as a team and its first member. The save is refused. Two saves
+  do it.
+- **An `Include` of any size.** A statement may use 64 MiB of memory in the engine. One with 7 MiB of related rows
+  worked, and one with 14 MiB failed with `CS05067`. The same rows worked as a query of their own.
+- **The old foreign key of an entity that was not loaded.** When such an entity gets another reference and the row it
+  referred to is removed in the same save, the database can refuse it with `StillReferenced`. Load the entity first.
 - Other names for the columns of a join table. A class of its own with two references can name them.
 - A foreign key of several columns.
 - A foreign key in a second table. Map that table to a class of its own.
-- Whether every object has a row in a second table. The model does not say it, so a query will have to take a
-  missing row for an empty one, or refuse it when one of its values is required.
-- Whether the second half of a row is there. When all of its columns are empty, a query cannot tell it from a missing
-  one, and a half without a column of its own is never there. A required property in it decides.
 - Everything in the ["Not here yet" list of the base](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).
 
 A shipped schema cannot declare a key of several columns yet, although a model can use one: in

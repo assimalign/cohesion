@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -81,6 +82,53 @@ internal sealed class SqlLink
             SourceColumns = [.. join.ForeignKeys.Where(key => key.Navigation == navigation.Inverse).Select(key => key.Column)],
             TargetColumns = [.. join.ForeignKeys.Where(key => key.Navigation == navigation).Select(key => key.Column)]
         };
+    }
+
+    /// <summary>
+    /// Reads the related entities of an entity from its property.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <returns>The related entities, or <see langword="null"/> for a list that was not loaded.</returns>
+    public object[]? GetItems(object entity) => Source.Accessor.GetNavigation(entity, Index) switch
+    {
+        null => IsCollection ? null : [],
+        IEnumerable items when IsCollection => [.. items.OfType<object>()],
+        var item => [item]
+    };
+
+    /// <summary>
+    /// Puts the related entities of an entity into its property.
+    /// </summary>
+    /// <param name="entity">The entity.</param>
+    /// <param name="items">The related entities.</param>
+    public void SetItems(object entity, IReadOnlyList<object> items)
+    {
+        if (GetItems(entity)?.SequenceEqual(items, ReferenceEqualityComparer.Instance) is true)
+        {
+            return;
+        }
+
+        if (!IsCollection)
+        {
+            Source.Accessor.SetNavigation(entity, Index, items.FirstOrDefault());
+            return;
+        }
+
+        // The application can hold on to its list, so the same one changes if it can.
+        if (Source.Accessor.GetNavigation(entity, Index) is IList { IsReadOnly: false, IsFixedSize: false } list)
+        {
+            list.Clear();
+        }
+        else
+        {
+            list = Target.Accessor.CreateList();
+            Source.Accessor.SetNavigation(entity, Index, list);
+        }
+
+        foreach (object item in items)
+        {
+            list.Add(item);
+        }
     }
 
     public override string ToString() => $"{Source.Accessor.Type.Name}.{Navigation.Name}";

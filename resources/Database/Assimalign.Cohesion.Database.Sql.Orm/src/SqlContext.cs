@@ -24,7 +24,7 @@ namespace Assimalign.Cohesion.Database.Sql.Orm;
 /// <para>
 /// Create a context for each unit of work, such as a request. It holds no connection of its own and is cheap to create,
 /// because the <see cref="SqlClient"/> keeps the open connections and all contexts share it. A query takes a connection
-/// while it runs, so that the queries of one context can run at the same time.
+/// while it runs, so that the queries of one context can run at the same time. Only a save needs the context for itself.
 /// </para>
 /// <para>
 /// A row is the same object in every result of a context, and an entity that is loaded again keeps its values.
@@ -63,7 +63,26 @@ public abstract class SqlContext : IOrmContext
     IOrmEntitySet<T> IOrmContext.Set<T>() => Set<T>();
 
     /// <inheritdoc />
-    public ValueTask<int> SaveChangesAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
+    public async ValueTask<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        SqlTracker tracker = Tracker;
+        cancellationToken.ThrowIfCancellationRequested();
+        SqlSavePlan plan = tracker.BeginSave();
+        try
+        {
+            if (plan.Statements.Count > 0)
+            {
+                await SendAsync(plan.Statements, cancellationToken).ConfigureAwait(false);
+            }
+
+            return plan.Accept();
+        }
+        finally
+        {
+            tracker.EndSave();
+        }
+    }
 
     /// <summary>
     /// Drops the changes that were not saved.
@@ -92,29 +111,93 @@ public abstract class SqlContext : IOrmContext
     /// <returns>A task for the disposal.</returns>
     protected virtual ValueTask DisposeAsyncCore() => ValueTask.CompletedTask;
 
-    internal async ValueTask<List<T>> QueryAsync<T>(SqlQueryPlan plan, CancellationToken cancellationToken)
+    internal SqlTracker Tracker
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, this);
-        SqlResultSet rows;
-        SqlConnection connection = await _client.ConnectAsync(cancellationToken).ConfigureAwait(false);
-        await using (connection.ConfigureAwait(false))
+        get
         {
-            rows = await connection.QueryAsync(plan.Statement.CreateCommand(plan.Text), cancellationToken).ConfigureAwait(false);
-        }
-
-        lock (_tracker.Lock)
-        {
-            return plan.Read<T>(rows, _tracker);
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+            return _tracker;
         }
     }
 
-    internal bool TryFind(SqlEntityMap map, EntityKey key, out object? entity)
+    internal async ValueTask<List<T>> QueryAsync<T>(SqlQueryPlan plan, CancellationToken cancellationToken)
     {
-        lock (_tracker.Lock)
+        SqlTracker tracker = Tracker;
+        tracker.BeginQuery();
+        try
         {
-            bool isKnown = _tracker.Keys.TryGetValue((map, key), out SqlEntry? entry);
-            entity = entry?.Entity;
-            return isKnown;
+            SqlResultSet rows;
+            SqlConnection connection = await _client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            await using (connection.ConfigureAwait(false))
+            {
+                rows = await connection.QueryAsync(plan.Statement.CreateCommand(plan.Text), cancellationToken).ConfigureAwait(false);
+            }
+
+            lock (tracker.Lock)
+            {
+                return plan.Read<T>(rows, tracker);
+            }
+        }
+        finally
+        {
+            tracker.EndQuery();
+        }
+    }
+
+    private async ValueTask SendAsync(IReadOnlyList<SqlSaveStatement> statements, CancellationToken cancellationToken)
+    {
+        // What a save writes does not depend on what it finds, so the database can take it again after a conflict.
+        const int attempts = 5;
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await SendOnceAsync(statements, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (SqlSaveException error) when (error.Code == OrmErrorCode.Conflict && attempt < attempts)
+            {
+                await Task.Delay(Random.Shared.Next(5, 25 * attempt), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async ValueTask SendOnceAsync(IReadOnlyList<SqlSaveStatement> statements, CancellationToken cancellationToken)
+    {
+        // The database stores a single statement as a whole without a transaction.
+        bool isTransaction = statements.Count > 1;
+        SqlSaveStatement? current = null;
+        bool isLast = false;
+        try
+        {
+            // An open transaction ends without its changes when the connection goes back to the client.
+            SqlConnection connection = await _client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            await using (connection.ConfigureAwait(false))
+            {
+                if (isTransaction)
+                {
+                    await connection.ExecuteAsync("BEGIN", cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
+
+                foreach (SqlSaveStatement statement in statements)
+                {
+                    (current, isLast) = (statement, !isTransaction);
+                    if (await connection.ExecuteAsync(statement.CreateCommand(), cancellationToken).ConfigureAwait(false) < statement.ExpectedCount)
+                    {
+                        throw SqlSaveException.CreateNotFound(statement);
+                    }
+                }
+
+                if (isTransaction)
+                {
+                    (current, isLast) = (null, true);
+                    await connection.ExecuteAsync("COMMIT", cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (SqlClientException error)
+        {
+            throw SqlSaveException.Create(error, current, isLast);
         }
     }
 

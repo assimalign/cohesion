@@ -261,6 +261,6 @@ internal sealed class SqlQueryPart
     {
         object? cell = row[Offset + column];
         return type.TryRead(cell, out object? value) ? value : throw new InvalidOperationException(string.Format(
-            CultureInfo.CurrentCulture, ErrorMessages.StoredValueInvalid, path, type.Type.Name, cell?.GetType().Name, cell));
+            CultureInfo.CurrentCulture, ErrorMessages.StoredValueInvalid, path, type.Type.Name, cell is Array ? nameof(Array) : cell?.GetType().Name));
     }
 }

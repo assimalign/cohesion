@@ -222,8 +222,13 @@ For an entity that comes from its model there is one more. **A value that the mo
 stored**, unless somebody set it. Otherwise every update that a client sends would clear it.
 
 A save returns the number of entities, and afterwards nothing is noted. When it fails, nothing is stored and
-everything stays noted, so it can be called again. When it is cancelled, the changes may or may not be stored,
-because the database can finish before the cancellation reaches it.
+everything stays noted, so it can be called again. When it is cancelled, or the connection breaks at its last step, the
+changes may or may not be stored, because the database can finish without being able to say so.
+
+How a save finds its changes is up to the context of the database. The [context for
+SQL](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#saving) is the first one, and the
+others should behave as it does where their databases can: a relationship can be changed on both sides, and what is
+taken out of a relationship that it needs is not removed silently.
 
 ### Our own LINQ, and not `IQueryable<T>`
 
@@ -252,8 +257,8 @@ because the database can finish before the cancellation reaches it.
 `IOrmEntitySet<T>` finds an entity by its key and notes changes. `IOrmQuerySet<T>` is a query as well. They are
 two interfaces because a Key-Value database has no query language: it finds an entry by its key or by the
 start of it, and a `Where` on anything else would read every entry. `IOrmContext.Set<T>()` therefore returns the
-smaller one, and the context class of a database with queries can return the larger one from a method of its
-own.
+smaller one, and the context class of a database with queries returns the larger one from a method of its own, as
+`SqlContext` does.
 
 ## The neutral model
 
@@ -348,16 +353,23 @@ failed can be completed and called again.
 ## Error model
 
 What is wrong with a class is a build error. What is wrong with a model is an exception, because only
-`Build` knows the whole model.
+`Build` knows the whole model. What is wrong with the data shows up in a save.
 
 | Error | When |
 | --- | --- |
 | `COHORM0001` to `COHORM0011`, while the project compiles | A class marked `[OrmEntity]` cannot be described, or a model gives no entity. Three of them are warnings about a value that would be lost. The generator's [overview](../../../../analyzers/Assimalign.Cohesion.SourceGeneration.Orm/docs/OVERVIEW.md) lists them |
 | `InvalidOperationException` | The declarations do not make a model, or a verb is called after `Build` |
 | `ArgumentException` | A selector does not name a property of the entity, or a name is empty |
+| `NotSupportedException` | A query has an expression that its database cannot evaluate |
+| `OrmException` | The database did not store the changes. `Code` says why |
 
 A wrong model is a mistake in the code of the application. Nobody catches it, so it has no exception type
 of its own. The message names the class and the property and, where it is not obvious, says what to write.
+
+A failed save is different, because an application reacts to it: it asks for another name when one is taken, or loads
+the entity again. So it has a type, and `OrmErrorCode` names the reactions and not the errors of a database. An
+application can handle them without a reference to the client of its database, whose own exception is inside. A failed
+query keeps the exception of the client, because there is nothing to react to in the entities.
 
 Where a database needs different names, as for two columns of one table, equal ones are refused. Beyond that, a stored
 name is only checked for being present. The database decides what a valid name is.
@@ -382,7 +394,7 @@ takes an expression tree.
 family. `.github/workflows/library-orm.yml` publishes it with NativeAOT, where every trim or AOT warning is an
 error, and runs it. The sample maps the same entities to SQL, Graph and Documents, a cart to Key-Value, and
 notifications that were written from models to one document collection, and it compares the results. It also converts a
-model to its entity and back.
+model to its entity and back. A database with a context has a sample of its own, which saves and queries for real.
 
 ## Adding a database
 
@@ -407,18 +419,9 @@ model to its entity and back.
 
 ## Not here yet
 
-- **Reading and saving.** Nothing implements `IOrmContext`, the sets or the queries. All
-  contracts were tried on the four real databases with code that was thrown away (2026-12-22). What it found
-  for one database is in the design of that package. This concerns all of them:
-  - **A key made of relationships.** An entity that was loaded without them has lost its key. The context has to
-    keep it.
-  - **Removing a relationship to one entity.** `null` also says that it was not loaded. The context has to know
-    what it loaded, so an application loads the relationship first and then sets it to `null`.
-  - **A changed list of a loaded entity.** What a save does with an object that was added to the list, or taken
-    out of it, is not decided. Entity Framework stores the new one, and for the other it clears the reference or
-    deletes the object.
-  - **An exception for a failed save** that names the entity and says why: it exists already, it is gone, or
-    somebody else changed it. Until then an application would see the error of its database.
+- **A context for Documents, Graph and Key-Value.** Only SQL reads and saves. The contracts were tried on all four
+  databases with code that was thrown away (2026-12-22), and what it found for one of them is in the design of its
+  package.
 - **More of LINQ:** `Count`, `Any`, `First`, `join` and `group`. The compiler refuses them today, and for some it
   names a method of another type that does not help.
 - **A check of the model against the database.** A column that the schema renamed shows up at the first
@@ -431,4 +434,5 @@ model to its entity and back.
 - **The same model for several entities.** A model that is listed gives one entity.
 - **The scalar types of a database.** They are read as value objects, so a property of the type `DatabaseVector`,
   `DatabaseGeography` or `DatabaseGeometry` is a build error (`COHORM0004`).
-- **A check on collections.** A collection is one stored value, whether the database can store it or not.
+- **A check of the stored types outside SQL.** `Uri` or a list is one stored value of the neutral model, whether the
+  database has a type for it or not. SQL refuses what it does not have when the model is built.

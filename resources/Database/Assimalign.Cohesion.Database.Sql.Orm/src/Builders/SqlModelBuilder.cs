@@ -93,7 +93,13 @@ public sealed class SqlModelBuilder : OrmModelBuilder
             EnsureOneRow([.. place]);
         }
 
+        foreach (SqlTable table in primary.Values)
+        {
+            EnsureKeyEnds(table);
+        }
+
         AddJoins(model, tables, primary);
+        SetPlaces(tables);
         return new SqlModel(model, tables.AsReadOnly(), SqlEntityMap.Create(tables, _accessors));
     }
 
@@ -284,6 +290,52 @@ public sealed class SqlModelBuilder : OrmModelBuilder
                 {
                     throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RowColumnRepeated,
                         columns[column].Entity!.Type.Name, table.Entity!.Type.Name, column, name));
+                }
+            }
+        }
+    }
+
+    // The key of a row can be the key of another row, which can again be the key of another one, but not in a circle.
+    private static void EnsureKeyEnds(SqlTable table)
+    {
+        HashSet<SqlTable> seen = [];
+        SqlTable? next = table;
+        while (next is not null && seen.Add(next))
+        {
+            string key = next.Key[0];
+            next = next.Key.Count > 1 ? null : next.ForeignKeys.Find(reference => reference.Column.Equals(key, StringComparison.OrdinalIgnoreCase))?.Table;
+        }
+
+        if (next is not null)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyWithoutEnd, next.Entity!.Type.Name));
+        }
+    }
+
+    // A row can only be inserted after the rows it refers to, and only be deleted before them.
+    private static void SetPlaces(List<SqlTable> tables)
+    {
+        ILookup<string, SqlTable> names = tables.ToLookup(table => table.Name, StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        int count = 0;
+        foreach (SqlTable table in tables)
+        {
+            Visit(table.Name);
+        }
+
+        void Visit(string name)
+        {
+            if (seen.Add(name))
+            {
+                foreach (SqlTable table in names[name])
+                {
+                    table.ForeignKeys.ForEach(key => Visit(key.Table.Name));
+                }
+
+                count++;
+                foreach (SqlTable table in names[name])
+                {
+                    table.Place = count;
                 }
             }
         }

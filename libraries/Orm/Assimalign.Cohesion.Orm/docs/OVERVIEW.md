@@ -11,7 +11,7 @@ The shared base of the Cohesion ORM. It has three parts:
   as an `IOrmModel`: the classes, what they hold and how they relate, without a word about storage. Each
   database derives its own builder and adds its tables, nodes, collections or keys.
 - **The contracts to work with the data.** `IOrmContext` saves everything together, `IOrmEntitySet<T>` is a set
-  of entities, and `IOrmQuery<T>` is a query. Nothing implements them yet.
+  of entities, and `IOrmQuery<T>` is a query. So far the package for SQL implements them.
 
 An application references the package of its database, such as `Assimalign.Cohesion.Database.Sql.Orm`.
 
@@ -68,7 +68,8 @@ trimmed or compiled ahead of time.
 Stored is every public property that a query can give back, through a setter or through a constructor parameter of its
 name. One that has neither is left out, and so is a field. A property with a setter cannot be left out yet, and the
 attributes of Entity Framework, such as `[Key]`, `[Column]` and `[NotMapped]`, are not read. An enum, a collection and
-every type of .NET is one stored value, and nothing checks yet whether the database can store it.
+every type of .NET is one stored value. SQL refuses a type that it does not have when the model is built, and the other
+databases do not check it yet.
 
 ### Written from a model
 
@@ -212,8 +213,9 @@ has an example.
 
 ## Reading and saving
 
-This is what the contracts are made for. They are here so that the shape can be used and discussed before a
-database implements it:
+An application derives a context from the class of its database, and creates one for each unit of work. SQL has
+[`SqlContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#a-context). The other
+databases have none yet.
 
 ```csharp
 // Users and Notifications are sets of the application's own context.
@@ -243,7 +245,7 @@ sent by `ToListAsync` or `FirstOrDefaultAsync`, or one result at a time by `awai
 
 `Add`, `Update` and `Remove` only note a change, and `SaveChangesAsync` stores everything together, or nothing. As in
 Entity Framework, `Add` takes along the related entities that are new, and an entity that was loaded needs no
-`Update`.
+`Update`. A save that fails throws an `OrmException` with a `Code`, such as `AlreadyExists` or `StillReferenced`.
 
 ## Public surface
 
@@ -264,6 +266,7 @@ Entity Framework, `Add` takes along the related entities that are new, and an en
 | `IOrmEntitySet<T>` | Finds an entity by its key, and notes what to add, update and remove |
 | `IOrmQuery<T>` | A query: filter, order, page, include and select |
 | `IOrmQuerySet<T>` | A set that can be queried, for a database with a query language |
+| `OrmException`, `OrmErrorCode` | A save that failed, and the reason in the same words for every database |
 
 ## Dependencies
 

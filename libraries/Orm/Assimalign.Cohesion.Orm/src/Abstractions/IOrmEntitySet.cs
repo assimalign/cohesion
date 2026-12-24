@@ -22,6 +22,7 @@ public interface IOrmEntitySet<T>
     /// <param name="cancellationToken">A token to cancel the lookup.</param>
     /// <returns>The entity, or <see langword="null"/> when no entity has that key.</returns>
     /// <exception cref="ArgumentException">The number or type of the keys is wrong. This is checked before sending anything.</exception>
+    /// <exception cref="InvalidOperationException">The context is saving, or a stored value does not fit its property.</exception>
     /// <exception cref="OperationCanceledException">The lookup was cancelled.</exception>
     ValueTask<T?> FindAsync(object[] keys, CancellationToken cancellationToken = default);
 
@@ -31,6 +32,7 @@ public interface IOrmEntitySet<T>
     /// </summary>
     /// <param name="entity">The entity to add.</param>
     /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The entity is already stored, or the context is saving.</exception>
     void Add(T entity);
 
     /// <summary>
@@ -43,12 +45,16 @@ public interface IOrmEntitySet<T>
     /// </remarks>
     /// <param name="entity">The entity to update.</param>
     /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The entity has no key, this context has another object for the same entity, or it is saving.
+    /// </exception>
     void Update(T entity);
 
     /// <summary>
     /// Notes the entity for removal at the next save without sending anything to the database.
     /// </summary>
-    /// <param name="entity">The entity to remove.</param>
+    /// <param name="entity">The entity to remove. Its key is enough.</param>
     /// <exception cref="ArgumentNullException"><paramref name="entity"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The entity has no key, or the context is saving.</exception>
     void Remove(T entity);
 }
