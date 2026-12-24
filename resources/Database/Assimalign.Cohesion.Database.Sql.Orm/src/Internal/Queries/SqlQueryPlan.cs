@@ -117,6 +117,7 @@ internal sealed class SqlQueryPlan
 
     private static void Relate(SqlLink link, SqlQueryPart parents, Dictionary<EntityKey, List<object>> groups, SqlTracker tracker)
     {
+        SqlLink inverse = link.Inverse;
         foreach ((SqlEntry parent, object?[] row) in parents.Loaded)
         {
             List<object> related = EntityKey.Create(row, link.SourceSlots) is { } key ? groups.GetValueOrDefault(key, []) : [];
@@ -127,11 +128,12 @@ internal sealed class SqlQueryPlan
             }
 
             tracker.Relate(parent, link, related);
-            if (!link.Inverse.IsCollection)
+            if (!inverse.IsCollection)
             {
+                object[] parentOnly = [parent.Entity];
                 foreach (object item in related)
                 {
-                    tracker.Relate(tracker.Entries[item], link.Inverse, [parent.Entity]);
+                    tracker.Relate(tracker.Entries[item], inverse, parentOnly);
                 }
             }
         }

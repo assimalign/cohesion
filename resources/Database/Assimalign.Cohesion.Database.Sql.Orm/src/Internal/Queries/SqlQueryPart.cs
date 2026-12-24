@@ -123,7 +123,7 @@ internal sealed class SqlQueryPart
     /// <returns>The values as a key.</returns>
     public EntityKey ReadKey(SqlRow row)
     {
-        object?[] values = [.. Link!.SourceSlots.Select((slot, i) => ReadValue(row, i, Link.Source.Slots[slot].Mapping.Stored, Link.ToString()))];
+        object?[] values = [.. Link!.SourceSlots.Select((slot, i) => ReadValue(row, i, Link.Source.Slots[slot].Mapping.Stored, Link))];
         return EntityKey.Create(values, [.. values.Select((_, i) => i)])!.Value;
     }
 
@@ -235,19 +235,27 @@ internal sealed class SqlQueryPart
 
         return (row, tracker) =>
         {
-            object?[] values = [.. columns.Select((column, slot) => ReadValue(row, column, map.Slots[slot].Mapping.Stored, $"{map.Accessor.Type.Name}.{map.Slots[slot].Path}"))];
-            if (map.Key.Any(slot => values[slot] is null))
+            object?[] values = new object?[columns.Length];
+            SqlSlot? missing = null;
+            for (int i = 0; i < values.Length; i++)
+            {
+                SqlSlot slot = map.Slots[i];
+                values[i] = ReadValue(row, columns[i], slot.Mapping.Stored, slot);
+                missing ??= values[i] is null && slot.IsRequired ? slot : null;
+            }
+
+            if (EntityKey.Create(values, map.Key) is not { } key)
             {
                 return null;
             }
 
-            if (Enumerable.Range(0, values.Length).FirstOrDefault(slot => values[slot] is null && map.Slots[slot].IsRequired, -1) is >= 0 and var missing)
+            if (missing is not null)
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RequiredValueNotStored,
-                    $"{map.Accessor.Type.Name}.{map.Slots[missing].Path}", map.Slots[missing].Column, map.Slots[missing].Table.Name));
+                    missing, missing.Column, missing.Table.Name));
             }
 
-            SqlEntry entry = tracker.Load(map, values);
+            SqlEntry entry = tracker.Load(map, key, values);
             if (isItem)
             {
                 Loaded.Add((entry, values));
@@ -257,7 +265,15 @@ internal sealed class SqlQueryPart
         };
     }
 
-    public object? ReadValue(SqlRow row, int column, SqlStoredType type, string path)
+    /// <summary>
+    /// Reads a value.
+    /// </summary>
+    /// <param name="row">A row of this part.</param>
+    /// <param name="column">The column in this part.</param>
+    /// <param name="type">The stored type.</param>
+    /// <param name="path">What names the value in an error message.</param>
+    /// <returns>The stored value.</returns>
+    public object? ReadValue(SqlRow row, int column, SqlStoredType type, object path)
     {
         object? cell = row[Offset + column];
         return type.TryRead(cell, out object? value) ? value : throw new InvalidOperationException(string.Format(

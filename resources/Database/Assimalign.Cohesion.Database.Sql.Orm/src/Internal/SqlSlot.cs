@@ -8,4 +8,7 @@ namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 /// <param name="Column">The column name.</param>
 /// <param name="Mapping">The conversion of the property, or of the key it refers to.</param>
 /// <param name="IsRequired">Whether every row has a value.</param>
-internal sealed record SqlSlot(string Path, SqlTable Table, string Column, SqlMapping Mapping, bool IsRequired);
+internal sealed record SqlSlot(string Path, SqlTable Table, string Column, SqlMapping Mapping, bool IsRequired)
+{
+    public override string ToString() => $"{Table.Entity!.Type.Name}.{Path}";
+}

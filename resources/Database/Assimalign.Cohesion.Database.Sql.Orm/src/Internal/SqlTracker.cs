@@ -176,11 +176,11 @@ internal sealed class SqlTracker
     /// Gets the entity for a row. An entity that is already known keeps its values.
     /// </summary>
     /// <param name="map">The entity class.</param>
-    /// <param name="row">The stored values with a complete key.</param>
+    /// <param name="key">The stored key.</param>
+    /// <param name="row">All stored values.</param>
     /// <returns>The known or new entity.</returns>
-    public SqlEntry Load(SqlEntityMap map, object?[] row)
+    public SqlEntry Load(SqlEntityMap map, EntityKey key, object?[] row)
     {
-        EntityKey key = EntityKey.Create(row, map.Key)!.Value;
         if (!Keys.TryGetValue((map, key), out SqlEntry? entry))
         {
             entry = new SqlEntry(map, map.Accessor.Create(row.AsSpan(0, map.Accessor.Values.Count)), SqlEntryState.Loaded);
@@ -206,13 +206,13 @@ internal sealed class SqlTracker
             ReferenceEqualityComparer same = ReferenceEqualityComparer.Instance;
             IReadOnlyList<object> stored = entry.Related.GetValueOrDefault(link, []);
             IReadOnlyList<object> current = link.GetItems(entry.Entity) ?? stored;
-            if (link.IsCollection)
-            {
-                link.SetItems(entry.Entity, [.. related.Except(stored.Except(current, same), same).Union(current.Except(stored, same), same)!]);
-            }
-            else if (current.SequenceEqual(stored, same))
+            if (current.SequenceEqual(stored, same))
             {
                 link.SetItems(entry.Entity, related);
+            }
+            else if (link.IsCollection)
+            {
+                link.SetItems(entry.Entity, [.. related.Except(stored.Except(current, same), same).Union(current.Except(stored, same), same)!]);
             }
         }
 
