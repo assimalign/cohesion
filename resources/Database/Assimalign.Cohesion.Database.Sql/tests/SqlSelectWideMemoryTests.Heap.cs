@@ -60,9 +60,9 @@ public sealed partial class SqlSelectWideMemoryTests
     [MemberData(nameof(HeapBuffers))]
     public async Task ExecuteAsync_BufferHeap_ShouldReportMeasuredGrowth(int shape, string sql, bool forceBase, long expectedPeak, long expectedObserved)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_BufferHeap_ShouldReportMeasuredGrowth,
+            await HeapProcess.RunAsync(_output, ExecuteAsync_BufferHeap_ShouldReportMeasuredGrowth,
                 shape, sql, forceBase, expectedPeak, expectedObserved);
             return;
         }

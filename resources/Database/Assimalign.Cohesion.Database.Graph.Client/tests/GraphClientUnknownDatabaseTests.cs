@@ -10,8 +10,7 @@ namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
 
 /// <summary>
 /// A client that names a database the server's engine lacks gets the DatabaseNotFound error from
-/// the handshake, not a connection the server closes mid-exchange. The Database Studio's wire smoke
-/// run observed this case, and no test pinned it.
+/// the handshake, not a connection the server closes mid-exchange.
 /// </summary>
 public sealed class GraphClientUnknownDatabaseTests
 {

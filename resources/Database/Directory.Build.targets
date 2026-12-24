@@ -1,5 +1,8 @@
 <Project>
 	<Import Project="ModelArchitecture.targets" />
+	<!-- Consumers outside resources/Database need both the DatabaseNames CohesionSharedSource item
+	     and this import to embed the shared messages and generate their internal accessor. -->
+	<Import Project="Assimalign.Cohesion.Database.Types\shared\DatabaseNames\DatabaseNames.targets" />
 	<Import Project="..\Directory.Build.targets" />
 
 	<!-- COHDBCLIENT001 is Database-owned. Compute scope at execution time, after both

@@ -47,5 +47,14 @@ internal class TestHost : Host<TestHostContext>
         Context = new TestHostContext(options.HostedServices, options.ContentRootPath);
     }
 
-    public override TestHostContext Context { get; }
+    internal Action? ReadingContext { get; set; }
+
+    public override TestHostContext Context
+    {
+        get
+        {
+            ReadingContext?.Invoke();
+            return field;
+        }
+    }
 }

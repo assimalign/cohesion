@@ -25,23 +25,22 @@ leave a startup timer targeting a rolled-back host, even when the hook outlasts 
 
 After compensation and run-state reset, the coordinator invokes
 `OnStartFailedAsync(Exception exception, CancellationToken cancellationToken = default)` exactly
-once for each accepted startup that fails, except caller cancellation. A start is accepted when
-`OnStartingAsync` completes successfully; a rejection from that hook has performed no service
-startup and is not reported. An already-cancelled caller token is rejected before initialization
-or `OnStartingAsync`, without consuming a derived host's lifecycle. Cancellation during accepted
-startup still rolls back, but an `OperationCanceledException` with the caller token cancelled is
-not reported. The same applies to a non-empty `AggregateException` whose flattened inner exceptions
-are all `OperationCanceledException` instances (including `TaskCanceledException`). Empty aggregates,
+once for a failed start that entered service startup, except on caller cancellation.
+If `OnStartingAsync` rejects the start, the host has no services to roll back and no failure to
+report. A caller token cancelled at entry leaves the state unchanged and skips `OnStartingAsync`.
+Cancellation during service startup still triggers rollback. The host skips the report for an
+`OperationCanceledException` when the caller's token is cancelled. The same applies to a non-empty
+`AggregateException` whose flattened inner exceptions are all `OperationCanceledException` instances (including `TaskCanceledException`). Empty aggregates,
 mixed aggregates containing a genuine failure, and cancellations without a cancelled caller token
 still report. Cancellation provenance is captured before rollback. A genuine non-cancellation
 failure is still reported if caller cancellation races it; the original aggregate is propagated unchanged.
 This protected virtual hook defaults to a completed task;
 derived hosts may report the failure without reimplementing startup or rollback. The supplied
 token is independent of startup and is signaled on reporting-budget expiry. The hook
-receives the exception that the caller will observe, including the existing `HostStartupException`
+receives the exception that the caller will observe, including the `HostStartupException`
 translation when the readiness budget expires. Ordinary failures retain their identity and stack.
-A successful start, repeated start while running, lifecycle rejection, later stop, or disposal
-does not call it. Hosts that permit retries keep that behavior; each accepted failed retry reports once.
+A stop or disposal has no failure hook of its own. A start cancelled by disposal reports its
+failure if it entered service startup and the caller did not request cancellation.
 
 Reporting has a fixed **one-second budget**, starting when the invocation is queued after rollback.
 Invocation runs on a dedicated background thread (`LongRunning` on the default task scheduler,
@@ -61,9 +60,9 @@ hold the caller. This bounds reporting only, not service compensation.
 A hook failure or reporting-budget `TimeoutException` does not replace the startup exception. It is attached as the exception object in
 `exception.Data["Assimalign.Cohesion.Hosting.StartFailureHookException"]`. Attachment is best-effort:
 if a custom exception's `Data` implementation rejects it, the original startup failure still
-propagates. The host always retains the hook failure in its private `_startFailureHookException`
-field for debugger inspection, including when attachment is unavailable, and clears that record
-when the next start is accepted. This avoids introducing a second public failure result or coupling
+propagates. The host keeps the current attempt's hook failure in `_startFailureHookException`
+for debugger inspection, even when attachment fails. A retry clears that field when it enters
+service startup. A report from an earlier attempt cannot overwrite it. This avoids introducing a second public failure result or coupling
 the general host to one application's diagnostics transport.
 
 An abandoned hook cannot be forcibly stopped. Its task and any asynchronous cancellation callback
@@ -79,10 +78,9 @@ but retaining those cleanup failures requires threading the primary failure thro
 handling several secondary failures; it is not a one-line, behavior-preserving change. This remains
 a follow-up, separate from the startup-failure reporting hook.
 
-Graceful shutdown is best-effort. Every service receives a stop attempt, in reverse registration
-order or concurrently according to `StopServicesConcurrently`, and failures are reported after the
-host reaches `Stopped`. Stopping an `Idle`, already stopping, `Stopped`, or compensated `Failed`
-host is a no-op.
+Only a `Started` host accepts a stop. Every service gets a stop attempt even if
+`OnStoppingAsync` fails. The host stops services in reverse registration order or concurrently
+according to `StopServicesConcurrently`. It reports failures after reaching `Stopped`.
 
 Per-run cancellation signals that shutdown should begin; it is not the graceful-drain budget.
 `StopAsync` creates a fresh linked token and applies `ShutdownTimeout`, preventing the already
@@ -100,6 +98,41 @@ began, so a rejected stop cannot strand a run on a completion signal that will n
 shutdown is requested or the current lifetime begins stopping, stops, or fails; cancelling one
 wait abandons only that caller and does not signal the host. A later start creates a fresh signal.
 
+## Concurrent lifecycle calls
+
+| Call | Idle, Stopped, Failed | Starting | Started | Stopping | Disposal has begun |
+| --- | --- | --- | --- | --- | --- |
+| Start | Starts | Returns | Returns | `InvalidOperationException` | `ObjectDisposedException` |
+| Stop | Returns | Returns | Stops | Returns | Follows the current state |
+| Run | Runs | Joins | Joins | `InvalidOperationException` | `ObjectDisposedException` |
+| Dispose | Disposes | Cancels startup and waits | Stops | Waits for the stop | Waits for the work to finish |
+
+One lock covers the decision to start or stop and the matching state change. This prevents two
+callers from starting the same services. A start installs the shutdown callback before publishing
+`Starting`. Stop and rollback clear the lifetime and publish `Stopped` or `Failed` under that lock.
+A restart can begin immediately. The old cancellation source is disposed outside the lock because
+disposal can wait for a callback. Service calls, hooks and cancellation also run outside the lock.
+
+A stop during `Starting` returns without touching the services. `HostToServiceWrapper` relies
+on this when a parent abandons its wait for a child. The wrapper can request a stop immediately
+and stop the child again when startup finishes, without draining a half-started service.
+
+A run joins a start begun by `StartAsync`. Its own token and shutdown signals can cancel that
+start or end the running host. If the start fails, its caller sees the failure and the run ends.
+A second active `RunAsync` is refused. A direct stop marks and wakes the active run. That run
+waits for the same stop and observes its failure. A late wake-up cannot stop a new lifetime.
+
+Disposal blocks new starts and runs. It waits for startup through `OnStartedAsync`, or through
+rollback and failure reporting. The report may need resources the application closes after
+host disposal. A throwing cancellation callback cannot interrupt cleanup. Disposal then stops
+the host or waits for the caller already stopping it, including `OnStoppedAsync`. Only a disposal
+that began the stop propagates its failure. A later disposal can finish cleanup. Once disposal
+finishes, `StopAsync` throws `ObjectDisposedException` and further disposals return.
+
+A service or a lifecycle hook must never wait for the disposal of its own host. The disposal
+waits for the start or stop that runs it, so neither could finish. Either can request shutdown
+through `IHostContext.Shutdown()`.
+
 ## Shutdown signals
 
 `RunAsync` owns the process's shutdown signals for the duration of the run. It registers SIGINT,
@@ -108,12 +141,12 @@ requests the run's shutdown instead by cancelling a token linked to the caller's
 takes the caller's cancellation path: before the host has started it cancels the start, and
 afterward it drains the host within `ShutdownTimeout`. `RunAsync` then returns, and the process
 exits when its entry point does. A platform that delivers no such signal, such as a browser,
-registers none, and a host started with `StartAsync` registers none: a nested host and a test host
+registers none, and `StartAsync` alone registers none: a nested host and a test host
 never compete with the outer run for them. Each run registers afresh and removes its handlers when it
 ends. `ShutdownTimeout` should stay below the platform's grace period between SIGTERM and SIGKILL
 (30 seconds by default on Kubernetes).
 
-A run inside an `AppEnvironmentScope` (Core, 2026-10-29) registers on the scope’s `Shutdown` token.
+A run inside an `AppEnvironmentScope` (Core, 2026-10-29) registers on the scope's `Shutdown` token.
 The outer host owns process signals and cancels the scoped token to stop the program.
 Core's `AppEnvironment.RegisterShutdown` handles the registration. Hosting's internal
 `HostShutdownSignals` keeps the test seam and the never-throwing request that cancels the run.
@@ -160,18 +193,6 @@ Nesting is lifecycle composition, not process-policy composition. The wrapper ca
 child's `StartAsync` and `StopAsync`, so a nested host never registers the process's shutdown
 signals; only the outer host's direct `RunAsync` owns them. Child startup and stop failures flow
 through the wrapper and fault the parent's complete run.
-
-### Stop join and per-run stop ownership
-
-The active run owns a stop-completion signal and a stop-begun marker. When an external caller invokes
-`IHost.StopAsync`, the state transition marks that run as stopping and wakes the parked run. The
-run sees that stopping already began, does not call `StopAsync` again, waits for the same completion,
-and observes the same stop exception. Disposal uses the same behavior rather than racing a second
-teardown.
-
-These fields belong to one run's internal state. After completion the host clears it; a subsequent
-run receives a fresh marker and completion signal. This prevents stop state from leaking across
-restarts.
 
 ## Service execution menu
 
@@ -294,5 +315,5 @@ A failure in `OnStartingAsync` consumes no service lifecycle work. The host rese
 its run signal and marks the attempt failed, but does not call service `StopAsync`
 for an attempt that never reached service startup. This lets area hosts enforce
 terminal lifecycle rules without stopping the prior run's services a second time.
-Once the hook succeeds, existing rollback still stops services in reverse order
+Once the hook succeeds, rollback stops services in reverse order
 on lifecycle/startup failure. The generic host retains its supported restart behavior.

@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
@@ -9,12 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 public sealed partial class SqlQueryParser
 {
     private readonly long _parseMemoryLimit;
-    private long _remainingMemory;
-
-    // Estimate retained x64 storage. The input belongs to the caller, but the parser
-    // keeps its own UTF-16 copy. A string has a length and terminator and rounds up
-    // to an eight-byte boundary. Use long even for a single token.
-    private static long StringBytes(int length) => (22L + 2L * length + 7) & ~7L;
+    private ParseMemory _remainingMemory;
 
     // Charge on the grammar's forward pass, before materializing text or descending.
     // Lookahead and the deferred lexical/capability checks borrow the same tokens.
@@ -36,13 +32,13 @@ public sealed partial class SqlQueryParser
             case TokenType.Float:
             case TokenType.String:
                 // Literal (48), Location (32), and the unquoted value.
-                bytes = 80 + StringBytes(token.Type == TokenType.String ? Math.Max(0, length - 2) : length);
+                bytes = 80 + ParseMemory.StringBytes(token.Type == TokenType.String ? Math.Max(0, length - 2) : length);
                 break;
             case TokenType.Identifier:
             case TokenType.QuotedIdentifier:
             case TokenType.Function:
             case TokenType.Parameter:
-                bytes = 96 + StringBytes(length);
+                bytes = 96 + ParseMemory.StringBytes(length);
                 break;
             case TokenType.Keyword:
                 // A logical chain retains one slot per link, not a binary node.
@@ -73,8 +69,7 @@ public sealed partial class SqlQueryParser
 
     private void Charge(long bytes, int start, int end)
     {
-        if (bytes > _remainingMemory) { throw new ParseMemoryExceededException(start, end); }
-        _remainingMemory -= bytes;
+        if (!_remainingMemory.TryCharge(bytes)) { throw new ParseMemoryExceededException(start, end); }
     }
 
     // A refusal unwinds every active builder immediately. Recovery at a synthetic
@@ -94,18 +89,17 @@ public sealed partial class SqlQueryParser
     /// <inheritdoc />
     protected override QueryStatement ParseCore(TokenLexer lexer, ReadOnlySpan<char> query)
     {
-        _remainingMemory = _parseMemoryLimit;
+        _remainingMemory = new ParseMemory(_parseMemoryLimit);
         _sourceText = string.Empty;
         try
         {
             // Fixed statement/root state and the source copy precede the first node.
-            long initial = 256 + StringBytes(query.Length);
-            if (initial > _remainingMemory)
+            long initial = 256 + ParseMemory.StringBytes(query.Length);
+            if (!_remainingMemory.TryCharge(initial))
             {
                 AdvancePastComments(ref lexer);
                 throw new ParseMemoryExceededException(lexer.Current.Position, CurrentTokenEnd(ref lexer));
             }
-            _remainingMemory -= initial;
             return ParseStatement(lexer, query);
         }
         catch (ParseMemoryExceededException failure)

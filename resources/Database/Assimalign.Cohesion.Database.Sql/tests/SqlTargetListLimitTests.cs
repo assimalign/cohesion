@@ -110,7 +110,7 @@ public sealed class SqlTargetListLimitTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Catalog width: 193 minimal printable columns fit and 194 exceed one record (#1792)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Catalog width: 192 minimal printable columns fit and 193 exceed one record (#1792)")]
     public async Task CreateTable_MaximumCatalogWidth_ShouldStayBelowTargetLimit()
     {
         // Arrange: shortest distinct printable ASCII names, ignoring identifier case.
@@ -120,15 +120,15 @@ public sealed class SqlTargetListLimitTests
         await session.ExecuteAsync("CREATE SCHEMA s", cancellationToken: CancellationToken.None);
         var characters = Enumerable.Range(33, 94).Select(i => ((char)i).ToString()).ToArray();
         var names = characters.Concat(characters.SelectMany(a => characters.Select(b => a + b)))
-            .Distinct(StringComparer.OrdinalIgnoreCase).Take(194).Select(n => "\"" + n.Replace("\"", "\"\"") + "\" INT").ToArray();
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(193).Select(n => "\"" + n.Replace("\"", "\"\"") + "\" INT").ToArray();
         // Act / Assert
-        await session.ExecuteAsync("CREATE TABLE s.t(" + string.Join(",", names.Take(193)) + ")", cancellationToken: CancellationToken.None);
-        database.Catalog.Tables.Single(t => t.Name == "t").Columns.Count.ShouldBe(193);
+        await session.ExecuteAsync("CREATE TABLE s.t(" + string.Join(",", names.Take(192)) + ")", cancellationToken: CancellationToken.None);
+        database.Catalog.Tables.Single(t => t.Name == "t").Columns.Count.ShouldBe(192);
         await session.ExecuteAsync("DROP TABLE s.t", cancellationToken: CancellationToken.None);
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
             "CREATE TABLE s.t(" + string.Join(",", names) + ")", cancellationToken: CancellationToken.None));
         failure.Diagnostics.ShouldContain(d => d.Code == "CS05042");
-        failure.Message.ShouldContain("8132");
-        failure.Message.ShouldContain("8092");
+        failure.Message.ShouldContain("8090");
+        failure.Message.ShouldContain("8076");
     }
 }

@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,8 +7,10 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
-using Assimalign.Cohesion.Database.KeyValuePair.Storage;
+using Assimalign.Cohesion.Database.KeyValuePair.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Internal;
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Units;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
@@ -23,71 +24,182 @@ public sealed class KeyValueInterruptedCreationTests : IDisposable
         if (Directory.Exists(_rootPath)) { Directory.Delete(_rootPath, recursive: true); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: Missing in-memory catalog is refused without recreating it (#1238)")]
-    public async Task Open_InMemoryDataWithoutCatalog_ShouldRefuseWithoutCreatingCatalog()
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Creation: A completed database cut to two pages is refused by ordinary and declared opens")]
+    public async Task OpenDatabaseAsync_TruncatedAfterCreationCheckpoint_ShouldNeverRestartAsync()
     {
-        // Arrange: creation stopped after the data set, before the catalog was created.
-        var strategy = new InMemoryKeyValueStorageStrategy();
-        using (strategy.CreateStorage("kv", catalog: false)) { }
-        await using var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new() { StorageStrategy = strategy });
-
-        // Act / Assert: repeat the open to prove refusal does not repair the missing identity.
-        for (int attempt = 0; attempt < 2; attempt++)
+        // Arrange: preserve the generation written by creation and remove every page beyond page one.
+        var token = TestTimeout.Token();
+        await using (var engine = KeyValueDatabaseEngine.Create("create", new() { RootPath = _rootPath }))
         {
-            var failure = await Record.ExceptionAsync(async () => await engine.OpenDatabaseAsync("kv", CancellationToken.None));
-            strategy.StorageExists("kv", catalog: true).ShouldBeFalse();
-            strategy.StorageExists("kv", catalog: false).ShouldBeTrue();
-            var refusal = failure.ShouldBeOfType<DatabaseException>();
-            refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06106");
-            refusal.Message.ShouldContain("catalog", Case.Sensitive);
-            refusal.Message.ShouldContain("restore", Case.Sensitive);
-            refusal.Message.ShouldNotContain(".dat", Case.Sensitive);
-            engine.TryGetDatabase("kv", out _).ShouldBeFalse();
+            var database = await engine.CreateDatabaseAsync("kv", token);
+            database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
         }
-        await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("kv", CancellationToken.None));
-        strategy.StorageExists("kv", catalog: true).ShouldBeFalse();
-        await engine.DropDatabaseAsync("kv", CancellationToken.None);
-        strategy.StorageExists("kv", catalog: false).ShouldBeFalse();
-        await engine.CreateDatabaseAsync("kv", CancellationToken.None);
-        strategy.StorageExists("kv", catalog: true).ShouldBeTrue();
+        using (var data = File.OpenWrite(Path.Combine(_rootPath, "kv", "keyvalue.dat")))
+        {
+            data.Length.ShouldBeGreaterThan(2L * Page.Size);
+            data.SetLength(2L * Page.Size);
+        }
+
+        // Act / Assert
+        await AssertCreationRefusedAsync(token);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Open: Creation-length data with no catalog names drop and recreate and leaves files unchanged (#1238)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Open_CreationLengthDataWithoutCatalog_ShouldRefuseWithDropAndRecreateRemedy(bool sidecars)
+    /// <summary>
+    /// A checkpoint record or materialized registrations without their bootstrap journal
+    /// contradict the first header generation even when the second slot cannot verify.
+    /// </summary>
+    /// <param name="eraseSlot">Clear the complete slot instead of damaging only its checksum.</param>
+    /// <param name="emptyJournal">Remove the checkpoint record before opening the database.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Creation: Damage to the completion slot cannot authorize a fresh bootstrap")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task OpenDatabaseAsync_DamagedCompletionSlot_ShouldRefuseWithoutWritingAsync(bool eraseSlot, bool emptyJournal)
     {
-        // Arrange: only the initial data page reached disk; optionally its sidecars did too.
+        // Arrange: stop after the creation checkpoint so clean close cannot advance slot zero.
+        var token = TestTimeout.Token();
+        await using (var engine = KeyValueDatabaseEngine.Create("create", new() { RootPath = _rootPath }))
+        {
+            var database = await engine.CreateDatabaseAsync("kv", token);
+            database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
+            var storage = database.DataStorage;
+            storage.WriteAheadJournal.ReadAll().ShouldHaveSingleItem().Type.ShouldBe(JournalRecordType.Checkpoint);
+            storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, "Simulated stop after creation.",
+                new IOException("Stopped before close.")).ShouldBeTrue();
+        }
+        string dataPath = Path.Combine(_rootPath, "kv", "keyvalue.dat");
+        byte[] bytes = File.ReadAllBytes(dataPath);
+        StorageHeaderSlotFormat.TryReadSlot(bytes, 0, out var first).ShouldBeTrue();
+        StorageHeaderSlotFormat.TryReadSlot(bytes, 1, out var second).ShouldBeTrue();
+        first.Generation.ShouldBe(1L);
+        second.Generation.ShouldBe(2L);
+        const int secondSlot = StorageHeaderSlotFormat.Slot1Offset;
+        if (eraseSlot) { bytes.AsSpan(secondSlot, StorageHeaderSlotFormat.SlotSize).Clear(); }
+        else { bytes[secondSlot + StorageHeaderSlotFormat.ChecksumOffset] ^= 1; }
+        File.WriteAllBytes(dataPath, bytes);
+        if (emptyJournal) { File.WriteAllBytes(Path.Combine(_rootPath, "kv", "keyvalue.log"), []); }
+
+        // Act / Assert
+        await AssertCreationRefusedAsync(token);
+    }
+
+    private async Task AssertCreationRefusedAsync(CancellationToken token)
+    {
+        var before = FormatProbeCrash.Snapshot(_rootPath);
+        var builder = KeyValueDatabaseEngine.CreateBuilder("declared");
+        builder.Options.RootPath = _rootPath;
+        builder.AddDatabase("kv");
+
+        // Act
+        await using (var engine = KeyValueDatabaseEngine.Create("ordinary", new() { RootPath = _rootPath }))
+        {
+            var open = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("kv", token));
+            open.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06104");
+            engine.TryGetDatabase("kv", out _).ShouldBeFalse();
+        }
+        FormatProbeCrash.AssertUnchanged(_rootPath, before);
+        var declared = await Should.ThrowAsync<DatabaseException>(async () => await builder.BuildAsync(token));
+
+        // Assert
+        declared.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06104");
+        FormatProbeCrash.AssertUnchanged(_rootPath, before);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Creation: A verified header or a checkpoint protects a short primary from restart")]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    public async Task CreateDatabaseAsync_SinglePagePrimary_ShouldPreserveCheckpointEvidenceAsync(bool sidecars, bool checkpoint, bool verified)
+    {
+        // Arrange: retain page zero, with either a verified or a torn first slot.
         string directory = Path.Combine(_rootPath, "kv");
         Directory.CreateDirectory(directory);
-        using (KeyValueStorage.Create(
+        var initialHeader = new byte[Page.Size];
+        using (var storage = KeyValueStorage.Create(
             StorageStream.FromFile(Path.Combine(directory, "keyvalue.dat"), FileMode.CreateNew, FileShare.Read),
             sidecars ? StorageStream.FromFile(Path.Combine(directory, "keyvalue.log"), FileMode.CreateNew, FileShare.Read) : StorageStream.FromInMemory(),
             sidecars ? StorageStream.FromFile(Path.Combine(directory, "keyvalue.bak"), FileMode.CreateNew, FileShare.Read) : StorageStream.FromInMemory(),
-            "kv")) { }
-        // Creation stopped before the second initial page was flushed (Documents precedent).
-        using (var data = File.OpenWrite(Path.Combine(directory, "keyvalue.dat"))) { data.SetLength(Page.Size); }
-        new FileInfo(Path.Combine(directory, "keyvalue.dat")).Length.ShouldBe(Page.Size);
-        var before = Directory.GetFiles(directory).ToDictionary(path => path, File.ReadAllBytes);
-        await using var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new() { RootPath = _rootPath });
-
-        // Act / Assert
-        for (int attempt = 0; attempt < 2; attempt++)
+            "kv"))
         {
-            var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("kv", CancellationToken.None));
-            failure.Message.ShouldContain("DropDatabaseAsync", Case.Sensitive);
-            failure.Message.ShouldContain("CreateDatabaseAsync", Case.Sensitive);
-            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06106");
-            engine.TryGetDatabase("kv", out _).ShouldBeFalse();
-            Directory.GetFiles(directory).ShouldBe(before.Keys, ignoreOrder: true);
-            foreach (var (path, bytes) in before) { File.ReadAllBytes(path).ShouldBe(bytes); }
+            // Capture page zero before disposal can publish the completion slot.
+            storage.Data.ReadPage((PageId)0L, initialHeader);
+            if (!checkpoint)
+            {
+                storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, "Interrupted creation.",
+                    new IOException("Stopped before checkpoint.")).ShouldBeTrue();
+            }
         }
-        await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("kv", CancellationToken.None));
-        Directory.GetFiles(directory).ShouldBe(before.Keys, ignoreOrder: true);
-        foreach (var (path, bytes) in before) { File.ReadAllBytes(path).ShouldBe(bytes); }
-        await engine.DropDatabaseAsync("kv", CancellationToken.None);
-        Directory.Exists(directory).ShouldBeFalse();
-        await engine.CreateDatabaseAsync("kv", CancellationToken.None);
-        File.Exists(Path.Combine(directory, "catalog.dat")).ShouldBeTrue();
+        StorageHeaderSlotFormat.TryReadSlot(initialHeader, 0, out var first).ShouldBeTrue();
+        first.Generation.ShouldBe(1L);
+        initialHeader.AsSpan(StorageHeaderSlotFormat.Slot1Offset, StorageHeaderSlotFormat.SlotSize).ContainsAnyExcept((byte)0).ShouldBeFalse();
+        if (!verified)
+        {
+            initialHeader[StorageHeaderSlotFormat.Slot0Offset + StorageHeaderSlotFormat.ChecksumOffset] ^= 1;
+            StorageHeaderSlotFormat.TryReadSlot(initialHeader, 0, out _).ShouldBeFalse();
+        }
+        bool preserve = verified || checkpoint;
+        File.WriteAllBytes(Path.Combine(directory, "keyvalue.dat"), initialHeader);
+        new FileInfo(Path.Combine(directory, "keyvalue.dat")).Length.ShouldBe(Page.Size);
+        var before = FormatProbeCrash.Snapshot(_rootPath);
+        if (checkpoint) { before[Path.Combine(directory, "keyvalue.log")].ShouldNotBeEmpty(); }
+
+        // Act / Assert: neither ordinary caller may change this directory.
+        await using (var engine = KeyValueDatabaseEngine.Create("keyvalue-engine", new() { RootPath = _rootPath }))
+        {
+            var open = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("kv", TestTimeout.Token()));
+            FormatProbeCrash.AssertUnchanged(_rootPath, before);
+            var create = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("kv", TestTimeout.Token()));
+            open.Message.ShouldBe(create.Message);
+            open.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(preserve ? "CV06104" : "CV06106");
+            create.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(preserve ? "CV06104" : "CV06106");
+            open.Message.ShouldContain(preserve ? "Preserve all files and restore the complete file set from backup"
+                : "DropDatabaseAsync and then CreateDatabaseAsync to start again", Case.Sensitive);
+            open.Message.ShouldNotContain(preserve ? "DropDatabaseAsync" : "restore", Case.Sensitive);
+            engine.TryGetDatabase("kv", out _).ShouldBeFalse();
+        }
+        FormatProbeCrash.AssertUnchanged(_rootPath, before);
+
+        var builder = KeyValueDatabaseEngine.CreateBuilder("declared");
+        builder.Options.RootPath = _rootPath;
+        builder.AddDatabase("kv");
+        if (preserve)
+        {
+            var refusal = await Should.ThrowAsync<DatabaseException>(async () => await builder.BuildAsync(TestTimeout.Token()));
+            refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06104");
+            FormatProbeCrash.AssertUnchanged(_rootPath, before);
+        }
+
+        // Follow the explicit drop and recreate remedy on every refused image.
+        var token = TestTimeout.Token();
+        await using (var replacement = KeyValueDatabaseEngine.Create("drop", new() { RootPath = _rootPath }))
+        {
+            await replacement.DropDatabaseAsync("kv", token);
+            Directory.Exists(directory).ShouldBeFalse();
+            var created = await replacement.CreateDatabaseAsync("kv", token);
+            created.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
+            await created.DisposeAsync();
+            var reopened = await replacement.OpenDatabaseAsync("kv", token);
+            reopened.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
+            KeyValueStatisticsRecord.Read(reopened.DataStorage).ShouldBe((0L, 0L));
+            using (var rows = reopened.DataStorage.GetUnitIterator(KeyValueStorage.KeySpaceOwner))
+            {
+                rows.MoveNext().ShouldBeFalse();
+            }
+            if (preserve) { return; }
+            await replacement.DropDatabaseAsync("kv", token);
+        }
+
+        // Exercise the declared restart on exactly the same interrupted image.
+        Directory.CreateDirectory(directory);
+        foreach (var (path, bytes) in before) { File.WriteAllBytes(path, bytes); }
+        FormatProbeCrash.AssertUnchanged(_rootPath, before);
+        await using var declared = await builder.BuildAsync(TestTimeout.Token());
+        declared.TryGetDatabase("kv", out var restarted).ShouldBeTrue();
+        restarted!.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
     }
 }

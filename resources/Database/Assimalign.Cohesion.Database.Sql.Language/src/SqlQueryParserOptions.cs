@@ -39,14 +39,6 @@ public sealed class SqlQueryParserOptions : QueryParserOptions
     public int ExpressionNestingLimit { get; set; } = DefaultExpressionNestingLimit;
 
     /// <summary>
-    /// Gets or sets the maximum estimated bytes the parser may retain for one statement,
-    /// including the source copy, syntax tree and working collections. Defaults to 64 MiB.
-    /// The parser captures a positive limit at construction and reports <c>CS05114</c>
-    /// at the token that exceeds it. A SQL engine supplies its statement memory budget.
-    /// </summary>
-    public long ParseMemoryLimit { get; set; } = 64L * 1024 * 1024;
-
-    /// <summary>
     /// Returns <paramref name="limit"/> when it lies within the accepted range.
     /// </summary>
     /// <param name="limit">The configured limit.</param>

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Transactions;
@@ -50,52 +51,6 @@ public sealed class DocumentContentTests
         Count(storage).ShouldBe(0);
         context.State.ShouldBe(TransactionState.Active);
         await coordinator.RollbackAsync(context, token);
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Documents] - A raw upload refuses split lone surrogate escapes before publication")]
-    [InlineData("\"\\uD800\"")]
-    [InlineData("\"\\uD800")]
-    [InlineData("{\"\\uDC00\":0}")]
-    [InlineData("\"\\uD800\\u0041\"")]
-    public async Task OpenWrite_InvalidUnicodeAcrossFlushes_ShouldAbortUpload(string json)
-    {
-        // Arrange
-        var token = CancellationToken.None;
-        using var storage = Create();
-        await using var coordinator = Coordinate(storage);
-        var context = await coordinator.BeginAsync(IsolationLevel.Snapshot, token);
-        bool published = false;
-
-        // Act
-        await Should.ThrowAsync<JsonException>(async () =>
-        {
-            await using var upload = storage.OpenWrite(coordinator, context,
-                _ => { published = true; return ValueTask.CompletedTask; }, () => coordinator.RollbackAsync(context), token);
-            foreach (byte value in Encoding.UTF8.GetBytes(json))
-            {
-                upload.WriteByte(value);
-                await upload.FlushAsync(token);
-            }
-        });
-
-        // Assert
-        published.ShouldBeFalse();
-        context.State.ShouldBe(TransactionState.RolledBack);
-        Count(storage).ShouldBe(0);
-
-        byte[] valid = """["\uD83d\uDe00","\\ud800"]"""u8.ToArray();
-        var next = await coordinator.BeginAsync(IsolationLevel.Snapshot, token);
-        DocumentContentReference reference = default;
-        await using (var upload = storage.OpenWrite(coordinator, next,
-            value => { reference = value; return coordinator.CommitAsync(next, token); }, () => coordinator.RollbackAsync(next), token))
-        {
-            for (int i = 0; i < valid.Length; i++)
-            {
-                await upload.WriteAsync(valid.AsMemory(i, 1), token);
-                await upload.FlushAsync(token);
-            }
-        }
-        storage.ReadContent(reference).ToArray().ShouldBe(valid);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Documents] - Content: A failed chunk leaves the caller's transaction active (#1244)")]

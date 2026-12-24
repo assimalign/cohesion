@@ -1,0 +1,12 @@
+<Project>
+  <!-- Generate the same internal resource accessor wherever the rule is compiled. -->
+  <ItemGroup Condition="'@(CohesionSharedSource->WithMetadataValue('Module', 'DatabaseNames'))' != ''">
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)DatabaseNameMessages.resx" Link="shared\DatabaseNames\DatabaseNameMessages.resx">
+      <StronglyTypedLanguage>CSharp</StronglyTypedLanguage>
+      <StronglyTypedClassName>DatabaseNameMessages</StronglyTypedClassName>
+      <StronglyTypedNamespace>Assimalign.Cohesion.Database</StronglyTypedNamespace>
+      <StronglyTypedFileName>$(IntermediateOutputPath)DatabaseNameMessages.g.cs</StronglyTypedFileName>
+      <ManifestResourceName>Assimalign.Cohesion.Database.DatabaseNameMessages</ManifestResourceName>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>

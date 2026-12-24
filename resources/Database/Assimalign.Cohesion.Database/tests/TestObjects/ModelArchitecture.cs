@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.Tests.TestObjects;
 
 internal static class ModelArchitecture
 {
-    // Seeded from the Storage/Catalog csprojs at a64426436, including their kernel closure.
+    // Both components can use their kernel dependencies.
     // Tightened to current symbol usages. Engine code has no outside-assembly limit.
     private static readonly HashSet<string> _storageAssemblies = new(StringComparer.Ordinal)
     {
@@ -70,7 +70,7 @@ internal static class ModelArchitecture
             var probe = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(
                 CSharpSyntaxTree.ParseText(imports + "class GraphRecordCodec { GraphPoint Point; GraphNode Node; }",
                     path: "/src/Internal/Storage/GraphRecordCodec.cs"),
-                CSharpSyntaxTree.ParseText(imports + "class Store { GraphPoint Point; }", path: "/src/Storage/Store.cs"));
+                CSharpSyntaxTree.ParseText(imports + "class Store { GraphPoint Point; }", path: "/src/Internal/Storage/Store.cs"));
             probe.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
             var rejected = FindViolations(probe, frameworkAssemblies);
             rejected.Length.ShouldBe(2);
@@ -129,7 +129,7 @@ internal static class ModelArchitecture
                     {
                         outsideUsages?.Add($"{from}: {assembly.Identity.Name}");
                         if (!(from == Layer.Storage ? _storageAssemblies : _catalogAssemblies).Contains(assembly.Identity.Name)
-                            // Graph.Storage already reached Types through its old Indexing reference.
+                            // Graph storage encodes values from Database.Types.
                             && !(from == Layer.Storage && compilation.AssemblyName == "Assimalign.Cohesion.Database.Graph"
                                 && assembly.Identity.Name == "Assimalign.Cohesion.Database.Types")
                             && !SymbolEqualityComparer.Default.Equals(owner, pointType))
@@ -182,8 +182,11 @@ internal static class ModelArchitecture
         if (normalized.Contains("/Assimalign.Cohesion.Database.Indexing/shared/Build/", StringComparison.Ordinal)) { return Layer.Storage; }
         // Check the linked checksum as Storage. The journal recovery code also depends on FileSystem.
         if (normalized.EndsWith("/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/Crc32C.cs", StringComparison.Ordinal)) { return Layer.Storage; }
-        if (normalized.Contains("/src/Internal/Storage/", StringComparison.Ordinal) || normalized.Contains("/src/Storage/", StringComparison.Ordinal)) { return Layer.Storage; }
-        if (normalized.Contains("/src/Internal/Catalog/", StringComparison.Ordinal) || normalized.Contains("/src/Catalog/", StringComparison.Ordinal)) { return Layer.Catalog; }
+        if (normalized.Contains("/src/Internal/Storage/", StringComparison.Ordinal)) { return Layer.Storage; }
+        if (normalized.Contains("/src/Internal/Catalog/", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/Exceptions/DocumentConstraintViolationException.cs", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/Exceptions/SqlCatalogException.cs", StringComparison.Ordinal)
+            || normalized.EndsWith("/src/Exceptions/KeyValueCatalogException.cs", StringComparison.Ordinal)) { return Layer.Catalog; }
         // Event throttles and their shared test assertions are infrastructure for every layer.
         if (normalized.EndsWith("/Assimalign.Cohesion.Database/shared/EventThrottle/DatabaseEventThrottle.cs", StringComparison.Ordinal)
             || normalized.EndsWith("/Assimalign.Cohesion.Database/shared/EventThrottleTests/EventThrottleAssertions.cs", StringComparison.Ordinal)) { return Layer.Infrastructure; }
@@ -200,7 +203,7 @@ internal static class ModelArchitecture
         [
             CSharpSyntaxTree.ParseText("namespace Probe; public class Engine { public static void Run() {} }", path: "/src/Engine.cs"),
             CSharpSyntaxTree.ParseText("namespace Probe; public class Catalog { } public class BadCatalog : Engine { }", path: "/src/Internal/Catalog/Catalog.cs"),
-            CSharpSyntaxTree.ParseText("using Alias = Probe.Catalog; namespace Probe; public class Store { public Alias? Value; public System.Collections.Generic.List<Engine>? Engines; public void Run() { Engine.Run(); } }", path: "/src/Storage/Store.cs")
+            CSharpSyntaxTree.ParseText("using Alias = Probe.Catalog; namespace Probe; public class Store { public Alias? Value; public System.Collections.Generic.List<Engine>? Engines; public void Run() { Engine.Run(); } }", path: "/src/Internal/Storage/Store.cs")
         ];
         var probe = CSharpCompilation.Create("ArchitectureProbe", probes, references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
@@ -230,8 +233,8 @@ internal static class ModelArchitecture
         outside.Emit(bytes).Success.ShouldBeTrue();
         var externalProbe = CSharpCompilation.Create("ExternalArchitectureProbe",
         [
-            CSharpSyntaxTree.ParseText("using Alias = System.Outside; public class Store { public System.Collections.Generic.List<Alias>? Values; public void Run() { Alias.Run(); } }", path: "/src/Storage/Store.cs"),
-            CSharpSyntaxTree.ParseText("public class Catalog { public System.Outside? Value; }", path: "/src/Catalog/Catalog.cs"),
+            CSharpSyntaxTree.ParseText("using Alias = System.Outside; public class Store { public System.Collections.Generic.List<Alias>? Values; public void Run() { Alias.Run(); } }", path: "/src/Internal/Storage/Store.cs"),
+            CSharpSyntaxTree.ParseText("public class Catalog { public System.Outside? Value; }", path: "/src/Internal/Catalog/Catalog.cs"),
             CSharpSyntaxTree.ParseText("public class Engine { public System.Outside? Value; }", path: "/src/Engine.cs"),
         ], references.Append(MetadataReference.CreateFromImage(bytes.ToArray())),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));

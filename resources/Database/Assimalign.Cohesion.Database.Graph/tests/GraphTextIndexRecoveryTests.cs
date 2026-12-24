@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Transactions;
@@ -68,7 +69,7 @@ public sealed class GraphTextIndexRecoveryTests
             try { largeTree = database.Store.GetIndexIdentities(context.Snapshot).Single().Id; }
             finally { await database.Coordinator.RollbackAsync(context, token); }
             largeRoot = GraphTextIndexTests.ReadIndexRoot(database, largeTree);
-            database.DataStorage.GetOwnerIndexPages(largeTree).Count.ShouldBeGreaterThan(Graph.Storage.GraphStore.IndexReclaimPageLimit);
+            database.DataStorage.GetOwnerIndexPages(largeTree).Count.ShouldBeGreaterThan(GraphStore.IndexReclaimPageLimit);
         }
         if (drop || update) { CaptureIdentity(); }
         if (reclamation)
@@ -154,9 +155,9 @@ public sealed class GraphTextIndexRecoveryTests
             var recovered = await engine.OpenDatabaseAsync("image", token);
             await using var reader = await recovered.CreateSessionAsync(token);
             bool indexed = boundary is "commit-record" or "committed" or "drop-catalog" or "drop-tree" or "update" or "committed-update" or "delete";
-            var indexes = await GraphSchema.Open(recovered, reader).GetIndexesAsync(token);
+            var indexes = await GraphStatements.RowsAsync(reader, "SHOW INDEXES", token);
             indexes.Count.ShouldBe(indexed ? 1 : 0);
-            if (indexed) { (indexes[0].Kind == Catalog.GraphIndexKind.Text).ShouldBe(text); }
+            if (indexed) { Equals(indexes[0][6], "TEXT").ShouldBe(text); }
             (await GraphTextIndexTests.RowsAsync(reader, GraphTextIndexTests.Query("CONTAINS"), "abc")).Select(row => row[0])
                 .ShouldBe(boundary == "committed-update" ? [2L] : new object?[] { 1L, 2L });
             (await GraphTextIndexTests.RowsAsync(reader, GraphTextIndexTests.Query("ENDS WITH"), "xyz")).Select(row => row[0])
@@ -265,7 +266,7 @@ public sealed class GraphTextIndexRecoveryTests
                 var recovered = await engine.OpenDatabaseAsync("image", token);
                 await using var reader = await recovered.CreateSessionAsync(token);
                 (await GraphTextIndexTests.RowsAsync(reader, GraphTextIndexTests.Query("CONTAINS"), "abc")).ShouldHaveSingleItem()[0].ShouldBe(1L);
-                (await GraphSchema.Open(recovered, reader).GetIndexesAsync(token)).ShouldBeEmpty();
+                (await GraphStatements.RowsAsync(reader, "SHOW INDEXES", token)).ShouldBeEmpty();
                 recovered.Coordinator.RunVersionPurgePass(token);
                 recovered.DataStorage.GetOwnerIndexPages(id).ShouldBeEmpty();
                 await reader.DisposeAsync();

@@ -33,24 +33,24 @@ public sealed partial class SqlIdentityColumnTests
         SqlQueryExecutor.AfterPlan = (request, plan) =>
         {
             if (request.Statement.SqlExpression is not SqlDeleteExpression) { return; }
-            plans++;
+            allocations.ShouldBe(0);
+            if (++plans == 2)
+            {
+                plan.SequenceUsage.ShouldNotBeNull();
+                return;
+            }
             plan.SequenceUsage.ShouldBeNull();
-            SqlQueryExecutor.AfterPlan = null;
             Exec(ddl, "ALTER TABLE c DROP CONSTRAINT fk").GetAwaiter().GetResult();
             Exec(ddl, "ALTER TABLE c ADD CONSTRAINT fk FOREIGN KEY(pid) REFERENCES p(id) ON DELETE SET DEFAULT").GetAwaiter().GetResult();
         };
         try
         {
             // Act
-            var failure = await Should.ThrowAsync<DatabaseException>(() => Exec(session, "DELETE FROM p WHERE id=1"));
-
-            // Assert: the failed statement changed neither table nor sequence state; a fresh plan succeeds.
-            plans.ShouldBe(1);
-            failure.Diagnostics[0].Code.ShouldBe("CS04067");
-            allocations.ShouldBe(0);
-            (await Rows(session, "SELECT COUNT(*) FROM p"))[0][0].ShouldBe(2L);
-            (await Rows(session, "SELECT pid FROM c"))[0][0].ShouldBe(1L);
             await Exec(session, "DELETE FROM p WHERE id=1");
+
+            // Assert
+            plans.ShouldBe(2);
+            (await Rows(session, "SELECT COUNT(*) FROM p"))[0][0].ShouldBe(1L);
             allocations.ShouldBe(1);
             (await Rows(session, "SELECT id FROM p"))[0][0].ShouldBe(2L);
             (await Rows(session, "SELECT pid FROM c"))[0][0].ShouldBe(2L);

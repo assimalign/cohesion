@@ -6,7 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -24,7 +24,7 @@ internal static class PreparedCatalogIndexes
         var directory = _directories.GetValue(catalog, _ => new DirectoryState(storage));
         catalog.IndexPageOwner = directory.Owner;
         catalog.IndexOwnerKnown = directory.Known;
-        ulong owner = catalog.ReserveIndexTreeOwner(tableId, CancellationToken.None);
+        ulong owner = await catalog.ReserveIndexTreeOwnerAsync(tableId, CancellationToken.None);
         await using var transactions = TransactionManager.Create(new LockManager(), VersionStore.CreateInMemory());
         var context = await transactions.BeginAsync();
         using var bracket = storage.BeginTransaction();

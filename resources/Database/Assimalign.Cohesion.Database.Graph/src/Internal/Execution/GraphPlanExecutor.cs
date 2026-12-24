@@ -65,7 +65,7 @@ internal static partial class GraphPlanExecutor
             }
             // Bindings have already been normalized and snapshotted. Re-normalizing would strip
             // another sigil from an unused key such as "$$unused" and can invent a collision.
-            plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(statement.GqlExpression, parameters, paths, token, normalizedParameters: true);
+            plan = new GraphPlanner(database, operation.Context.Snapshot).PlanBody(statement.GqlExpression, plan.Parameters, paths, token);
         }
         operation.FunctionBindings = plan.FunctionBindings;
         operation.FunctionCancellation = token;
@@ -76,6 +76,7 @@ internal static partial class GraphPlanExecutor
         }
         var budget = operation.QueryBudget ??= new ExpansionBudget();
         using var executionMemory = budget.Memory.Reserve(512);
+        budget.Memory.Bind(plan.Parameters);
         using var table = new GraphWriteTable(budget, token);
         using var layoutMemory = new GraphMemoryOwner(budget.Memory);
         var layout = new GraphBindingLayout(layoutMemory);
@@ -200,7 +201,7 @@ internal static partial class GraphPlanExecutor
             {
                 if (database.Store.HasSearchIndexes)
                 { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token, operation.EnsureQueryBudget().Consume, operation.Updates.Charge).ConfigureAwait(false); }
-                else { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token).ConfigureAwait(false); }
+                else { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token, visit: null, reserve: null).ConfigureAwait(false); }
             }
             operation.Updates.DeletedRelationship(id.Value);
         }
@@ -216,7 +217,7 @@ internal static partial class GraphPlanExecutor
             {
                 if (database.Store.HasBudgetedIndexes)
                 { await database.Store.DeleteNodeAsync(id.Value, deletion.Detach, operation.Context, token, operation.EnsureQueryBudget().Consume, operation.Updates.Charge).ConfigureAwait(false); }
-                else { await database.Store.DeleteNodeAsync(id.Value, deletion.Detach, operation.Context, token).ConfigureAwait(false); }
+                else { await database.Store.DeleteNodeAsync(id.Value, deletion.Detach, operation.Context, token, visit: null, reserve: null).ConfigureAwait(false); }
             }
             operation.Updates.DeletedNode(id.Value);
         }

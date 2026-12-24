@@ -11,11 +11,9 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
-using Assimalign.Cohesion.Database.KeyValuePair.Catalog;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair;
 
-using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Storage;
 
 /// <summary>
@@ -30,8 +28,7 @@ using Assimalign.Cohesion.Database.Storage;
 /// purge, and the index-maintenance stub) are already pumping on dedicated threads
 /// the engine spawned — and disposal is its one lifecycle transition: quiesce the
 /// workers, flush each database according to its backing's durability policy and
-/// close it. Each database is backed by a storage strategy managing two file sets
-/// (data and catalog); the strategy is file-based when
+/// close it. Each database is backed by one storage. The strategy is file-based when
 /// <see cref="KeyValueDatabaseEngineOptions.RootPath"/> is set and in-memory otherwise.
 /// The journal is owned per-database through the storage layer, so there is no
 /// engine-level write-ahead log.
@@ -40,7 +37,7 @@ using Assimalign.Cohesion.Database.Storage;
 /// <b>Names and files (#1392).</b> Database names compare ignoring case, and every spelling of a
 /// name reaches the same files on every operating system: a database is one directory under
 /// <see cref="KeyValueDatabaseEngineOptions.RootPath"/>, named for the lower case of its name,
-/// holding <c>keyvalue.*</c> and <c>catalog.*</c>. A name follows one rule everywhere (1 to 128
+/// holding <c>keyvalue.dat</c>, <c>keyvalue.log</c> and <c>keyvalue.bak</c>. A name follows one rule everywhere (1 to 128
 /// ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no
 /// Windows device name). A database reports the spelling it was created with, which its data file
 /// set's storage header keeps, whatever spelling opens it.
@@ -98,13 +95,6 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     // The databases the builder declared (owner decision 56): set once, before they are opened.
     private DatabaseName[] _declaredDatabases = [];
 
-    /// <summary>
-    /// The buffer pool of a catalog file set, in pages (1 MiB): a catalog holds index
-    /// registrations and the format marker, a handful of pages, so
-    /// <see cref="KeyValueDatabaseEngineOptions.BufferPoolCapacity"/> sizes the data file set alone.
-    /// </summary>
-    internal const int CatalogBufferPoolPages = 128;
-
     // How the model's messages start: "Key-value engine '{name}' …".
     internal const string ModelName = "Key-value";
 
@@ -140,7 +130,9 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
         AttachWorker(new KeyValueIndexMaintenanceWorker(this));
     }
 
-    /// <summary>Gets the immutable scalar catalog shared by every database of this engine.</summary>
+    /// <summary>
+    /// Gets the immutable scalar catalog shared by every database of this engine.
+    /// </summary>
     public KeyValueFunctionCatalog Functions { get; }
 
     /// <inheritdoc />
@@ -175,8 +167,7 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     internal long JournalSizeLimit { get; }
 
     /// <summary>
-    /// Gets a point-in-time snapshot of every open storage file set (the data and
-    /// catalog sets of every open database), for the engine's background workers.
+    /// Gets a point-in-time snapshot of every open or provisional storage for the engine's background workers.
     /// The snapshot is rebuilt when databases open or close; a worker pass may
     /// therefore race a drop, which workers tolerate.
     /// </summary>
@@ -383,7 +374,11 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was created.</exception>
-    /// <exception cref="DatabaseException">A database with the same name already exists.</exception>
+    /// <exception cref="DatabaseException">
+    /// The database already exists, a sidecar may hold durable state (CV06104), creation is
+    /// incomplete (CV06106), or another engine holds the files (CK06008).
+    /// A storage operation failed or the storage went offline during creation with code <c>CV06105</c>.
+    /// </exception>
     public new async ValueTask<KeyValueDatabase> CreateDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (KeyValueDatabase)await base.CreateDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
 
@@ -398,13 +393,16 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was opened.</exception>
-    /// <exception cref="DatabaseNotFoundException">The database does not exist.</exception>
-    /// <exception cref="DatabaseException">Creation is incomplete or the catalog is missing (<c>CV06106</c>), or a file set or the entry-space format of the database was refused.</exception>
+    /// <exception cref="DatabaseNotFoundException">The database does not exist, or it is declared and its creation did not finish.</exception>
+    /// <exception cref="DatabaseException">
+    /// Creation is incomplete (<c>CV06106</c>), or a file set or the entry-space format of the database was refused.
+    /// A storage operation failed (<c>CV06105</c>).
+    /// </exception>
+    /// <exception cref="DatabaseOfflineException">Storage went offline during open (<c>CV06102</c>). Reopen to run recovery.</exception>
     /// <remarks>
     /// A database a holder closed is forgotten once its close ends (owner decision 33, #1289), and
     /// this opens it again, with recovery over its files, in memory as on disk. An open that finds
-    /// the close still running waits for it to end first. Until that decision the engine returned
-    /// the closed instance, which refused every session.
+    /// the close still running waits for it to end first.
     /// </remarks>
     public new async ValueTask<KeyValueDatabase> OpenDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (KeyValueDatabase)await base.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
@@ -456,25 +454,12 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     protected override ValueTask<DatabaseInstance> CreateDatabaseCoreAsync(DatabaseName name, object? creationState, CancellationToken cancellationToken)
     {
         try { return CreateDatabaseFiles(name, cancellationToken); }
-        catch (Exception error) when (StorageCorruptionException.Find(error) is null
-            && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexCorruptionException>(error) is { } corruption)
+        catch (Exception error)
         {
-            throw DatabaseCorruptionException.Create(name, corruption, [new Types.Diagnostic
-            { Code = "CV06105", Message = error.Message, Severity = Types.DiagnosticSeverity.Error }]);
-        }
-        catch (Exception error) when (error is not (DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException)
-            && StorageCorruptionException.Find(error) is null && StorageOfflineException.Find(error) is { } offline)
-        {
-            throw offline.CommitRecordWritten
-                ? DatabaseTransactionCommitUnconfirmedException.Create(KeyValueDatabase.OfflineCode, name, offline)
-                : DatabaseOfflineException.Create(KeyValueDatabase.OfflineCode, name, offline);
-        }
-        catch (Exception error) when (StorageCorruptionException.Find(error) is null && DatabaseFailure.IsStorageFailure(error)
-            && error is not DatabaseException { Diagnostics.Count: > 0 })
-        {
-            string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseCreationFailed, name, error.Message);
-            throw new DatabaseException(message, [new Types.Diagnostic
-            { Code = "CV06105", Message = message, Severity = Types.DiagnosticSeverity.Error }], error);
+            var failure = DatabaseFailure.TranslateOpenFailure<KeyValueCatalogException>(
+                name, create: true, error, "CV06105", KeyValueDatabase.OfflineCode);
+            if (failure is null) { throw; }
+            throw failure;
         }
     }
 
@@ -491,43 +476,18 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
                 throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineCreateDatabaseFilesDatabase, name));
             }
 
-            // The data set claims the database: the strategy refuses it when the database exists in
-            // any spelling, open or not (#1392).
-            var storage = _strategy.CreateStorage(name, catalog: false);
-            KeyValueStorage? catalogStorage = null;
+            if (_strategy is FileSystemKeyValueStorageStrategy files)
+            {
+                files.CheckCreation(name, create: true, DeclaredDatabases);
+            }
 
-            // Publish the storages to the worker snapshot BEFORE constructing the
-            // instance: instance construction itself commits (the primary-index
-            // bootstrap, the format marker), and under grouped durability those
-            // commits need the flush worker to see the storages or they wait out
-            // the whole self-help window.
-            try
+            // A declared create may resume a verified bootstrap prefix. Ordinary
+            // creates still use CreateNew and cannot adopt existing files.
+            if (DatabaseDeclarations.TryFind(DeclaredDatabases, name, out _) && _strategy.StorageExists(name))
             {
-                ConfigureStorage(storage, name, catalog: false);
-                catalogStorage = _strategy.CreateStorage(name, catalog: true);
-                ConfigureStorage(catalogStorage, KeyValueStorageStrategy.GetLabel(name, catalog: true), catalog: true);
-                PublishStorageSnapshotLocked(storage, catalogStorage);
-                var database = new KeyValueDatabase(name, this, storage, catalogStorage, cancellationToken: cancellationToken);
-                ConfigureJournalAdmission(database, JournalSizeLimit, storage, catalogStorage);
-                _databases[name] = database;
-                return new ValueTask<DatabaseInstance>(database);
+                return OpenFiles(name, resume: true, cancellationToken);
             }
-            catch
-            {
-                try
-                {
-                    storage.Dispose();
-                }
-                finally
-                {
-                    catalogStorage?.Dispose();
-                }
-                throw;
-            }
-            finally
-            {
-                RebuildStorageSnapshotLocked();
-            }
+            return PublishDatabase(name, _strategy.CreateStorage(name), recover: false, resume: false, CancellationToken.None);
         }
     }
 
@@ -535,28 +495,12 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     protected override ValueTask<DatabaseInstance> OpenDatabaseCoreAsync(DatabaseName name, CancellationToken cancellationToken)
     {
         try { return OpenDatabase(name, cancellationToken); }
-        catch (Exception exception) when (StorageCorruptionException.Find(exception) is null
-            && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexCorruptionException>(exception) is { } indexCorruption)
+        catch (Exception error)
         {
-            var refusal = DatabaseCorruptionException.Create(name, indexCorruption, [new Types.Diagnostic
-            { Code = "CV06105", Message = exception.Message, Severity = Types.DiagnosticSeverity.Error }]);
-            throw refusal;
-        }
-        catch (Exception exception) when (exception is not (DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException)
-            && StorageCorruptionException.Find(exception) is null && StorageOfflineException.Find(exception) is { } offline)
-        {
-            throw offline.CommitRecordWritten
-                ? DatabaseTransactionCommitUnconfirmedException.Create(KeyValueDatabase.OfflineCode, name, offline)
-                : DatabaseOfflineException.Create(KeyValueDatabase.OfflineCode, name, offline);
-        }
-        catch (Exception exception) when (StorageCorruptionException.Find(exception) is null
-            && DatabaseFailure.IsStorageFailure(exception)
-            && exception is not DatabaseException { Diagnostics.Count: > 0 })
-        {
-            string message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.DatabaseOpenFailed, name, exception.Message);
-            throw new DatabaseException(message, [new Types.Diagnostic
-            { Code = "CV06105", Message = message, Severity = Types.DiagnosticSeverity.Error }], exception);
+            var failure = DatabaseFailure.TranslateOpenFailure<KeyValueCatalogException>(
+                name, create: false, error, "CV06105", KeyValueDatabase.OfflineCode);
+            if (failure is null) { throw; }
+            throw failure;
         }
     }
 
@@ -587,112 +531,93 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
                 existing.Dispose();
             }
 
-            if (!_strategy.StorageExists(name, catalog: false))
+            if (_strategy is FileSystemKeyValueStorageStrategy files)
+            {
+                files.CheckCreation(name, create: false, DeclaredDatabases);
+            }
+
+            if (!_strategy.StorageExists(name))
             {
                 throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseEngineOpenDatabaseFailure, name));
             }
 
-            string catalogLabel = KeyValueStorageStrategy.GetLabel(name, catalog: true);
-            bool incompleteCreation = _strategy is FileSystemKeyValueStorageStrategy files && files.HasIncompleteCreation(name);
-            if (incompleteCreation || !_strategy.StorageExists(name, catalog: true))
+            try { return OpenFiles(name, resume: false, cancellationToken); }
+            catch (DatabaseException failure) when (failure.Diagnostics is [{ Code: "CV06106" }, ..]
+                && DatabaseDeclarations.TryFind(DeclaredDatabases, name, out _))
             {
-                string message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    incompleteCreation ? ErrorMessages.DatabaseCreationIncomplete : ErrorMessages.DatabaseCatalogMissing, name);
-                throw new DatabaseException(message, [new Types.Diagnostic
-                { Code = "CV06106", Message = message, Severity = Types.DiagnosticSeverity.Error }]);
-            }
-
-            KeyValueStorage? storage = null;
-            KeyValueStorage? catalogStorage = null;
-
-            // See CreateDatabaseCoreAsync: instance construction commits (recovery
-            // checkpoint, primary-index re-attachment), so the flush worker must
-            // see the storages first under grouped durability.
-            try
-            {
-                // Under the engine lifecycle lock, open and validate the catalog before opening
-                // data: a catalog refusal must not run the data set's physical recovery (#1270).
-                try
-                {
-                    if (_strategy.RequiresRecovery(name, catalog: true) || _strategy.RequiresRecovery(name, catalog: false))
-                    {
-                        using (var probeCatalogStorage = _strategy.OpenStorage(name, catalog: true, readOnly: true))
-                        {
-                            DatabaseRecoveryPreflight.AssertRecovered(probeCatalogStorage);
-                            var probeCatalog = KeyValueCatalog.Open(probeCatalogStorage);
-                            KeyValueDatabase.ThrowIfFormatIsNotCurrent(name, probeCatalog);
-                            try
-                            {
-                                using var probeData = _strategy.OpenStorage(name, catalog: false, readOnly: true);
-                                DatabaseRecoveryPreflight.AssertRecovered(probeData);
-                                KeyValueDatabase.EnsureIndexFormats(name, probeData, probeCatalog);
-                            }
-                            catch (StorageFormatException exception)
-                            {
-                                throw RefuseStorageFormat(name, "data", name, exception);
-                            }
-                        }
-                    }
-                    catalogStorage = _strategy.OpenStorage(name, catalog: true);
-                }
-                catch (StorageFormatException exception)
-                {
-                    throw RefuseStorageFormat(name, "catalog", catalogLabel, exception);
-                }
-
-                ConfigureStorage(catalogStorage, catalogLabel, catalog: true);
-                var catalog = KeyValueCatalog.Open(catalogStorage);
-                KeyValueDatabase.ThrowIfFormatIsNotCurrent(name, catalog);
-                try
-                {
-                    storage = _strategy.OpenStorage(name, catalog: false);
-                }
-                catch (StorageFormatException exception)
-                {
-                    throw RefuseStorageFormat(name, "data", name, exception);
-                }
-                ConfigureStorage(storage, name, catalog: false);
-                PublishStorageSnapshotLocked(storage, catalogStorage);
-
-                // The spelling the database was created with, which its data set's header kept,
-                // whatever spelling opened it (#1392).
-                var database = new KeyValueDatabase(DatabaseFileNames.GetOpenedName(name, storage.Name), this, storage, catalogStorage, recover: true, catalog: catalog, cancellationToken: cancellationToken);
-                ConfigureJournalAdmission(database, JournalSizeLimit, storage, catalogStorage);
-                _databases[name] = database;
-                return new ValueTask<DatabaseInstance>(database);
-            }
-            catch
-            {
-                try
-                {
-                    storage?.Dispose();
-                }
-                finally
-                {
-                    catalogStorage?.Dispose();
-                }
-                throw;
-            }
-            finally
-            {
-                RebuildStorageSnapshotLocked();
+                // The builder retries only through CreateDatabaseAsync. That call
+                // acquires fresh handles and verifies the entire prefix again.
+                throw new DatabaseNotFoundException(failure.Message, failure.Diagnostics, failure);
             }
         }
     }
 
-    /// <summary>
-    /// Names the database and the file set behind a storage format refusal; the refusal itself
-    /// names the formats found and supported, and the remedy.
-    /// </summary>
-    /// <param name="name">The database.</param>
-    /// <param name="role">Which of the database's file sets was refused: <c>data</c> or <c>catalog</c>.</param>
-    /// <param name="storageName">The file set's storage name.</param>
-    /// <param name="exception">The storage's refusal.</param>
-    private static DatabaseException RefuseStorageFormat(string name, string role, string storageName, StorageFormatException exception)
+    private ValueTask<DatabaseInstance> OpenFiles(DatabaseName name, bool resume, CancellationToken cancellationToken)
     {
-        string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineRefuseStorageFormatDatabase, name, role, storageName, exception.Message);
-        return new DatabaseException(message, [new Types.Diagnostic
-        { Code = StorageFormatException.ErrorCode, Message = message, Severity = Types.DiagnosticSeverity.Error }], exception);
+        var storage = _strategy.OpenStorage(name, resume: resume);
+        return PublishDatabase(name, storage, recover: true, resume, cancellationToken);
+    }
+
+    private ValueTask<DatabaseInstance> PublishDatabase(DatabaseName name, KeyValueStorage storage,
+        bool recover, bool resume, CancellationToken cancellationToken)
+    {
+        KeyValueDatabase.ConstructionState construction = default;
+        KeyValueDatabase? database = null;
+        var active = _storageSnapshot;
+        KeyValueStorage[]? provisional = null;
+        try
+        {
+            // Only the flusher sees a provisional storage. A grouped bootstrap
+            // commit needs its worker even before any session may be admitted.
+            ConfigureStorage(storage, name);
+            provisional = PublishStorageSnapshotLocked(storage);
+            var openedName = DatabaseFileNames.GetOpenedName(name, storage.Name);
+            database = new KeyValueDatabase(openedName, this, storage, recover, resume, ref construction, cancellationToken);
+            storage.OnCheckpointNeeded = _checkpointNeededSignal.Set;
+            storage.CheckpointJournalSize = _options.CheckpointJournalSize;
+            ConfigureJournalAdmission(database, JournalSizeLimit, storage);
+            _databases[name] = database;
+            RebuildStorageSnapshotLocked();
+            return new ValueTask<DatabaseInstance>(database);
+        }
+        // Every exception must release the unpublished instance or its partially built resources.
+        catch (Exception failure)
+        {
+            if (database is not null)
+            {
+                // Wiring or snapshot allocation failed after bootstrap. Undo any
+                // registration under the registry lock, then close normally.
+                if (_databases.TryGetValue(name, out var registered) && ReferenceEquals(registered, database))
+                {
+                    _databases.Remove(name);
+                }
+                database.Dispose();
+                throw;
+            }
+
+            // A fresh storage checkpoints on close even before bootstrap. An opened
+            // storage needs this fallback only if the constructor entered recovery
+            // and its own TakeOffline failed before latching. Never dispose online
+            // if the fallback itself throws.
+            if ((!recover || construction.InterruptionReason is not null) && !storage.IsOffline)
+            {
+                storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, construction.InterruptionReason ??
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreationInterrupted, name), failure);
+            }
+            if (construction.Coordinator is { } coordinator)
+            {
+                try { coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+                catch { /* Preserve the construction failure and still close storage. */ }
+            }
+            storage.Dispose();
+            throw;
+        }
+        finally
+        {
+            // Rebuild allocates both snapshots before publishing either one. If
+            // ours is still provisional, withdraw it without another allocation.
+            if (ReferenceEquals(_storageSnapshot, provisional)) { Volatile.Write(ref _storageSnapshot, active); }
+        }
     }
 
     // The area's one name rule, in the create, open and drop cores, after the base's checks of an
@@ -730,7 +655,7 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
                 database.Dispose();
             }
 
-            // Both file sets, whatever spelling the drop used: on disk, the database's directory.
+            // The drop removes the named database directory for every spelling of its name.
             _strategy.DropStorage(name);
         }
 
@@ -766,8 +691,7 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
 
     /// <inheritdoc />
     /// <remarks>
-    /// The data file set goes offline with the cause, and its hook takes the catalog file set
-    /// offline and ends the database's lock waits, as after a failed durable flush (#1243).
+    /// The storage goes offline with the cause and its hook ends the database's lock waits, as after a failed durable flush (#1243).
     /// </remarks>
     protected override bool TakeDatabaseOfflineCore(DatabaseName name, StorageOfflineCause cause, string reason, Exception failure)
         => FindOpen(name) is { IsOffline: false } database && database.DataStorage.TakeOffline(cause, reason, failure);
@@ -844,37 +768,36 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
 
     /// <summary>
     /// Configures a freshly created or opened storage file set with the engine's
-    /// durability policy, its buffer pool capacity and checkpoint size (#1254), and wires
-    /// its commit-pending and checkpoint-needed hooks to the engine's worker signals.
+    /// durability policy, buffer pool and commit-pending signal.
     /// </summary>
     /// <remarks>
     /// The engine sets the pool on whatever storage its strategy returns, so a storage
     /// strategy needs no knowledge of the option.
     /// </remarks>
-    private void ConfigureStorage(KeyValueStorage storage, string storageName, bool catalog)
+    private void ConfigureStorage(KeyValueStorage storage, string storageName)
     {
         storage.ConfigureCommitDurability(_options.Durability, $"{_strategy.GetType().Name} ({storageName})");
         storage.GroupCommitWindow = _options.GroupCommitWindow;
         storage.OnCommitPending = _signalCommitPending;
-        storage.BufferPoolCapacity = catalog ? CatalogBufferPoolPages : _bufferPoolPages;
-        storage.CheckpointJournalSize = _options.CheckpointJournalSize;
-        storage.OnCheckpointNeeded = _checkpointNeededSignal.Set;
+        storage.BufferPoolCapacity = _bufferPoolPages;
     }
 
     /// <summary>
     /// Publishes a provisional storage snapshot containing the open databases'
-    /// storages plus the given not-yet-registered ones — called before instance
+    /// storages plus the provisional one — called before instance
     /// construction so the flush worker can serve commits the
     /// construction itself performs.
     /// </summary>
-    private void PublishStorageSnapshotLocked(KeyValueStorage storage, KeyValueStorage catalogStorage)
+    /// <param name="storage">The storage under construction.</param>
+    /// <returns>The provisional snapshot to withdraw if publication fails.</returns>
+    private KeyValueStorage[] PublishStorageSnapshotLocked(KeyValueStorage storage)
     {
         var current = _storageSnapshot;
-        var storages = new KeyValueStorage[current.Length + 2];
+        var storages = new KeyValueStorage[current.Length + 1];
         current.CopyTo(storages, 0);
-        storages[^2] = storage;
-        storages[^1] = catalogStorage;
+        storages[^1] = storage;
         Volatile.Write(ref _storageSnapshot, storages);
+        return storages;
     }
 
     // Under the engine lock: removes a database whose close ended, when the registry still holds
@@ -894,16 +817,14 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     /// </summary>
     private void RebuildStorageSnapshotLocked()
     {
-        var storages = new KeyValueStorage[_databases.Count * 2];
+        var storages = new KeyValueStorage[_databases.Count];
         var instances = new KeyValueDatabase[_databases.Count];
         int index = 0;
-        int instanceIndex = 0;
 
         foreach (var database in _databases.Values)
         {
-            storages[index++] = database.DataStorage;
-            storages[index++] = database.CatalogStorage;
-            instances[instanceIndex++] = database;
+            storages[index] = database.DataStorage;
+            instances[index++] = database;
         }
 
         Volatile.Write(ref _storageSnapshot, storages);
@@ -932,7 +853,8 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
             }
             catch (DatabaseNotFoundException)
             {
-                // The name may have been dropped or its creation may never have finished.
+                // Skip a dropped name or an unfinished declared database.
+                // An undeclared unfinished database ends enumeration with the model's refusal.
                 continue;
             }
 

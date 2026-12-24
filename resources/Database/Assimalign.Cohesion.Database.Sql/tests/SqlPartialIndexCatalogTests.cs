@@ -7,7 +7,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -313,7 +313,7 @@ public sealed partial class SqlPartialIndexCatalogTests
         foreach (string call in damaged.PredicateFunctionCalls) { encoded.AppendString(call, Collation.Binary); }
         encoded.AppendInt8((sbyte)damaged.KeyOrders[0]).AppendInt32(0);
         (PageId Page, int Slot)? location = null;
-        using (var rows = first.CatalogStorage.GetUnitIterator())
+        using (var rows = SqlTestCatalog.Scan(first))
         {
             while (rows.MoveNext())
             {
@@ -324,10 +324,10 @@ public sealed partial class SqlPartialIndexCatalogTests
             }
         }
         var target = location.ShouldNotBeNull();
-        using (TransactionCheckpointInterlock.ForStorage(first.CatalogStorage).Enter("PredicateDamage"))
-        using (var bracket = first.CatalogStorage.BeginTransaction())
+        using (TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(first)).Enter("PredicateDamage"))
+        using (var bracket = SqlTestCatalog.Storage(first).BeginTransaction())
         {
-            first.CatalogStorage.UpdateRow(bracket, target.Page, target.Slot, encoded.ToArray());
+            SqlTestCatalog.Update(SqlTestCatalog.Storage(first), bracket, target.Page, target.Slot, encoded.ToArray());
             bracket.Commit();
         }
         var next = SqlDatabaseEngine.CreateBuilder("partial-damaged");

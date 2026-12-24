@@ -147,7 +147,7 @@ public sealed class DatabaseTcpTests
         failure.Message.ShouldContain("DatabaseAuthenticator.AllowAll", Case.Sensitive);
     }
 
-    private static DatabaseAuthenticator? GetAuthenticator(Authentication authentication) => authentication switch
+    internal static DatabaseAuthenticator? GetAuthenticator(Authentication authentication) => authentication switch
     {
         Authentication.Unset => null,
         Authentication.AllowAll => DatabaseAuthenticator.AllowAll,
@@ -326,7 +326,7 @@ public sealed class DatabaseTcpTests
         { Listener = blobListener, AuthenticationTimeout = Timeout.InfiniteTimeSpan, IdleTimeout = Timeout.InfiniteTimeSpan });
     }
 
-    private static DatabaseEngine NewEngine(int model) => model switch
+    internal static DatabaseEngine NewEngine(int model) => model switch
     {
         0 => SqlDatabaseEngine.Create("guard-" + TcpServerSmoke.Models[model], new()),
         1 => GraphDatabaseEngine.Create("guard-" + TcpServerSmoke.Models[model], new()),
@@ -336,7 +336,7 @@ public sealed class DatabaseTcpTests
         _ => throw new ArgumentOutOfRangeException(nameof(model)),
     };
 
-    private static DatabaseServer NewServer(int model, DatabaseEngine engine, IDuplexConnectionListener? listener,
+    internal static DatabaseServer NewServer(int model, DatabaseEngine engine, IDuplexConnectionListener? listener,
         int max, TimeSpan? drain = null, DatabaseAuthenticator? authenticator = null)
     {
         T Options<T>() where T : DatabaseServerOptions, new() => new()

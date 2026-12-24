@@ -5,10 +5,15 @@ using System.Text;
 using Shouldly;
 using Xunit;
 
-namespace Assimalign.Cohesion.Database.Sql.Storage.Tests;
-
+using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 
+namespace Assimalign.Cohesion.Database.Sql.Storage.Tests;
+
+/// <summary>
+/// Exercises SQL row access through explicit storage transactions.
+/// </summary>
 public class SqlStorageTests
 {
     /// <summary>
@@ -17,6 +22,61 @@ public class SqlStorageTests
     private static SqlStorage CreateInMemory(string name)
     {
         return SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), name);
+    }
+
+    private static (PageId PageId, int SlotIndex) Insert(SqlStorage storage, ReadOnlySpan<byte> row)
+    {
+        using var transaction = storage.BeginTransaction();
+        var location = storage.InsertRow(transaction, 1, row);
+        transaction.Commit();
+        return location;
+    }
+
+    /// <summary>
+    /// A rejected row write must leave the catalog page intact even before rollback.
+    /// </summary>
+    /// <param name="operation">The public row member to call.</param>
+    [Theory(DisplayName = "Cohesion Test [SqlStorage] - Row writes reject the catalog owner before modifying a page")]
+    [InlineData(nameof(SqlStorage.InsertRow))]
+    [InlineData(nameof(SqlStorage.UpdateRow))]
+    [InlineData(nameof(SqlStorage.DeleteRow))]
+    public void RowWrite_CatalogOwner_ShouldRejectWithoutChangingPage(string operation)
+    {
+        // Arrange
+        using var storage = CreateInMemory("reserved");
+        (PageId PageId, int SlotIndex) location;
+        using (var seed = storage.BeginTransaction())
+        {
+            location = storage.WriteCatalogRecord(seed, null, [1, 2, 3]);
+            seed.Commit();
+        }
+        byte[] before;
+        using (var page = storage.PageManager.GetPage(location.PageId)) { before = page.Page.AsSpan().ToArray(); }
+        using var transaction = storage.BeginTransaction();
+        var count = storage.PageManager.PageCount;
+        long lsn = storage.WriteAheadJournal.LastLsn;
+
+        // Act
+        var error = Should.Throw<ArgumentException>(() =>
+        {
+            switch (operation)
+            {
+                case nameof(SqlStorage.InsertRow): storage.InsertRow(transaction, 0, [4, 5, 6]); break;
+                case nameof(SqlStorage.UpdateRow): storage.UpdateRow(transaction, location.PageId, location.SlotIndex, [4, 5, 6]); break;
+                case nameof(SqlStorage.DeleteRow): storage.DeleteRow(transaction, location.PageId, location.SlotIndex); break;
+            }
+        });
+
+        // Assert
+        error.ParamName.ShouldBe(operation == nameof(SqlStorage.InsertRow) ? "ownerId" : "pageId");
+        error.Message.ShouldContain("reserved for SQL catalog records", Case.Sensitive);
+        storage.WriteAheadJournal.LastLsn.ShouldBe(lsn);
+        storage.PageManager.PageCount.ShouldBe(count);
+        // The refused bracket is still active. A second writer could not take
+        // this page if the row mutation had acquired its write lock.
+        using var probe = storage.BeginTransaction();
+        using var current = storage.OpenPageForWrite(probe, location.PageId);
+        current.Page.AsSpan().ToArray().ShouldBe(before);
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlStorage] - Create: Should initialize new storage")]
@@ -48,7 +108,7 @@ public class SqlStorageTests
         BitConverter.TryWriteBytes(row, 1);
         Encoding.UTF8.GetBytes("Alice").CopyTo(row.AsSpan(4));
 
-        var (pageId, slotIndex) = storage.InsertRow(row);
+        var (pageId, slotIndex) = Insert(storage, row);
 
         ((long)pageId).ShouldBeGreaterThanOrEqualTo(1);
         slotIndex.ShouldBe(0);
@@ -63,7 +123,7 @@ public class SqlStorageTests
         BitConverter.TryWriteBytes(original, 42);
         Encoding.UTF8.GetBytes("Alice").CopyTo(original.AsSpan(4));
 
-        var (pageId, slotIndex) = storage.InsertRow(original);
+        var (pageId, slotIndex) = Insert(storage, original);
         var result = storage.ReadRow(pageId, slotIndex);
 
         result.ToArray().ShouldBe(original);
@@ -81,9 +141,9 @@ public class SqlStorageTests
             return row;
         }
 
-        var (page1, slot1) = storage.InsertRow(MakeRow(1));
-        var (page2, slot2) = storage.InsertRow(MakeRow(2));
-        var (page3, slot3) = storage.InsertRow(MakeRow(3));
+        var (page1, slot1) = Insert(storage, MakeRow(1));
+        var (page2, slot2) = Insert(storage, MakeRow(2));
+        var (page3, slot3) = Insert(storage, MakeRow(3));
 
         slot1.ShouldBe(0);
         slot2.ShouldBe(1);
@@ -102,7 +162,7 @@ public class SqlStorageTests
         BitConverter.TryWriteBytes(row.AsSpan(0), 99);
         BitConverter.TryWriteBytes(row.AsSpan(4), 19.95);
 
-        var (pageId, slotIndex) = storage.InsertRow(row);
+        var (pageId, slotIndex) = Insert(storage, row);
         var result = storage.ReadRow(pageId, slotIndex);
 
         BitConverter.ToInt32(result.Span).ShouldBe(99);
@@ -116,11 +176,15 @@ public class SqlStorageTests
 
         var original = new byte[32];
         BitConverter.TryWriteBytes(original, 1);
-        var (pageId, slotIndex) = storage.InsertRow(original);
+        var (pageId, slotIndex) = Insert(storage, original);
 
         var updated = new byte[32];
         BitConverter.TryWriteBytes(updated, 999);
-        storage.UpdateRow(pageId, slotIndex, updated);
+        using (var transaction = storage.BeginTransaction())
+        {
+            storage.UpdateRow(transaction, pageId, slotIndex, updated);
+            transaction.Commit();
+        }
 
         var result = storage.ReadRow(pageId, slotIndex);
         BitConverter.ToInt32(result.Span).ShouldBe(999);
@@ -134,19 +198,14 @@ public class SqlStorageTests
         var row = new byte[16];
         BitConverter.TryWriteBytes(row, 1);
 
-        var (pageId, slotIndex) = storage.InsertRow(row);
-        storage.DeleteRow(pageId, slotIndex);
+        var (pageId, slotIndex) = Insert(storage, row);
+        using (var transaction = storage.BeginTransaction())
+        {
+            storage.DeleteRow(transaction, pageId, slotIndex);
+            transaction.Commit();
+        }
 
         Should.Throw<Exception>(() => storage.ReadRow(pageId, slotIndex));
-    }
-
-    [Fact(DisplayName = "Cohesion Test [SqlStorage] - FlushChanges: Should not throw")]
-    public void FlushChanges_ShouldNotThrow()
-    {
-        using var storage = CreateInMemory("users");
-
-        storage.InsertRow(new byte[16]);
-        storage.FlushChanges();
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlStorage] - Open: Should reopen and read persisted data")]
@@ -169,7 +228,7 @@ public class SqlStorageTests
             StorageStream.FromInMemory(),
             "persist-test"))
         {
-            (savedPageId, savedSlot) = storage.InsertRow(original);
+            (savedPageId, savedSlot) = Insert(storage, original);
         }
 
         // dataBytes is disposed by StorageStream, so capture the buffer before dispose
@@ -206,7 +265,7 @@ public class SqlStorageTests
             StorageStream.FromInMemory(),
             "raw-test"))
         {
-            (savedPageId, savedSlot) = storage.InsertRow(original);
+            (savedPageId, savedSlot) = Insert(storage, original);
         }
 
         var dataBuffer = dataStream.ToArray();
@@ -233,15 +292,19 @@ public class SqlStorageTests
             return row;
         }
 
-        storage.InsertRow(MakeRow(1));
-        var (page2, slot2) = storage.InsertRow(MakeRow(2));
-        storage.InsertRow(MakeRow(3));
+        Insert(storage, MakeRow(1));
+        var (page2, slot2) = Insert(storage, MakeRow(2));
+        Insert(storage, MakeRow(3));
 
         // Delete the second row
-        storage.DeleteRow(page2, slot2);
+        using (var transaction = storage.BeginTransaction())
+        {
+            storage.DeleteRow(transaction, page2, slot2);
+            transaction.Commit();
+        }
 
         var ids = new System.Collections.Generic.List<int>();
-        using var iterator = storage.GetUnitIterator();
+        using var iterator = storage.GetUnitIterator(1);
         while (iterator.MoveNext())
         {
             ids.Add(BitConverter.ToInt32(iterator.Current.Data.Span));
@@ -265,9 +328,9 @@ public class SqlStorageTests
         Random.Shared.NextBytes(bigRow2);
         Random.Shared.NextBytes(bigRow3);
 
-        var (page1, _) = storage.InsertRow(bigRow1);
-        var (page2, _) = storage.InsertRow(bigRow2);
-        var (page3, _) = storage.InsertRow(bigRow3);
+        var (page1, _) = Insert(storage, bigRow1);
+        var (page2, _) = Insert(storage, bigRow2);
+        var (page3, _) = Insert(storage, bigRow3);
 
         ((long)page3).ShouldBeGreaterThan((long)page1, "Large rows should cause page overflow.");
 
@@ -279,7 +342,7 @@ public class SqlStorageTests
     public void Dispose_ShouldBeIdempotent()
     {
         var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "dispose-test");
-        storage.InsertRow(new byte[8]);
+        Insert(storage, new byte[8]);
         storage.Dispose();
         storage.Dispose(); // Should not throw
     }

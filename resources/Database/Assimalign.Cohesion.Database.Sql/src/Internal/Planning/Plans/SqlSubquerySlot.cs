@@ -1,5 +1,4 @@
 using Assimalign.Cohesion.Database.Language;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;

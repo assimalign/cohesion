@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlTruncatePublicationTests
@@ -35,7 +37,7 @@ public sealed partial class SqlTruncatePublicationTests
 
         // Act: isolate the extra per-binding check from the join's existing buffers and locks.
         // Keep the minimum of three equal rounds, as the other allocation probes do: the first
-        // contended entry of the catalog lock (the background reclamation lane takes it too)
+        // contended entry of _sync (the background reclamation lane takes it too)
         // inflates the lock once and charges that allocation to this thread. A per-call
         // allocation shows in every round (2,000 calls a round), never in only one.
         long allocated = long.MaxValue;
@@ -58,6 +60,11 @@ public sealed partial class SqlTruncatePublicationTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         await using var engine = SqlDatabaseEngine.Create("truncate-ordered-allocation", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
+        // The shared catalog page includes the pending intents. Spill its undo
+        // image to the journal so the number of encoded bytes on that page
+        // cannot mask an allocation in the ordered retirement array.
+        var storage = SqlTestCatalog.Storage(database);
+        SqlStorageMemoryProbe.SetPreImageBudget(storage, 1);
         await using var writer = await database.CreateSessionAsync(timeout.Token);
         await using var reader = await database.CreateSessionAsync(timeout.Token);
         await ExecAsync(writer, "CREATE TABLE t (id INT)", timeout.Token);
@@ -72,6 +79,7 @@ public sealed partial class SqlTruncatePublicationTests
         owners.Length.ShouldBe(100);
 
         // Act: completion is catalog-only here; no reader accesses the test-retired owners afterwards.
+        long spills = SqlStorageMemoryProbe.SpilledPreImages(storage);
         long append = long.MaxValue, remove = long.MaxValue;
         // As in the other allocation probes, use the minimum of repeated equal-size
         // rounds: a shared ArrayPool scratch-buffer miss belongs to storage warmup,
@@ -86,9 +94,10 @@ public sealed partial class SqlTruncatePublicationTests
                 if (!pending.IsCompletedSuccessfully) { throw new InvalidOperationException("The measured publication did not complete synchronously."); }
                 pending.GetAwaiter().GetResult();
             }));
+            var intent = database.Catalog.CaptureTableReclamations().Single(item => item.ObjectId == owners[50]).Intent;
             remove = Math.Min(remove, Measure(() =>
             {
-                var pending = database.Catalog.CompleteTableReclamationAsync(owners[50], timeout.Token);
+                var pending = database.Catalog.CompleteTableReclamationAsync(owners[50], intent, timeout.Token);
                 if (!pending.IsCompletedSuccessfully) { throw new InvalidOperationException("The measured completion did not complete synchronously."); }
                 pending.GetAwaiter().GetResult();
             }));
@@ -96,7 +105,7 @@ public sealed partial class SqlTruncatePublicationTests
         _output.WriteLine($"100 retirements: append={append}; middle removal={remove}");
 
         // Assert
-        // The former full sort used 35,440 and 8,440 bytes respectively on this fixture.
+        SqlStorageMemoryProbe.SpilledPreImages(storage).ShouldBeGreaterThan(spills);
         // These caps admit the copied owner array without sort keys/permutations/buffers.
         append.ShouldBeLessThanOrEqualTo(32_000L);
         remove.ShouldBeLessThanOrEqualTo(4_000L);

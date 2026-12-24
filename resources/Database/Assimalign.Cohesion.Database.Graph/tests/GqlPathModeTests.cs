@@ -11,6 +11,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -63,7 +64,7 @@ public sealed class GqlPathModeTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync(seed, cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Pivot", "by_k", "k", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_k FOR (n:Pivot) ON (n.k)", CancellationToken.None);
 
         // Act / Assert: closure happens while expanding the left side, after the right side.
         foreach (string right in new[] { "-[:T]->{2}", " ((x)-[:T]->(y)){2} " })
@@ -171,7 +172,7 @@ public sealed class GqlPathModeTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (a {k:0})-[:T]->(b:Pivot {k:1})-[:T]->(c {k:2})-[:T]->(a), " +
             "(a)-[:T]->(a), (b)-[:T]->(b), (c)-[:T]->(c), (b)-[:T]->(a), (c)-[:T]->(b)", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Pivot", "by_k", "k", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_k FOR (n:Pivot) ON (n.k)", CancellationToken.None);
         var walks = await Paths(session, $"MATCH p = WALK {body} RETURN p");
 
         // Act / Assert: filter complete WALK results by the mathematical identity contract,

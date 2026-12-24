@@ -6,8 +6,10 @@ using System.Diagnostics;
 
 namespace Assimalign.Cohesion.Database.Transactions.Internal;
 
-// The byte position is the exclusive end of the last complete record. The repeated
-// length permits reverse undo without retaining a per-record offset directory.
+// Row effects use the space of the two lengths for their owner, keeping the same
+// 17-byte undo charge. The final byte's high bit distinguishes a fixed-size
+// row from the positive Int32 length that ends every other effect. A row
+// carries the displaced owner bit in its kind byte, keeping both ids intact.
 [DebuggerDisplay("UndoLedger")]
 [DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class UndoLedger : IDisposable
@@ -16,9 +18,10 @@ internal sealed class UndoLedger : IDisposable
     internal const int ChunkSize = 16 * 1024;
     internal const int SideCharge = 256;
     private const byte sideId = byte.MaxValue;
-    private const int prefixSize = sizeof(int) + sizeof(byte);
-    private const int rowHeaderSize = prefixSize + sizeof(ulong);
-    private const int indexHeaderSize = rowHeaderSize + sizeof(byte);
+    private const byte highBit = 0x80;
+    private const int rowSize = sizeof(byte) + 2 * sizeof(ulong);
+    private const int prefixSize = sizeof(byte) + sizeof(int);
+    private const int indexHeaderSize = prefixSize + sizeof(ulong) + sizeof(byte);
     private readonly ArrayPool<byte> _pool;
     private readonly int _limit;
     // Start small for a single write against one index. Grow only on demand.
@@ -64,10 +67,11 @@ internal sealed class UndoLedger : IDisposable
             id = register ? (byte)AdapterCount : sideId;
         }
 
+        bool row = IsRow(entry.Kind);
         bool side = memory || indexed && id == sideId;
-        int header = memory ? prefixSize : indexed ? indexHeaderSize : rowHeaderSize;
+        int header = row ? rowSize : memory ? prefixSize : indexHeaderSize;
         if (side) { header += sizeof(int); }
-        long end = (long)Position + header + entry.Key.Length + sizeof(int);
+        long end = (long)Position + header + (row ? 0 : (long)entry.Key.Length + sizeof(int));
         int extra = side ? SideCharge : 0;
         if (end > _limit || Bytes + extra > _limit) { throw Refusal(); }
 
@@ -92,14 +96,28 @@ internal sealed class UndoLedger : IDisposable
             }
 
             Span<byte> bytes = stackalloc byte[indexHeaderSize + sizeof(int)];
-            BinaryPrimitives.WriteInt32LittleEndian(bytes, (int)end - Position);
-            bytes[sizeof(int)] = (byte)entry.Kind;
-            if (!memory) { BinaryPrimitives.WriteUInt64LittleEndian(bytes[prefixSize..], entry.Location); }
-            if (indexed) { bytes[rowHeaderSize] = id; }
-            if (side) { BinaryPrimitives.WriteInt32LittleEndian(bytes[(header - sizeof(int))..], SideCount); }
-            Write(Position, bytes[..header]);
-            Write(Position + header, entry.Key.Span);
-            Write((int)end - sizeof(int), bytes[..sizeof(int)]);
+            bytes[0] = (byte)entry.Kind;
+            if (row)
+            {
+                BinaryPrimitives.WriteUInt64LittleEndian(bytes[1..], entry.Location);
+                BinaryPrimitives.WriteUInt64LittleEndian(bytes[(1 + sizeof(ulong))..], entry.OwnerId);
+                bytes[0] |= (byte)(bytes[rowSize - 1] & highBit);
+                bytes[rowSize - 1] |= highBit;
+                Write(Position, bytes[..rowSize]);
+            }
+            else
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(bytes[1..], (int)end - Position);
+                if (indexed)
+                {
+                    BinaryPrimitives.WriteUInt64LittleEndian(bytes[prefixSize..], entry.Location);
+                    bytes[indexHeaderSize - 1] = id;
+                }
+                if (side) { BinaryPrimitives.WriteInt32LittleEndian(bytes[(header - sizeof(int))..], SideCount); }
+                Write(Position, bytes[..header]);
+                Write(Position + header, entry.Key.Span);
+                Write((int)end - sizeof(int), bytes[1..prefixSize]);
+            }
 
             if (register)
             {
@@ -116,21 +134,28 @@ internal sealed class UndoLedger : IDisposable
         }
     }
 
-    internal int Previous(int end) => end - ReadInt32(end - sizeof(int));
-    internal int Next(int start) => start + ReadInt32(start);
-    internal Kind KindAt(int start) => (Kind)ReadByte(start + sizeof(int));
+    private static bool IsRow(Kind kind) => kind is Kind.Created or Kind.Tombstoned;
+    internal int Previous(int end)
+        => end - ((ReadByte(end - 1) & highBit) != 0 ? rowSize : ReadInt32(end - sizeof(int)));
+    internal int Next(int start) => start + (IsRow(KindAt(start)) ? rowSize : ReadInt32(start + 1));
+    internal Kind KindAt(int start) => (Kind)(ReadByte(start) & ~highBit);
 
     internal Entry Read(int start, bool includeKey = true)
     {
         var kind = KindAt(start);
-        int offset = start + prefixSize;
+        int offset = start + (IsRow(kind) ? 1 : prefixSize);
         if (kind == Kind.Memory) { return new Entry(kind, 0, _side![ReadInt32(offset)].Index); }
         Span<byte> encoded = stackalloc byte[sizeof(ulong)];
         Copy(offset, encoded);
         ulong location = BinaryPrimitives.ReadUInt64LittleEndian(encoded);
-        if (kind is Kind.Created or Kind.Tombstoned) { return new Entry(kind, location); }
-
         offset += sizeof(ulong);
+        if (IsRow(kind))
+        {
+            Copy(offset, encoded);
+            encoded[^1] = (byte)((encoded[^1] & ~highBit) | (ReadByte(start) & highBit));
+            return new Entry(kind, location, OwnerId: BinaryPrimitives.ReadUInt64LittleEndian(encoded));
+        }
+
         byte id = ReadByte(offset++);
         RecordVersionIndex index;
         if (id == sideId)
@@ -240,7 +265,7 @@ internal sealed class UndoLedger : IDisposable
     }
 
     internal readonly record struct Entry(Kind Kind, ulong Location,
-        RecordVersionIndex? Index = null, ReadOnlyMemory<byte> Key = default);
+        RecordVersionIndex? Index = null, ReadOnlyMemory<byte> Key = default, ulong OwnerId = 0);
 
     private sealed class DebugView
     {

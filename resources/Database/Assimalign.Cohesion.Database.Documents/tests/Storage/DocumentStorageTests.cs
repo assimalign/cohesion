@@ -4,11 +4,12 @@ using System.IO;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Documents.Storage.Tests;
-
-using Assimalign.Cohesion.Database.Storage;
 
 public class DocumentStorageTests
 {
@@ -18,6 +19,14 @@ public class DocumentStorageTests
     private static DocumentStorage CreateInMemory(string name)
     {
         return DocumentStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), name);
+    }
+
+    private static (PageId PageId, int SlotIndex) Insert(DocumentStorage storage, ReadOnlySpan<byte> data)
+    {
+        using var transaction = storage.BeginTransaction();
+        var location = storage.InsertEntry(transaction, data);
+        transaction.Commit();
+        return location;
     }
 
     [Fact(DisplayName = "Cohesion Test [DocumentStorage] - Create: Should initialize new storage")]
@@ -40,27 +49,27 @@ public class DocumentStorageTests
         storage.Id.ShouldNotBe(default);
     }
 
-    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - InsertDocument: Should return valid page and slot")]
-    public void InsertDocument_ShouldReturnValidPageAndSlot()
+    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - InsertEntry: Should return valid page and slot")]
+    public void InsertEntry_ShouldReturnValidPageAndSlot()
     {
         using var storage = CreateInMemory("test-docs");
 
         var data = CreateTuplePayload(1, "Alice");
-        var (pageId, slotIndex) = storage.InsertDocument(data);
+        var (pageId, slotIndex) = Insert(storage, data);
 
         ((long)pageId).ShouldBeGreaterThanOrEqualTo(1L);
         slotIndex.ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - ReadDocument: Should return inserted data")]
-    public void ReadDocument_ShouldReturnInsertedData()
+    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - ReadEntry: Should return inserted data")]
+    public void ReadEntry_ShouldReturnInsertedData()
     {
         using var storage = CreateInMemory("test-docs");
 
         var original = CreateTuplePayload(1, "Alice");
-        var (pageId, slotIndex) = storage.InsertDocument(original);
+        var (pageId, slotIndex) = Insert(storage, original);
 
-        var result = storage.ReadDocument(pageId, slotIndex);
+        var result = storage.ReadEntry(pageId, slotIndex);
         var tuple = StorageTuple.FromBytes(result.Span);
 
         tuple.TryGetField("id", out var idField).ShouldBeTrue();
@@ -72,14 +81,14 @@ public class DocumentStorageTests
         result.ToArray().ShouldBe(original);
     }
 
-    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - InsertDocument: Multiple inserts should produce sequential slots")]
-    public void InsertDocument_MultipleInserts_ShouldProduceSequentialSlots()
+    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - InsertEntry: Multiple inserts should produce sequential slots")]
+    public void InsertEntry_MultipleInserts_ShouldProduceSequentialSlots()
     {
         using var storage = CreateInMemory("test-docs");
 
-        var (page1, slot1) = storage.InsertDocument(CreateTuplePayload(1, "A"));
-        var (page2, slot2) = storage.InsertDocument(CreateTuplePayload(2, "B"));
-        var (page3, slot3) = storage.InsertDocument(CreateTuplePayload(3, "C"));
+        var (page1, slot1) = Insert(storage, CreateTuplePayload(1, "A"));
+        var (page2, slot2) = Insert(storage, CreateTuplePayload(2, "B"));
+        var (page3, slot3) = Insert(storage, CreateTuplePayload(3, "C"));
 
         slot1.ShouldBe(0);
         slot2.ShouldBe(1);
@@ -88,42 +97,41 @@ public class DocumentStorageTests
         page3.ShouldBe(page2);
     }
 
-    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - UpdateDocument: Should overwrite existing data")]
-    public void UpdateDocument_ShouldOverwriteExistingData()
+    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - UpdateEntry: Should overwrite existing data")]
+    public void UpdateEntry_ShouldOverwriteExistingData()
     {
         using var storage = CreateInMemory("test-docs");
 
         var original = CreateTuplePayload(1, "Alice");
-        var (pageId, slotIndex) = storage.InsertDocument(original);
+        var (pageId, slotIndex) = Insert(storage, original);
 
         var updated = CreateTuplePayload(1, "Bob");
-        storage.UpdateDocument(pageId, slotIndex, updated);
+        using (var transaction = storage.BeginTransaction())
+        {
+            storage.UpdateEntry(transaction, pageId, slotIndex, updated);
+            transaction.Commit();
+        }
 
-        var result = storage.ReadDocument(pageId, slotIndex);
+        var result = storage.ReadEntry(pageId, slotIndex);
         var tuple = StorageTuple.FromBytes(result.Span);
         tuple.TryGetField("name", out var nameField).ShouldBeTrue();
         nameField.Value.ToStringValue().ShouldBe("Bob");
         result.ToArray().ShouldBe(updated);
     }
 
-    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - DeleteDocument: Should prevent reading deleted record")]
-    public void DeleteDocument_ShouldPreventReadingDeletedRecord()
+    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - DeleteEntry: Should prevent reading deleted record")]
+    public void DeleteEntry_ShouldPreventReadingDeletedRecord()
     {
         using var storage = CreateInMemory("test-docs");
 
-        var (pageId, slotIndex) = storage.InsertDocument(CreateTuplePayload(1, "Alice"));
-        storage.DeleteDocument(pageId, slotIndex);
+        var (pageId, slotIndex) = Insert(storage, CreateTuplePayload(1, "Alice"));
+        using (var transaction = storage.BeginTransaction())
+        {
+            storage.DeleteEntry(transaction, pageId, slotIndex);
+            transaction.Commit();
+        }
 
-        Should.Throw<Exception>(() => storage.ReadDocument(pageId, slotIndex));
-    }
-
-    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - FlushChanges: Should not throw")]
-    public void FlushChanges_ShouldNotThrow()
-    {
-        using var storage = CreateInMemory("test-docs");
-
-        storage.InsertDocument(CreateTuplePayload(1, "Flush"));
-        storage.FlushChanges();
+        Should.Throw<Exception>(() => storage.ReadEntry(pageId, slotIndex));
     }
 
     [Fact(DisplayName = "Cohesion Test [DocumentStorage] - Open: Should reopen and read persisted data")]
@@ -141,7 +149,7 @@ public class DocumentStorageTests
             StorageStream.FromInMemory(),
             "persist-test"))
         {
-            (savedPageId, savedSlot) = storage.InsertDocument(original);
+            (savedPageId, savedSlot) = Insert(storage, original);
         }
 
         // Reopen from a copy of the data (MemoryStream.ToArray works after dispose)
@@ -152,7 +160,7 @@ public class DocumentStorageTests
             StorageStream.FromInMemory(),
             StorageStream.FromInMemory()))
         {
-            var result = storage.ReadDocument(savedPageId, savedSlot);
+            var result = storage.ReadEntry(savedPageId, savedSlot);
             result.ToArray().ShouldBe(original);
         }
     }
@@ -171,7 +179,7 @@ public class DocumentStorageTests
             StorageStream.FromInMemory(),
             "raw-test"))
         {
-            (savedPageId, savedSlot) = storage.InsertDocument(original);
+            (savedPageId, savedSlot) = Insert(storage, original);
         }
 
         var dataBuffer = dataStream.ToArray();
@@ -181,7 +189,7 @@ public class DocumentStorageTests
             new MemoryStream(),
             new MemoryStream()))
         {
-            var result = storage.ReadDocument(savedPageId, savedSlot);
+            var result = storage.ReadEntry(savedPageId, savedSlot);
             result.ToArray().ShouldBe(original);
         }
     }
@@ -195,12 +203,16 @@ public class DocumentStorageTests
         var doc2 = CreateTuplePayload(2, "Two");
         var doc3 = CreateTuplePayload(3, "Three");
 
-        storage.InsertDocument(doc1);
-        var (page2, slot2) = storage.InsertDocument(doc2);
-        storage.InsertDocument(doc3);
+        Insert(storage, doc1);
+        var (page2, slot2) = Insert(storage, doc2);
+        Insert(storage, doc3);
 
         // Delete the second document
-        storage.DeleteDocument(page2, slot2);
+        using (var transaction = storage.BeginTransaction())
+        {
+            storage.DeleteEntry(transaction, page2, slot2);
+            transaction.Commit();
+        }
 
         var ids = new System.Collections.Generic.List<int>();
         using var iterator = storage.GetUnitIterator();
@@ -216,8 +228,8 @@ public class DocumentStorageTests
         ids[1].ShouldBe(3);
     }
 
-    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - InsertDocument: Large documents should span multiple pages")]
-    public void InsertDocument_LargeDocuments_ShouldSpanMultiplePages()
+    [Fact(DisplayName = "Cohesion Test [DocumentStorage] - InsertEntry: Large documents should span multiple pages")]
+    public void InsertEntry_LargeDocuments_ShouldSpanMultiplePages()
     {
         using var storage = CreateInMemory("large-test");
 
@@ -231,15 +243,15 @@ public class DocumentStorageTests
         Random.Shared.NextBytes(bigDoc2);
         Random.Shared.NextBytes(bigDoc3);
 
-        var (page1, _) = storage.InsertDocument(bigDoc1);
-        var (page2, _) = storage.InsertDocument(bigDoc2);
-        var (page3, _) = storage.InsertDocument(bigDoc3);
+        var (page1, _) = Insert(storage, bigDoc1);
+        var (page2, _) = Insert(storage, bigDoc2);
+        var (page3, _) = Insert(storage, bigDoc3);
 
         // At least one of the later docs should overflow to a new page
         ((long)page3).ShouldBeGreaterThan((long)page1, "Large documents should cause page overflow.");
 
         // Verify all documents read back correctly
-        var result1 = storage.ReadDocument(page1, 0);
+        var result1 = storage.ReadEntry(page1, 0);
         result1.ToArray().ShouldBe(bigDoc1);
     }
 
@@ -247,7 +259,7 @@ public class DocumentStorageTests
     public void Dispose_ShouldBeIdempotent()
     {
         var storage = DocumentStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "dispose-test");
-        storage.InsertDocument(CreateTuplePayload(1, "Dispose"));
+        Insert(storage, CreateTuplePayload(1, "Dispose"));
         storage.Dispose();
         storage.Dispose(); // Should not throw
     }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 using Assimalign.Cohesion.Web.Health;
 
@@ -12,8 +13,10 @@ internal sealed class DatabaseHealthObservations
 {
     internal const string JournalAdmissionPauseDescription = "CK06006: Write admission is paused for a pending journal checkpoint{0}. Reads retain their ordinary snapshot and locking rules.";
 
+    private static readonly IEqualityComparer<string> _componentComparer =
+        EqualityComparer<string>.Create(ComponentsEqual, ComponentHashCode);
     private readonly List<DatabaseHealthObservation> _engines = [];
-    private readonly Dictionary<string, DatabaseHealthObservation> _databases = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DatabaseHealthObservation> _databases = new(_componentComparer);
     private readonly List<string> _databaseNames = [];
     private readonly string? _componentName;
     private readonly bool _databaseComponent;
@@ -26,7 +29,7 @@ internal sealed class DatabaseHealthObservations
     }
 
     internal bool WantsDatabase(string engine, string name)
-        => _componentName is null || _databaseComponent && string.Equals(_componentName, DatabaseName(engine, name), StringComparison.Ordinal);
+        => _componentName is null || _databaseComponent && _componentComparer.Equals(_componentName, DatabaseName(engine, name));
 
     internal void Engine(string name, EngineState state, Dictionary<string, object> data, string prefix)
     {
@@ -144,19 +147,54 @@ internal sealed class DatabaseHealthObservations
 
     internal static string DatabasePrefix(string engine) => $"database/{Uri.EscapeDataString(engine)}/";
 
-    // Match the storage fold for ASCII letters without folding distinct custom names such as K and the Kelvin sign.
+    // Uppercase the whole name so surrogate pairs stay together. A character that the name
+    // comparison tells apart from its upper case keeps its spelling, so two databases never share
+    // a component: ſ everywhere, and cased letters outside the BMP where Windows has no ICU. The
+    // component comparer decides identity even when invariant casing leaves equal names with
+    // different spellings.
     internal static string DatabaseName(string engine, string database)
     {
         string folded = string.Create(database.Length, database, static (characters, name) =>
         {
-            for (int index = 0; index < name.Length; index++)
+            name.AsSpan().ToUpperInvariant(characters);
+            for (int index = 0, length; index < name.Length; index += length)
             {
-                char character = name[index];
-                characters[index] = char.IsAsciiLetterUpper(character) ? (char)(character + ('a' - 'A')) : character;
+                Rune.DecodeFromUtf16(name.AsSpan(index), out _, out length);
+                var spelling = name.AsSpan(index, length);
+                var upper = characters.Slice(index, length);
+                if (!MemoryExtensions.Equals(upper, spelling, StringComparison.OrdinalIgnoreCase))
+                {
+                    spelling.CopyTo(upper);
+                }
+                else if (char.IsAsciiLetterUpper(upper[0]))
+                {
+                    upper[0] = char.ToLowerInvariant(upper[0]);
+                }
             }
         });
         return DatabasePrefix(engine) + Uri.EscapeDataString(folded);
     }
+
+    // Engine registration is ordinal. Only the database part of the escaped component name
+    // compares like DatabaseName, including custom engines whose names need URI escaping.
+    private static bool ComponentsEqual(string? left, string? right)
+    {
+        if (left == right) { return true; }
+        if (left is null || right is null) { return false; }
+        int prefix = left.LastIndexOf('/') + 1;
+        return prefix == right.LastIndexOf('/') + 1 && left.AsSpan(0, prefix).SequenceEqual(right.AsSpan(0, prefix))
+            && Decode(left.AsSpan(prefix)).Equals(Decode(right.AsSpan(prefix)), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int ComponentHashCode(string value)
+    {
+        int prefix = value.LastIndexOf('/') + 1;
+        return HashCode.Combine(string.GetHashCode(value.AsSpan(0, prefix), StringComparison.Ordinal),
+            string.GetHashCode(Decode(value.AsSpan(prefix)), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static ReadOnlySpan<char> Decode(ReadOnlySpan<char> value)
+        => value.Contains('%') ? Uri.UnescapeDataString(value) : value;
 
     private sealed class DebugView
     {

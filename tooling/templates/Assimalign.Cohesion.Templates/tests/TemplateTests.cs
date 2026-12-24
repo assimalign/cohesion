@@ -11,12 +11,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 
+using Shouldly;
+using Xunit;
+
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Sql.Client;
-
-using Shouldly;
-using Xunit;
 
 namespace Assimalign.Cohesion.Templates.Tests;
 
@@ -54,19 +54,67 @@ public sealed class TemplateTests : IClassFixture<TemplatePackageFixture>
         configs.Select(file => Directory.GetParent(Path.GetDirectoryName(file)!)!.Name).Order().ToArray()
             .ShouldBe(TemplateRepository.Roster.Order().ToArray());
         AssertNoRetiredContent(TemplateRepository.ContentRoot, emitted: false);
-        string[] contentProjects = SourceProjects(TemplateRepository.ContentRoot);
-        contentProjects.Length.ShouldBe(TemplateRepository.Roster.Length + 1);
-        foreach (string project in contentProjects)
-        {
-            AssertLocalLaunchProfile(project);
-        }
+        SourceProjects(TemplateRepository.ContentRoot).Length.ShouldBe(TemplateRepository.Roster.Length + 1);
 
         // Act and assert: the installed package, rather than raw content copying, owns every output.
         foreach (string template in TemplateRepository.Roster)
         {
+            foreach (string project in SourceProjects(Path.Combine(TemplateRepository.ContentRoot, template)))
+            {
+                AssertLaunchProfile(project, template);
+            }
+
             string name = template == "cohesion-app" ? "Acme" : "Northwind.Service";
             string output = await _workspace.InstantiateAsync(template, name, cancellationToken: CancellationToken.None);
             AssertScaffold(output, template, name);
+        }
+    }
+
+    /// <summary>
+    /// Checks that only an explicit request for libraries adds the App hosting kernel.
+    /// </summary>
+    /// <param name="template">The base SDK template to instantiate.</param>
+    /// <returns>A task representing verification of both generated projects.</returns>
+    [Theory(DisplayName = "Cohesion Test [Templates] - Instantiate: Base SDK templates reference App only with --libraries")]
+    [InlineData("cohesion-library")]
+    [InlineData("cohesion-console")]
+    public async Task Instantiate_BaseSdkTemplates_ShouldReferenceAppOnlyWithLibrariesAsync(string template)
+    {
+        // Arrange
+        const string name = "Northwind.Service";
+
+        // Act
+        string plain = await _workspace.InstantiateAsync(template, name, cancellationToken: CancellationToken.None);
+        string withLibraries = await _workspace.InstantiateAsync(template, name, ["--libraries", "true"], CancellationToken.None);
+
+        // Assert
+        AssertScaffold(plain, template, name);
+        AssertScaffold(withLibraries, template, name);
+        string source = Directory.GetFiles(plain, "*.cs").ShouldHaveSingleItem();
+        string appSource = Directory.GetFiles(withLibraries, "*.cs").ShouldHaveSingleItem();
+        File.ReadAllText(appSource).ShouldBe(File.ReadAllText(source));
+
+        XDocument project = XDocument.Load(Path.Combine(plain, name + ".csproj"));
+        XDocument appProject = XDocument.Load(Path.Combine(withLibraries, name + ".csproj"));
+        project.Root!.Attribute("Sdk")!.Value.ShouldBe("Assimalign.Cohesion.Sdk");
+        appProject.Root!.Attribute("Sdk")!.Value.ShouldBe("Assimalign.Cohesion.Sdk");
+        project.Descendants("FrameworkReference").ShouldBeEmpty();
+        project.Descendants("SelfContained").ShouldBeEmpty();
+        project.Descendants("RuntimeIdentifier").ShouldBeEmpty();
+        appProject.Descendants("FrameworkReference").ShouldHaveSingleItem()
+            .Attribute("Include")!.Value.ShouldBe("Assimalign.Cohesion.App");
+
+        if (template == "cohesion-console")
+        {
+            appProject.Descendants("SelfContained").ShouldHaveSingleItem().Value.ShouldBe("true");
+            XElement runtime = appProject.Descendants("RuntimeIdentifier").ShouldHaveSingleItem();
+            runtime.Attribute("Condition")!.Value.ShouldBe("'$(RuntimeIdentifier)' == ''");
+            runtime.Value.ShouldBe("$(NETCoreSdkRuntimeIdentifier)");
+        }
+        else
+        {
+            appProject.Descendants("SelfContained").ShouldBeEmpty();
+            appProject.Descendants("RuntimeIdentifier").ShouldBeEmpty();
         }
     }
 
@@ -83,10 +131,12 @@ public sealed class TemplateTests : IClassFixture<TemplatePackageFixture>
             .ShouldContain("Northwind.Api", Case.Sensitive);
     }
 
-    private async Task BuildTemplateAsync(string template, CancellationToken cancellationToken = default)
+    private async Task<string> BuildTemplateAsync(string template, bool libraries = false,
+        CancellationToken cancellationToken = default)
     {
         string name = template == "cohesion-app" ? "Acme" : "Northwind.Service";
-        string output = await _workspace.InstantiateAsync(template, name, cancellationToken: cancellationToken);
+        string[] arguments = libraries ? ["--libraries", "true"] : [];
+        string output = await _workspace.InstantiateAsync(template, name, arguments, cancellationToken);
         // Assert canonical shipped pins before the single feed-version substitution.
         AssertScaffold(output, template, name);
         await _workspace.BuildAsync(output, cancellationToken);
@@ -118,6 +168,8 @@ public sealed class TemplateTests : IClassFixture<TemplatePackageFixture>
             Directory.GetFiles(obj, "Resource*.g.cs", SearchOption.AllDirectories).ShouldBeEmpty();
             Directory.GetFiles(obj, "Gateway*.g.cs", SearchOption.AllDirectories).ShouldBeEmpty();
         }
+
+        return output;
     }
 
     private static async Task AssertSpaRoutesAsync(HttpClient client, byte[] index,
@@ -181,7 +233,7 @@ public sealed class TemplateTests : IClassFixture<TemplatePackageFixture>
         projects.Length.ShouldBe(template == "cohesion-app" ? 2 : 1);
         foreach (string project in projects)
         {
-            AssertLocalLaunchProfile(project);
+            AssertLaunchProfile(project, template);
             XDocument document = XDocument.Load(project);
             foreach (string element in _retiredElements)
             {
@@ -200,6 +252,12 @@ public sealed class TemplateTests : IClassFixture<TemplatePackageFixture>
             XDocument document = XDocument.Load(file);
             foreach (string property in TemplateRepository.SdkDefaults)
             {
+                if (template == "cohesion-console" && property == "OutputType" && file == Path.Combine(output, name + ".csproj"))
+                {
+                    document.Descendants(property).ShouldHaveSingleItem().Value.ShouldBe("Exe");
+                    continue;
+                }
+
                 document.Descendants(property).ShouldBeEmpty($"{file} duplicates SDK-owned {property}.");
             }
 
@@ -228,9 +286,15 @@ public sealed class TemplateTests : IClassFixture<TemplatePackageFixture>
 
     private static string[] SourceProjects(string output) => Directory.GetFiles(output, "*.csproj", SearchOption.AllDirectories);
 
-    private static void AssertLocalLaunchProfile(string project)
+    private static void AssertLaunchProfile(string project, string template)
     {
         string file = Path.Combine(Path.GetDirectoryName(project)!, "Properties", "launchSettings.json");
+        if (template == "cohesion-library")
+        {
+            File.Exists(file).ShouldBeFalse(project);
+            return;
+        }
+
         File.Exists(file).ShouldBeTrue(project);
         using JsonDocument document = TemplateRepository.ReadJson(file);
         JsonProperty profile = document.RootElement.GetProperty("profiles").EnumerateObject().Single();
@@ -264,6 +328,8 @@ public sealed class TemplateTests : IClassFixture<TemplatePackageFixture>
 
             if (emitted)
             {
+                text.ShouldNotContain("#if", Case.Sensitive);
+                text.ShouldNotContain("#endif", Case.Sensitive);
                 text.ShouldNotContain("__COHESION_", Case.Sensitive);
                 text.ShouldNotContain("__APPLICATION_NAME__", Case.Sensitive);
                 text.ShouldNotContain("__ORGANIZATION_NAME__", Case.Sensitive);
@@ -276,6 +342,80 @@ public sealed class TemplateTests : IClassFixture<TemplatePackageFixture>
     /// <returns>A task representing consumer build verification.</returns>
     [TemplateFeedFact("cohesion-app", DisplayName = "Cohesion Test [Templates] - Build: app builds with no generated resource surface")]
     public Task Build_App_ShouldBuildWithoutGeneratedSurfaceAsync() => BuildTemplateAsync("cohesion-app");
+
+    /// <summary>
+    /// Builds the library with and without the App framework reference.
+    /// </summary>
+    /// <returns>A task representing verification of both library builds.</returns>
+    [TemplateFeedFact("cohesion-library", DisplayName = "Cohesion Test [Templates] - Build: Library builds with and without --libraries")]
+    public async Task Build_Library_ShouldProduceAssemblyWithAndWithoutLibrariesAsync()
+    {
+        // Arrange
+        const string template = "cohesion-library";
+
+        // Act
+        string plain = await BuildTemplateAsync(template, cancellationToken: CancellationToken.None);
+        string withLibraries = await BuildTemplateAsync(template, libraries: true, cancellationToken: CancellationToken.None);
+
+        // Assert
+        foreach (string output in new[] { plain, withLibraries })
+        {
+            string assembly = Path.Combine(output, "bin", "Debug", "net11.0", "Northwind.Service.dll");
+            File.Exists(assembly).ShouldBeTrue(assembly);
+        }
+    }
+
+    /// <summary>
+    /// Runs the framework-dependent console and the self-contained console with App.
+    /// </summary>
+    /// <returns>A task representing both builds and apphost runs.</returns>
+    [TemplateFeedFact("cohesion-console", DisplayName = "Cohesion Test [Templates] - Run: Console greets with and without --libraries")]
+    public async Task Run_Console_ShouldPrintGreetingWithAndWithoutLibrariesAsync()
+    {
+        const string name = "Northwind.Service";
+        foreach (bool libraries in new[] { false, true })
+        {
+            // Arrange
+            string output = await BuildTemplateAsync("cohesion-console", libraries, CancellationToken.None);
+            string directory = Path.Combine(output, "bin", "Debug", "net11.0");
+            if (libraries)
+            {
+                directory = Path.Combine(directory, RuntimeInformation.RuntimeIdentifier);
+            }
+
+            string appHost = Path.Combine(directory, OperatingSystem.IsWindows() ? name + ".exe" : name);
+            File.Exists(appHost).ShouldBeTrue(appHost);
+            var start = new ProcessStartInfo(appHost)
+            {
+                WorkingDirectory = directory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            // Act
+            using Process process = Process.Start(start).ShouldNotBeNull();
+            try
+            {
+                Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+                Task<string> stderr = process.StandardError.ReadToEndAsync();
+                await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+
+                // Assert
+                process.ExitCode.ShouldBe(0, await stderr);
+                (await stdout).ShouldContain("Hello from Northwind.Service", Case.Sensitive);
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync(CancellationToken.None);
+                }
+            }
+        }
+    }
 
     /// <summary>Builds the web scaffold against its available package closure.</summary>
     /// <returns>A task representing consumer build verification.</returns>

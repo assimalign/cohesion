@@ -118,14 +118,18 @@ An auto-commit failure leaves no changes.
 
 ### Record stream
 
-The stream concatenates records without padding. Every integer is little-endian.
-A 32-bit total byte length precedes the one-byte kind and repeats at the end so
-rollback can walk backwards without an offset per effect. The lengths include
-both copies. A marker holds the exclusive byte offset after the last kept record.
+The in-memory stream concatenates records without padding. Every integer is
+little-endian. A marker holds the exclusive byte offset after the last kept record.
+Each record starts with a kind byte. For index and memory entries a positive
+32-bit total length follows the kind and repeats at the end. Its final bit
+(the high bit of the last byte) is always clear. A row has a fixed length, so
+the same space holds its physical owner without increasing the undo charge.
+Rows set that final bit to allow reverse traversal, moving the owner's original
+high bit into the high bit of the kind byte. Both identifiers retain all 64 bits.
 
-| Kind | Payload between kind and trailing length | Bytes including framing |
+| Kind | Payload | Bytes including framing |
 |---|---|---:|
-| Created or Tombstoned | Opaque 64-bit packed row location | 17 |
+| Created or Tombstoned | Opaque 64-bit packed row location, 64-bit owner | 17 |
 | IndexEntryCreated or IndexEntryTombstoned | 64-bit entry reference, one-byte adapter id, owned key bytes | 18 + key |
 | Index with a side slot | 64-bit entry reference, id 255, 32-bit side slot, owned key bytes | 22 + key |
 | Memory | 32-bit side slot | 13 |
@@ -461,7 +465,7 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
   - `TransactionRecordSpace` (protected constructor): the five model storages each supply one
     from their own assemblies, and the coordinator drives them;
   - `RecordVersionIndex` (protected constructor): Indexing's `BTreeRecordVersionIndex` and the
-    Documents.Catalog and Graph.Storage index-undo adapters, which the version store's ledger
+    `DocumentCatalog` and `GraphStore` index-undo adapters, which the version store's ledger
     calls back;
   - `VersionStore` (`private protected` constructor): both leaves, `RecordSpaceVersionStore` and
     the in-memory store `VersionStore.CreateInMemory()` returns, live here, so only this
@@ -477,8 +481,9 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
 
 `TransactionRecovery.Analyze`, `TransactionCoordinator.AnalyzeAndScrub` and `CompleteRecovery`
 accept cancellation. Verification observes it between frames and checkpoint entries.
-Classification checks each summary and anchor identity. Scrub checks between records and
-checkpoint entry checks before the atomic checkpoint. Scrub commits may precede
+Classification checks each summary and anchor identity. The scrub checks before each
+page, slot and mutation batch. Once a batch starts, it runs to completion.
+`CompleteRecovery` checks before the atomic checkpoint. Scrub commits may precede
 cancellation. A caller must preserve the classification journal until all recovery stages
 complete: SQL marks an interrupted open `RecoveryInterrupted` before closing the unpublished
 storage, preventing its normal shutdown checkpoint. The next open reclassifies and finishes
@@ -486,8 +491,9 @@ scrubbing instead of treating the remaining abandoned stamps as committed.
 
 ## Version lookup integrity (#1160)
 
-`VersionStore.GetVisibleVersionAsync` returns absence only for a reclaimed location or an
-invisible version. A checksum failure propagates `StorageCorruptionException` with
+`VersionStore.GetVisibleVersionAsync` takes the physical owner as `objectId` for
+page-backed versions. A reclaimed location, a page belonging to another owner or an
+invisible version returns absence. A checksum failure propagates `StorageCorruptionException` with
 `CK06003` and the page id; the record-space test corrupts media after eviction and proves
 both failure and a successful lookup after repair. Engines translate the storage failure
 at their own boundary. The short-record rule is tracked separately by #1372.
@@ -1318,13 +1324,13 @@ copy of its ledger, recovery, prune-bound, or journal-gate mechanics.
 The seam follows the executable differences between the original implementations:
 
 - `TransactionRecordSpace` supplies read/update/delete and physical location
-  packing/unpacking. The storage's existing unit iterator scans the stamped
-  records. SQL retains its object-id/column tuple and row APIs; KeyValuePair
+  packing/unpacking. The recovery walk is defined on
+  `RecordSpaceVersionStore.ScrubRecovered`. SQL retains its object-id/column tuple and row APIs. KeyValuePair
   retains its key/value tuple and entry APIs. Their current location encoding is
   `(pageId << 16) | (ushort)slotIndex`, but the ledger treats it as an opaque identity.
 - `RecordVersionIndex` supplies stamp-checked erase and clear-deleter operations
   over encoded key bytes. Indexing's `BTreeRecordVersionIndex` adapts `BTreeIndex` to this
-  contract, and Documents.Catalog and Graph.Storage supply their own adapters. Indexing
+  contract, and `DocumentCatalog` and `GraphStore` supply their own adapters. Indexing
   already references Transactions; the reverse reference would form a cycle. The ledger
   copies keys at registration, keeps index undo in the same physical bracket as record
   undo, and retries the same entries on failure.
@@ -1332,13 +1338,18 @@ The seam follows the executable differences between the original implementations
   seam, retaining its `DatabaseException` when no statement bracket exists.
   Transactions never references the area root or its exceptions.
 
-`RecordSpaceVersionStore` is a ledger over actual records, not a second payload
-store. Logical rollback deletes created versions and clears tombstones only
-when their current stamps match the recorded writer. A failed physical statement
-discards its suffix. A retry can still see a location reclaimed during a prior
-undo bracket. The store reads it with `Storage.TryReadRecord`, which reports a reclaimed location
-(a deleted or reverted slot, a freed page, a page reallocated as a non-data page)
-as nothing to do, and the stamp rechecks reject a location another writer reused.
+`RecordSpaceVersionStore` records the physical owner when the statement reports
+a creation or tombstone under the write gate. While the writer holds the allocation
+stable, `StoragePageManager.GetPageOwner` pins the pool frame directly. The resident
+read allocates no handle and takes no free-space-map lock. An evicted page follows
+the normal checked reload path. A page-backed `AppendVersionAsync` rejects an
+`objectId` different from the page owner before registering undo.
+Undo, recovery and pruning carry
+that owner with each retained location. The owner-aware `Storage.TryReadRecord`
+rejects a missing slot or a freed, repurposed or differently owned page before
+copying a record. Even at a matching owner, logical rollback deletes a creation
+or clears a tombstone only when its current stamp matches the recorded writer.
+A failed physical statement discards its suffix.
 Committed tombstones enter the prunable set. Only committed writers enter it, so a
 rollback searches the set for the writer's tombstones only when the writer has a
 ledger: a transaction that wrote nothing, such as a read-committed statement's
@@ -1464,14 +1475,47 @@ B+Tree entries retain their own physical layout and existing stamp implementatio
 
 **Raw bracket admission (#1283, EN-C1).** TransactionCheckpointInterlock is one sealed concrete
 coordination primitive per storage, shared by the coordinator and synchronous catalog or
-reclamation scopes. SQL's ReserveJointTreeOwner uses the catalog monitor, catalog interlock and
-attributed SqlCatalog bracket, just like publication and intent discard. Its weak-key registry does not retain closed storages. Catalog file sets use
-independent instances with a plain storage checkpoint; data storage binds the coordinator's
-writer-anchor checkpoint. All gate releases, including undo and pruning, service deferred work.
+reclamation scopes. SQL uses an attributed `SqlCatalog` bracket for `ReserveIndexTreeOwnerAsync`,
+publication and intent removal. The interlock's weak-key registry does not retain closed
+storages. The database storage binds the coordinator's writer-anchor checkpoint. All gate releases, including
+undo and pruning, service deferred work.
 Synchronous nested scopes share their entering thread's acquisition; the outermost disposal
 runs any deferred checkpoint after its brackets and page latches ended. Canceled acquisition
 owns nothing, and a scope cannot checkpoint its own gate. Disposal is inert when its entering
 thread does not hold admission at disposal.
+
+Each coordinator sets `TransactionCoordinator.GuardIndependentWrites` at construction.
+It defaults to false. SQL sets it to true. KeyValuePair index reclamation and the
+Documents and Graph posting builds also open raw scopes with their own brackets on
+coordinated storage. They use `Enter` and leave the flag false, so recursive gate
+waits are refused only inside an apply (including partial undo) or on the raw
+holder's own thread. Blob has no raw scope.
+
+A flow already working on a storage never waits for its gate or acquires it again.
+A participating helper uses `Enter`. Inside statement apply or partial undo this
+returns an inert lease on any thread. On the raw holder's own thread it returns a
+nested lease. Any other entry from a flow with an active marker throws
+`StorageTransactionException`. A separate writer uses `EnterIndependent`, which
+always marks its flow and refuses both kinds of nesting. A writer that can change
+cached state calls `ThrowIfWriteNested` before taking its monitor.
+
+With the flag set, the interlock carries a revocable ownership marker in the
+execution context. Apply, undo, version and index pruning and independent raw scopes
+retain their marker through any checkpoint handed to the releasing holder. The
+apply flag remains set during its handoff. A raw release clears the thread identity
+before the checkpoint, so the marker alone prevents reentry. A direct checkpoint
+installs its own marker. Logical commit and abort mark the writer append under the
+lifecycle monitor. Recovery marks analysis and scrub, and the completion checkpoint,
+under exclusive open. A checkpoint without a coordinator installs no marker.
+
+An asynchronous holder installs the marker after awaiting admission in the method
+that runs the work. Work that captures the execution context inherits the restriction
+until the operation exits, including on failure or cancellation. Exit revokes the
+marker permanently. Logical end leaves the slot for the awaiting manager frame to
+drop. A holder starting independent work it will not await suppresses context flow
+with `ExecutionContext.SuppressFlow()`, as `DatabaseWorkerLanes` does when starting
+a lane.
+
 The value-type lease records its entering thread. While that thread holds admission, cross-thread
 disposal emits event 22, asserts in Debug and throws; a refused disposal leaves admission unchanged.
 Inert coordinated leases and disposals whose entering thread does not hold admission at disposal
@@ -1484,15 +1528,21 @@ failed-wait handoff race; it is never held across model or storage work. A check
 a bracket exit publishes Checkpoint as its holder, so it cannot misattribute later deferrals to
 the ended bracket.
 
-Lock/latch order is model grants before the data gate; catalog publication takes its metadata
-monitor, its independent catalog interlock, then storage/page latches. Catalog checkpoint bodies
-never acquire the data gate. Deferred catalog checkpoints run at the writer's lease disposal
-while its catalog metadata monitor is still held, so catalog readers wait for the flush and fsync. Reclamation takes its run monitor, the data
-interlock, accounting monitor, then storage/page latches, releasing the interlock before catalog
-retirement. No raw body waits for a model lock inside the gate. The uncontended synchronous and asynchronous internal gate
-paths allocate zero bytes in the minimum of three warmed rounds, as does its SemaphoreSlim
-control. Public synchronous scopes allocate no bytes after warming the nesting-identity set;
-identities make copies and repeated disposal on the entering thread idempotent without a heap object per call.
+Model grants precede the data gate. KeyValuePair catalog writers take the writer permit,
+then the data gate, then storage and page latches. After releasing the gate and awaiting
+durability they take the catalog monitor to publish. Readers take only that monitor. SQL's
+[catalog publication protocol](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#catalog-publication)
+lets a statement holding the data gate read the catalog image during gate contention,
+checkpoint handoff or commit confirmation. SQL catalog writes release the gate before confirmation and publication.
+SQL reclamation takes its run monitor, the data interlock, the accounting monitor, then storage
+and page latches. It releases the data interlock before catalog retirement.
+No raw body waits for a model grant inside the gate. The uncontended synchronous and
+asynchronous internal gate paths allocate zero bytes in the minimum of three warmed
+rounds, as does the SemaphoreSlim
+control. Ordinary `Enter` allocates no bytes after warming the nesting-identity set.
+Lease identities make repeated disposal of copies on the entering thread idempotent.
+`EnterIndependent` also allocates a marker and changes the execution context on
+entry and exit.
 
 Every release also pulls the storage's size-only due predicate (TimeSpan.MaxValue), arming the
 existing deferral before a possibly starved worker gets its first attempt. A releasing holder
@@ -1513,9 +1563,8 @@ write after leaving it, including attributions reserved for an asynchronous hand
 Event 21 CheckpointBlocked accompanies every event-15 CheckpointDeferred with the actual holder
 class and optional owner. A semaphore handoff can reserve a permit before its waiter runs; that
 attribution is published on admission rather than inventing an unknown physical bracket. Storage
-event 19 independently lists every raw physical bracket that refuses truncation. Deferred failures
-keep the existing identity-preserving handoff to the next worker attempt. This introduces no
-format or checkpoint-model change; EN-C2 adds admission policy and coded refusal below.
+event 19 independently lists every raw physical bracket that refuses truncation. The next worker
+attempt receives the original failure if a deferred checkpoint fails.
 
 
 ### Bounded journal admission (#1283, EN-C2)
@@ -1526,8 +1575,8 @@ when the ordinary size trigger is disabled. The completed checkpoint record is e
 JournalLength includes that record and would immediately repause small positive limits after
 successful checkpoints, so JournalBytesSinceCheckpoint remains necessary. IsAdmissionPaused
 is a pure volatile read; ObserveAdmissionPause is the named observation/request operation.
-Engine composition arms every data/catalog interlock after open-time provisioning and before
-publication. A live pause is due in both the worker predicate and its checkpoint body.
+After provisioning, the engine arms the database's interlock
+before publication. A live pause is due in both the worker predicate and its checkpoint body.
 
 A pending, non-failing checkpoint may pause indefinitely without going offline. An operational
 failure inside the window leaves admission paused and health Degraded (CK06006); checkpoint
@@ -1541,32 +1590,35 @@ The policy follows owner decisions 25, 41 and 42, unchanged by T3-27. Neo4j's sc
 failures after success and panics after persistent failure (community/kernel/src/main/java/org/
 neo4j/wal/checkpoint/CheckPointScheduler.java:62-79).
 
-Order is model grants, the data admission semaphore, catalog _sync, the independent catalog
-admission semaphore, log monitor, storage transaction/header locks, then page/pool latches.
-Except for SQL CTAS copy, a caller parked on the pause task may retain model grants but owns neither admission semaphore, catalog monitor,
-TruncateSnapshotGate, reclamation run lock, provisioner apply gate, DDL metadata lease nor page
-latch. A fitting or spilled CTAS copy retains its shared SQL metadata lease and, in a declared
-script, the schema apply lease. Neither is needed by checkpoint work; the writer's own admission
-release services a pending checkpoint after its bracket ends. No checkpoint holder waits for
-these leases, so the parked copy adds no cycle. Definition DDL remains excluded by the metadata
-lease, and a script also excludes ordinary DDL through its apply lease. In a session, a concurrent
-CREATE VIEW reaches SQL metadata admission before journal admission and refuses because of the
-metadata lease (CS03066), even while the journal pause is active. A plain unrelated CREATE TABLE
-uses the independent catalog journal and succeeds during a data-journal pause; DDL that must
-build a data index refuses CK04014 at data admission. SQL and key/value catalog mutations and
-other SQL DDL/copy paths use non-waiting admission while guards
-retain validated metadata; a pause refuses with TransactionAdmissionCanceledException / CK04014
-(57014). Ordinary physical semaphore exclusion remains cancellable; a lazy cancellation notice
-interrupts every guarded acquisition when a pause begins, before it can wait on the pause task.
-The _sync and _runLock transition regressions record physical wait entry, publish a pause and
-prove the guard is released while the original holder still runs.
-Ordinary identity/sequence reservation leaves _sync, waits with the caller token, then retakes
-_sync and revalidates. Data DML may wait without metadata leases. Reads that name tables, seeks
-and BEGIN plus reads remain available during a waiting identity reservation. Publication cannot
-park under TruncateSnapshotGate. Reclamation and version pruning yield on refused admission,
-so the maintenance lane can retry deferred undo. Whole/partial undo and the three mandatory
-joint-intent cleanup discards drain through a pause. Nested scopes reuse outer admission;
-checkpoint work bypasses the pause. No holder waits for model grants.
+A SQL write waits through a checkpoint pause and resumes at the bracket that
+could not enter. The statement deadline ends that wait with CK04014 (57014).
+Caller cancellation, shutdown and an offline fence can also end it. LockTimeout
+bounds individual lock waits only. A self-committing statement first calls
+`WaitForAdmissionAsync` on the database's storage before taking locks. This checks
+the journal threshold without acquiring the gate. A pause can open again before
+entry, so each bracket still checks admission.
+
+Model grants precede the physical gate. The log monitor, storage transaction
+and header locks, then page and pool latches follow it. A SQL waiter may retain
+model grants, a snapshot pin, the DDL metadata lease and a script's apply lease.
+Checkpoint work needs none of these. A waiter holds no admission semaphore,
+catalog writer or image monitor, `TruncateSnapshotGate`, reclamation run lock,
+index directory lock, open storage bracket or page latch.
+
+SQL takes `_writer` before catalog admission. A guarded acquisition interrupted
+by a pause raises `TransactionAdmissionCanceledException` before the bracket
+starts. The writer releases `_writer` and any publication marker and snapshot
+gate before waiting. It checks the request again under `_writer` on retry.
+A named admission wait reports event 25 once. A caller retrying after a refusal
+passes no name because the refusal already reported that wait. Statement
+applies, including index builds and row copies, wait at gate entry directly.
+A KeyValuePair catalog writer holds its writer permit and waits at gate entry
+outside the catalog monitor, so catalog reads continue during a pause.
+
+Reclamation and version pruning yield on refused admission so the maintenance
+lane can retry deferred undo. Whole and partial undo and the three mandatory
+joint-intent cleanup discards drain through a pause. Nested scopes reuse outer
+admission. Checkpoint work bypasses the pause. No holder waits for model grants.
 
 Every admission back-out releases under _state, ordered with TryCheckpoint's second look, and
 signals pending work. The state monitor never spans storage/model work or event callbacks.
@@ -1601,11 +1653,11 @@ One admitted huge bracket, mandatory undo and already-enrolled lifecycle records
 there is no mid-bracket refusal. An untimed pending checkpoint wait has no new deadline option.
 The provisioning queue remains serial across databases. Its true bound is the current job and
 mandatory cleanup, including object-lock, forced-checkpoint and device waits, so it has no finite
-deadline. Admission under retained apply/metadata gates refuses rather than parking; SQL
-migrations unwind those gates, wait with the job token and retry the same prepared boundary.
+deadline. A startup script retains its apply lease during the checkpoint wait.
+The worker visits the registered database while the script runs.
 
 The merged raw-site audit covers every BeginTransaction call under Database src and shared:
-SQL catalog (including ReserveJointTreeOwner), key/value catalog, reclamation, statement apply,
+SQL catalog (including `ReserveIndexTreeOwnerAsync`), key/value catalog, reclamation, statement apply,
 undo and prune enter the matching storage interlock. RecordSpaceVersionStore recovery, SQL and
 key/value constructor index scrubs, DocumentCatalog.RecoverIndexesAsync and GraphStore.RecoverIndexesAsync
 run before sessions and remain ungated. KeepDeferredWritersInFlight adopts failed undo writers at
@@ -1615,7 +1667,7 @@ engine pruning invokes the latter under the data gate. No Blob normal-operation 
 Graph graph-type kinds 6-8 reuse GraphCatalog SaveAsync/DeleteAsync and their coordinated statement
 applies, as do the existing Graph and Blob catalog writes; Documents catalog mutations use its
 coordinator too. SQ-K4 adds no raw bracket or catalog-write bypass (#1787, #1806).
-The ordering is deliberately the same as in both original engines:
+The recovery sequence preserves the journal until all its consumers finish.
 
 1. Open storage with its automatic open-time checkpoint deferred, allowing
    physical WAL recovery without discarding logical transaction classification.
@@ -1628,8 +1680,13 @@ The ordering is deliberately the same as in both original engines:
    recovered floor, above every pre-restart stamp.
 4. The engine scrubs its attached indexes with that same plan in a durable
    storage bracket.
-5. `CompleteRecovery` checkpoints last, before sessions can begin. Truncating
-   earlier would erase the lifecycle records needed to classify index entries.
+5. `CompleteRecovery` checkpoints after both purges, before sessions can begin.
+   Earlier truncation would erase the lifecycle records needed to classify index entries.
+   SQL skips `CompleteRecovery` on a clean open because the checkpoint already
+   describes an idle database.
+   SQL and KeyValuePair keep checkpoint requests from interrupting recovery. A
+   declared create resuming bootstrap defers the checkpoint until its final catalog
+   commit, then forces a coordinated checkpoint to record completion.
 
 **Classification from the verification pass (#1669).** `TransactionRecovery.Analyze`
 asks the journal for its immutable `StorageJournalSummary`. Storage records the
@@ -1641,8 +1698,7 @@ A commit therefore proves an anchored writer too. An empty or lost journal still
 the anchor authoritative. Storage owns framing, checksum validation and physical replay.
 The dependency still runs from Transactions to Storage, and the scrub policy stays here.
 
-SQL and KeyValuePair pass their deferred data journals after index attachment. Blob,
-Documents and Graph use their deferred store journals. Documents and Graph also call
+Each engine supplies its deferred journal after index attachment. Documents and Graph also call
 `Analyze` for retirement checks before scrub, either on a read-only recovered probe or
 on the writable instance. Each open supplies its own verified extent. The format check
 and coordinator can share the same snapshot until a write intervenes. No page payload
@@ -1742,7 +1798,7 @@ Statement apply, logical undo, and pruning share one semaphore. Engine conflict
 locks are acquired before statement apply, keeping genuine lock waits outside
 that semaphore and visible to deadlock detection. **The coordinator's checkpoint takes it
 too (#1254).** A storage checkpoint runs only while no storage bracket is active, and every
-bracket the coordinator opens runs under the semaphore, so `Checkpoint(CancellationToken)`
+statement, logical undo and prune bracket runs under the semaphore, so `Checkpoint(CancellationToken)`
 waits for the statement applying now and runs before the next one is admitted. Without it a
 sustained statement load kept a bracket open almost all the time, the engines' checkpoint
 workers were refused as busy on nearly every pass, and the journal grew without bound; the
@@ -1755,7 +1811,7 @@ yet.
 
 **The engines' checkpoint workers never wait for the semaphore (#1254 review).**
 `Checkpoint(CancellationToken)` waits for the statement applying now, and one statement can run
-for minutes (an index build or an `INSERT ... SELECT` applies in one bracket). Each engine has
+for minutes (an index build or an `UPDATE` applies in one bracket). Each engine has
 one checkpoint worker that visits its databases in turn, so that wait stopped every other
 database's checkpoints for as long as the statement ran; a review probe grew a second database's
 journal to 130 times a 4 MiB size in six seconds. The workers call
@@ -1796,8 +1852,17 @@ spilling them to the journal past a budget, but batching keeps undo brackets sho
 batch commits before the next begins. Stamp checks
 make retries idempotent even when earlier batches committed before a later batch
 failed: the full ledger is requeued, already-undone versions are skipped, and the
-remaining work completes. Recovery scrub keeps at most 64 replacement payloads in
-memory. The transaction limit bounds the volatile ledger. Prune candidates still scale with record count.
+remaining work completes.
+
+During exclusive recovery the scrub scans every allocated Data page in physical
+order, including unregistered and abandoned owners. With one scan pin per page
+it reads the owner and slot count, skips zero-length slots and reads just the
+16 stamp bytes of each live slot. A shorter live record is corruption. A zero
+stamp needs no action. The scrub queues locations and stamps, releases the pin,
+then drains full batches and carries any remainder to the next page. At most one
+page of candidates plus an incomplete batch waits for undo. Each bracket reads
+the record again against the saved owner and both stamps before mutating it.
+The transaction limit bounds the volatile ledger. Prune candidates still scale with record count.
 
 The safe prune bound starts at `max(manager.PruneBound, recoveredSequenceFloor)`
 and is reduced to every open context's `Snapshot.Minimum`. A snapshot captured
@@ -1872,6 +1937,7 @@ only through this package's `InternalsVisibleTo` grant to its own tests:
 | `BeforeCheckpoint(long[] writers)` | under the lifecycle append gate, just before `storage.Checkpoint(writers)`, inside the same `try` | the writers a checkpoint lists, a checkpoint held open against a concurrent lifecycle append, a failed checkpoint |
 | `SequenceReserved()` | in the manager's sequence allocator, after the storage reserved the sequence and before the context returns | a begin that reached the coordinator while a checkpoint holds the append gate (the reader may now finish; its first apply waits) |
 | `BeforeContextTrackedAsync(TransactionContext context)` | after manager registration, before coordinator tracking, with neither lock held | pause begin while disposal aborts its context and clears the coordinator table (#1351) |
+| `BeforeCommitRecord(long sequence)` | under the lifecycle monitor just before the commit append | refusal of independent writes and recursive apply during commit |
 | `BeforeAbortRecord(long sequence)` | inside the `try` of the abort record's append, before the journal append; a throw rejects the record | a lost abort record on a storage that stays online |
 | `UndoMarkerValidated()` | after optimistic rollback-to validation, before control admission | release on another flow invalidates the marker before the admitted recheck |
 | `UndoControlAdmitted()` | after create/release admission, before its marker mutation | a concurrent statement waits; a second control is refused |

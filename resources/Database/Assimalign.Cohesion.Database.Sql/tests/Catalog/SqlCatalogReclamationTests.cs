@@ -7,7 +7,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
@@ -20,20 +20,20 @@ public sealed class SqlCatalogReclamationTests
         // Arrange
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(data, journal, new MemoryStream(), "reclamation");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage(data, journal, new MemoryStream(), "reclamation");
+        var catalog = SqlTestCatalog.Open(storage);
         var table = await catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32))]);
 
         // Act
         await catalog.DropTableAsync("dbo", "t");
         catalog.GetPendingTableReclamations().ShouldBe([table.ObjectId]);
-        using var recoveredStorage = SqlStorage.Open(Copy(data), Copy(journal), new MemoryStream());
-        var recovered = SqlCatalog.Open(recoveredStorage);
+        using var recoveredStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream());
+        var recovered = SqlTestCatalog.Open(recoveredStorage);
 
-        // Assert: the intent has its own owner page; the name may immediately acquire a new identity.
+        // Assert: the intent names the retired identity even when the table name is reused.
         recovered.TryGetTable("dbo", "t", out _).ShouldBeFalse();
         recovered.GetPendingTableReclamations().ShouldBe([table.ObjectId]);
-        using var iterator = recoveredStorage.GetUnitIterator(table.ObjectId);
+        using var iterator = SqlTestCatalog.ScanIntents(recoveredStorage, table.ObjectId);
         iterator.MoveNext().ShouldBeTrue();
         var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
         reader.ReadInt32().ShouldBe(SqlReclamationRecord.Kind);
@@ -49,8 +49,8 @@ public sealed class SqlCatalogReclamationTests
         // Arrange
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(data, journal, new MemoryStream(), "retirement");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage(data, journal, new MemoryStream(), "retirement");
+        var catalog = SqlTestCatalog.Open(storage);
         var table = await catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32))]);
         await catalog.DropTableAsync("dbo", "t", CancellationToken.None);
         var snapshot = catalog.GetPendingTableReclamations();
@@ -62,42 +62,48 @@ public sealed class SqlCatalogReclamationTests
         // Act / Assert: canceled retirement changes neither cached nor persisted state.
         await Should.ThrowAsync<OperationCanceledException>(async () => await catalog.CompleteTableReclamationAsync(table.ObjectId, canceled.Token));
         catalog.GetPendingTableReclamations().ShouldBe([table.ObjectId]);
-        using (var canceledStorage = SqlStorage.Open(Copy(data), Copy(journal), new MemoryStream()))
+        using (var canceledStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream()))
         {
-            SqlCatalog.Open(canceledStorage).GetPendingTableReclamations().ShouldBe([table.ObjectId]);
+            SqlTestCatalog.Open(canceledStorage).GetPendingTableReclamations().ShouldBe([table.ObjectId]);
         }
         await catalog.CompleteTableReclamationAsync(table.ObjectId, CancellationToken.None);
         await catalog.CompleteTableReclamationAsync(table.ObjectId, CancellationToken.None);
         await catalog.CompleteTableReclamationAsync(replacement.ObjectId, CancellationToken.None);
+        // Include the worker's deferred removal in the image copied for recovery.
+        storage.EnsureCommitDurable(storage.WriteAheadJournal.LastLsn);
 
         // Assert: snapshots are stable, retirement is idempotent bookkeeping, and the live id is untouched.
         snapshot.ShouldBe([table.ObjectId]);
         catalog.GetPendingTableReclamations().ShouldBeEmpty();
         catalog.DdlGeneration.ShouldBe(generation);
-        using var recoveredStorage = SqlStorage.Open(Copy(data), Copy(journal), new MemoryStream());
-        var recovered = SqlCatalog.Open(recoveredStorage);
+        using var recoveredStorage = SqlTestCatalog.OpenStorage(Copy(data), Copy(journal), new MemoryStream());
+        var recovered = SqlTestCatalog.Open(recoveredStorage);
         recovered.GetPendingTableReclamations().ShouldBeEmpty();
         recovered.TryGetTable("dbo", "t", out var live).ShouldBeTrue();
         live.ObjectId.ShouldBe(replacement.ObjectId);
         recovered.DdlGeneration.ShouldBe(generation);
-        recoveredStorage.GetOwnerPages(table.ObjectId).ShouldBeEmpty();
+        SqlTestCatalog.IntentCount(recoveredStorage, table.ObjectId).ShouldBe(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - A live table cannot also be a pending reclamation identity")]
     public async Task Open_LiveAndRetiredIdentity_ShouldRefuseCorruptCatalog()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "corrupt");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("corrupt");
+        var catalog = SqlTestCatalog.Open(storage);
         var table = await catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32))]);
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, table.ObjectId, SqlReclamationRecord.Encode(table.ObjectId, "dbo", "t"));
+            SqlTestCatalog.Insert(storage, transaction, SqlReclamationRecord.Encode(table.ObjectId, "dbo", "t"));
             transaction.Commit();
         }
 
-        // Act / Assert
-        Should.Throw<InvalidDataException>(() => SqlCatalog.Open(storage));
+        // Act
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");
+        failure.Message.ShouldContain("pending reclamation", Case.Sensitive);
     }
 
     private static MemoryStream Copy(MemoryStream original)

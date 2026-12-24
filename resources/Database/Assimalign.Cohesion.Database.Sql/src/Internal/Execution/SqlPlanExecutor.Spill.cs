@@ -28,7 +28,7 @@ internal sealed partial class SqlPlanExecutor
         }
         return (_expressionFlags & functionStatement) != 0
             ? ExecuteFunctionStatementAsync(plan, statement, cancellationToken, spillOwner, location)
-            : spillOwner is not null && StatementInput(plan) is SqlInsertSelectPlan { StreamSource: true }
+            : spillOwner is not null && StatementInput(plan) is SqlInsertSelectPlan
             ? ExecuteAsync(plan, statement.WithSession(spillOwner).WithoutSession(), cancellationToken)
             : plan is SqlCreateTableAsPlan tableAs && spillOwner?.Database.Engine.TempSpace is not null
             && !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken) && CanSpillTableAs(tableAs, cancellationToken)
@@ -159,21 +159,11 @@ internal sealed partial class SqlPlanExecutor
             if (statementRoot) { CloseJoinTemp(metrics, result, location); }
             return result;
         }
-        catch (SqlExecutionException exception) when (exception.Diagnostics[0].Code == StorageTempException.DamageCode
-            && SqlOperatorSpillRefusal.For(metrics) is null)
-        { throw CloseJoinFailure(metrics, exception.At(location), statementRoot, location); }
-        catch (StorageTempException exception) when (SqlOperatorSpillRefusal.For(metrics) is null)
-        { throw CloseJoinFailure(metrics, SqlSpilledResultSet.Translate(exception, location), statementRoot, location); }
-        // Cleanup preserves the original evaluator/cancellation failure and releases the
-        // shared owner even when no result was created.
         catch (System.Exception exception)
         {
-            if (SqlOperatorSpillRefusal.For(metrics) is not null && SqlOperatorSpillRefusal.IsTemporary(metrics, exception))
-            { throw CloseJoinFailure(metrics, SqlOperatorSpillRefusal.Preserve(metrics, exception, _definitions.StatementMemoryBudget).At(location), statementRoot, location); }
-            SqlOperatorSpillRefusal.AttachCleanup(metrics, exception);
-            if (IsJoinTempCleanupFailure(exception))
-            { throw CloseJoinFailure(metrics, SqlSpilledResultSet.TranslateCleanup((System.AggregateException)exception, location), statementRoot, location); }
-            if (statementRoot) { CloseJoinTemp(metrics, exception, location); }
+            var failure = TranslateSpillFailure(metrics, exception, location);
+            if (statementRoot) { CloseJoinTemp(metrics, failure, location); }
+            if (!ReferenceEquals(failure, exception)) { throw failure; }
             throw;
         }
         finally
@@ -181,6 +171,24 @@ internal sealed partial class SqlPlanExecutor
             if (frame is not null) { metrics.EndAnalysisFrame(frame); }
             if (statementRoot && _materializedRelations is { } relations) { ReleaseRelations(relations); }
         }
+    }
+
+    // A lazy INSERT source can encounter the same temp failures outside a SELECT root.
+    private System.Exception TranslateSpillFailure(SqlStatementMetrics metrics, System.Exception failure, Location? location)
+    {
+        if (SqlOperatorSpillRefusal.For(metrics) is null)
+        {
+            if (failure is StorageTempException temporary) { return SqlSpilledResultSet.Translate(temporary, location); }
+            if (failure is SqlExecutionException damage && damage.Diagnostics[0].Code == StorageTempException.DamageCode)
+            { return damage.At(location); }
+        }
+        else if (SqlOperatorSpillRefusal.IsTemporary(metrics, failure))
+        {
+            return SqlOperatorSpillRefusal.Preserve(metrics, failure, _definitions.StatementMemoryBudget).At(location);
+        }
+        SqlOperatorSpillRefusal.AttachCleanup(metrics, failure);
+        return IsJoinTempCleanupFailure(failure)
+            ? SqlSpilledResultSet.TranslateCleanup((System.AggregateException)failure, location) : failure;
     }
 
     // Keep one awaited stage arm: fitting roots retain the base async layout.
@@ -211,17 +219,7 @@ internal sealed partial class SqlPlanExecutor
         _subqueryValues = frame;
         try
         {
-            foreach (var query in queries)
-            {
-                if (query.IsRowCount) { continue; }
-                if (!frame.StatementValues.TryGetValue(query.Slot, out var values))
-                {
-                    values = await MaterializeSubqueryAsync(query,
-                        query.Kind is SqlSubqueryKind.Scalar or SqlSubqueryKind.Exists ? statement : statement.WithoutSession(), token).ConfigureAwait(false);
-                    values = AdmitSubqueryValues(frame, query, values, statement, token); frame.StatementValues.Add(query.Slot, values);
-                }
-                frame.Set(query.Slot, values);
-            }
+            await FillSubqueryFrameAsync(frame, queries, statement, true, token).ConfigureAwait(false);
             return await (frame.HasRowCounts ? ExecuteCountedAsync(input, statement, token, owner, location)
                 : ExecuteRootAsync(input, statement, token, owner, location)).ConfigureAwait(false);
         }
@@ -286,7 +284,7 @@ internal sealed partial class SqlPlanExecutor
         SqlExpressionEvaluator evaluator, IReadOnlyDictionary<SqlExpression, int>? outputSlots,
         CancellationToken token, bool deferProjection)
     {
-        if (!deferProjection && !distinct && limit?.Count == 0) { return FinishOutput(projections, []); }
+        if (!deferProjection && !distinct && limit?.Count == 0) { return MaterializeProjected(projections, []); }
         source.Seal(token);
         long budget = _definitions.StatementMemoryBudget;
         System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_metrics!)?.HasOptionalArenas != true);

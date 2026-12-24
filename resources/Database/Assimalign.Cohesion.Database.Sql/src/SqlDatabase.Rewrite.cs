@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql;
 
@@ -20,14 +20,14 @@ public sealed partial class SqlDatabase
     /// <exception cref="OperationCanceledException">Preparation was canceled.</exception>
     /// <exception cref="DatabaseOfflineException">The database is offline.</exception>
     /// <exception cref="DatabaseObjectLockedException">Session DDL, a declared script or another maintenance operation owns admission.</exception>
-    /// <exception cref="SqlCatalogException">The table is missing or its description changed while acquiring its exclusive lock.</exception>
+    /// <exception cref="SqlCatalogException">The table name does not resolve.</exception>
     /// <exception cref="SqlTimeoutException">The engine's configured lock timeout expired before the table lock was granted (CS04044).</exception>
     /// <remarks>
     /// This physical maintenance also accepts schema-owned tables. It preserves their logical
-    /// definitions and identity allocation. Writers that bound a retired owner wait for the
-    /// table lock and then abort retryably with CS04006; retry the entire transaction.
-    /// Transactions begun before publication also abort if they write or read retired
-    /// tables inside DML. Older read-only snapshots retain the retired layout until their pins end. Cancellation
+    /// definitions and identity allocation. If the table changes during the lock wait, the
+    /// operation resolves its name again. Writers replan after a replacement. If DML still
+    /// requires a retired table, run that statement in a new transaction (CS04006).
+    /// Older read-only snapshots retain the original layout until their pins end. Cancellation
     /// after durable publication cannot undo it. Interrupted preparation leaves the old table
     /// current and durable reclamation work for the abandoned owner; retry explicitly.
     /// Admission acquires the source table lock before queueing work. The engine's
@@ -41,12 +41,7 @@ public sealed partial class SqlDatabase
         if (!SqlObjectName.IsValid(tableName.ToString(), out var tableError)) { throw new ArgumentException(tableError, nameof(tableName)); }
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfOffline();
-        if (!_catalog.TryGetTable(schemaName, tableName, out var table))
-        {
-            throw new SqlCatalogException("CS01051", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.TableMissing, schemaName, tableName));
-        }
-        return Maintenance.RewriteAsync(table, cancellationToken);
+        return RewriteCurrentTableAsync(schemaName, tableName, cancellationToken);
     }
 
     // Exact immutable descriptions let dependent engine operations revalidate a prior bind.
@@ -57,5 +52,25 @@ public sealed partial class SqlDatabase
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfOffline();
         return Maintenance.RewriteAsync(table, cancellationToken);
+    }
+
+    private async ValueTask RewriteCurrentTableAsync(SqlObjectName schemaName, SqlObjectName tableName, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ThrowIfOffline();
+            if (!_catalog.TryGetTable(schemaName, tableName, out var table))
+            {
+                throw new SqlCatalogException("CS01051", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    ErrorMessages.TableMissing, schemaName, tableName));
+            }
+            try
+            {
+                await Maintenance.RewriteAsync(table, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (SqlDefinitionChangedException) { /* Resolve the name again under the new definition. */ }
+        }
     }
 }

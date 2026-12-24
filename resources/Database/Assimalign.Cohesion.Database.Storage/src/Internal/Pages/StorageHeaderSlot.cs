@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.Database.Storage.Internal;
 /// <param name="Generation">The header generation; the newest valid slot wins at open.</param>
 /// <param name="LsnFloor">The journal's last LSN when the generation was written: the next LSN after a reopen exceeds it.</param>
 /// <param name="SequenceFloor">The highest transaction sequence assigned when the generation was written.</param>
-/// <param name="TotalPageCount">The data file's page count (informational; open recomputes it from the file length).</param>
+/// <param name="TotalPageCount">The number of complete data file pages covered by the flush before this slot. A shorter file indicates truncation.</param>
 /// <param name="FreePageCount">The free page count (informational; open rebuilds the free-space map from page headers).</param>
 /// <param name="ModifiedAtUtcTicks">When the generation was written.</param>
 /// <param name="AnchorCount">The number of logical transaction sequences in the checkpoint anchor.</param>

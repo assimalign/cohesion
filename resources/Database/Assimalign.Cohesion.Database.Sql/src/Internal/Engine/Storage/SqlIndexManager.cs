@@ -19,7 +19,6 @@ internal sealed class SqlIndexManager
     private static readonly IEqualityComparer<(ulong, string)> _keys = EqualityComparer<(ulong, string)>.Create(
         (left, right) => left.Item1 == right.Item1 && StringComparer.OrdinalIgnoreCase.Equals(left.Item2, right.Item2),
         value => HashCode.Combine(value.Item1, StringComparer.OrdinalIgnoreCase.GetHashCode(value.Item2)));
-    private readonly Func<ulong, CancellationToken, ulong> _reserveOwner;
     private readonly Action<ulong> _abandonOwner;
     private readonly Func<ulong, bool> _retiringOwner;
     private readonly BTreeIndexManagerOptions _options;
@@ -31,10 +30,9 @@ internal sealed class SqlIndexManager
     private int _prunePosition;
 
     private SqlIndexManager(BTreeIndexManagerOptions options, IReadOnlySet<ulong> forbiddenOwners, ulong nextIdentity,
-        Func<ulong, CancellationToken, ulong> reserveOwner, Action<ulong> abandonOwner,
+        Action<ulong> abandonOwner,
         Func<BTreeIndexRegistration, ulong> expectedOwner, Func<ulong, bool> retiringOwner)
     {
-        _reserveOwner = reserveOwner;
         _abandonOwner = abandonOwner;
         _retiringOwner = retiringOwner;
         _options = options;
@@ -71,9 +69,9 @@ internal sealed class SqlIndexManager
     }
 
     internal static SqlIndexManager Create(BTreeIndexManagerOptions options, IReadOnlySet<ulong> forbiddenOwners, ulong nextIdentity,
-        Func<ulong, CancellationToken, ulong> reserveOwner, Action<ulong> abandonOwner,
+        Action<ulong> abandonOwner,
         Func<BTreeIndexRegistration, ulong> expectedOwner, Func<ulong, bool> retiringOwner)
-        => new(options, forbiddenOwners, nextIdentity, reserveOwner, abandonOwner, expectedOwner, retiringOwner);
+        => new(options, forbiddenOwners, nextIdentity, abandonOwner, expectedOwner, retiringOwner);
     private static (ulong, string) Key(ulong table, string name) => (table, name);
 
     private BTreeIndexManager CreatePhysical(IReadOnlyList<BTreeIndexRegistration>? indexes = null)
@@ -86,9 +84,12 @@ internal sealed class SqlIndexManager
             LockManager = null, PruneBound = _options.PruneBound, ExistingIndexes = indexes,
         });
 
+    // The caller reserves the owner before apply. If creation throws, the caller
+    // abandons that owner after the apply has unwound and released the gate.
     internal async ValueTask<PostingIndex> CreatePostingAsync(TransactionContext transaction, ulong table,
         ulong owner, IndexDefinition definition, CancellationToken token)
     {
+        ArgumentOutOfRangeException.ThrowIfZero(owner);
         var manager = CreatePhysical();
         var directory = PostingIndexManager.Create(manager);
         var postings = await directory.CreateIndexAsync(transaction, owner, definition.Name, token).ConfigureAwait(false);
@@ -123,24 +124,22 @@ internal sealed class SqlIndexManager
         }
     }
 
+    // The caller reserves the owner before apply. If creation throws, the caller
+    // abandons that owner after the apply has unwound and released the gate.
     internal async ValueTask<BTreeIndex> CreateIndexAsync(TransactionContext transaction, ulong table,
-        IndexDefinition definition, CancellationToken token = default, ulong physicalOwner = 0)
+        ulong owner, IndexDefinition definition, CancellationToken token)
     {
-        ulong owner = physicalOwner == 0 ? _reserveOwner(table, token) : physicalOwner;
-        try
+        ArgumentOutOfRangeException.ThrowIfZero(owner);
+        var manager = CreatePhysical();
+        var tree = await manager.CreateIndexAsync(transaction, owner, definition, token).ConfigureAwait(false);
+        var registration = manager.ExportRegistrations().Single() with { ObjectId = table };
+        lock (_sync)
         {
-            var manager = CreatePhysical();
-            var tree = await manager.CreateIndexAsync(transaction, owner, definition, token).ConfigureAwait(false);
-            var registration = manager.ExportRegistrations().Single() with { ObjectId = table };
-            lock (_sync)
-            {
-                _alternate.Add(Key(table, definition.Name), new Entry(manager, registration, tree));
-                AddMaintenance(manager, owner);
-                _owners.Add(registration.RootPageId, owner);
-            }
-            return tree;
+            _alternate.Add(Key(table, definition.Name), new Entry(manager, registration, tree));
+            AddMaintenance(manager, owner);
+            _owners.Add(registration.RootPageId, owner);
         }
-        catch { _abandonOwner(owner); throw; }
+        return tree;
     }
 
     internal bool TryGetIndex(ulong table, string name, out BTreeIndex tree)
@@ -209,14 +208,15 @@ internal sealed class SqlIndexManager
         }
     }
 
-    internal ValueTask DropIndexAsync(TransactionContext transaction, ulong table, string name, CancellationToken token = default)
+    internal ValueTask DropIndexAsync(TransactionContext transaction, ulong table, string name,
+        CancellationToken token = default, bool abandonOwner = true)
     {
         var removed = DetachIndex(table, name, token, out ulong owner);
         if (removed is null) { return default; }
-        // Catalog -> directory is the publication lock order. Never call back into
+        // The catalog writer detaches under the directory lock after image publication. Never call back into
         // the catalog while holding the directory monitor, including failure cleanup.
         if (owner == 0) { return default; }
-        _abandonOwner(owner);
+        if (abandonOwner) { _abandonOwner(owner); }
         return removed.Directory is { } directory ? directory.DropIndexAsync(transaction, owner, name, token)
             : removed.Manager.DropIndexAsync(transaction, owner, name, token);
     }

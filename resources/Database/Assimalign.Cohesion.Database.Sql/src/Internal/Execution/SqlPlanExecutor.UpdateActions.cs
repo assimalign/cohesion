@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -361,7 +360,7 @@ internal sealed partial class SqlPlanExecutor
                         await ApplyConstraintUpdatesAsync(pending, statement, bracket, cancellationToken).ConfigureAwait(false);
                         return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, seeds.Count)
                             : MaterializeProjected(plan.Returning!, returned, seeds.Count), cancellationToken).ConfigureAwait(false);
-                    }, durable: false, cancellationToken, waitForAdmission: statement.ProvisioningSchema is null).ConfigureAwait(false);
+                    }, durable: false, cancellationToken).ConfigureAwait(false);
                 }
                 catch (SqlCascadeLockRetry refused)
                 {
@@ -372,6 +371,7 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch when (!applying && !_storage.IsOffline)
         {
             locks.ReleaseSince(initialMark);

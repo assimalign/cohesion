@@ -39,16 +39,18 @@ internal static partial class GraphPlanExecutor
             var edgeKeys = new List<GraphMergeRelationshipIdentity>();
             var nodes = stage.Path.Nodes.Select(node =>
             {
-                var properties = Values(node.Properties);
-                nodeKeys.Add(new(Bound(node.Variable), GraphLabelEvaluator.InsertLabels(node), properties));
+                var labels = GraphLabelEvaluator.InsertLabels(node);
+                var properties = GraphNumberAssignment.Assign(operation, labels, null, Values(node.Properties));
+                nodeKeys.Add(new(Bound(node.Variable), labels, properties));
                 return node with { Variable = node.Variable ?? Hidden(), Properties = Literals(properties) };
             }).ToArray();
             var edges = stage.Path.Relationships.Select((edge, index) =>
             {
-                var properties = Values(edge.Properties);
+                var type = GraphLabelEvaluator.InsertType(edge);
+                var properties = GraphNumberAssignment.Assign(operation, null, type, Values(edge.Properties));
                 bool incomingEdge = edge.Direction == GqlPatternDirection.Incoming;
                 edgeKeys.Add(new(incomingEdge ? index + 1 : index, incomingEdge ? index : index + 1,
-                    GraphLabelEvaluator.InsertType(edge), edge.Direction is GqlPatternDirection.Undirected or GqlPatternDirection.LeftOrRight,
+                    type, edge.Direction is GqlPatternDirection.Undirected or GqlPatternDirection.LeftOrRight,
                     null, properties));
                 return edge with { Variable = edge.Variable ?? Hidden(), Properties = Literals(properties) };
             }).ToArray();
@@ -68,8 +70,8 @@ internal static partial class GraphPlanExecutor
             var identity = new GraphMergePatternIdentity(canonicalNodes,
                 edgeKeys.Select(edge => edge with { From = nodeSlots[edge.From], To = nodeSlots[edge.To] }).ToArray());
             var anchor = sourcePlan.Anchor;
-            if (anchor.Value is GqlExpression)
-            { anchor = anchor with { Value = nodeKeys[anchor.NodeIndex].Properties[anchor.Property!] }; }
+            if (anchor.Property is { } key && nodeKeys[anchor.NodeIndex].Properties.TryGetValue(key, out var assigned))
+            { anchor = anchor with { Value = assigned }; }
             var plan = new GraphPathPlan(path, anchor) { Shape = GraphPathShape.Create(path) };
             var read = await GraphMergeConcurrency.MatchAsync(database, operation, identity, ProbeAsync, token,
                 onPatternWait: onPatternWait, writerLockHeld: writerLockHeld).ConfigureAwait(false);

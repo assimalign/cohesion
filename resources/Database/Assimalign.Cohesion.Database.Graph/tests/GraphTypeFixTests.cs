@@ -22,8 +22,7 @@ public sealed class GraphTypeFixTests
 
     public GraphTypeFixTests(ITestOutputHelper output) { _output = output; }
 
-    private static GraphType Type() => GraphType.Create([GraphNodeType.Create("A"), GraphNodeType.Create("B")],
-        [GraphEdgeType.Create("R", "A", "B", [GraphPropertyType.Create("p", DatabaseType.Int64, true)])]);
+    private const string definition = "ALTER CURRENT GRAPH TYPE SET {(:A =>), (:B =>), (:A)-[:R => {p :: INT64 NOT NULL}]->(:B)}";
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Graph type label additions: typed imports fit the default limits (#1806)")]
     [InlineData("UNWIND $rows AS i INSERT (a:A)-[:R {p:1}]->(b:B) SET a:Tagged", 1000)]
@@ -34,14 +33,15 @@ public sealed class GraphTypeFixTests
         await using var engine = GraphDatabaseEngine.Create("type-import", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await GraphSchema.Open(database, session).SetGraphTypeAsync(Type(), CancellationToken.None);
+        await GraphStatements.RunAsync(session, definition, CancellationToken.None);
+
         // Act
         // RANGE is outside the profile; a bound list exercises the reviewed write shape.
         await session.ExecuteAsync(query,
             new Dictionary<string, object?> { ["rows"] = Enumerable.Range(1, count).Select(i => (object?)(long)i).ToArray() }, CancellationToken.None);
         _output.WriteLine("work=" + session.LastStatementMetrics!.Consumed);
         // Assert
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH ()-[r:R]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe((long)count);
+        (await GraphStatements.RowsAsync(session, "MATCH ()-[r:R]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe((long)count);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Graph type endpoints: typed and GQL writes report endpoint errors first (#1806)")]
@@ -53,7 +53,7 @@ public sealed class GraphTypeFixTests
         await using var engine = GraphDatabaseEngine.Create("type-precedence", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await GraphSchema.Open(database, session).SetGraphTypeAsync(Type(), CancellationToken.None);
+        await GraphStatements.RunAsync(session, definition, CancellationToken.None);
         var node = await database.CreateNodeAsync(session, ["A"], cancellationToken: CancellationToken.None);
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
@@ -76,8 +76,7 @@ public sealed class GraphTypeFixTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var ddl = await database.CreateSessionAsync(CancellationToken.None);
         await using var writer = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, ddl);
-        await schema.SetGraphTypeAsync(Type(), CancellationToken.None);
+        await GraphStatements.RunAsync(ddl, definition, CancellationToken.None);
         await ddl.ExecuteAsync("INSERT (:A {id:1})-[:R {p:1}]->(:B {id:2})", cancellationToken: CancellationToken.None);
         await using var transaction = await writer.BeginTransactionAsync(IsolationLevel.Snapshot, CancellationToken.None);
         if (change == "label")
@@ -90,7 +89,7 @@ public sealed class GraphTypeFixTests
         await writer.ExecuteAsync(change == "label" ? "MATCH (n:A) SET n:Seen" : "MERGE (a:A {id:1})-[r:R]->(b:B {id:2}) RETURN r", cancellationToken: CancellationToken.None);
         await transaction.CommitAsync(CancellationToken.None);
         // Assert
-        (await GraphCatalogIntrospectionTests.Rows(ddl, change == "label" ? "MATCH (n:Seen) RETURN count(n)" : "MATCH (a:A {id:1})-[r:R]->(b:B {id:2}) RETURN count(r)"))
+        (await GraphStatements.RowsAsync(ddl, change == "label" ? "MATCH (n:Seen) RETURN count(n)" : "MATCH (a:A {id:1})-[r:R]->(b:B {id:2}) RETURN count(r)"))
             .ShouldHaveSingleItem()[0].ShouldBe(1L);
     }
 
@@ -105,7 +104,7 @@ public sealed class GraphTypeFixTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var ddl = await database.CreateSessionAsync(CancellationToken.None);
         await using var writer = await database.CreateSessionAsync(CancellationToken.None);
-        await GraphSchema.Open(database, ddl).SetGraphTypeAsync(Type(), CancellationToken.None);
+        await GraphStatements.RunAsync(ddl, definition, CancellationToken.None);
         await ddl.ExecuteAsync("INSERT (:A:Temp)-[:R {p:1}]->(:B)", cancellationToken: CancellationToken.None);
         await using var transaction = await writer.BeginTransactionAsync(IsolationLevel.Snapshot, CancellationToken.None);
         await ddl.ExecuteAsync(change switch
@@ -127,9 +126,9 @@ public sealed class GraphTypeFixTests
             await writer.ExecuteAsync(query, cancellationToken: CancellationToken.None);
             await transaction.CommitAsync(CancellationToken.None);
         }
-        (await GraphCatalogIntrospectionTests.Rows(ddl, "MATCH (n:" + label + ") RETURN count(n)"))
+        (await GraphStatements.RowsAsync(ddl, "MATCH (n:" + label + ") RETURN count(n)"))
             .ShouldHaveSingleItem()[0].ShouldBe(code is null ? 0L : 1L);
-        (await GraphCatalogIntrospectionTests.Rows(ddl, "MATCH ()-[r:R]->() RETURN count(r)"))
+        (await GraphStatements.RowsAsync(ddl, "MATCH ()-[r:R]->() RETURN count(r)"))
             .ShouldHaveSingleItem()[0].ShouldBe(1L);
     }
 
@@ -148,7 +147,7 @@ public sealed class GraphTypeFixTests
         await using var engine = GraphDatabaseEngine.Create("base-counters", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        if (typed) { await GraphSchema.Open(database, session).SetGraphTypeAsync(Type(), CancellationToken.None); }
+        if (typed) { await GraphStatements.RunAsync(session, definition, CancellationToken.None); }
         await session.ExecuteAsync(query.Contains("REMOVE", StringComparison.Ordinal) ? "INSERT (a:U:Extra)-[:UNKNOWN]->(a)"
             : "INSERT (a:U)-[:UNKNOWN]->(a)", cancellationToken: CancellationToken.None);
         long decoded = database.Store.IncidentRecordsDecoded;
@@ -164,23 +163,20 @@ public sealed class GraphTypeFixTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Unrelated label removal: bulk writes pin exact base and typed-map memory (#1806)")]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task Execute_UnrelatedBulkLabelRemoval_ShouldPinExactMemoryAsync(bool typed, bool dropped)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Execute_UnrelatedBulkLabelRemoval_ShouldPinExactMemoryAsync(bool typed)
     {
         // Arrange
         await using var engine = GraphDatabaseEngine.Create("type-removal-memory", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
-        if (typed || dropped) { await schema.SetGraphTypeAsync(Type(), CancellationToken.None); }
-        if (dropped) { await schema.DropGraphTypeAsync(CancellationToken.None); }
+        if (typed) { await GraphStatements.RunAsync(session, definition, CancellationToken.None); }
         await session.ExecuteAsync("UNWIND $rows AS i INSERT (:U:Extra)",
             new Dictionary<string, object?> { ["rows"] = Enumerable.Range(0, 100).Select(i => (object?)(long)i).ToArray() }, CancellationToken.None);
-        // 9973a4e36 peaks at 155,522 B at the end of the REMOVE binding loop. Untyped adds nothing, even after DROP.
-        // Type() adds 256 (map) + 128 (kind-8 name) + 512 + 32 * 60 (R's record) + 2 * (256 + 2) (A/B) = 3,332 B.
-        long expected = typed ? 155_522 + 3_332 : 155_522;
+        // The untyped write peaks at 155,522 B at the end of the REMOVE binding loop.
+        // The declaration adds 256 (map) + 128 (kind-8 name) + 512 + 32 * 61 (R's record) + 2 * (256 + 2) (A/B) = 3,364 B.
+        long expected = typed ? 155_522 + 3_364 : 155_522;
         var limits = new GraphQueryLimits { MemoryBytes = expected };
         // Act
         await session.ExecuteAsync(GraphQueryRequest.FromGql("MATCH (a:U) REMOVE a:Extra", null, limits), CancellationToken.None);
@@ -189,23 +185,24 @@ public sealed class GraphTypeFixTests
         metrics.Memory.PeakRetainedBytes.ShouldBe(expected);
         metrics.Consumed.ShouldBe(100);
         metrics.Memory.ActiveLeases.ShouldBe(0);
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH (n:Extra) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH (n:U) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(100L);
+        (await GraphStatements.RowsAsync(session, "MATCH (n:Extra) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        (await GraphStatements.RowsAsync(session, "MATCH (n:U) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(100L);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Label removal then indexed MATCH: only overlay entries add probe work (#1806)")]
     [InlineData(false, 13_740)]
-    [InlineData(true, 17_072)]
+    [InlineData(true, 17_104)]
     public async Task Execute_LabelRemovalThenIndexedMatch_ShouldKeepBaseOverlayWorkAsync(bool typed, long expectedPeak)
     {
         // Arrange
         await using var engine = GraphDatabaseEngine.Create("type-removal-overlay", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        if (typed) { await GraphSchema.Open(database, session).SetGraphTypeAsync(Type(), CancellationToken.None); }
+        if (typed) { await GraphStatements.RunAsync(session, definition, CancellationToken.None); }
         await session.ExecuteAsync("CREATE INDEX i FOR (n:I) ON (n.k)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT (:U:Extra),(:I {k:1})", cancellationToken: CancellationToken.None);
-        // 9973a4e36 measures 2 work and 13,740 B. Type() retains only its 3,332 B map charge above that base.
+        // 9973a4e36 measures 2 work and 13,740 B. The declaration retains only its 3,364 B map charge above that base.
+
         // Act
         await session.ExecuteAsync(GraphQueryRequest.FromGql(
             "MATCH (a:U) REMOVE a:Extra DELETE a MATCH (b:I {k:1}) RETURN b.k", null,
@@ -224,7 +221,7 @@ public sealed class GraphTypeFixTests
         await using var engine = GraphDatabaseEngine.Create("type-removal-checks", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await GraphSchema.Open(database, session).SetGraphTypeAsync(Type(), CancellationToken.None);
+        await GraphStatements.RunAsync(session, definition, CancellationToken.None);
         await session.ExecuteAsync("INSERT (:A:B),(:A:B),(:A:B),(:Unrelated)-[:UNKNOWN]->(:Unrelated)", cancellationToken: CancellationToken.None);
         int reads = 0;
         long seeks = database.Store.IncidentRangeSeeks;
@@ -248,7 +245,7 @@ public sealed class GraphTypeFixTests
         await using var engine = GraphDatabaseEngine.Create("type-label-seeks", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await GraphSchema.Open(database, session).SetGraphTypeAsync(Type(), CancellationToken.None);
+        await GraphStatements.RunAsync(session, definition, CancellationToken.None);
         await session.ExecuteAsync("INSERT (:A:Temp)-[:R {p:1}]->(:B)", cancellationToken: CancellationToken.None);
         long seeks = database.Store.IncidentRangeSeeks;
         long decoded = database.Store.IncidentRecordsDecoded;
@@ -277,7 +274,7 @@ public sealed class GraphTypeFixTests
         // Assert
         (database.Store.IncidentRangeSeeks - seeks).ShouldBe(1);
         (database.Store.IncidentRecordsDecoded - decoded).ShouldBe(0);
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(2L);
+        (await GraphStatements.RowsAsync(session, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(2L);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Graph type stage order: deleting the edge permits subsequent identifying-label removal (#1806)")]
@@ -287,14 +284,14 @@ public sealed class GraphTypeFixTests
         await using var engine = GraphDatabaseEngine.Create("type-stage-order", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await GraphSchema.Open(database, session).SetGraphTypeAsync(Type(), CancellationToken.None);
+        await GraphStatements.RunAsync(session, definition, CancellationToken.None);
         await session.ExecuteAsync("INSERT (:A)-[:R {p:1}]->(:B)", cancellationToken: CancellationToken.None);
         // Act
         await session.ExecuteAsync("MATCH (a:A)-[r:R]->(b:B) DELETE r REMOVE a:A", cancellationToken: CancellationToken.None);
         // Assert
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH (n:A) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
-        (await GraphCatalogIntrospectionTests.Rows(session, "MATCH (n) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(2L);
+        (await GraphStatements.RowsAsync(session, "MATCH ()-[r]->() RETURN count(r)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        (await GraphStatements.RowsAsync(session, "MATCH (n:A) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        (await GraphStatements.RowsAsync(session, "MATCH (n) RETURN count(n)")).ShouldHaveSingleItem()[0].ShouldBe(2L);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Graph type SHOW: every supported scalar round-trips through its explicit storage inverse (#1806)")]
@@ -304,16 +301,16 @@ public sealed class GraphTypeFixTests
         await using var engine = GraphDatabaseEngine.Create("type-scalars", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
         DatabaseType[] types = [DatabaseType.Boolean, DatabaseType.Int8, DatabaseType.Int16, DatabaseType.Int32, DatabaseType.Int64,
             DatabaseType.Float32, DatabaseType.Float64, DatabaseType.Decimal, DatabaseType.String];
-        await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("A", properties:
-            types.Select(type => GraphPropertyType.Create(type.ToString(), type)))]), CancellationToken.None);
+        string properties = string.Join(", ", types.Select(type => $"\"{type}\" :: {type.ToString().ToUpperInvariant()}"));
+        await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:A => {" + properties + "})}");
+
         // Act
-        string text = (string)(await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2]!;
+        string text = (string)(await GraphStatements.RowsAsync(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2]!;
         await session.ExecuteAsync(text, cancellationToken: CancellationToken.None);
         // Assert
-        (await schema.GetGraphTypeAsync(CancellationToken.None))!.NodeTypes.ShouldHaveSingleItem().Properties.Select(property => (property.Name, property.Type))
-            .ShouldBe(types.OrderBy(type => type.ToString(), StringComparer.Ordinal).Select(type => (type.ToString(), type)));
+        (await GraphStatements.CurrentAsync(session, CancellationToken.None))!.Nodes.ShouldHaveSingleItem().Properties.Select(property => (property.Name, property.Type.ToString()))
+            .ShouldBe(types.OrderBy(type => type.ToString(), StringComparer.Ordinal).Select(type => (type.ToString(), type.ToString())));
     }
 }

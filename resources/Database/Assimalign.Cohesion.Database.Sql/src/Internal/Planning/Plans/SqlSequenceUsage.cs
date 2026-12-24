@@ -33,6 +33,8 @@ internal sealed class SqlSequenceUsage
         if (_names.Count == 1 && _names[0] is ulong single) { id = single; return true; }
         id = 0; return false;
     }
+    // The statement names a sequence itself. An identity column or a default adds only its object id.
+    internal bool HasCalls => DynamicNames || _names is not null && _names.Exists(name => name is not ulong);
     internal bool DynamicNames { get; set; }
     internal bool ContainsLike { get; set; }
     internal SqlExpressionEvaluator? Evaluator { get; set; }

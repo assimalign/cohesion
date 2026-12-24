@@ -244,9 +244,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(3)]
     public async Task ExecuteAsync_AdditionalLiveStages_ShouldFitGrant(int shape)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_AdditionalLiveStages_ShouldFitGrant, shape);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_AdditionalLiveStages_ShouldFitGrant, shape);
             return;
         }
 

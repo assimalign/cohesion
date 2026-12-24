@@ -55,33 +55,29 @@ public abstract class DatabaseInstance : IAsyncDisposable, IDisposable
     private readonly TaskCompletionSource _closure = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _disposed;
     private DatabaseProvisioningProgress? _provisioning;
-    private TransactionCheckpointInterlock[] _journalAdmissions = [];
-    private int _journalAdmissionConfigured;
+    private TransactionCheckpointInterlock? _journalAdmission;
 
-    /// <summary>Gets whether a storage of this database has paused new write brackets for a pending checkpoint.</summary>
-    /// <remarks>A pending pause leaves the database online; persistent worker failures retain the offline window. Reads use their ordinary snapshot and locking rules.</remarks>
+    /// <summary>
+    /// Gets whether the database's storage has paused new write brackets for a pending checkpoint.
+    /// </summary>
+    /// <remarks>
+    /// A pause leaves the database online. Persistent worker failures retain the offline window.
+    /// Reads use their ordinary snapshot and locking rules.
+    /// </remarks>
     public bool IsJournalAdmissionPaused
-    {
-        get
-        {
-            foreach (var admission in _journalAdmissions)
-            { if (admission.IsAdmissionPaused) { return true; } }
-            return false;
-        }
-    }
+        => Volatile.Read(ref _journalAdmission)?.IsAdmissionPaused ?? false;
 
-    internal void AttachJournalAdmission(TransactionCheckpointInterlock[] admissions)
+    internal void AttachJournalAdmission(TransactionCheckpointInterlock admission)
     {
-        if (Interlocked.Exchange(ref _journalAdmissionConfigured, 1) != 0)
+        if (Interlocked.CompareExchange(ref _journalAdmission, admission, null) is not null)
         { throw new InvalidOperationException(ErrorMessages.JournalAdmissionAlreadyConfigured); }
-        _journalAdmissions = admissions;
     }
 
     private void DrainJournalAdmission()
     {
         // The model rejects new statements once closing. Already accepted catalog
         // operations and cancellation cleanup must finish before storage disposal.
-        foreach (var admission in _journalAdmissions) { admission.JournalSizeLimit = 0; }
+        if (Volatile.Read(ref _journalAdmission) is { } admission) { admission.JournalSizeLimit = 0; }
         _engine.DetachJournalAdmission(this);
     }
 
@@ -96,7 +92,7 @@ public abstract class DatabaseInstance : IAsyncDisposable, IDisposable
     {
         if (name.IsEmpty)
         {
-            throw new ArgumentException(ErrorMessages.DatabaseEngineThrowIfEmptyArgument, nameof(name));
+            DatabaseFileNames.ThrowIfInvalid(name);
         }
 
         ArgumentNullException.ThrowIfNull(engine);

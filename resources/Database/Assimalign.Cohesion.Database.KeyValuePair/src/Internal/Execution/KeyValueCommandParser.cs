@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 
 using Assimalign.Cohesion.Database.KeyValuePair.Protocol;
+using Assimalign.Cohesion.Database.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
@@ -25,15 +26,19 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 /// </remarks>
 internal static class KeyValueCommandParser
 {
+    internal const long DefaultParseMemoryLimit = 64L * 1024 * 1024;
+
     /// <summary>
     /// Parses command text and its bound parameters into a typed request.
     /// </summary>
     /// <param name="statement">The command text.</param>
     /// <param name="parameters">Parameter values keyed by bare name.</param>
+    /// <param name="parseMemoryLimit">Maximum estimated bytes for splitting and binding.</param>
     /// <returns>The typed request.</returns>
     /// <exception cref="DatabaseParseException">The text violates the grammar, references a missing parameter, or binds an operand of the wrong type.</exception>
     /// <exception cref="DatabaseException">A supplied parameter is a vector or spatial value (CV02017).</exception>
-    internal static KeyValueRequest Parse(string statement, IReadOnlyDictionary<string, object?>? parameters)
+    internal static KeyValueRequest Parse(string statement, IReadOnlyDictionary<string, object?>? parameters,
+        long parseMemoryLimit = DefaultParseMemoryLimit)
     {
         // Refuse unsupported wire components even when the command does not use them.
         if (parameters is not null)
@@ -44,6 +49,9 @@ internal static class KeyValueCommandParser
             }
         }
 
+        // A one-character word costs at most 64 bytes (two 24-byte strings and two
+        // references). Each further character costs less. Skip the scan on short commands.
+        if (64L * statement.Length > parseMemoryLimit) { CheckMemory(statement, parseMemoryLimit); }
         string[] tokens = statement.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         if (tokens.Length == 0)
@@ -70,7 +78,7 @@ internal static class KeyValueCommandParser
                 "SCAN" => ParseScan(tokens, parameters),
                 "KEYSPACES" => ParseKeySpaces(tokens),
                 "CALL" => ParseCall(tokens, parameters),
-                var verb => throw Error("CV00003", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CommandUnknown, verb)),
+                var verb => throw Error("CV00003", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CommandUnknown, ParseMemory.Preview(verb))),
             };
         }
         catch (ArgumentException exception)
@@ -78,6 +86,37 @@ internal static class KeyValueCommandParser
             // Request-constructor validation (empty key, contradictory
             // conditions) is a command error at this boundary.
             throw Error("CV00004", exception.Message);
+        }
+    }
+
+    private static void CheckMemory(string statement, long limit)
+    {
+        var memory = new ParseMemory(limit);
+        int line = 1;
+        int position = 0;
+        while (position < statement.Length)
+        {
+            char current = statement[position];
+            if (char.IsWhiteSpace(current))
+            {
+                if (current is '\r' or '\u0085' or '\u2028' or '\u2029' ||
+                    current == '\n' && (position == 0 || statement[position - 1] != '\r')) { line++; }
+                position++;
+                continue;
+            }
+
+            int start = position++;
+            while (position < statement.Length && !char.IsWhiteSpace(statement[position])) { position++; }
+            // Split word, temporary parameter name, word slot and argument slot.
+            if (!memory.TryCharge(2 * ParseMemory.StringBytes(position - start) + 16))
+            {
+                string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParseMemoryLimit, limit);
+                throw new DatabaseParseException(message, [new Diagnostic
+                {
+                    Code = "CV05005", Message = message, Severity = DiagnosticSeverity.Error,
+                    Start = start, End = position, Line = line, Location = DiagnosticLocation.Absolute,
+                }]);
+            }
         }
     }
 
@@ -126,7 +165,7 @@ internal static class KeyValueCommandParser
         {
             if (!IsKeyword(tokens[3], "IF"))
             {
-                throw Error("CV00006", string.Format(CultureInfo.CurrentCulture, ErrorMessages.PutIfExpected, tokens[3]));
+                throw Error("CV00006", string.Format(CultureInfo.CurrentCulture, ErrorMessages.PutIfExpected, ParseMemory.Preview(tokens[3])));
             }
 
             options = IsKeyword(tokens[4], "ABSENT")
@@ -151,7 +190,7 @@ internal static class KeyValueCommandParser
         {
             if (!IsKeyword(tokens[2], "IF"))
             {
-                throw Error("CV00008", string.Format(CultureInfo.CurrentCulture, ErrorMessages.DeleteIfExpected, tokens[2]));
+                throw Error("CV00008", string.Format(CultureInfo.CurrentCulture, ErrorMessages.DeleteIfExpected, ParseMemory.Preview(tokens[2])));
             }
 
             expectedETag = BindETag(tokens[3], parameters);
@@ -171,7 +210,7 @@ internal static class KeyValueCommandParser
 
             if (index + 1 >= tokens.Length)
             {
-                throw Error("CV00009", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScanOperandMissing, clause));
+                throw Error("CV00009", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScanOperandMissing, ParseMemory.Preview(clause)));
             }
 
             string operand = tokens[index + 1];
@@ -195,10 +234,10 @@ internal static class KeyValueCommandParser
                     break;
 
                 case "FROM" or "TO" or "PREFIX" or "LIMIT":
-                    throw Error("CV00010", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScanClauseRepeated, clause));
+                    throw Error("CV00010", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScanClauseRepeated, ParseMemory.Preview(clause)));
 
                 default:
-                    throw Error("CV00011", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScanClauseUnknown, tokens[index]));
+                    throw Error("CV00011", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScanClauseUnknown, ParseMemory.Preview(tokens[index])));
             }
 
             index += 2;
@@ -216,7 +255,7 @@ internal static class KeyValueCommandParser
         return value switch
         {
             byte[] bytes => bytes,
-            _ => throw Error("CV02012", string.Format(CultureInfo.CurrentCulture, ErrorMessages.BytesOperandInvalid, token, value?.GetType().Name ?? "null")),
+            _ => throw Error("CV02012", string.Format(CultureInfo.CurrentCulture, ErrorMessages.BytesOperandInvalid, ParseMemory.Preview(token), value?.GetType().Name ?? "null")),
         };
     }
 
@@ -228,7 +267,7 @@ internal static class KeyValueCommandParser
         {
             long etag => etag,
             int etag => etag,
-            _ => throw Error("CV02013", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ETagOperandInvalid, token, value?.GetType().Name ?? "null")),
+            _ => throw Error("CV02013", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ETagOperandInvalid, ParseMemory.Preview(token), value?.GetType().Name ?? "null")),
         };
     }
 
@@ -239,7 +278,7 @@ internal static class KeyValueCommandParser
         {
             if (!int.TryParse(token, out int literal) || literal < 0)
             {
-                throw Error("CV02014", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LimitLiteralInvalid, token));
+                throw Error("CV02014", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LimitLiteralInvalid, ParseMemory.Preview(token)));
             }
 
             return literal;
@@ -251,7 +290,7 @@ internal static class KeyValueCommandParser
         {
             int limit when limit >= 0 => limit,
             long limit when limit is >= 0 and <= int.MaxValue => (int)limit,
-            _ => throw Error("CV02015", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LimitOperandInvalid, token, value?.GetType().Name ?? "null")),
+            _ => throw Error("CV02015", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LimitOperandInvalid, ParseMemory.Preview(token), value?.GetType().Name ?? "null")),
         };
     }
 
@@ -259,14 +298,14 @@ internal static class KeyValueCommandParser
     {
         if (token.Length < 2 || token[0] != '@')
         {
-            throw Error("CV00016", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterReferenceExpected, token));
+            throw Error("CV00016", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterReferenceExpected, ParseMemory.Preview(token)));
         }
 
         string name = token[1..];
 
         if (parameters is null || !parameters.TryGetValue(name, out object? value))
         {
-            throw Error("CV01017", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterMissing, name));
+            throw Error("CV01017", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterMissing, ParseMemory.Preview(name)));
         }
 
         if (value is Array and not byte[]) { throw DatabaseException.CreateKeyValueVectorFailure(); }
@@ -283,7 +322,7 @@ internal static class KeyValueCommandParser
     {
         if (tokens.Length != count)
         {
-            throw Error("CV00018", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CommandArityInvalid, tokens[0].ToUpperInvariant(), form));
+            throw Error("CV00018", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CommandArityInvalid, ParseMemory.Preview(tokens[0]).ToUpperInvariant(), form));
         }
     }
 }

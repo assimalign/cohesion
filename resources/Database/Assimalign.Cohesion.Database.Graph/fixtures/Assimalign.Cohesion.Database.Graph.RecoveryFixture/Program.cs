@@ -24,11 +24,6 @@ if (allocations)
         args[0] == "text-indexed-allocations", args[0] == "remove-label-allocations", args[0] == "closed-allocations")));
     return;
 }
-if (args[0] is "index-receipt-text" or "index-receipt-exact" or "index-revision-text" or "index-revision-exact")
-{
-    await GraphIndexCrashImage.SeedAsync(args[1], args[0].EndsWith("text", StringComparison.Ordinal), args[0].Contains("revision", StringComparison.Ordinal));
-    return;
-}
 await using var engine = GraphDatabaseEngine.Create("graph-engine", new()
 {
     RootPath = args[1], CheckpointInterval = TimeSpan.FromHours(1), PageWriteBackInterval = TimeSpan.FromHours(1),
@@ -39,10 +34,10 @@ if (args[0] == "seed")
     var db = await engine.CreateDatabaseAsync("crash");
     await using var session = await db.CreateSessionAsync();
     await session.ExecuteAsync("INSERT (a:Person {name:'a'})-[r:LINK]->(b:Person {name:'b'})");
-    await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_name", "name");
+    await session.ExecuteAsync("CREATE INDEX by_name FOR (n:Person) ON (n.name)");
     await session.ExecuteAsync("MATCH (a:Person {name:'a'}) SET a.committed=TRUE");
     await session.ExecuteAsync("FOR k IN [1,2,1] CALL (k) { MERGE (n:CallRecovery {k:k}) ON CREATE SET n.visits=1 ON MATCH SET n.visits=n.visits+1 }");
-    await GraphSchema.Open(db, session).CreateIndexAsync("CallRecovery", "by_key", "k");
+    await session.ExecuteAsync("CREATE INDEX by_key FOR (n:CallRecovery) ON (n.k)");
     await using var observer = await db.CreateSessionAsync();
     var before = await PersonNamesAsync(observer);
     await session.BeginTransactionAsync();
@@ -105,7 +100,10 @@ else if (args[0] == "verify")
     }
     await using var b2 = (DatabaseResultSet)await session.ExecuteAsync("MATCH (b:Person {name:'b2'}) RETURN b.name");
     await foreach (var row in b2.GetRowsAsync()) { throw new InvalidOperationException(ErrorMessages.UncommittedUpdateSurvived); }
-    if ((await GraphSchema.Open(db, session).GetRelationshipTypesAsync()).Count != 1)
+    await using var types = (DatabaseResultSet)await session.ExecuteAsync("SHOW RELATIONSHIP TYPES");
+    count = 0;
+    await foreach (var row in types.GetRowsAsync()) { count++; }
+    if (count != 1)
     { throw new InvalidOperationException("Uncommitted relationship metadata survived recovery."); }
     Console.WriteLine("Committed nodes, relationships, adjacency, label postings and property index recovered; partial creates and relabels absent.");
 }

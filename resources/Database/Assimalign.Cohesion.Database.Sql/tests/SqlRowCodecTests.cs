@@ -6,7 +6,6 @@ using Xunit;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;

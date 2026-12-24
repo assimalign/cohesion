@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
@@ -27,7 +26,7 @@ internal sealed partial class SqlPlanExecutor
         // must not wait under old table X: definition DDL may own metadata while waiting
         // for that table. No apply gate
         // or page/tree latch spans catalog publication. The snapshot gate precedes the
-        // catalog monitor; catalog storage brackets are innermost. The statement epoch
+        // catalog writer, which takes admission for its bracket. The statement epoch
         // and logical transaction pin outlive all copying, directory cleanup and undo.
         // A source scan may retain a source-page pin (no latch) before target apply;
         // source and target owners are disjoint and reclamation waits for these pins.
@@ -38,8 +37,7 @@ internal sealed partial class SqlPlanExecutor
         // Exact description identity also refuses a metadata edit with unchanged owner id.
         if (!_catalog.TryGetTable(table.Schema, table.Name, out var current) || !ReferenceEquals(current, table))
         {
-            throw new SqlCatalogException("CS04064", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.TableIdentityReplaced, table.Schema, table.Name));
+            throw new SqlDefinitionChangedException(table);
         }
         describe ??= static (previous, id) => new SqlCatalogTable(id, previous.Schema, previous.Name,
             previous.Columns, previous.PrimaryKeyColumns, previous.Owner, previous.OwningSchema, previous.Constraints);
@@ -62,7 +60,7 @@ internal sealed partial class SqlPlanExecutor
         {
             SqlCatalog.CheckScriptReceipt(receipt, actualObject, generationAdvance: definitionChange ? 1UL : 0UL);
         }
-        var replacements = _catalog.ReserveStorageReplacement(previous, named, describe, cancellationToken);
+        var replacements = await _catalog.ReserveStorageReplacementAsync(previous, named, describe, cancellationToken).ConfigureAwait(false);
         var mapping = previous.Select((table, index) => (table.ObjectId, Replacement: replacements[index]))
             .ToDictionary(pair => pair.ObjectId, pair => pair.Replacement);
         var indexes = oldIndexes.Select(index => index.WithTableObjectId(mapping[index.TableObjectId].ObjectId)).ToArray();
@@ -95,11 +93,10 @@ internal sealed partial class SqlPlanExecutor
             {
                 foreach (var index in indexes)
                 {
-                    treeOwners.Add(index, await WithCatalogCheckpointAdmissionAsync(() =>
-                        _catalog.ReserveIndexTreeOwner(index.TableObjectId, cancellationToken), statement, cancellationToken).ConfigureAwait(false));
+                    treeOwners.Add(index, await _catalog.ReserveIndexTreeOwnerAsync(index.TableObjectId, cancellationToken).ConfigureAwait(false));
                 }
                 foreach (ulong owner in treeOwners.Values) { _catalog.BeginIndexBuild(owner); }
-                await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async _ =>
+                await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async _ =>
                 {
                     foreach (var index in indexes)
                     {
@@ -112,12 +109,14 @@ internal sealed partial class SqlPlanExecutor
                         else
                         {
                             await _indexManager.CreateIndexAsync(statement.Transaction, index.TableObjectId,
-                                definition, cancellationToken, treeOwners[index]).ConfigureAwait(false);
+                                treeOwners[index], definition, cancellationToken).ConfigureAwait(false);
                         }
                         created.Add(index);
                     }
                     return true;
-                }, durable: true, cancellationToken, waitForAdmission: false), false, statement, cancellationToken).ConfigureAwait(false);
+                }, durable: false, cancellationToken).ConfigureAwait(false);
+                _storage.ConfirmPendingCommits();
+                if (copyRows) { RewriteStage?.Invoke("RootsCommitted", 0); }
             }
             if (copyRows)
             {
@@ -126,33 +125,43 @@ internal sealed partial class SqlPlanExecutor
                 RewriteStage?.Invoke("Prepared", 0);
             }
             else { TruncatePrepared?.Invoke(); }
-            await _catalog.TruncateSnapshotGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            TransactionContext? marker = null;
-            try
+            while (true)
             {
-                marker = await statement.Coordinator.BeginSnapshotPinAsync(cancellationToken).ConfigureAwait(false);
-                await _catalog.PublishStorageReplacementAsync(previous, named, replacements, indexes, PublishedRegistrations(indexes),
-                    retiredIndexes, restartIdentity, marker.Sequence,
-                    actualObject,
-                    statement.ScriptReceipt, cancellationToken, definitionChange).ConfigureAwait(false);
-                // Set before any observer can throw: publication is irrevocable, and cleanup
-                // must remove old handles even when cancellation or a test observer intervenes.
-                published = true;
-                statement.Metrics.RecordSelfCommit();
-                if (copyRows) { RewriteStage?.Invoke("Published", 0); }
-                else { TruncatePublished?.Invoke(); }
-            }
-            finally
-            {
+                await _catalog.TruncateSnapshotGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                TransactionContext? marker = null;
                 try
                 {
-                    if (marker is not null)
-                    {
-                        await statement.Coordinator.RollbackAsync(marker, CancellationToken.None).ConfigureAwait(false);
-                        if (published) { _catalog.ReleaseTruncatePublication(previous, marker.Sequence); }
-                    }
+                    marker = await statement.Coordinator.BeginSnapshotPinAsync(cancellationToken).ConfigureAwait(false);
+                    await _catalog.PublishStorageReplacementAsync(previous, named, replacements, indexes, PublishedRegistrations(indexes),
+                        retiredIndexes, restartIdentity, marker.Sequence,
+                        actualObject,
+                        statement.ScriptReceipt, cancellationToken, definitionChange).ConfigureAwait(false);
+                    // Set before any observer can throw: publication is irrevocable, and cleanup
+                    // must remove old handles even when cancellation or a test observer intervenes.
+                    published = true;
+                    statement.Metrics.RecordSelfCommit();
+                    if (copyRows) { RewriteStage?.Invoke("Published", 0); }
+                    else { TruncatePublished?.Invoke(); }
+                    break;
                 }
-                finally { _catalog.TruncateSnapshotGate.Release(); }
+                catch (TransactionAdmissionCanceledException) when (!published && !cancellationToken.IsCancellationRequested)
+                {
+                    // The publication bracket did not start. Release the marker and snapshot
+                    // gate before waiting, then retry only publication with a fresh marker.
+                }
+                finally
+                {
+                    try
+                    {
+                        if (marker is not null)
+                        {
+                            await statement.Coordinator.RollbackAsync(marker, CancellationToken.None).ConfigureAwait(false);
+                            if (published) { _catalog.ReleaseTruncatePublication(previous, marker.Sequence); }
+                        }
+                    }
+                    finally { _catalog.TruncateSnapshotGate.Release(); }
+                }
+                await _catalog.WaitForAdmissionAsync(cancellationToken, bracketClass: null).ConfigureAwait(false);
             }
             AfterSelfCommit?.Invoke();
         }
@@ -167,8 +176,10 @@ internal sealed partial class SqlPlanExecutor
         {
             try
             {
+                // On failure the finally below abandons every reservation, including
+                // trees that did not reach the directory. Detach here without notifying twice.
                 await RemoveDroppedIndexesAsync(statement, published ? oldIndexes : created,
-                    cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                    cancellationToken: CancellationToken.None, abandonOwner: published).ConfigureAwait(false);
             }
             catch (Exception cleanupFailure) when (operationFailure is not null)
             {
@@ -201,6 +212,8 @@ internal sealed partial class SqlPlanExecutor
         // Table X has waited for all writers and their undo. Older snapshots use the old
         // owner, so only currently live versions need copying; preserve their committed
         // writer stamps. A prepared owner's intent remains durable until publication.
+        // Publication confirms the roots and copied rows together. Between
+        // brackets we limit the work left for that wait outside the apply gate.
         // The scan retains one source-page pin across chunks, with no page latch.
         // Target writes use a different owner; decoded-row retention is bounded to 64.
         using var scan = ScanVersions(previous, cancellationToken, statement.Metrics)
@@ -230,10 +243,8 @@ internal sealed partial class SqlPlanExecutor
                 memory.Retain(converted[i]);
                 foreach (var index in indexes) { MatchesIndex(replacement, index.Metadata, converted[i], cancellationToken: cancellationToken); }
             }
-            long journalStart = 0;
-            await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
+            await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
-                journalStart = _storage.JournalLength - 38; // Include this bracket's already appended Begin frame.
                 for (int i = 0; i < batch.Count; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -256,8 +267,8 @@ internal sealed partial class SqlPlanExecutor
                     finally { memory.Release(recordBytes); }
                 }
                 return true;
-            }, durable: true, cancellationToken, waitForAdmission: false), false, statement, cancellationToken).ConfigureAwait(false);
-            await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
+            }, durable: false, cancellationToken).ConfigureAwait(false);
+            _storage.ConfirmPendingCommits();
             ForgetIndexRows(converted);
             processed += batch.Count;
             statement.ProvisioningProgress?.Invoke(processed, null);
@@ -276,36 +287,5 @@ internal sealed partial class SqlPlanExecutor
             await ValidateBuiltUniqueIndexAsync(replacement, index.Index, statement, cancellationToken, index.Metadata.Predicate is null ? null : index.Ordinals, index.Metadata.Predicate is not null).ConfigureAwait(false);
         }
         statement.ProvisioningProgress?.Invoke(processed, processed);
-    }
-
-    private async Task CheckpointReplacementCopyAsync(SqlStatementContext statement, long journalStart, CancellationToken token)
-    {
-        if (!statement.CheckpointCopy) { return; }
-        long length = _storage.JournalLength;
-        long added = statement.AddCopyJournalBytes(length - journalStart);
-        RewriteStage?.Invoke("CopyCommitted", length);
-        if (added < statement.CopyCheckpointBytes) { return; }
-        if (length < statement.CopyCheckpointBytes)
-        {
-            // Only truncation can put the journal below our accumulated deltas.
-            // Re-base on the whole remaining journal, including other writers.
-            statement.SetCopyJournalBytes(length);
-            RewriteStage?.Invoke("CopyCheckpointObserved", length);
-            return;
-        }
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            try { statement.Coordinator.Checkpoint(token); break; }
-            catch (StorageTransactionException busy) when (busy.Code != StorageTransactionErrorCode.ForeignStorage)
-            {
-                // Reclamation waits at the apply gate. Only ungated brackets (open-time
-                // scrubs, dispose-time adoption or raw tests) can refuse this checkpoint.
-                RewriteStage?.Invoke("CheckpointBusy", length);
-                await Task.Delay(1, token).ConfigureAwait(false);
-            }
-        }
-        statement.ResetCopyJournalBytes();
-        RewriteStage?.Invoke("CopyCheckpointed", length);
     }
 }

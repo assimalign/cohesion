@@ -56,10 +56,10 @@ public sealed class KeyValueWorkerResilienceTests
         using var commits = new GroupCommitRecorder();
         await using var engine = KeyValueDatabaseEngine.Create("provisional-engine", options);
         var worker = WorkerOf(engine, DatabaseEngineWorkerKind.WriteAheadFlush);
-        var faults = strategy.Faults(failingDatabaseName, catalog: true);
+        var faults = strategy.Faults(failingDatabaseName);
         faults.SwitchOn(fault);
 
-        // Act: the constructor receives the failed flush and disposes the provisional file sets.
+        // Act: the constructor receives the failed flush and disposes the provisional storage.
         try
         {
             var failure = await Record.ExceptionAsync(async () => await engine.CreateDatabaseAsync(failingDatabaseName));
@@ -69,14 +69,14 @@ public sealed class KeyValueWorkerResilienceTests
         {
             faults.Clear();
         }
-        await engine.CreateDatabaseAsync(healthyDatabaseName);
+        var healthy = await engine.CreateDatabaseAsync(healthyDatabaseName);
 
         // Assert: the worker survives the stale snapshot and serves the next construction.
         (await Eventually(() => commits.FlushCount(healthyDatabaseName) > 0)).ShouldBeTrue();
         commits.MissedCount(healthyDatabaseName).ShouldBe(0);
         worker.FailureCount.ShouldBe(0);
         worker.Fault.ShouldBeNull();
-        engine.GetStorageSnapshot().Length.ShouldBe(2);
+        engine.GetStorageSnapshot().ShouldHaveSingleItem().ShouldBeSameAs(healthy.DataStorage);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Workers: grouped create and reopen commits are flushed before publication")]
@@ -341,7 +341,7 @@ public sealed class KeyValueWorkerResilienceTests
             source.Name == "Assimalign.Cohesion.Database.Storage"), EventLevel.Verbose);
         int EventsFor(string database, int id) => commits.Events.Count(item => item.EventId == id
             && item.Payload is { Count: > 0 } payload
-            && (Equals(payload[0], database) || Equals(payload[0], database + "/catalog")));
+            && Equals(payload[0], database));
         var worker = WorkerOf(engine, DatabaseEngineWorkerKind.WriteAheadFlush);
         var faults = strategy.Faults(failingDatabaseName);
         await using var session = await failing.CreateSessionAsync();
@@ -406,7 +406,6 @@ public sealed class KeyValueWorkerResilienceTests
         bool offline = await Eventually(() => engine.OfflineDatabases.Contains((DatabaseName)failingDatabaseName));
         long journalAtTheFault = failing.DataStorage.JournalLength;
         var dataAtTheFault = strategy.Capture(failingDatabaseName);
-        var catalogAtTheFault = strategy.Capture(failingDatabaseName, catalog: true);
 
         var refusals = new List<DatabaseOfflineException>
         {
@@ -420,7 +419,6 @@ public sealed class KeyValueWorkerResilienceTests
         long healthyWritten = healthy.DataStorage.JournalLength;
         bool healthyCheckpointed = await Eventually(() => healthy.DataStorage.JournalLength < healthyWritten);
         var dataAfter = strategy.Capture(failingDatabaseName);
-        var catalogAfter = strategy.Capture(failingDatabaseName, catalog: true);
 
         faults.Clear();
         var reopened = await engine.OpenDatabaseAsync(failingDatabaseName);
@@ -434,8 +432,7 @@ public sealed class KeyValueWorkerResilienceTests
         failing.DataStorage.JournalLength.ShouldBe(journalAtTheFault);
         dataAfter.Data.ShouldBe(dataAtTheFault.Data);
         dataAfter.Journal.ShouldBe(dataAtTheFault.Journal);
-        catalogAfter.Data.ShouldBe(catalogAtTheFault.Data);
-        catalogAfter.Journal.ShouldBe(catalogAtTheFault.Journal);
+        dataAfter.Backup.ShouldBe(dataAtTheFault.Backup);
         healthyCheckpointed.ShouldBeTrue();
         worker.Fault.ShouldBeNull();
         worker.FailureCount.ShouldBe(0);
@@ -664,7 +661,7 @@ public sealed class KeyValueWorkerResilienceTests
 
     /// <summary>
     /// The checkpointer skips a database its holder closed, rather than only tolerating its
-    /// disposed file sets. A close that is not idle leaves the data journal untruncated: here
+    /// disposed storage. A close that is not idle leaves the journal untruncated: here
     /// another storage bracket holds every data page through the close, so the rolled-back
     /// transaction's deferred undo still fails when the close retries it, and the close keeps its
     /// writer in flight (#1226). The closed data set then stays due for a checkpoint that can never

@@ -194,8 +194,8 @@ public sealed class SqlTruncateTests
         (await RowsAsync(writer, "SELECT * FROM t", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(3);
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - TRUNCATE: a foreign key published ahead of the table lock invalidates CASCADE's closed set retryably")]
-    public async Task ExecuteAsync_ConcurrentForeignKeyPublication_ShouldRefuseStaleClosureRetryably()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - TRUNCATE: a foreign key published ahead of the table lock joins the CASCADE set")]
+    public async Task ExecuteAsync_ConcurrentForeignKeyPublication_ShouldRebuildClosure()
     {
         // Arrange: queue CREATE's parent lock before TRUNCATE captures a catalog without c.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -230,19 +230,17 @@ public sealed class SqlTruncateTests
             // Act
             await database.Coordinator.RollbackAsync(holder, CancellationToken.None);
             await creating;
-            var failure = await Should.ThrowAsync<DatabaseException>(async () => await truncating);
+            await truncating;
 
             // Assert
-            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04064");
-            (await RowsAsync(session, "SELECT * FROM p", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
-            await ExecAsync(session, "TRUNCATE p CASCADE", timeout.Token);
+            (await RowsAsync(session, "SELECT * FROM c", timeout.Token)).ShouldBeEmpty();
             (await RowsAsync(session, "SELECT * FROM p", timeout.Token)).ShouldBeEmpty();
         }
         finally
         {
             if (holder.State == TransactionState.Active) { await database.Coordinator.RollbackAsync(holder, CancellationToken.None); }
             if (creating is not null) { try { await creating; } catch (Exception) { /* Observe the started operation on every assertion path. */ } }
-            if (truncating is not null) { try { await truncating; } catch (Exception) { /* The expected refusal is observed above. */ } }
+            if (truncating is not null) { try { await truncating; } catch (Exception) { /* Preserve the primary failure. */ } }
         }
     }
 
@@ -569,7 +567,18 @@ public sealed class SqlTruncateTests
             // Act: retain each write/flush/length boundary through preparation and publication.
             using (recorder = strategy.RecordCrashPoints())
             {
-                await ExecAsync(truncate, "TRUNCATE p RESTART IDENTITY CASCADE", timeout.Token);
+                int prepared = 0;
+                SqlPlanExecutor.TruncatePrepared = () =>
+                {
+                    recorder.Capture();
+                    var journal = database.DataStorage.WriteAheadJournal;
+                    database.DataStorage.EnsureCommitDurable(journal.LastLsn);
+                    recorder.Capture();
+                    prepared++;
+                };
+                try { await ExecAsync(truncate, "TRUNCATE p RESTART IDENTITY CASCADE", timeout.Token); }
+                finally { SqlPlanExecutor.TruncatePrepared = null; }
+                prepared.ShouldBe(1);
             }
         }
 

@@ -20,7 +20,10 @@ internal static class SqlCompiledSchemaValidator
         ValidateFormat(schema.Format);
         var errors = new List<SqlSchemaValidationError>();
 
-        RequireName(schema.Name, "schema.name", errors);
+        if (DatabaseFileNames.GetRefusalMessage(schema.Name) is { } refusal)
+        {
+            Add(errors, SqlSchemaValidationErrorCode.IncompleteDeclaration, "schema.name", refusal);
+        }
 
         Dictionary<string, CompiledSchemaType> types = ValidateTypes(schema.Types, errors);
         Dictionary<string, CompiledSchemaTable> tables = CollectTables(schema.Tables, errors);

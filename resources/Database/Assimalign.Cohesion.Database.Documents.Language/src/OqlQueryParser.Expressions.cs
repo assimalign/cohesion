@@ -7,6 +7,7 @@ using System.Text.Json;
 
 using Assimalign.Cohesion.Database.Execution.Internal;
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Language;
 
@@ -132,7 +133,7 @@ public sealed partial class OqlQueryParser
             if (Failed) { return projection; }
             if (!Failed && Current.Type == TokenType.Colon)
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("position-variable comprehension", Profile.Language, Span(Current, Current)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause("position-variable comprehension", Profile.Language, Span(Current, Current)));
                 return new OqlComprehensionExpression(variable, new OqlLiteralExpression(null), projection, isFirst: first, location: Span(start, Previous));
             }
             Expect("IN");
@@ -141,7 +142,7 @@ public sealed partial class OqlQueryParser
             if (Failed) { return projection; }
             if (!Failed && Current.Type == TokenType.Comma && IsQuantifierBinding(_position + 1))
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("multi-binding comprehension", Profile.Language, Span(Current, Current)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause("multi-binding comprehension", Profile.Language, Span(Current, Current)));
                 return new OqlComprehensionExpression(variable, collection, projection, isFirst: first, location: Span(start, Previous));
             }
             OqlExpression? predicate = !Failed && Take("WHEN") ? ParseExpression() : null;
@@ -172,7 +173,7 @@ public sealed partial class OqlQueryParser
             if (Failed) { return new OqlQuantifiedExpression(variable, collection, new OqlLiteralExpression(null), every, Span(start, Previous)); }
             if (extraBinding is { } extra)
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("multi-binding quantifier", Profile.Language, Span(extra, extra)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause("multi-binding quantifier", Profile.Language, Span(extra, extra)));
                 return new OqlQuantifiedExpression(variable, collection, new OqlLiteralExpression(null), every, Span(start, Previous));
             }
             Expect("SATISFIES");
@@ -190,7 +191,7 @@ public sealed partial class OqlQueryParser
                 Advance();
             }
             _parameterFormPositions.Add(start.Start);
-            _diagnostics.Add(QueryDiagnostics.UnsupportedParameterForm("CD00002", Span(start, end)));
+            AddDiagnostic(QueryDiagnostics.UnsupportedParameterForm("CD00002", Span(start, end)));
             return new OqlLiteralExpression(null, Span(start, end));
         }
         if (Take("EXISTS"))
@@ -371,7 +372,7 @@ public sealed partial class OqlQueryParser
                 var definition = OqlFunctions.Find(function);
                 if (!Failed && definition is null && !_allowUnregisteredFunctions)
                 {
-                    Error("CD00008", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.OqlQueryParserParsePrimaryVoid4, name), start);
+                    Error("CD00008", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.OqlQueryParserParsePrimaryVoid4, ParseMemory.Preview(name)), start);
                 }
                 else if (!Failed && definition is not null && (!definition.AcceptsArity(arguments.Count) ||
                     function != "COUNT" && arguments.Any(argument => argument is OqlStarExpression)))

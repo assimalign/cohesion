@@ -17,6 +17,77 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 [Collection(nameof(GraphConcurrencyCollection))]
 public sealed class GraphFullTextRecoveryTests
 {
+    [Fact(DisplayName = "Cohesion Test [Graph] - Full-text publication covers every build chunk when unconfirmed journal bytes are lost")]
+    public async Task Open_LostPostingTails_ShouldRecoverWithConstantFlushCount()
+    {
+        // Arrange
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var token = limit.Token;
+
+        // Act
+        int small = await BuildAsync(3);
+        int large = await BuildAsync(130);
+
+        // Assert
+        large.ShouldBe(small);
+
+        async Task<int> BuildAsync(int count)
+        {
+            var strategy = new FaultInjectingJournalStorageStrategy(durable: true) { LoseUnconfirmedJournalOnReopen = true };
+            var options = GraphTextIndexTests.Quiet();
+            options.StorageStrategy = strategy;
+            await using var engine = GraphDatabaseEngine.Create("tails", options);
+            var database = await engine.CreateDatabaseAsync("source", token);
+            await using var session = await database.CreateSessionAsync(token);
+            await session.ExecuteAsync("FOR k IN [" + string.Join(',', Enumerable.Range(1, count)) +
+                "] INSERT (:N {p:'red',k:k})", cancellationToken: token);
+            ulong owner = 0;
+            database.Store.IndexBuildStarted += id => owner = id;
+            const string ddl = "CREATE FULLTEXT INDEX ix FOR (n:N) ON EACH [n.p]";
+            database.Coordinator.Checkpoint(token);
+            int flushes = 0, atRoot = 0, atInstallation = 0, atPublication = 0, images = 0;
+            database.Store.AfterTextIndexMutation = stage =>
+            {
+                if (stage is not ("build-root" or "build-chunk" or "build-installed" or "build-published")) { return; }
+                if (stage == "build-root") { atRoot = flushes; }
+                if (stage == "build-installed") { atInstallation = flushes; }
+                if (stage == "build-published") { atPublication = flushes; }
+
+                // Drain to the file so that reopen must discard the unconfirmed tail.
+                database.DataStorage.WriteAheadJournal.Flush(forceDurable: false);
+                strategy.CopyDatabase("source", "image" + ++images);
+            };
+            FaultInjectingJournalStorageStrategy.BeforeCommitFlush = () => flushes++;
+            try { await session.ExecuteAsync(ddl, cancellationToken: token); }
+            finally
+            {
+                FaultInjectingJournalStorageStrategy.BeforeCommitFlush = null;
+                database.Store.AfterTextIndexMutation = null;
+            }
+            strategy.CopyDatabase("source", "committed");
+            images.ShouldBe(3 + (2 * count + 63) / 64);
+            atRoot.ShouldBeGreaterThan(0);
+            atInstallation.ShouldBe(atRoot);
+            atPublication.ShouldBe(atInstallation + 1);
+            flushes.ShouldBe(atPublication + 1);
+            for (int i = 1; i <= images; i++)
+            {
+                await using var image = await engine.OpenDatabaseAsync("image" + i, token);
+                await using var reader = await image.CreateSessionAsync(token);
+                (await GraphStatements.RowsAsync(reader, "SHOW INDEXES")).ShouldBeEmpty();
+                for (int pass = 0; pass < 8; pass++) { image.Coordinator.RunVersionPurgePass(token); }
+                owner.ShouldBeGreaterThan(2UL);
+                image.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
+                GraphTextIndexTests.Registrations(image).ShouldNotContain(entry => entry.Id == owner);
+            }
+            await using var complete = await engine.OpenDatabaseAsync("committed", token);
+            await using var committed = await complete.CreateSessionAsync(token);
+            var rows = await RowsAsync(committed, "MATCH (n:N) SEARCH n IN (FULLTEXT INDEX ix FOR 'red') RETURN n.k");
+            rows.Select(row => (long)row[0]!).Order().ShouldBe(Enumerable.Range(1, count).Select(key => (long)key));
+            return flushes;
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph] - Full-text crash images converge on the committed generation and agree with a rebuild")]
     [InlineData(false)] [InlineData(true)]
     public async Task OpenAsync_CrashAtPublicationMaintenanceOrRetirement_ShouldRecover(bool edge)
@@ -84,7 +155,7 @@ public sealed class GraphFullTextRecoveryTests
             {
                 await using var recovered = await engine.OpenDatabaseAsync(image.Name);
                 await using var reader = await recovered.CreateSessionAsync();
-                var metadata = await GraphSchema.Open(recovered, reader).GetIndexesAsync();
+                var metadata = await GraphStatements.RowsAsync(reader, "SHOW INDEXES");
                 metadata.Count.ShouldBe(present ? 1 : 0, image.Stage);
                 for (int i = 0; i < 8; i++) { recovered.Coordinator.RunVersionPurgePass(CancellationToken.None); }
                 var registrations = GraphTextIndexTests.Registrations(recovered);
@@ -174,7 +245,7 @@ public sealed class GraphFullTextRecoveryTests
             { await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(statement)); }
         }
         finally { db.Store.AfterTextIndexMutation = null; }
-        (await GraphSchema.Open(db, session).GetIndexesAsync()).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty();
         for (int i = 0; i < 12; i++) { db.Coordinator.RunVersionPurgePass(CancellationToken.None); }
         owner.ShouldBeGreaterThan(2UL);
         db.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();

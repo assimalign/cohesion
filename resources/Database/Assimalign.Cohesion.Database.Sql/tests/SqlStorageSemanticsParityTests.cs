@@ -56,7 +56,6 @@ public sealed class SqlStorageSemanticsParityTests
         var database = await engine.CreateDatabaseAsync("db");
         var instance = database.ShouldBeOfType<SqlDatabase>();
         instance.DataStorage.CommitDurability.ShouldBe(expectedDurability);
-        instance.CatalogStorage.CommitDurability.ShouldBe(expectedDurability);
         await using var session = await database.CreateSessionAsync();
 
         await session.ExecuteAsync("CREATE TABLE parent (id INT PRIMARY KEY)");

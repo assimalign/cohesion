@@ -6,7 +6,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Transactions;
@@ -28,11 +27,10 @@ internal sealed class SqlSequenceExecution : IDisposable
     private object? _lastName;
     private SqlCatalogSequence? _lastResolved;
     private readonly CancellationToken _cancellationToken;
-    private readonly bool _waitForAdmission;
 
     private SqlSequenceExecution(SqlCatalog catalog, SqlSequenceSessionState session,
-        IReadOnlyList<SqlCatalogSequence> sequences, CancellationToken cancellationToken, bool waitForAdmission)
-    { _catalog = catalog; _session = session; _sequences = sequences; _previous = Current; _cancellationToken = cancellationToken; _waitForAdmission = waitForAdmission; }
+        IReadOnlyList<SqlCatalogSequence> sequences, CancellationToken cancellationToken)
+    { _catalog = catalog; _session = session; _sequences = sequences; _previous = Current; _cancellationToken = cancellationToken; }
 
     internal static SqlSequenceExecution? Current => _current.Value;
     internal static Action<TransactionContext>? AfterSequenceGrant { get; set; }
@@ -41,13 +39,13 @@ internal sealed class SqlSequenceExecution : IDisposable
     {
         var execution = Current;
         if (column.Identity is not null && execution is null)
-        { throw new SqlPlanningException("CS04067", ErrorMessages.SequenceChanged); }
+        { throw new SqlDefinitionChangedException(ErrorMessages.SequenceChanged, "CS04067"); }
         for (int index = 0; index < column.DefaultFunctionCalls.Count; index++)
         {
             string dependency = column.DefaultFunctionCalls[index];
             if (dependency.StartsWith("S:", StringComparison.Ordinal) && ulong.TryParse(dependency.AsSpan(2), out ulong id) &&
                 (execution is null || !execution.HasGrant(id)))
-            { throw new SqlPlanningException("CS04067", ErrorMessages.SequenceChanged); }
+            { throw new SqlDefinitionChangedException(ErrorMessages.SequenceChanged, "CS04067"); }
         }
     }
 
@@ -69,8 +67,8 @@ internal sealed class SqlSequenceExecution : IDisposable
     }
 
     // Lock/latch order: transaction-owned sequence object locks (ascending ObjectId), then
-    // table/row locks, then the data apply gate, then catalog _sync and storage latches.
-    // No catalog monitor or definition lease spans a lock wait. Non-definition table/CTAS
+    // table/row locks. Allocation takes the catalog writer outside the data apply gate.
+    // The image monitor never spans a wait. Non-definition table/CTAS
     // leases remain compatible with sequence DDL's non-definition lease. Constant references lock only
     // their objects; dynamic name expressions conservatively lock the captured directory.
     // DML uses the transaction owner; provisioning uses its retained DDL owner, matching
@@ -78,7 +76,7 @@ internal sealed class SqlSequenceExecution : IDisposable
     // Grants belong to that owner, including failed statements, cancellation and disposal;
     // the session/coordinator's existing commit/rollback/timeout cleanup releases them.
     internal static async ValueTask<SqlSequenceExecution> OpenAsync(SqlCatalog catalog, SqlStatementContext statement,
-        SqlSequenceSessionState session, CancellationToken cancellationToken, SqlSequenceUsage? usage = null, bool waitForAdmission = true)
+        SqlSequenceSessionState session, CancellationToken cancellationToken, SqlSequenceUsage? usage = null)
     {
         // Identity/default binding pins an object id. One immutable incarnation needs no
         // temporary directory, LINQ ordering buffers or copied singleton collection.
@@ -92,7 +90,7 @@ internal sealed class SqlSequenceExecution : IDisposable
                 CheckGrant(statement, statement.DdlLockOwner);
                 sequence = catalog.FindSequence(id);
             }
-            return new SqlSequenceExecution(catalog, session, sequence?.Singleton ?? Array.Empty<SqlCatalogSequence>(), cancellationToken, waitForAdmission);
+            return new SqlSequenceExecution(catalog, session, sequence?.Singleton ?? Array.Empty<SqlCatalogSequence>(), cancellationToken);
         }
         var captured = (usage is null || usage.DynamicNames ? catalog.Sequences : ResolveNames(catalog, session, usage))
             .DistinctBy(sequence => sequence.ObjectId).OrderBy(sequence => sequence.ObjectId).ToArray();
@@ -106,7 +104,7 @@ internal sealed class SqlSequenceExecution : IDisposable
             var resolved = catalog.FindSequence(sequence.ObjectId);
             if (resolved?.ObjectId == sequence.ObjectId) { current.Add(resolved); }
         }
-        return new SqlSequenceExecution(catalog, session, current, cancellationToken, waitForAdmission);
+        return new SqlSequenceExecution(catalog, session, current, cancellationToken);
     }
 
     private static IReadOnlyList<SqlCatalogSequence> ResolveNames(SqlCatalog catalog, SqlSequenceSessionState session, SqlSequenceUsage usage)
@@ -190,7 +188,7 @@ internal sealed class SqlSequenceExecution : IDisposable
         {
             if (_rowValues?.TryGetValue(sequence.ObjectId, out long existing) == true) { return existing; }
         }
-        long next = _catalog.AllocateSequence(sequence.ObjectId, _cancellationToken, _waitForAdmission);
+        long next = _catalog.AllocateSequence(sequence.ObjectId, _cancellationToken);
         _session.Values[sequence.ObjectId] = next;
         _session.Last = sequence.ObjectId;
         if (operation == "NEXT VALUE FOR") { (_rowValues ??= new())[sequence.ObjectId] = next; }
@@ -199,7 +197,7 @@ internal sealed class SqlSequenceExecution : IDisposable
 
     internal long AllocatePreparedIdentity(SqlCatalogSequence sequence)
     {
-        long value = _catalog.AllocateSequence(sequence, _cancellationToken, _waitForAdmission);
+        long value = _catalog.AllocateSequence(sequence, _cancellationToken);
         _session.Values[sequence.ObjectId] = value; _session.Last = sequence.ObjectId;
         return value;
     }
@@ -209,8 +207,8 @@ internal sealed class SqlSequenceExecution : IDisposable
         SqlCatalogSequence? sequence = null;
         for (int i = 0; i < _sequences.Count; i++)
         { var candidate = _sequences[i]; if (candidate.IsIdentity && candidate.OwnerTableId == tableId && string.Equals(candidate.OwnerColumn, column, StringComparison.OrdinalIgnoreCase)) { sequence = candidate; break; } }
-        if (sequence is null) { throw new SqlPlanningException("CS04067", ErrorMessages.SequenceChanged); }
-        long value = _catalog.AllocateSequence(sequence.ObjectId, _cancellationToken, _waitForAdmission);
+        if (sequence is null) { throw new SqlDefinitionChangedException(ErrorMessages.SequenceChanged, "CS04067"); }
+        long value = _catalog.AllocateSequence(sequence.ObjectId, _cancellationToken);
         _session.Values[sequence.ObjectId] = value;
         _session.Last = sequence.ObjectId;
         return value;

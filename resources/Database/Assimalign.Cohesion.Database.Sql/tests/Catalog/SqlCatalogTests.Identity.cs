@@ -1,11 +1,11 @@
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
@@ -44,7 +44,7 @@ public partial class SqlCatalogTests
     public void Open_InvalidIdentityFacet_ShouldRefuse(bool nullable, long increment, long start)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "invalid-identity-facet");
+        using var storage = SqlTestCatalog.CreateStorage("invalid-identity-facet");
         var writer = new DatabaseKeyWriter();
         writer.AppendInt32(1).AppendInt64(1).AppendString("dbo", Collation.Binary).AppendString("ids", Collation.Binary)
             .AppendInt32(1).AppendString("id", Collation.Binary).AppendInt8((sbyte)DatabaseType.Int64)
@@ -54,12 +54,12 @@ public partial class SqlCatalogTests
             .AppendInt8(1).AppendBoolean(true).AppendInt64(start).AppendInt64(increment).AppendNull().AppendBoolean(false);
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, writer.ToArray());
+            SqlTestCatalog.Insert(storage, transaction, writer.ToArray());
             transaction.Commit();
         }
 
         // Act / Assert
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
         if (nullable || increment == 0) { failure.Message.ShouldContain("id", Case.Sensitive); }
         else { failure.Diagnostics[0].Code.ShouldBe("CS06061"); }
     }
@@ -85,7 +85,7 @@ public partial class SqlCatalogTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Identity: stale descriptions and nonidentity tables cannot allocate or leave counters")]
-    public async Task AllocateIdentity_StaleOrNonidentityTable_ShouldRefuseWithoutPersistingCounter()
+    public async Task IdentitySequence_StaleOrNonidentityTable_ShouldRefuseWithoutPersistingCounter()
     {
         // Arrange
         var (catalog, harness) = OpenFresh();
@@ -98,8 +98,12 @@ public partial class SqlCatalogTests
         ulong generation = catalog.DdlGeneration;
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => catalog.AllocateIdentity(stale)).Message.ShouldContain("ids", Case.Sensitive);
-        Should.Throw<SqlCatalogException>(() => catalog.AllocateIdentity(ordinary)).Message.ShouldContain("ordinary", Case.Sensitive);
+        foreach (var table in new[] { stale, ordinary })
+        {
+            var failure = Should.Throw<SqlCatalogException>(() => catalog.IdentitySequence(table.ObjectId, "id"));
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04067");
+            failure.Message.ShouldBe(ErrorMessages.SequenceChanged);
+        }
         catalog.DdlGeneration.ShouldBe(generation);
         catalog.AllocateIdentity(current).ShouldBe(1);
         var restored = Reopen(harness);

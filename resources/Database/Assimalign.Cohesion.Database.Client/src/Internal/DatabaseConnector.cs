@@ -33,12 +33,12 @@ internal sealed class DatabaseConnector
     private ProtocolTransactionStatus? _transactionStatus;
     private bool _hasRetainedState;
 
-    internal DatabaseConnector(IDuplexConnectionFactory connectionFactory, DatabaseConnectionSettings settings, ProtocolMessageFamily family)
+    internal DatabaseConnector(IDuplexConnectionFactory connectionFactory, DatabaseConnectionSettings settings, ProtocolMessageFamily family, string database)
     {
         _connectionFactory = connectionFactory;
         _settings = settings;
         Family = family;
-        Database = _settings.Database!;
+        Database = database;
         Principal = _settings.Principal;
     }
 

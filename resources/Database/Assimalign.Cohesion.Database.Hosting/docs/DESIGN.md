@@ -2,8 +2,8 @@
 
 ## Journal admission health (#1283)
 
-DatabaseInstance.IsJournalAdmissionPaused folds pure reads of live per-storage admission state;
-health reads do not create pauses. The checkpoint worker and admission paths observe thresholds.
+`DatabaseInstance.IsJournalAdmissionPaused` reads the database's live pause state without
+starting a pause. The checkpoint worker and admission paths observe thresholds.
 Health is Degraded while paused, with journalAdmissionPauseCode=CK06006,
 journalAdmissionPausedDatabaseCount and journalAdmissionPausedDatabases. Existing health
 transition events 14/15 use reason JournalAdmissionPaused:CK06006. Worker faults can also
@@ -102,6 +102,10 @@ a failed stored open, including manual reopen with ReopenOfflineDatabases=false,
 Each record supplies reason, failureCode when present, reopenFault (exception type only), failedAt
 (invariant UTC round-trip string) and reopenAttempts (consecutive failures). Exception messages
 never enter health detail. Successful open/create/drop, absence or disposal clears the record.
+Component lookup compares the engine segment ordinally. It decodes the database segment and
+compares it ordinally ignoring case, just as `DatabaseName` does. This comparison decides identity
+even when the runtime's case mapping gives equal names different spellings. For engine `Store`,
+`Sales` answers both `database/Store/sales` and `database/Store/SALES`.
 Open instances outrank pending reopens, which outrank failed-open records: one component per name.
 An offline instance keeps its cause and merges pending reopen attempts and fault; an online
 instance stays Healthy despite a stale pending entry.
@@ -123,12 +127,14 @@ Consumers re-read membership to follow opens and drops. A retained database comp
 no longer open, pending or recorded answers Unhealthy, "not open".
 
 The public names are `engine/<escaped engine>`,
-`database/<escaped engine>/<escaped lowercase database>`, and `database.accepting`.
-Each segment is URI-escaped separately; engine identity is ordinal and engine registration
-rejects invalid UTF-16. Only ASCII database letters are lower-cased, matching the storage-name
-fold on the built-in models' ASCII names while preserving custom names such as K and the Kelvin
-sign as distinct components. Open snapshots, offline entries and pending reopens use this same
-component spelling. Single-component lookup compares the complete component name ordinally.
+`database/<escaped engine>/<escaped database>`, and `database.accepting`.
+Each segment is URI-escaped separately. Engine registration rejects invalid UTF-16.
+For open, offline, failed-open and pending databases, the component uses the invariant upper
+case of the whole database name, then lowers ASCII letters. This gives the built-in engines'
+ASCII names their lower-case storage spelling. A character keeps its original spelling when
+`DatabaseName` tells it apart from its own upper case, so two databases never share a component.
+`ſ` is such a character. So are the cased letters outside the Basic Multilingual Plane, such as
+Deseret, where .NET on Windows runs without ICU.
 Engine observations retain engine-scoped state, workers and counts, excluding provisioning.*,
 offline.* and failedOpen.* database detail. Running is Healthy, Faulted is Degraded, and Disposed or unknown
 is Unhealthy. Database status preserves Offline over journal admission pause over provisioning
@@ -225,7 +231,8 @@ The module composes the root bases, not interfaces: the area deleted every root 
 During `Build`, each model factory creates its servers from the completed options.
 The [shared options check](../../Assimalign.Cohesion.Database/docs/DESIGN.md#explicit-server-listeners)
 also runs for direct server creation. An unset `Authenticator` permits TCP loopback
-and listeners without an IP endpoint. For a wildcard or another non-loopback IP,
+and listeners without a network address (in-memory, named pipe, Unix domain socket).
+For a wildcard or another non-loopback IP,
 `Build` propagates `DatabaseException` with diagnostic `CK07103` before any server binds.
 Supply an authenticator or explicitly choose `DatabaseAuthenticator.AllowAll` to
 accept every caller. The HTTP health listener has its own configuration.
@@ -385,9 +392,9 @@ module controls resolution order, so neither holds.
 
 ## Provisioning (B1 of the engine extensibility design)
 
-SQL completes an interrupted empty creation during its engine build (#1158). The model validates
-the empty data/catalog state and finishes dbo and the format marker before publication. A catalog
-with user data and no marker is refused.
+For a declared database the engine can finish an interrupted
+[SQL creation](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#sql-creation)
+before provisioning begins.
 
 The SQL engine runs static and supplied scripts before Hosting starts servers.
 `Database.Sql.Schema.Migrations` supplies one script for each changed declaration.
@@ -428,7 +435,18 @@ finish. See the [SQL engine build phases](../../Assimalign.Cohesion.Database.Sql
 
 `DatabaseApplication` remains `Host<DatabaseApplicationContext>` and its context remains `HostContext`. `Run`, `RunAsync`, and `AsService` use the Hosting extensions. Embedded applications can use engines immediately after Build, or Run to wait for host shutdown without a listener.
 
-The application permits one start lifecycle. Repeated Start while started is a host no-op; restart after Stop or a failed start is rejected through the protected start hook, including interface/Run paths. Stop before first Start does not consume the attempt. Concurrent Start/Stop/Dispose is unsupported; concurrent Dispose calls alone share one cleanup task. Dispose is idempotent, stops if needed, and attempts all application-owned roots after failures. Provider/configuration outlive products that depend on them. Sessions remain caller-owned and must finish before application disposal. Borrowed SQL/KeyValue servers may terminally close their listeners during Stop despite remaining caller-owned for disposal.
+The application permits one start lifecycle. Concurrent starts enter that lifecycle once.
+A start while running returns immediately. The start hook rejects a restart after a stop or a
+failed start, including calls through the interface and `RunAsync`. A stop before the first
+start or during startup has no effect.
+
+Repeated and concurrent disposals share one cleanup task. The [host](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/docs/DESIGN.md#concurrent-lifecycle-calls)
+cancels a start in progress and waits for rollback and failure reporting. It waits for the
+started hook before stopping a running application. It also waits for a stop another caller
+began. Engines stay open until these operations finish. Disposal attempts every owned root
+even after failures. The provider and configuration outlive the products that depend on them.
+Callers must finish their sessions before disposal. Borrowed SQL and KeyValue servers may
+close their listeners permanently during stop. Their callers still own disposal.
 
 Health observes distinct engines, states and workers from the frozen runtime registry.
 

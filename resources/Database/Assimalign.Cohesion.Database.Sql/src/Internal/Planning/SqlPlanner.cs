@@ -6,7 +6,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Language;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
@@ -115,7 +114,7 @@ internal sealed partial class SqlPlanner
                 // stale writers before they can mutate a replacement owner.
                 if (expression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression or SqlCreateTableAsExpression)
                 {
-                    planner.UseTruncateSnapshot(snapshot);
+                    planner.UseTruncateSnapshot(snapshot, definitions);
                 }
                 using var nesting = new SqlFunctionNesting.PlanningScope(expressionNestingLimit);
                 bool insertSelect = expression is SqlInsertExpression { SelectSource: not null };
@@ -125,8 +124,13 @@ internal sealed partial class SqlPlanner
                     expression is SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression)
                 {
                     var write = SqlPlanExecutor.StatementInput(plan is SqlSequenceScopePlan sequence ? sequence.Input : plan);
+                    // A target default, generated column or check is not a read by the source.
+                    if (write is SqlInsertSelectPlan insert)
+                    {
+                        insert.StreamSource = window.CanStream(insert);
+                        insert.CallsSequences = plan.SequenceUsage?.HasCalls == true;
+                    }
                     SqlWindowBinding.Write(write, definitions, _catalog);
-                    if (write is SqlInsertSelectPlan insert) { insert.StreamSource = window.CanStream(insert); }
                 }
                 if (_catalog.BindingGeneration == generation)
                 {

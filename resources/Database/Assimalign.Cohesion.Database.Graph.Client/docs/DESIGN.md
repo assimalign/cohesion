@@ -58,12 +58,10 @@ and uncommitted rows are absent. Faulted partial undo uses existing Ready E and 
 
 ## Named schema constraints (#1738, GQ-D1)
 
-Typed schema changes are visible through the existing SHOW exchanges on InMemory and TCP.
-SHOW PROPERTY KEYS returns effective named/unnamed rules; SHOW OBJECT OWNERSHIP includes
-CONSTRAINT names with inherited parent authority. Column shapes stay fixed. Wire regressions
-create type/existence rules locally, verify metadata, exercise rejected INSERT writes,
-drop independent rules and indexes, and retain one authenticated session. Enforcement failures
-carry structured CG03003. No client production source, capability or wire version changes.
+SHOW exposes schema definitions over InMemory and TCP. SHOW PROPERTY KEYS reports
+the type and required state from named constraints. SHOW OBJECT OWNERSHIP includes
+constraint names with inherited parent authority. A rejected INSERT carries CG03003
+in its diagnostics and leaves the session usable.
 
 ## Inline CALL subqueries (#1807, GQ-N1 and GQ-N2)
 
@@ -103,8 +101,7 @@ No client API, message, capability or protocol version changes.
 Read-only unknown entity properties (#1249, GQ-D3) arrive as CG01023 Warning entries in the
 Diagnostics channel before scalar/path completion. InMemory and TCP tests
 pin names, spans, statement-wide de-duplication, normal NULL/empty results, known-anywhere and
-map/write exclusions, and authenticated-session reuse. No production client or protocol change
-is required; the typed API already preserves the structured carrier established in GQ-D2.
+map/write exclusions, and authenticated-session reuse.
 
 CREATE/DROP indexes, constraints and definitions execute over existing InMemory/TCP exchanges.
 Wire tests pin token discovery, conditional no-ops, generated names, SHOW CONSTRAINTS, enforcement,
@@ -452,8 +449,7 @@ The package exposes the following concrete types.
 The two exchanges stay internal sealed leaves of the shared bases: `GraphExecuteExchange` of
 `DatabaseProtocolExchange<GraphResultSet>` and `GraphPathsExchange` of
 `DatabaseProtocolExchange<bool>`. `GraphResultSet.Columns` and its rows are never null (`database-area.md`,
-rule 9): a statement without a result header yields empty ones. Studio's graph workspace was
-retyped to the sealed types.
+rule 9): a statement without a result header yields empty ones.
 
 ## Duplex transport composition
 
@@ -471,9 +467,10 @@ category and plain detail. The client preserves codes, severity, messages and so
 locations in the diagnostic collection. Ready carries the resulting transaction status.
 
 GraphClientException copies the underlying database diagnostics carrier; GraphResultSet.Diagnostics exposes ProtocolDiagnostic values. GraphPathResult.Diagnostics exposes path completion warnings. Terminal path statement rejections before path output retain the connection after EOF; later failures discard it.
-The #1230 wire regression sends 500,000 nested label negations through QueryPathsAsync over
+The #1230 wire regression sends 60,000 nested label negations through QueryPathsAsync over
 InMemory and TCP, checks ExecutionFailure/CG05008, then queries on the same rental and rents
-again, verifying the exact server session survives both.
+again, verifying the exact server session survives both. That depth is past the stack of a
+server thread and within the server's parse memory limit, past which the answer is CG05034.
 
 Path completion diagnostics follow Neo4j's completion metadata model
 (community/bolt/src/main/java/org/neo4j/bolt/protocol/common/fsm/response/metadata/DefaultMetadataHandler.java:206).

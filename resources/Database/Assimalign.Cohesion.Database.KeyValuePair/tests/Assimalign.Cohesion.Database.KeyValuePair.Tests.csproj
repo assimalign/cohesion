@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="DatabaseNameTests" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EngineTests" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EventThrottleTests" />
 	</ItemGroup>
 	<ItemGroup>
@@ -11,6 +13,7 @@
 		<Compile Include="$(CohesionRepositoryDirectory)build\TestSupport\EventSourceRecorder.cs" Link="Shared\EventSourceRecorder.cs" />
 	</ItemGroup>
 	<PropertyGroup>
+		<GenerateProgramFile>false</GenerateProgramFile>
 		<RootNamespace>Assimalign.Cohesion.Database.KeyValuePair.Tests</RootNamespace>
 		<OutputType>Exe</OutputType>
 		<IsPackable>false</IsPackable>
@@ -51,6 +54,7 @@
 	<ItemGroup>
 		<Compile Include="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Storage\tests\TestObjects\JournalTrackingStream.cs" Link="TestObjects\JournalTrackingStream.cs" />
 		<Compile Include="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Storage\tests\TestObjects\FormatProbeCrash.cs" Link="TestObjects\FormatProbeCrash.cs" />
+		<Compile Include="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Storage\fixtures\Assimalign.Cohesion.Database.Storage.FormatProbeFixture\FormatProbeSentinel.cs" Link="TestObjects\FormatProbeSentinel.cs" />
 		<Compile Include="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Blob\tests\TestObjects\CrashReopen.cs" Link="TestObjects\CrashReopen.cs" />
 	</ItemGroup>
 	<Import Project="$(CohesionRepositoryDirectory)resources\Database\FormatProbeTests.targets" />

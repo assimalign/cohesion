@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net.Security;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,21 +13,25 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Connections.Security;
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Blob.Protocol;
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.KeyValuePair.Protocol;
 using Assimalign.Cohesion.Database.Protocol;
 
 namespace Assimalign.Cohesion.Database.Testing.Tests;
 
-/// <summary>Real packaged-SDK proof of public TCP composition for the three #1391 models.</summary>
+/// <summary>
+/// Exercises plain TCP and TLS listeners in a program built with the packaged Database SDK.
+/// </summary>
 public sealed partial class DatabaseTcpSdkHostTests
 {
     private const string fixtureName = "Assimalign.Cohesion.Database.TcpSdkHost";
 
-    [Fact(DisplayName = "Cohesion Test [Database.Testing] - SDK TCP: compiler sees public Database.Tcp while its TCP driver stays runtime-private (#1391)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Testing] - SDK TCP: compiler sees Database.Tcp and TLS options while the TCP driver stays private")]
     public void Build_SdkOnlyConsumer_ShouldExposeTcpAndHideDriver()
     {
         // Arrange: these are evaluated compiler inputs produced by the real SDK build.
@@ -39,10 +45,12 @@ public sealed partial class DatabaseTcpSdkHostTests
 
         // Act / Assert: the parent test project's direct references cannot satisfy these checks.
         references.ShouldAllBe(reference => reference.Length == 2);
-        string[] tcp = references.Where(reference => reference[0] == "Assimalign.Cohesion.Database.Tcp")
-            .ShouldHaveSingleItem();
-        tcp[1].Replace('\\', '/').ToLowerInvariant()
-            .ShouldContain("/assimalign.cohesion.app.database.ref/", Case.Sensitive);
+        foreach (string assembly in new[] { "Assimalign.Cohesion.Database.Tcp", "Assimalign.Cohesion.Connections.Security" })
+        {
+            string[] reference = references.Where(item => item[0] == assembly).ShouldHaveSingleItem();
+            reference[1].Replace('\\', '/').ToLowerInvariant()
+                .ShouldContain("/assimalign.cohesion.app.database.ref/", Case.Sensitive);
+        }
         references.Select(reference => reference[0]).ShouldNotContain("Assimalign.Cohesion.Connections.Tcp");
         File.Exists(Path.Combine(directory, "Assimalign.Cohesion.Connections.Tcp.dll")).ShouldBeTrue(
             "App.Database must carry the listener driver at runtime without making it a compiler reference.");
@@ -53,6 +61,7 @@ public sealed partial class DatabaseTcpSdkHostTests
     [InlineData(0, "KeyValuePair")]
     [InlineData(1, "Graph")]
     [InlineData(2, "Blob")]
+    [InlineData(3, "Documents")]
     public async Task Start_ModelListener_ShouldAuthenticateAndAnswerPing(int model, string modelName)
     {
         // Arrange: ninety seconds is a hang guard, not a response-time assertion.
@@ -76,24 +85,36 @@ public sealed partial class DatabaseTcpSdkHostTests
         Task<string>? remainingOutput = null;
         try
         {
-            // StartAsync has completed for all three real servers before the child writes READY.
+            // StartAsync has completed for all four servers before the child writes READY.
             string ready = await ReadReadyAsync(process.StandardOutput, stderr, timeout.Token);
             string[] fields = ready.Split('|');
-            fields.Length.ShouldBe(4, ready);
-            int[] ports = fields.Skip(1).Select(value => int.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+            fields.Length.ShouldBe(6, ready);
+            int[] ports = fields.Skip(1).Take(4).Select(value => int.Parse(value, CultureInfo.InvariantCulture)).ToArray();
             ports.ShouldAllBe(port => port > 0);
-            ports.Distinct().Count().ShouldBe(3);
+            ports.Distinct().Count().ShouldBe(4);
+            string fingerprint = fields[5];
+            Convert.FromHexString(fingerprint).Length.ShouldBe(32);
             remainingOutput = process.StandardOutput.ReadToEndAsync();
-            ProtocolMessageFamily[] families = [KeyValueProtocol.Family, GraphProtocol.Family, BlobProtocol.Family];
+            ProtocolMessageFamily[] families = [KeyValueProtocol.Family, GraphProtocol.Family, BlobProtocol.Family, DocumentProtocol.Family];
 
             // Act / Assert: RentAsync proves Startup/authentication/Ready for the selected model;
             // the generic exchange is the public Ping seam, independent of typed model commands.
             Uri endpoint = Uri.CreateEndpoint("cohesion-db", "127.0.0.1", ports[model]);
             {
+                var tcp = new TcpConnectionFactory();
                 await using DatabaseClient client = DatabaseClient.Create(new DatabaseClientOptions
                 {
                     Settings = DatabaseConnectionSettings.For(endpoint, "app", "tcp-sdk"),
-                    ConnectionFactory = new TcpConnectionFactory(),
+                    ConnectionFactory = model == 3 ? tcp.UseTls(new TlsClientOptions
+                    {
+                        AuthenticationOptions =
+                        {
+                            TargetHost = "localhost",
+                            RemoteCertificateValidationCallback = (_, certificate, _, errors) =>
+                                (errors is SslPolicyErrors.None or SslPolicyErrors.RemoteCertificateChainErrors) &&
+                                certificate?.GetCertHashString(HashAlgorithmName.SHA256) == fingerprint,
+                        },
+                    }) : tcp,
                     Family = families[model],
                 });
                 await using DatabaseConnection connection = await client.RentAsync(timeout.Token);

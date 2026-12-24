@@ -3,7 +3,8 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Graph.Storage;
+using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -22,9 +23,6 @@ public sealed class GraphCatalogTests
         var context = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         var label = new GraphLabelMetadata(Guid.NewGuid(), "Item");
         await database.Catalog.SaveLabelAsync(label, context);
-        var property = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.SavePropertyKeyAsync(
-            new GraphPropertyKeyMetadata(label.Id, "v", type), context));
-        property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         var constraint = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.CreateConstraintAsync(
             new GraphConstraintMetadata(label.Id, "v_type", "v", type), context));
         constraint.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
@@ -40,9 +38,6 @@ public sealed class GraphCatalogTests
         var context = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         var label = new GraphLabelMetadata(Guid.NewGuid(), "Item");
         await database.Catalog.SaveLabelAsync(label, context);
-        var property = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.SavePropertyKeyAsync(
-            new GraphPropertyKeyMetadata(label.Id, "v", DatabaseType.Array), context));
-        property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         var constraint = await Should.ThrowAsync<GraphCatalogException>(async () => await database.Catalog.CreateConstraintAsync(
             new GraphConstraintMetadata(label.Id, "v_type", "v", DatabaseType.Array), context));
         constraint.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
@@ -58,13 +53,13 @@ public sealed class GraphCatalogTests
         var context = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         var person = new GraphLabelMetadata(Guid.NewGuid(), "Person");
         var friend = new GraphRelationshipTypeMetadata(Guid.NewGuid(), "FRIEND");
-        var property = new GraphPropertyKeyMetadata(person.Id, "name", DatabaseType.String, Required: true);
+        var property = new GraphPropertyKeyMetadata(person.Id, "name");
         var index = new GraphIndexMetadata(person.Id, "by-name", "name");
         await database.Catalog.SaveLabelAsync(new GraphLabelMetadata(Guid.NewGuid(), "Animal"), context);
         await database.Catalog.SaveLabelAsync(person, context);
         await database.Catalog.SaveRelationshipTypeAsync(friend, context);
         await database.Catalog.SavePropertyKeyAsync(property, context);
-        await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(friend.Id, "since", DatabaseType.Int64), context);
+        await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(friend.Id, "since"), context);
         await database.Catalog.SaveIndexAsync(index, context);
         await database.Coordinator.CommitAsync(context);
 
@@ -80,62 +75,36 @@ public sealed class GraphCatalogTests
         await database.Coordinator.RollbackAsync(reader);
     }
 
-    [Theory]
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - A token drop checks the constraint it would remove")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SchemaOwnership_ShouldRefuseAlterDropAndChildChanges(bool relationship)
+    public async Task DeleteDefinitionAsync_OwnedConstraint_ShouldRefuseCascade(bool relationship)
     {
+        // Arrange
         await using var database = new TestDatabase();
         var id = Guid.NewGuid();
-        const string name = "Owned";
-        const string schema = "PeopleSchema";
         var create = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        if (relationship)
-        {
-            await database.Catalog.SaveRelationshipTypeAsync(new GraphRelationshipTypeMetadata(id, name, DatabaseObjectOwner.Schema, schema), create);
-        }
-        else
-        {
-            await database.Catalog.SaveLabelAsync(new GraphLabelMetadata(id, name, DatabaseObjectOwner.Schema, schema), create);
-        }
+        if (relationship) { await database.Catalog.SaveRelationshipTypeAsync(new(id, "Owned"), create); }
+        else { await database.Catalog.SaveLabelAsync(new(id, "Owned"), create); }
+        await database.Catalog.CreateConstraintAsync(new(id, "required", "name", null), create, default,
+            null, null, GraphSchemaActor.Declaration);
         await database.Coordinator.CommitAsync(create);
         var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        string kind = relationship ? "RELATIONSHIP TYPE" : "LABEL";
-        var alter = await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
-        {
-            if (relationship)
-            {
-                await database.Catalog.SaveRelationshipTypeAsync(new GraphRelationshipTypeMetadata(id, name), writer);
-            }
-            else
-            {
-                await database.Catalog.SaveLabelAsync(new GraphLabelMetadata(id, name), writer);
-            }
-        });
-        alter.ObjectName.ShouldBe(name);
-        alter.OwningSchema.ShouldBe(schema);
-        alter.Operation.ShouldBe("ALTER " + kind);
+
+        // Act
         var drop = await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
         {
-            if (relationship)
-            {
-                await database.Catalog.DeleteRelationshipTypeAsync(id, writer);
-            }
-            else
-            {
-                await database.Catalog.DeleteLabelAsync(id, writer);
-            }
+            if (relationship) { await database.Catalog.DeleteRelationshipTypeAsync(id, writer); }
+            else { await database.Catalog.DeleteLabelAsync(id, writer); }
         });
-        drop.Operation.ShouldBe("DROP " + kind);
-        drop.Message.ShouldContain(name);
-        drop.Message.ShouldContain(schema);
-        await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
-            await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(id, "name"), writer));
-        if (!relationship)
-        {
-            await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
-                await database.Catalog.SaveIndexAsync(new GraphIndexMetadata(id, "by-name", "name"), writer));
-        }
+
+        // Assert
+        drop.ObjectName.ShouldBe("required");
+        drop.OwningSchema.ShouldBe("graph-catalog-tests");
+        drop.Operation.ShouldBe(relationship ? "DROP RELATIONSHIP TYPE" : "DROP LABEL");
+        drop.Message.ShouldContain(drop.ObjectName);
+        drop.Message.ShouldContain(drop.OwningSchema);
+        database.Catalog.GetConstraints(id, writer.Snapshot).ShouldHaveSingleItem().Name.ShouldBe("required");
         await database.Coordinator.RollbackAsync(writer);
     }
 
@@ -192,11 +161,11 @@ public sealed class GraphCatalogTests
     {
         await using var database = new TestDatabase();
         var label = new GraphLabelMetadata(Guid.NewGuid(), "Person");
-        var type = new GraphRelationshipTypeMetadata(Guid.NewGuid(), "FRIEND", DatabaseObjectOwner.Schema, "People");
+        var type = new GraphRelationshipTypeMetadata(Guid.NewGuid(), "FRIEND");
         var create = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         await database.Catalog.SaveLabelAsync(label, create);
         await database.Catalog.SaveRelationshipTypeAsync(type, create);
-        await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(label.Id, "name", DatabaseType.String), create);
+        await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(label.Id, "name"), create);
         await database.Catalog.SaveIndexAsync(new GraphIndexMetadata(label.Id, "by-name", "name"), create);
         await database.Coordinator.CommitAsync(create);
 
@@ -271,7 +240,7 @@ public sealed class GraphCatalogTests
             case "label": await database.Catalog.SaveLabelAsync(label, writer); break;
             case "type": await database.Catalog.SaveRelationshipTypeAsync(type, writer); break;
             case "property-save":
-            case "property-delete": await database.Catalog.SavePropertyKeyAsync(property with { Required = true }, writer); break;
+            case "property-delete": await database.Catalog.SavePropertyKeyAsync(property, writer); break;
             case "index-save":
             case "index-delete": await database.Catalog.SaveIndexAsync(index, writer); break;
             case "parent-drop": await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(label.Id, "age"), writer); break;
@@ -285,7 +254,7 @@ public sealed class GraphCatalogTests
                 case "label": await database.Catalog.SaveLabelAsync(label, stale); break;
                 case "type": await database.Catalog.DeleteRelationshipTypeAsync(type.Id, stale); break;
                 case "property-save": await database.Catalog.SavePropertyKeyAsync(property, stale); break;
-                case "property-delete": await database.Catalog.DeletePropertyKeyAsync(label.Id, "name", stale); break;
+                case "property-delete": await database.Catalog.DeleteLabelAsync(label.Id, stale); break;
                 case "index-save": await database.Catalog.SaveIndexAsync(index, stale); break;
                 case "index-delete": await database.Catalog.DeleteIndexAsync(label.Id, "by-name", stale); break;
                 case "parent-drop": await database.Catalog.DeleteLabelAsync(label.Id, stale); break;
@@ -305,13 +274,18 @@ public sealed class GraphCatalogTests
         await database.Coordinator.CommitAsync(create);
         var stale = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         var marker = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        await database.Catalog.SaveLabelAsync(label with { Owner = DatabaseObjectOwner.Schema, OwningSchema = "People" }, marker);
+        await database.Catalog.SaveIndexAsync(new(label.Id, "by_age", "age"), marker, actor: GraphSchemaActor.Declaration);
         await database.Coordinator.CommitAsync(marker);
+
+        // Act
         var error = await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
-            await database.Catalog.SaveLabelAsync(label, stale));
-        error.OwningSchema.ShouldBe("People");
+            await database.Catalog.DeleteLabelAsync(label.Id, stale));
+
+        // Assert
+        error.ObjectName.ShouldBe("by_age");
+        error.OwningSchema.ShouldBe("graph-catalog-tests");
         await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
-            await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(label.Id, "age"), stale));
+            await database.Catalog.DeleteIndexAsync(label.Id, "by_age", stale));
         await database.Coordinator.RollbackAsync(stale);
     }
 

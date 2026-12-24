@@ -4,7 +4,7 @@ The physical storage kernel of the Cohesion Data Platform: fixed-size pages, a b
 pool with pin-counted caching, slotted-page record layout, a free-space map, and the
 journal (write-ahead log) that provides durability. Every database model (SQL,
 Documents, Graph, Blob, KeyValuePair) composes this project for its on-disk
-representation — model-specific layouts live in the Storage components of each `Database.{Model}` engine project (`src/Storage`, `src/Internal/Storage`), never here.
+representation. Each engine keeps its layout in `src/Internal/Storage/`.
 
 ## Scope
 
@@ -55,17 +55,16 @@ representation — model-specific layouts live in the Storage components of each
   decides every unconfirmed commit (PostgreSQL's PANIC on a failed WAL fsync).
   `StorageOfflineException.Cause` (`StorageOfflineCause`: `JournalFlush`, `DataFlush`,
   `HeaderWrite`) names what failed, and the first failure is kept for the life of the instance.
-  `OnOffline` is raised once when it happens, with that failure, so an engine takes a
-  database's other file sets offline in the same moment, and `CommitRecordWritten` marks a
-  commit that may survive.
+  Storage raises `OnOffline` once with that failure so the engine can end the database's
+  lock waits immediately. `CommitRecordWritten` marks a commit that may survive.
 - **Checkpoint triggers** — `CheckpointJournalSize` asks for a checkpoint when the journal
   reaches a size (`OnCheckpointNeeded`), and `IsCheckpointDue(interval)` adds a time backstop
   that skips idle journals; engines default to 256 MiB and 5 minutes (#1254).
 - **File header** — page 0: an identity block written at creation and two alternating,
   separately checksummed header slots (LSN and sequence floors, checkpoint anchor, and a
   copy of the identity block), so a torn header write cannot make a file set unopenable.
-  A half-page read error permits fallback only with verified journal coverage and emits a
-  Warning; an unreadable half plus a damaged surviving slot is page-0 corruption (`CK06003`).
+  After a half-page read error, open uses the other slot and warns only if it verifies
+  and the journal covers it. Otherwise open rethrows the read failure.
   Page 0 is never a data page: the page manager refuses to pin or free it. Storage format 5;
   any other format is refused with `StorageFormatException` (`CK06001`), with no upgrade
   path (#1152).
@@ -81,19 +80,9 @@ and the Storage components inside each `Database.{Model}` engine assembly.
 
 ## Usage
 
-Models derive a thin facade from `Storage` (see `SqlStorage` in the SQL engine's
-`src/Storage/` component, namespace `Assimalign.Cohesion.Database.Sql.Storage`, for the canonical example):
-
-```csharp
-public sealed class SqlStorage : Storage
-{
-    // The model is fixed per storage: the base keeps it in a field its constructor sets.
-    private SqlStorage(StorageStream data, StorageStream journal, StorageStream backup)
-        : base(StorageModel.Sql, data, journal, backup) { }
-
-    // static Create(...)/Open(...) factories call InitializeNew/OpenExisting
-}
-```
+Each engine derives an internal type from `Storage`. The SQL engine, for example,
+binds `SqlStorage` to `StorageModel.Sql`. Its factories pass the data, journal
+and backup streams to the base constructor and call `InitializeNew` or `OpenExisting`.
 
 See [DESIGN.md](DESIGN.md) for the architecture and the decisions behind it.
 
@@ -163,8 +152,8 @@ parallelism stays uncapped. Product GC configuration is supplied by its consumer
 ## Confirmed decode failures (#1372)
 
 Storage's D1 seqlock confirms private record copies before models decode them. Malformed
-copies report the existing corruption code with page and slot. Direct catalog APIs retain
-their model exception type and cause; engine boundaries use the common corruption exception. The shared version store rejects records shorter than its
+copies report the corruption code with page and slot. The internal catalog preserves the
+decoding cause. The engine reports the common corruption exception. The shared version store rejects records shorter than its
 16-byte stamp header and retains failed undo/prune work for retry. StorageCorruptionException
 adds a record-scoped constructor and nullable SlotIndex. Formats and wire frames are unchanged.
 

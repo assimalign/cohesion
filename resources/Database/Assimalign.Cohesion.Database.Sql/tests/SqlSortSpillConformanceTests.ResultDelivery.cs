@@ -128,9 +128,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Default-grant readers charge decoded 3.9M-character rows before allocating a third workspace (#1789)")]
     public async Task GetRowsAsync_DefaultGrantWideReaders_ShouldStayWithinLiveAllowance()
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, GetRowsAsync_DefaultGrantWideReaders_ShouldStayWithinLiveAllowance);
+            await HeapProcess.RunAsync(_output, GetRowsAsync_DefaultGrantWideReaders_ShouldStayWithinLiveAllowance);
             return;
         }
 

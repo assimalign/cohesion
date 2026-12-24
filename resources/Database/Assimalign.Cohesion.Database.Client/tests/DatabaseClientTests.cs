@@ -8,6 +8,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Sql.Protocol;
@@ -21,6 +22,68 @@ namespace Assimalign.Cohesion.Database.Client.Tests;
 /// </summary>
 public class DatabaseClientTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Client] - Mutable settings are checked before sending startup")]
+    public async Task RentAsync_DatabaseNameContract_ShouldCheckCurrentSettings()
+    {
+        // Arrange
+        var factory = ScriptedConnectionFactory.Stalled();
+        await using var client = DatabaseClient.Create(new DatabaseClientOptions
+        {
+            Settings = DatabaseConnectionSettings.For(new Uri("tcp://localhost:5740"), "app"),
+            Family = SqlProtocol.Family,
+            ConnectionFactory = factory,
+        });
+        client.Settings.Database = "CON";
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseClientException>(() => client.RentAsync(ClientTestHarness.Timeout()).AsTask());
+
+        // Assert
+        factory.Dials.ShouldBe(0);
+        failure.Code.ShouldBe(ProtocolErrorCode.DatabaseNotFound);
+        failure.Message.ShouldBe($"{DatabaseNameCases.Rule} 'CON' is a Windows device name.");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Client] - An idle connection cannot hide an invalid settings change")]
+    public async Task RentAsync_ChangedName_ShouldCheckBeforeReuse()
+    {
+        // Arrange
+        await using var harness = await ClientTestHarness.StartAsync();
+        await using (var first = await harness.Client.RentAsync(ClientTestHarness.Timeout())) { }
+        harness.Client.Settings.Database = " app";
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseClientException>(() => harness.Client.RentAsync(ClientTestHarness.Timeout()).AsTask());
+
+        // Assert
+        failure.Code.ShouldBe(ProtocolErrorCode.DatabaseNotFound);
+        failure.Message.ShouldBe($"{DatabaseNameCases.Rule} The name holds U+0020 at position 0.");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Client] - Client creation validates the database before dialing")]
+    [MemberData(nameof(DatabaseNameCases.Names), MemberType = typeof(DatabaseNameCases))]
+    public async Task Create_DatabaseNameContract_ShouldMatchEngine(string name, string? reason)
+    {
+        // Arrange
+        await using var listener = new Assimalign.Cohesion.Connections.InMemory.InMemoryConnectionListener();
+        var options = new DatabaseClientOptions
+        {
+            Settings = new DatabaseConnectionSettings { Database = name, EndPoint = listener.EndPoint },
+            ConnectionFactory = listener.CreateFactory(),
+            Family = SqlProtocol.Family,
+        };
+
+        // Act
+        var failure = await Record.ExceptionAsync(async () =>
+        {
+            await using var client = DatabaseClient.Create(options);
+        });
+
+        // Assert
+        if (reason is null) { failure.ShouldBeNull(); }
+        else { failure.ShouldBeOfType<ArgumentException>().Message.ShouldStartWith($"{DatabaseNameCases.Rule} {reason}", Case.Sensitive); }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Client] - Execute: SELECT materializes typed columns and rows over the wire")]
     public async Task ExecuteAsync_Select_ShouldMaterializeTypedRows()
     {

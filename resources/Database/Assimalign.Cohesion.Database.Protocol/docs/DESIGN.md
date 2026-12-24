@@ -222,7 +222,7 @@ bounds the peer-close wait; an unread pooled notice does not consume the whole o
 Both timer options are positive, finite and within the runtime timer range. Hard abort or expiry aborts blocked transport I/O, which teardown joins before
 releasing its registrations and connection. Soft stop allows the shutdown notice to drain.
 Over-capacity rejections use the same close sequence and remain tracked until disposal ends.
-This is a server-side rule over the existing Connections contract, independent of #1086.
+This is a server-side rule over the existing Connections contract.
 
 Conformance includes the real client opening an absent database over TcpConnectionFactory and
 TcpConnectionListener: at least 200 consecutive DatabaseNotFound errors for each of SQL, Graph,
@@ -323,17 +323,18 @@ line is one-based. Entry order is the producer's source order. The maximum is
 invalid spans/lines, trailing bytes and size violations throw ProtocolException,
 translated by the endpoint/client to ProtocolViolation. Outbound overflow follows the explicit prefix-and-notice policy below.
 
-Outbound SQL and Graph diagnostics are preflighted before any result or Error output.
-If the filtered Warning/Error list exceeds 4,096 entries or 1,048,576 encoded bytes,
-the endpoint retains the longest leading prefix that fits both limits with a final
-Warning notice, code CK07001. The notice counts toward both limits and states the
-retained count, original filtered count and omitted count. Once an entry does not fit,
-it and every following entry are omitted, even if a later entry would fit. Entries
-are never shortened. A 4,097-entry list of small diagnostics therefore keeps the first
-4,095 and the notice; a first entry larger than the byte limit leaves only the notice.
-The original failure still sends exactly one Error with its original error category
-and message. Success still sends its result and normal completion with the bounded
-warning list. Overflow alone never terminates the session or changes transaction state.
+The server keeps up to 4,096 UTF-16 code units of each diagnostic message and each Error
+message. It cuts before a split surrogate pair and appends ` [truncated]` to a shortened text.
+The original error category stays on the Error frame.
+
+Before sending any result or Error, the server checks the filtered Warning/Error list.
+If it exceeds 4,096 entries or 1,048,576 encoded bytes, the server keeps the longest leading
+prefix that fits with a final Warning, code CK07001. The notice counts toward both limits.
+It states the retained count, original filtered count and omitted count. Once an entry does
+not fit, the server omits it and every following entry, even if a later entry would fit.
+A list of 4,097 small diagnostics keeps the first 4,095 and the notice. A failure sends one
+Error. Success sends its result and normal completion with the bounded warning list.
+Overflow alone never terminates the session or changes transaction state.
 Malformed incoming diagnostic frames remain fatal protocol violations.
 
 Null diagnostic codes and messages encode as zero-length strings; zero-length strings

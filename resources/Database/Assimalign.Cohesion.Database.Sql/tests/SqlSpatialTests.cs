@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,9 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Types.Spatial;
@@ -600,13 +597,13 @@ public sealed class SqlSpatialTests
                 .AppendInt8(0).AppendNull().AppendBoolean(false)
                 .AppendBoolean(true).AppendInt32((int)DatabaseGeometryKind.Point).AppendInt32(storedSrid).ToArray();
 
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "spatial-catalog");
-        var location = storage.InsertRow(TableRecord(4326));
-        SqlCatalog.Open(storage).Tables.ShouldHaveSingleItem().Name.ShouldBe("places");
-        storage.UpdateRow(location.PageId, location.SlotIndex, TableRecord(srid));
+        using var storage = SqlTestCatalog.CreateStorage("spatial-catalog");
+        var location = SqlTestCatalog.Insert(storage, TableRecord(4326));
+        SqlTestCatalog.Open(storage).Tables.ShouldHaveSingleItem().Name.ShouldBe("places");
+        SqlTestCatalog.Update(storage, location.PageId, location.SlotIndex, TableRecord(srid));
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");

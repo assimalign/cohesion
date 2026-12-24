@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+
 using Assimalign.Cohesion.Database.Graph.Language.Internal;
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph.Language;
 
@@ -94,7 +96,7 @@ public sealed partial class GqlQueryParser
             case "LIST": case "DURATION": case "BYTES": case "TIME":
                 Unsupported("CAST " + target, type); break;
             default:
-                if (kind == GqlCastType.Timestamp) { Error("CG00002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserParseCastVoid, target), type); }
+                if (kind == GqlCastType.Timestamp) { Error("CG00002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserParseCastVoid, ParseMemory.Preview(target)), type); }
                 break;
         }
         Expect(TokenType.RightParen, "')'");

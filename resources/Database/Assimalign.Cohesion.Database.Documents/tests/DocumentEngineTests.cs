@@ -9,9 +9,9 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Documents.Catalog;
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Protocol;
-using Assimalign.Cohesion.Database.Documents.Storage;
+using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
@@ -484,7 +484,7 @@ public sealed class DocumentEngineTests
         canceledOpen.CancellationToken.ShouldBe(canceled.Token);
         canceledComponent.CancellationToken.ShouldBe(canceled.Token);
         component.Message.ShouldStartWith("A database name must be 1 to 128 ASCII letters, digits, underscores, hyphens and dots,", Case.Sensitive);
-        unnamedLookup.Message.ShouldStartWith("A database name is required.", Case.Sensitive);
+        unnamedLookup.Message.ShouldContain("The name is empty.", Case.Sensitive);
         unnamedCreate.ParamName.ShouldBe("name");
         disposedCreate.ShouldNotBeNull();
         disposedComponent.ShouldNotBeNull();

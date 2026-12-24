@@ -25,9 +25,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("", 536346624L, 34351349760L)]
     public async Task ExecuteAsync_WindowPartitionLiveHeap_ShouldRejectRetainedRowMutant(string ordering, long smallSum, long largeSum)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_WindowPartitionLiveHeap_ShouldRejectRetainedRowMutant,
+            await HeapProcess.RunAsync(_output, ExecuteAsync_WindowPartitionLiveHeap_ShouldRejectRetainedRowMutant,
                 ordering, smallSum, largeSum);
             return;
         }

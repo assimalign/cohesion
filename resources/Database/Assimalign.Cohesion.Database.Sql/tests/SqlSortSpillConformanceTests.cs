@@ -178,8 +178,8 @@ public sealed partial class SqlSortSpillConformanceTests : IDisposable
         (await session.ExecuteAsync("SELECT 1")).Status.ShouldBe(DatabaseResultStatus.Success);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Spill exclusion: INSERT SELECT refuses an oversized source with temp space available (#1828)")]
-    public async Task ExecuteAsync_OversizedInsertSource_ShouldRefuseWithoutSpilling()
+    [Fact(DisplayName = "Cohesion Test [Sql] - A target-reading INSERT spills an oversized sorted source (#1828)")]
+    public async Task ExecuteAsync_OversizedInsertSource_ShouldSpillBeforeWriting()
     {
         // Arrange
         await using var engine = await Create("insert-source-policy", 262144);
@@ -187,12 +187,11 @@ public sealed partial class SqlSortSpillConformanceTests : IDisposable
         await Seed(session); await session.ExecuteAsync("CREATE TABLE c(id INT,k INT)");
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync("INSERT INTO c SELECT id,k FROM t WHERE NOT EXISTS (SELECT 1 FROM c) ORDER BY k"));
+        var inserted = await session.ExecuteAsync("INSERT INTO c SELECT id,k FROM t WHERE NOT EXISTS (SELECT 1 FROM c) ORDER BY k");
 
         // Assert
-        error.Diagnostics[0].Code.ShouldBe("CS05067");
-        SqlSortSpillMetrics.For(session.LastStatementMetrics!).ShouldBeNull();
+        inserted.AffectedCount.ShouldBe(4000);
+        SqlSortSpillMetrics.For(session.LastStatementMetrics!).ShouldNotBeNull().Runs.ShouldBeGreaterThan(0);
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
         TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
     }

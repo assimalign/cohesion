@@ -19,7 +19,8 @@ child-owned vocabulary the contracts speak (`TransactionId` and `TransactionStat
 Database instances expose a nullable immutable `Provisioning` observation for model-owned deferred work: operation/object, step position, row progress and failure code. Hosting consumes it through the root. Application Build accepts a caller cancellation token, handed to engine factories through their application context (49a).
 
 Model servers require a configured listener. Applications can supply any compatible duplex
-listener or use Database.Tcp's `Listen(Uri)` to configure plain TCP.
+listener or use [Database.Tcp](../../Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md)
+for plain TCP or TLS.
 
 ## Scope
 
@@ -93,7 +94,9 @@ the source boundary while the existing public construction and execution APIs re
   the 100-second default offline window. Undo and checkpoints drain. Success inside the window
   resumes admission; the offline fence wakes parked writers with its original cause. Reads retain
   ordinary snapshot and locking rules while online; Blob refuses its failing database on the wire.
-  SQL admission deadlines and guarded pause refusals report CK04014.
+  SQL writes wait for the checkpoint and resume at the interrupted bracket. They may hold model
+  grants, a snapshot pin, the DDL metadata lease and a script's apply lease. If the statement
+  deadline expires during this wait, SQL reports CK04014. LockTimeout applies only to lock waits.
 - **Error root** — `DatabaseException` for the contract root and everything built above it;
   `DatabaseNotFoundException` for the exact missing-database outcome of
   `DatabaseEngine.OpenDatabaseAsync`; `DatabaseParseException` for statement text a session's
@@ -147,9 +150,10 @@ Root integration tests cover all four B-tree model engines' coordinator purge bi
 the current manager after catalog/store reattachment. No new root public API is introduced;
 the shared Indexing and Transactions packages own bounded pruning and its safe horizon.
 
-All five server-options leaves inherit DatabaseServerOptions. Database.Tcp provides generic
-Listen(Uri), retaining the concrete options type, and is public in App.Database (#1391, D7 B).
-The SQL-specific TCP integration is removed; import Assimalign.Cohesion.Database for the helper.
+The server options for all five models derive from `DatabaseServerOptions`.
+Import `Assimalign.Cohesion.Database` for
+[plain TCP and TLS listeners](../../Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md).
+Both `Listen` overloads return the concrete options type.
 
 ## Error and construction conventions (#1470)
 
@@ -181,7 +185,9 @@ Root session/transaction state refusals carry the shared CK04004–CK04007 and C
 conditions described in DESIGN. Messages, exception types, original causes and state behavior
 remain unchanged. DatabaseNotFoundException adds a diagnostics-bearing constructor whose third
 inner-exception argument is required; existing constructors and null-inner calls retain their
-contracts. Physical SQL/KeyValuePair refusals use CK06004/CK06005. No disk or wire version changes.
+contracts. Without a data file, SQL and KeyValuePair report CS03401 and CV06106
+respectively for an empty directory or only empty sidecars, CK06004 for sidecar
+bytes or foreign entries and CK06005 for a direct open of absent physical storage. No disk or wire version changes.
 
 
 ## Debugger inspection (#1470)
@@ -199,6 +205,5 @@ The shared abstract DatabaseServerOptions carries the concrete-first deviation m
 represents the five sealed model options. The release inventory, Database CI project matrix and
 solution entries name Database.Tcp. SDK smoke watches its source, and the Linux NativeAOT job
 publishes and runs its five-model handshake/Ping guard with compiler and trimming warnings refused.
-The installed-SDK acceptance fixture compiles without explicit model or transport references and
-serves KeyValuePair, Graph and Blob through the framework-public Listen(Uri) extension. Public
-signatures, option defaults, coded refusals, protocol layouts and storage formats remain unchanged.
+The SDK fixture uses only framework references. It serves KeyValuePair, Graph and Blob
+over plain TCP and Documents over TLS.

@@ -139,18 +139,8 @@ public sealed class SqlReferenceLockTests
                 await database.Coordinator.RollbackAsync(owner, deadline.Token);
 
                 // Assert
-                if (change == "parent-drop")
-                {
-                    var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
-                    failure.Diagnostics.Count.ShouldBe(1);
-                    failure.Diagnostics[0].Code.ShouldBe("CS04006");
-                    (await setup.ExecuteAsync("DELETE FROM c")).AffectedCount.ShouldBe(1);
-                }
-                else
-                {
-                    (await pending).AffectedCount.ShouldBe(1);
-                }
-                if (change != "child-drop" && change != "parent-drop")
+                (await pending).AffectedCount.ShouldBe(1);
+                if (change != "child-drop")
                 {
                     (await setup.ExecuteAsync("DELETE FROM c")).AffectedCount.ShouldBe(insert ? 2 : change == "child-constraint" ? 1 : 0);
                 }
@@ -166,7 +156,7 @@ public sealed class SqlReferenceLockTests
         rounds.ShouldBeGreaterThanOrEqualTo(3);
     }
 
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Reference locks: target-lock waits refresh new edges or return a coded plan retry (#1198)")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Reference locks: target-lock waits rebind changed targets and edges (#1198)")]
     [InlineData("incoming")]
     [InlineData("column")]
     [InlineData("drop")]
@@ -217,11 +207,14 @@ public sealed class SqlReferenceLockTests
                 await database.Coordinator.RollbackAsync(owner, deadline.Token);
 
                 // Assert
-                if (change != "incoming")
+                if (change == "drop")
                 {
-                    var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
-                    failure.Diagnostics.Count.ShouldBe(1);
-                    failure.Diagnostics[0].Code.ShouldBe("CS04006");
+                    var failure = await Should.ThrowAsync<DatabaseException>(async () => await pending);
+                    failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01014");
+                }
+                else if (change != "incoming")
+                {
+                    (await pending).AffectedCount.ShouldBe(change == "column" ? 1 : 0);
                 }
                 else
                 {
@@ -229,7 +222,7 @@ public sealed class SqlReferenceLockTests
                     failure.ConstraintName.ShouldBe("fk");
                 }
                 (await setup.ExecuteAsync("DELETE FROM c")).AffectedCount.ShouldBe(1);
-                if (change != "drop") { (await setup.ExecuteAsync("DELETE FROM p")).AffectedCount.ShouldBe(change == "recreate" ? 0 : 1); }
+                if (change != "drop") { (await setup.ExecuteAsync("DELETE FROM p")).AffectedCount.ShouldBe(change == "incoming" ? 1 : 0); }
                 rounds++;
             }
             finally

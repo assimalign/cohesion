@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -40,14 +39,16 @@ internal sealed partial class SqlPlanExecutor
         constraints = BindConstraints(provisional, plan.Constraints);
         // An unpublished counter alone can share the next catalog wait. The identity
         // becomes durable before any physical work under the first tree owner's intent.
+        bool ifNotExists = plan.IfNotExists && statement.ProvisioningSchema is null;
         var table = await _catalog.ReserveStatementTableAsync(plan.Schema, plan.Name, plan.Columns, plan.PrimaryKey,
-            constraints, statement.ProvisioningSchema, statement.ScriptReceipt, cancellationToken).ConfigureAwait(false);
+            constraints, statement.ProvisioningSchema, ifNotExists, cancellationToken, statement.ScriptReceipt).ConfigureAwait(false);
+        if (table is null) { return; }
         SqlCatalogScriptPublication? publication = null;
         if (statement.ScriptReceipt is { } expected)
         {
             // Reservation advances exactly one generation and preserves the completed prefix.
             // Derive that expected state instead of accepting a fresh snapshot that could include
-            // an intervening publication through the public catalog API.
+            // an intervening publication.
             var previous = expected.Previous!;
             ulong reservedGeneration = checked(expected.ExpectedGeneration + 1);
             var reserved = new SqlCatalogScript(previous.Name, previous.ContentHash, previous.StatementCount,
@@ -57,6 +58,7 @@ internal sealed partial class SqlPlanExecutor
                 reserved, reservedGeneration, expected.ExpectedObject);
         }
 
+        bool published = false;
         try
         {
             // Lock before publication and retain the statement's DDL owner through transaction
@@ -68,16 +70,21 @@ internal sealed partial class SqlPlanExecutor
             // Bind the persisted definitions of the version about to be published, from their
             // stored text, so no write to the new table ever parses them.
             _definitions.GetDeclared(table, defaults, cancellationToken);
-            await PublishConstrainedTableAsync(table, plan.Constraints, statement, cancellationToken, replaceExisting: false, publication).ConfigureAwait(false);
+            published = await PublishConstrainedTableAsync(table, plan.Constraints, statement, cancellationToken,
+                replaceExisting: false, publication, ifNotExists).ConfigureAwait(false);
         }
-        catch when (statement.ScriptReceipt is null)
+        finally
         {
-            try { _catalog.ConfirmReservation(); }
-            catch (StorageOfflineException offline)
+            // A competing table can win the name after reservation. The consumed
+            // identity needs the same confirmation as when the build fails.
+            if (!published && statement.ScriptReceipt is null)
             {
-                throw DatabaseTransactionCommitUnconfirmedException.Create(SqlDatabase.OfflineCode, statement.DatabaseName, offline);
+                try { _catalog.ConfirmReservation(); }
+                catch (StorageOfflineException offline)
+                {
+                    throw DatabaseTransactionCommitUnconfirmedException.Create(SqlDatabase.OfflineCode, statement.DatabaseName, offline);
+                }
             }
-            throw;
         }
     }
 
@@ -95,17 +102,17 @@ internal sealed partial class SqlPlanExecutor
         {
             if (!_catalog.TryGetTable(parent.Schema, parent.Name, out var current))
             {
-                throw new SqlExecutionException(SqlExecutionException.SerializationFailureCode,
-                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.TableIdentityReplaced, parent.Schema, parent.Name));
+                throw new SqlDefinitionChangedException(parent);
             }
             EnsureSameIdentity(parent, current);
         }
     }
 
-    // Empty CREATE trees and ALTER backfills are durable before the single catalog
-    // publish. Until then the owner intents cover every unpublished tree page.
-    private async Task PublishConstrainedTableAsync(SqlCatalogTable table, IReadOnlyList<SqlConstraintDefinition> definitions,
-        SqlStatementContext statement, CancellationToken cancellationToken, bool replaceExisting, SqlCatalogScriptPublication? publication = null)
+    // The publication commit covers the preceding tree builds and backfills.
+    // Until then the owner intents cover every unpublished tree page.
+    private async Task<bool> PublishConstrainedTableAsync(SqlCatalogTable table, IReadOnlyList<SqlConstraintDefinition> definitions,
+        SqlStatementContext statement, CancellationToken cancellationToken, bool replaceExisting,
+        SqlCatalogScriptPublication? publication = null, bool ifNotExists = false)
     {
         publication ??= statement.ScriptReceipt;
         var indexes = new List<SqlCatalogIndex>();
@@ -150,21 +157,27 @@ internal sealed partial class SqlPlanExecutor
                 {
                     await BuildIndexAsync(table, new IndexDefinition(metadata.Name, IndexKind.BTree, true),
                         metadata.ColumnNames.Select(column => FindColumnOrdinal(table, column)).ToArray(), statement,
-                        () => created.Add(metadata.Name), cancellationToken, retryRootAdmission: created.Count > 0).ConfigureAwait(false);
+                        () => created.Add(metadata.Name), cancellationToken).ConfigureAwait(false);
                 }
             }
-            await SelfCommitAsync(statement, (publication is null ? _catalog.PublishTableAsync(table, indexes, PublishedRegistrations(indexes),
-                replaceExisting, cancellationToken) : _catalog.PublishTableAsync(table, indexes, PublishedRegistrations(indexes),
-                replaceExisting, publication, cancellationToken))).ConfigureAwait(false);
-        }
-        catch when (statement.Metrics.SelfCommits == commitsBeforePublication)
-        {
-            foreach (string index in created)
+            if (!await _catalog.PublishTableAsync(table, indexes, PublishedRegistrations(indexes),
+                replaceExisting, cancellationToken, publication, ifNotExists).ConfigureAwait(false))
             {
-                await _indexManager.DropIndexAsync(statement.Transaction, table.ObjectId, index, CancellationToken.None).ConfigureAwait(false);
+                return false;
             }
-
-            throw;
+            statement.Metrics.RecordSelfCommit();
+            AfterSelfCommit?.Invoke();
+            return true;
+        }
+        finally
+        {
+            if (statement.Metrics.SelfCommits == commitsBeforePublication)
+            {
+                foreach (string index in created)
+                {
+                    await _indexManager.DropIndexAsync(statement.Transaction, table.ObjectId, index, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
         }
     }
 
@@ -306,7 +319,7 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
             _definitions.Adopt(await SelfCommitAsync(statement,
-                (statement.ScriptReceipt is null ? _catalog.AddColumnAsync(plan.Schema, plan.Name, column, cancellationToken) : _catalog.AddColumnAsync(plan.Schema, plan.Name, column, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false), replacement, CancellationToken.None);
+                _catalog.AddColumnAsync(plan.Schema, plan.Name, column, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false), replacement, CancellationToken.None);
             return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
         }
         if (column.Identity is not null || column.Generation is { IsVirtual: false })
@@ -372,7 +385,8 @@ internal sealed partial class SqlPlanExecutor
         {
             // The catalog publishes its own copy of the replacement definition, built from the
             // same column and constraint instances, so it adopts the replacement's bindings.
-            _definitions.Adopt(await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.AddColumnAsync(plan.Schema, plan.Name, column, cancellationToken) : _catalog.AddColumnAsync(plan.Schema, plan.Name, column, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false),
+            _definitions.Adopt(await SelfCommitAsync(statement, _catalog.AddColumnAsync(
+                plan.Schema, plan.Name, column, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false),
                 replacement, CancellationToken.None);
         }
         else
@@ -390,7 +404,8 @@ internal sealed partial class SqlPlanExecutor
         {
             // The new version no longer carries the constraint, so the dropped predicate is
             // never evaluated again; it keeps the other bindings of the version it came from.
-            _definitions.Adopt(await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.DropConstraintAsync(plan.Table.Schema, plan.Table.Name, plan.ConstraintName, cancellationToken) : _catalog.DropConstraintAsync(plan.Table.Schema, plan.Table.Name, plan.ConstraintName, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false), plan.Table, CancellationToken.None);
+            _definitions.Adopt(await SelfCommitAsync(statement, _catalog.DropConstraintAsync(
+                plan.Table.Schema, plan.Table.Name, plan.ConstraintName, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false), plan.Table, CancellationToken.None);
         }
         else if (_catalog.TryGetIndex(plan.Table.ObjectId, plan.ConstraintName, out var index) && index.IsUnique)
         {

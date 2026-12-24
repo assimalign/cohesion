@@ -263,7 +263,6 @@ internal sealed partial class SqlPlanExecutor
         SqlGroupPlan plan, SqlExpressionEvaluator evaluator, SqlStatementContext statement, CancellationToken token)
     {
         StorageTempRun? output = null;
-        var input = IsInsertOutput(plan.Projections) ? InsertInput(_metrics!.Spill!.Insert!.Plan) : null;
         long visited = 0, maximumDecoded = 0;
         long offset = plan.Offset?.Count ?? 0;
         foreach (var summary in spill.Read(summaries, token))
@@ -280,11 +279,6 @@ internal sealed partial class SqlPlanExecutor
                 row[start + i] = NormalizeGroupValue(evaluator.Evaluate(plan.Projections[i].Value!, row, copySharedBinary: true), plan.Projections[i].Type);
             }
             visited++;
-            if (input is not null)
-            {
-                if (visited > offset) { input.Add(row[start..]); }
-                continue;
-            }
             var values = row[start..];
             long grant = Math.Min(int.MaxValue, _definitions.StatementMemoryBudget - _metrics!.HashMemoryBytes);
             if (grant < 65536 || SqlTempSort.Bound(grant) < 16 || !SqlTempRowCodec.TryGetSpillLength(values, _metrics, _definitions.StatementMemoryBudget, out int length))
@@ -302,7 +296,7 @@ internal sealed partial class SqlPlanExecutor
         }
         summaries.Dispose();
         if (output is null)
-        { SqlHashSpillMetrics.Refresh(_metrics!, spill.Statement); return FinishOutput(plan.Projections, input ?? []); }
+        { SqlHashSpillMetrics.Refresh(_metrics!, spill.Statement); return MaterializeProjected(plan.Projections, []); }
         output.Seal(token);
         SqlRowCollector.ObserveSpill?.Invoke("output-spool");
         SqlSortSpillMetrics.RecordOutput(_metrics!, spill.Statement);

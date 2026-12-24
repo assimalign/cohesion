@@ -165,6 +165,11 @@ public sealed class IndexTestHarness : IAsyncDisposable
     /// </summary>
     public sealed class HarnessStorage : Database.Storage.Storage
     {
+        /// <summary>
+        /// Gets the journal for forcing a durable boundary during a crash test.
+        /// </summary>
+        internal StorageJournal Log => WriteAheadLog;
+
         private HarnessStorage(StorageStream data, StorageStream journal)
             : base(StorageModel.Custom, data, journal, new StorageStream(new MemoryStream()), bufferPoolCapacity: 64)
         {

@@ -1,5 +1,24 @@
 # OQL SQL++ dialect
 
+## Parse memory limit
+
+`QueryParserOptions.ParseMemoryLimit` sets a positive byte count per statement. The default
+is 64 MiB. The parser estimates the source copy, token list, tree and working collections
+across all clauses. `CD05025` names the limit and marks the token that would exceed it.
+The session stays usable. A parse reports at most 256 diagnostics.
+
+The engine uses `StatementMemoryBudget`, with a floor of 1 MiB.
+Parsing and execution have separate allowances.
+
+These compact ASCII statements fit at the default limit. One more value in the same form
+exceeds it. The counts measure parsing only.
+
+| Statement without a terminator | Values | Statement bytes |
+|---|---:|---:|
+| `SELECT [1,1,...] FROM c` | 140,976 | 281,967 |
+| `SELECT ['a','a',...] FROM c` | 171,185 | 684,755 |
+| `SELECT a FROM c WHERE a IN (1,1,...)` | 140,974 | 281,976 |
+
 ## Savepoint execution conformance (#1726, XT-5)
 
 The engine SavepointMatrixTests and client SavepointFailureWireTests extend the named-control
@@ -203,8 +222,8 @@ The [identifier evaluates as a document field](https://github.com/couchbase/quer
 sarging keeps index-key fields distinct from query aliases
 ([formalizer.go:361-378](https://github.com/couchbase/query/blob/6d40d1dd/expression/formalizer.go#L361-L378),
 [481](https://github.com/couchbase/query/blob/6d40d1dd/expression/formalizer.go#L481)).
-Catalog PATH/PATHS preserve the document-relative keys for CREATE INDEX replay and agree with
-the typed DocumentCatalog.CreateIndexAsync path API.
+Use PATH and PATHS in COHESION_SCHEMA.INDEXES to read the document-relative keys
+when recreating an index with CREATE INDEX.
 META on an UNNEST variable, comprehension variable or unknown name is refused with CD05001
 before evaluation. A standalone ORDER BY projection alias keeps precedence, including
 SELECT x AS items FROM items ORDER BY items.
@@ -695,9 +714,8 @@ it does not add backtick quoting. A missing closing delimiter is CD00003 (#1235)
 
 ## Storage integrity errors (#1160)
 
-Opening files still reports CD06104 immediately for a sharing/lock violation. Process-crash
-conformance tests alone retry the actual open until success with a 30-second hang guard (#1713);
-this changes no OQL syntax, execution semantics or production retry policy.
+Opening a database in use fails immediately with `CK06008`.
+Only process-crash tests retry a sharing or lock conflict, with a 30-second guard (#1713).
 
 A read that detects storage corruption fails with `CK06003`, naming the database and
 page and recommending a verified backup. It never succeeds with the damaged data omitted.
@@ -1855,7 +1873,7 @@ standard .NET argument guards retain their own contracts.
 OQL syntax and evaluation are unchanged. Engine state and result-access refusals carry the
 [model producer diagnostics](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#model-failure-producer-completion);
 the existing wire formatter includes the code once and keeps exception detail code-free.
-Direct catalog failures preserve their concrete exception type and non-null Diagnostics.
+The engine reports catalog failures through `DatabaseException.Diagnostics`.
 No SQLSTATE mapping, protocol version or storage format is added.
 
 ## Engine-registered function calls

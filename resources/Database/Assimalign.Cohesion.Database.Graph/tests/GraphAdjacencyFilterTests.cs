@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -33,7 +34,7 @@ public sealed class GraphAdjacencyFilterTests
         await using var session = await database.CreateSessionAsync(timeout.Token);
         await session.ExecuteAsync("INSERT (a:Hub {k:0}), (b:Leaf {k:1}), (a)-[:T]->(b), (a)-[:T]->(b), (a)-[:T]->(a)", cancellationToken: timeout.Token);
         await session.ExecuteAsync("MATCH (a:Hub),(b:Leaf) FOR k IN [" + string.Join(',', Enumerable.Range(0, 32)) + "] INSERT (b)-[:T]->(a), (a)-[:U]->(b)", cancellationToken: timeout.Token);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Hub", "by_k", "k", timeout.Token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_k FOR (n:Hub) ON (n.k)", timeout.Token);
         var budget = new GraphPlanExecutor.ExpansionBudget();
         var output = new List<Dictionary<string, object?>>();
         // Act

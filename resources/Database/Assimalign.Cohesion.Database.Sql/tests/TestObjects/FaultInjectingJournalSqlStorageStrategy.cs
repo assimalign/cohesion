@@ -9,7 +9,6 @@ namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.FileSystem;
@@ -35,12 +34,14 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
     private static readonly AsyncLocal<Budget?> _recordFailures = new();
     private static readonly AsyncLocal<Action?> _beforeCommitFlush = new();
 
-    internal JournalCounters JournalCounters(string databaseName, bool catalog = false)
+    internal JournalCounters JournalCounters(string databaseName)
     {
-        lock (_sync) { return _storages[Key(databaseName, catalog)].Journal.Counters; }
+        lock (_sync) { return _storages[DatabaseFileNames.GetStorageName(databaseName)].Journal.Counters; }
     }
 
-    /// <summary>Gets or sets a callback on this flow before a durable journal flush (#1246).</summary>
+    /// <summary>
+    /// Gets or sets a callback on this flow before a durable journal flush (#1246).
+    /// </summary>
     internal static Action? BeforeCommitFlush
     {
         get => _beforeCommitFlush.Value;
@@ -53,7 +54,9 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
     private readonly bool _durable;
     private bool _failEveryDataRead;
 
-    /// <summary>Initializes a new instance of the <see cref="FaultInjectingJournalSqlStorageStrategy"/> class.</summary>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="FaultInjectingJournalSqlStorageStrategy"/> class.
+    /// </summary>
     /// <param name="durable">True for file sets that support durable flushes.</param>
     public FaultInjectingJournalSqlStorageStrategy(bool durable = false)
     {
@@ -67,10 +70,6 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
 
     // A page write on the statement's flow, including a dirty-page eviction during apply.
     internal Action<long>? BeforeDataWrite { get; set; }
-
-    internal Action? BeforeCreationComplete { get; set; }
-
-    internal override void CompleteCreation(string databaseName) => BeforeCreationComplete?.Invoke();
 
     /// <summary>
     /// Gets or sets whether every read of this strategy's data files fails, on every flow: the
@@ -137,12 +136,11 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
     /// <param name="databaseName">
     /// Only a journal of this database fails and counts; null for every journal.
     /// </param>
-    /// <param name="catalog">With <paramref name="databaseName"/>: true for its catalog file set's journal, false for its data set's.</param>
     /// <returns>The scope that disarms the failure and reports how many failures remain unspent.</returns>
-    internal static FailureScope FailJournalFlushes(int flushes, int skip = 0, string? databaseName = null, bool catalog = false)
+    internal static FailureScope FailJournalFlushes(int flushes, int skip = 0, string? databaseName = null)
     {
         var previous = _flushFailures.Value;
-        var budget = new Budget { Skip = skip, Fail = flushes, StorageName = databaseName is null ? null : Key(databaseName, catalog) };
+        var budget = new Budget { Skip = skip, Fail = flushes, StorageName = databaseName is null ? null : DatabaseFileNames.GetStorageName(databaseName) };
         _flushFailures.Value = budget;
         return new FailureScope(_flushFailures, previous, budget);
     }
@@ -152,36 +150,36 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
     {
         lock (_sync)
         {
-            foreach (bool catalog in new[] { false, true })
-            {
-                var files = _storages[Key(source, catalog)];
-                _storages[Key(target, catalog)] = new Files(Copy(files.Data, new FaultInjectingDataStream(this)),
-                    Copy(files.Journal, new FaultInjectingStream()), Copy(files.Backup, new MemoryStream()));
-            }
+            var files = _storages[DatabaseFileNames.GetStorageName(source)];
+            _storages[DatabaseFileNames.GetStorageName(target)] = new Files(Copy(files.Data, new FaultInjectingDataStream(this)),
+                Copy(files.Journal, new FaultInjectingStream()), Copy(files.Backup, new MemoryStream()));
         }
     }
 
     /// <summary>
-    /// Gets the bytes a file set's data and journal streams hold right now.
+    /// Gets the bytes of the data, journal and backup streams.
     /// </summary>
     /// <param name="databaseName">The database name.</param>
-    /// <param name="catalog">True for the database's catalog file set; false for its data set.</param>
-    internal (byte[] Data, byte[] Journal) Capture(string databaseName, bool catalog = false)
+    internal (byte[] Data, byte[] Journal, byte[] Backup) Capture(string databaseName)
     {
         lock (_sync)
         {
-            var files = _storages[Key(databaseName, catalog)];
-            return (files.Data.ToArray(), files.Journal.ToArray());
+            var files = _storages[DatabaseFileNames.GetStorageName(databaseName)];
+            return (files.Data.ToArray(), files.Journal.ToArray(), files.Backup.ToArray());
         }
     }
 
-    /// <inheritdoc />
-    internal Func<bool, Exception?>? CreateFailure { get; set; }
+    /// <summary>
+    /// Gets the storage handed to the engine, including one whose publication failed.
+    /// </summary>
+    internal SqlStorage? LastStorage { get; private set; }
 
-    public override SqlStorage CreateStorage(string databaseName, bool catalog)
+    internal Exception? CreateFailure { get; set; }
+
+    public override SqlStorage CreateStorage(string databaseName)
     {
-        if (CreateFailure?.Invoke(catalog) is { } failure) { throw failure; }
-        string key = Key(databaseName, catalog);
+        if (CreateFailure is { } failure) { throw failure; }
+        string key = DatabaseFileNames.GetStorageName(databaseName);
         var files = new Files(new FaultInjectingDataStream(this), new FaultInjectingStream(), new MemoryStream());
         lock (_sync)
         {
@@ -191,33 +189,26 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
             }
         }
 
-        return SqlStorage.Create(DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), GetLabel(databaseName, catalog));
+        return LastStorage = SqlStorage.Create(DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), databaseName);
     }
 
-    internal Func<bool, Exception?>? OpenFailure { get; set; }
+    internal Exception? OpenFailure { get; set; }
 
     /// <summary>
     /// Reopens a file set from the bytes its last storage left behind. A memory stream keeps its
     /// bytes after disposal, so this works for a storage the engine closed.
     /// </summary>
     /// <inheritdoc />
-    public override SqlStorage OpenStorage(string databaseName, bool catalog, CancellationToken cancellationToken = default, bool readOnly = false)
+    public override SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
     {
-        if (OpenFailure?.Invoke(catalog) is { } failure) { throw failure; }
-        string key = Key(databaseName, catalog);
+        if (OpenFailure is { } failure) { throw failure; }
+        string key = DatabaseFileNames.GetStorageName(databaseName);
         Files files;
         lock (_sync)
         {
             if (!_storages.TryGetValue(key, out var closed))
             {
                 throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", $"Database '{databaseName}' does not exist.");
-            }
-
-            if (readOnly)
-            {
-                return SqlStorage.Open(DatabaseMemoryFiles.ReadOnly(closed.Data),
-                    DatabaseMemoryFiles.ReadOnly(closed.Journal, LoseUnconfirmedJournalOnReopen ? closed.Journal.ConfirmedLength : null),
-                    DatabaseMemoryFiles.ReadOnly(closed.Backup), checkpointOnOpen: false);
             }
 
             var journal = Copy(closed.Journal, new FaultInjectingStream());
@@ -231,7 +222,7 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
             _storages[key] = files;
         }
 
-        return SqlStorage.Open(DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), checkpointOnOpen: false, durability: null, cancellationToken);
+        return LastStorage = OpenExisting(databaseName, DataStream(files, key), JournalStream(files, key), new StorageStream(files.Backup), durability: null, resume, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -239,28 +230,24 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
     {
         lock (_sync)
         {
-            _storages.Remove(Key(databaseName, catalog: false));
-            _storages.Remove(Key(databaseName, catalog: true));
+            _storages.Remove(DatabaseFileNames.GetStorageName(databaseName));
         }
     }
 
     /// <inheritdoc />
-    public override bool StorageExists(string databaseName, bool catalog)
+    public override bool StorageExists(string databaseName)
     {
         lock (_sync)
         {
-            return _storages.ContainsKey(Key(databaseName, catalog));
+            return _storages.ContainsKey(DatabaseFileNames.GetStorageName(databaseName));
         }
     }
 
     internal override IEnumerable<DatabaseName> GetDatabaseNames()
     {
-        const string suffix = "/" + DataFileSet;
         lock (_sync)
         {
-            return _storages.Keys
-                .Where(key => key.EndsWith(suffix, StringComparison.Ordinal))
-                .Select(key => new DatabaseName(key[..^suffix.Length])).ToArray();
+            return _storages.Keys.Select(key => new DatabaseName(key)).ToArray();
         }
     }
 
@@ -270,13 +257,7 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
     /// reopen of the file set.
     /// </summary>
     /// <param name="databaseName">The database name.</param>
-    /// <param name="catalog">True for the database's catalog file set; false for its data set.</param>
-    internal DeviceFaults Faults(string databaseName, bool catalog = false) => FaultsOf(Key(databaseName, catalog));
-
-    // A file set's key: the database's lower-case storage name and the set, as the file-based
-    // strategy finds it in the database's directory (#1392).
-    private static string Key(string databaseName, bool catalog)
-        => DatabaseFileNames.GetStorageName(databaseName) + "/" + GetFileSet(catalog);
+    internal DeviceFaults Faults(string databaseName) => FaultsOf(DatabaseFileNames.GetStorageName(databaseName));
 
     private DeviceFaults FaultsOf(string key)
     {
@@ -343,14 +324,18 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
         return true;
     }
 
-    /// <summary>The armed failure budget of one calling flow.</summary>
+    /// <summary>
+    /// The armed failure budget of one calling flow.
+    /// </summary>
     internal sealed class FailureScope : IDisposable
     {
         private readonly AsyncLocal<Budget?> _slot;
         private readonly Budget? _previous;
         private readonly Budget _budget;
 
-        /// <summary>Initializes a new instance of the <see cref="FailureScope"/> class.</summary>
+        /// <summary>
+        /// Initializes a new instance of the <see cref="FailureScope"/> class.
+        /// </summary>
         /// <param name="slot">The flow-local slot the budget was armed in.</param>
         /// <param name="previous">The failure budget the scope replaced, restored on disposal.</param>
         /// <param name="budget">The failure budget the scope armed.</param>
@@ -361,42 +346,62 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
             _budget = budget;
         }
 
-        /// <summary>Gets the number of armed failures no write or flush has spent yet.</summary>
+        /// <summary>
+        /// Gets the number of armed failures no write or flush has spent yet.
+        /// </summary>
         public int Remaining => _budget.Fail;
 
-        /// <summary>Gets the number of matching write or durable flush attempts on this flow.</summary>
+        /// <summary>
+        /// Gets the number of matching write or durable flush attempts on this flow.
+        /// </summary>
         public int Attempts => _budget.Attempts;
 
         public void Dispose() => _slot.Value = _previous;
     }
 
-    /// <summary>The writes or flushes one calling flow lets through, then fails.</summary>
+    /// <summary>
+    /// The writes or flushes one calling flow lets through, then fails.
+    /// </summary>
     internal sealed class Budget
     {
-        /// <summary>Gets or sets the number of matching attempts.</summary>
+        /// <summary>
+        /// Gets or sets the number of matching attempts.
+        /// </summary>
         public int Attempts { get; set; }
 
-        /// <summary>Gets or sets the number still to let through.</summary>
+        /// <summary>
+        /// Gets or sets the number still to let through.
+        /// </summary>
         public int Skip { get; set; }
 
-        /// <summary>Gets or sets the number still to fail.</summary>
+        /// <summary>
+        /// Gets or sets the number still to fail.
+        /// </summary>
         public int Fail { get; set; }
 
-        /// <summary>Gets or sets the only file set whose journal the budget fails, or null for every one.</summary>
+        /// <summary>
+        /// Gets or sets the only file set whose journal the budget fails, or null for every one.
+        /// </summary>
         public string? StorageName { get; set; }
 
-        /// <summary>Gets or sets the record type a failing write carries, or null for any write.</summary>
+        /// <summary>
+        /// Gets or sets the record type a failing write carries, or null for any write.
+        /// </summary>
         public JournalRecordType? RecordType { get; set; }
     }
 
-    /// <summary>The data, journal and backup streams of one file set.</summary>
+    /// <summary>
+    /// The data, journal and backup streams of one file set.
+    /// </summary>
     private sealed record Files(FaultInjectingDataStream Data, FaultInjectingStream Journal, MemoryStream Backup);
 
     // Every write funnels through the array overload, so each journal write is counted once: a
     // MemoryStream subclass's span overload would otherwise call back into the array overload.
     private sealed class FaultInjectingStream : JournalTrackingStream
     {
-        /// <summary>Gets or sets the length the last successful durable flush confirmed.</summary>
+        /// <summary>
+        /// Gets or sets the length the last successful durable flush confirmed.
+        /// </summary>
         public long ConfirmedLength { get; set; }
 
         public override void Write(byte[] buffer, int offset, int count)

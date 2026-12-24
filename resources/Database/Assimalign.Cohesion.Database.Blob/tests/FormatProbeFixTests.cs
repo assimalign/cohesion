@@ -10,7 +10,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Blob.Internal;
-using Assimalign.Cohesion.Database.Blob.Storage;
+using Assimalign.Cohesion.Database.Blob.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Testing;
@@ -114,7 +114,7 @@ public sealed class FormatProbeFixTests
     private static IEnumerable<EventWrittenEventArgs> ForDatabase(EventSourceRecorder recorder)
         => recorder.Events.Where(e => e.PayloadNames?.IndexOf("database") is >= 0
             && e.Payload![e.PayloadNames.IndexOf("database")] is string database
-            && (database == "probe" || database == "probe/catalog"));
+            && database == "probe");
 
     private static void EmitUnrelatedStorageEvents()
     {

@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
@@ -135,26 +136,63 @@ public sealed class SqlTempSpaceRegressionTests : IDisposable
 
         // Act
         long memoryFloor = Floor(memory), fileFloor = Floor(file);
+        await file.CreateDatabaseAsync("first");
+        await file.CreateDatabaseAsync("second");
+        long publishedFloor = Floor(file);
 
         // Assert
         memoryFloor.ShouldBe(1024 * 1024);
-        fileFloor.ShouldBeGreaterThan(254L * 1024 * 1024 * 1024 / 100);
+        long reserve = 1024 * 1024 + file.EngineOptions.BufferPoolCapacity + file.JournalSizeLimit +
+            SqlCopyBudget.BracketBytes(SqlTableReclamation.BatchSize, 0);
+        fileFloor.ShouldBe(reserve + (reserve + 3) / 4);
+        long twoDatabases = 2 * reserve - 1024 * 1024;
+        publishedFloor.ShouldBe(twoDatabases + (twoDatabases + 3) / 4);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Temp lease: disabled Unix locking warns, opens databases and codes the later spill refusal")]
     public async Task Create_DisabledUnixLocking_ShouldKeepEngineOnline()
     {
-        // Arrange: runtime switch is cached, so use the already-built real model fixture.
+        // Act
+        string output = await RunFixtureAsync("temp-lease-probe");
+
+        // Assert
+        if (OperatingSystem.IsWindows()) { output.ShouldContain("TEMP_LEASE_OK online", Case.Sensitive); }
+        else
+        {
+            output.ShouldContain("TEMP_LEASE_REFUSED CK05005 online", Case.Sensitive);
+            output.ShouldContain("exclusive file lease", Case.Sensitive);
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Disabled Unix locking permits publication, classification and explicit drop but prevents automatic deletion")]
+    [InlineData("sql")]
+    [InlineData("keyvalue")]
+    [InlineData("graph")]
+    [InlineData("document")]
+    [InlineData("blob")]
+    public async Task BuildAsync_DisabledUnixLocking_ShouldRequireProofOnlyForCleanup(string model)
+    {
+        // Act
+        string output = await RunFixtureAsync("database-lease-probe", model);
+
+        // Assert
+        output.ShouldContain($"DATABASE_LEASE_OK {model}", Case.Sensitive);
+    }
+
+    private async Task<string> RunFixtureAsync(string mode, string? model = null)
+    {
+        // The runtime caches the switch, so exercise it in the real model fixture.
         var start = new ProcessStartInfo("dotnet")
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "FormatProbeFixture", "Assimalign.Cohesion.Database.Storage.FormatProbeFixture.dll"));
-        start.ArgumentList.Add("temp-lease-probe"); start.ArgumentList.Add(_root);
+        start.ArgumentList.Add(mode);
+        start.ArgumentList.Add(_root);
+        if (model is not null) { start.ArgumentList.Add(model); }
         start.Environment["DOTNET_SYSTEM_IO_DISABLEFILELOCKING"] = "1";
         using var process = Process.Start(start)!; using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
         var error = process.StandardError.ReadToEndAsync(timeout.Token);
 
-        // Act
         try { await process.WaitForExitAsync(timeout.Token); }
         finally
         {
@@ -166,14 +204,8 @@ public sealed class SqlTempSpaceRegressionTests : IDisposable
             }
         }
 
-        // Assert
         process.ExitCode.ShouldBe(0, await error);
-        if (OperatingSystem.IsWindows()) { (await output).ShouldContain("TEMP_LEASE_OK online", Case.Sensitive); }
-        else
-        {
-            (await output).ShouldContain("TEMP_LEASE_REFUSED CK05005 online", Case.Sensitive);
-            (await output).ShouldContain("exclusive file lease", Case.Sensitive);
-        }
+        return await output;
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "TempFreeSpaceFloor")]

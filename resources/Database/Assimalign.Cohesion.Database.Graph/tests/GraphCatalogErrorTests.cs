@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Graph.Catalog;
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -26,19 +26,18 @@ public sealed class GraphCatalogErrorTests
         await using var engine = GraphDatabaseEngine.Create("catalog-errors", new());
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
         var label = new GraphLabelMetadata(Guid.NewGuid(), "a");
-        await schema.SaveLabelAsync(label, CancellationToken.None);
-        await schema.CreateIndexAsync("a", "i", "p", CancellationToken.None);
+        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(label, context, CancellationToken.None), CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX i FOR (n:a) ON (n.p)", CancellationToken.None);
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () =>
         {
             switch (kind)
             {
-                case 0: await schema.SaveLabelAsync(label with { Name = "b" }, CancellationToken.None); break;
-                case 1: await schema.SaveLabelAsync(label with { Id = Guid.NewGuid() }, CancellationToken.None); break;
-                case 2: await schema.SavePropertyKeyAsync(new(Guid.NewGuid(), "p"), CancellationToken.None); break;
+                case 0: await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(label with { Name = "b" }, context, CancellationToken.None), CancellationToken.None); break;
+                case 1: await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(label with { Id = Guid.NewGuid() }, context, CancellationToken.None), CancellationToken.None); break;
+                case 2: await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SavePropertyKeyAsync(new(Guid.NewGuid(), "p"), context, CancellationToken.None), CancellationToken.None); break;
                 default:
                     await database.RunAsync(session, async operation =>
                     {
@@ -57,7 +56,9 @@ public sealed class GraphCatalogErrorTests
         var cause = failure.InnerException.ShouldBeOfType<GraphCatalogException>();
         cause.IsConflict.ShouldBeFalse();
         cause.IsCallerError.ShouldBeTrue();
-        (await schema.GetLabelsAsync(CancellationToken.None)).ShouldHaveSingleItem().ShouldBe(label);
+        (await GraphStatements.RowsAsync(session, "SHOW LABELS", CancellationToken.None)).ShouldHaveSingleItem().ShouldBe(new object?[] { "test", label.Id, label.Name });
+        (await GraphStatements.RowsAsync(session, "SHOW OBJECT OWNERSHIP")).ShouldHaveSingleItem()
+            .ShouldBe(new object?[] { "test", "LABEL", label.Id, label.Name, "INDEX", "i", "Adhoc", null });
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Catalog: explicit schema writes refuse before catalog mutation")]
@@ -69,12 +70,11 @@ public sealed class GraphCatalogErrorTests
         await using var first = await database.CreateSessionAsync(CancellationToken.None);
         await using var second = await database.CreateSessionAsync(CancellationToken.None);
         await using var transaction = await second.BeginTransactionAsync(IsolationLevel.Snapshot, CancellationToken.None);
-        var label = new GraphLabelMetadata(Guid.NewGuid(), "Fresh");
-        await GraphSchema.Open(database, first).SaveLabelAsync(label, CancellationToken.None);
+        await first.ExecuteAsync("CREATE LABEL Fresh");
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-            await GraphSchema.Open(database, second).SaveLabelAsync(label, CancellationToken.None));
+            await second.ExecuteAsync("CREATE LABEL Fresh"));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04025");
@@ -102,7 +102,7 @@ public sealed class GraphCatalogErrorTests
 
         // Assert
         one.Id.ShouldNotBe(two.Id);
-        (await GraphSchema.Open(database, second).GetLabelsAsync(timeout.Token)).ShouldHaveSingleItem().Name.ShouldBe("Same");
-        (await GraphCatalogIntrospectionTests.Rows(second, "MATCH (n:Same) RETURN n")).Count.ShouldBe(2);
+        (await GraphStatements.RowsAsync(second, "SHOW LABELS", timeout.Token)).ShouldHaveSingleItem()[2].ShouldBe("Same");
+        (await GraphStatements.RowsAsync(second, "MATCH (n:Same) RETURN n")).Count.ShouldBe(2);
     }
 }

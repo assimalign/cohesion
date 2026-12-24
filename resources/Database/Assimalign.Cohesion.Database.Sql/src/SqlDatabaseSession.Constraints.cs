@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Transactions;
@@ -38,8 +37,7 @@ public sealed partial class SqlDatabaseSession
                             LockMode.IntentShared, cancellationToken).ConfigureAwait(false);
                         if (!_database.Catalog.TryGetTable(table.Schema, table.Name, out var live) || !ReferenceEquals(live, table))
                         {
-                            string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.StatementTableChanged, table.Schema, table.Name);
-                            throw new DatabaseTransactionAbortedException(message, [new Diagnostic { Code = "CS04006", Message = message, Severity = DiagnosticSeverity.Error }]);
+                            throw new SqlDefinitionChangedException(table);
                         }
                     }
                 }
@@ -58,7 +56,7 @@ public sealed partial class SqlDatabaseSession
         }
         catch (Exception error)
         {
-            if (transaction is not null && mark is { } start && !_database.IsOffline &&
+            if (error is not SqlDefinitionChangedException && transaction is not null && mark is { } start && !_database.IsOffline &&
                 transaction.Context.State == TransactionState.Active && !TransactionCoordinator.IsPartialUndoPending(transaction.Context))
             { _coordinator.LockManager.ReleaseSince(start); }
             if (error is TransactionDeadlockException deadlock) { throw SqlExecutionException.Deadlock(deadlock); }

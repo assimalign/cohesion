@@ -48,6 +48,32 @@ internal sealed class GraphDatabaseEventSource : EventSource
     private void EngineRootPermissionsTightened(string path, string oldMode, string newMode)
         => WriteEvent(19, path, oldMode, newMode);
 
+    [NonEvent]
+    internal void DatabaseProvisioned(string engine, DatabaseName database, int statements)
+    {
+        if (IsEnabled(EventLevel.Informational, EventKeywords.None))
+        {
+            DatabaseProvisioned(engine, database.ToString(), statements);
+        }
+    }
+
+    [Event(20, Level = EventLevel.Informational, Message = "Engine '{0}' provisioned database '{1}' with {2} statements.")]
+    private void DatabaseProvisioned(string engine, string database, int statements)
+        => WriteEvent(20, engine, database, statements);
+
+    [NonEvent]
+    internal void ScriptApplied(string engine, DatabaseName database, string script)
+    {
+        if (IsEnabled(EventLevel.Informational, EventKeywords.None))
+        {
+            ScriptApplied(engine, database.ToString(), Bound(script, maxNameLength));
+        }
+    }
+
+    [Event(21, Level = EventLevel.Informational, Message = "Engine '{0}' applied script '{2}' to database '{1}'.")]
+    private void ScriptApplied(string engine, string database, string script)
+        => WriteEvent(21, engine, database, script);
+
     public static readonly GraphDatabaseEventSource Log = new();
 
     private long _pathExecuteCalls;
@@ -268,7 +294,7 @@ internal sealed class GraphDatabaseEventSource : EventSource
     /// <param name="database">The database the startup named; empty before the startup was read. Written cut to 256 characters.</param>
     /// <param name="principal">The principal the startup claimed; empty before the startup was read. Written cut to 256 characters.</param>
     /// <param name="code">The error frame's code.</param>
-    /// <param name="detail">The error frame's message. Written cut to 1024 characters.</param>
+    /// <param name="detail">The server's reason, with the file details the error frame leaves out. Written cut to 1024 characters.</param>
     [NonEvent]
     public void HandshakeRefused(DatabaseServerSession session, string database, string principal, ProtocolErrorCode code, string detail)
         => HandshakeRefused(session, database, principal, code, detail, timestamp: null);

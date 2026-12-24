@@ -9,7 +9,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Graph.Internal;
-using Assimalign.Cohesion.Database.Graph.Storage;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 

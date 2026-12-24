@@ -9,7 +9,6 @@
   <data name="PageNotAllocated" xml:space="preserve"><value>Page {0} is not allocated.</value></data>
   <data name="PageOverflowOutOfBounds" xml:space="preserve"><value>Page {0} declares an overflow area of {1} bytes, which does not fit its {2}-byte buffer.</value></data>
   <data name="HeaderBlockIncomplete" xml:space="preserve"><value>Invalid storage file: the header block at offset {0} ended before 4096 bytes were read.</value></data>
-  <data name="HeaderSlotsUnreadableOrDamaged" xml:space="preserve"><value>Invalid storage file: neither header slot of page 0 validates; one half could not be read and the other is damaged.</value></data>
   <data name="TransactionStorageMismatch" xml:space="preserve"><value>Storage transaction {0} belongs to storage '{1}' and cannot be used by storage '{2}'.</value></data>
   <data name="RecordCorrupt" xml:space="preserve"><value>Corrupt record at page {0}, slot {1}: {2}</value></data>
   <data name="TempDirectoryEmpty" xml:space="preserve"><value>A dedicated temporary directory is required.</value></data>
@@ -38,6 +37,8 @@
   <data name="StorageEnlistLatchFailure" xml:space="preserve"><value>Storage transaction {0} cannot change a page of a latched structure without holding the structure's latch exclusively.</value></data>
   <data name="StorageCheckpointFailure" xml:space="preserve"><value>Checkpoint requires no active transactions.</value></data>
   <data name="StorageInsertRecordSlottedPage" xml:space="preserve"><value>Record of {0} bytes exceeds the maximum record size of {1} bytes.</value></data>
+  <data name="CommitConfirmation" xml:space="preserve"><value>confirmation of an appended commit record</value></data>
+  <data name="CommitRecordMissing" xml:space="preserve"><value>Storage transaction {0} has no commit record to confirm.</value></data>
   <data name="StorageCommitTransactionNotSupported" xml:space="preserve"><value>Storage transaction {0} cannot commit with CommitDurability '{1}': the journal's backing handle does not support a durable flush (SupportsDurableFlush = false). Nothing was journaled; the transaction is still active and can be rolled back.</value></data>
   <data name="StorageLoadPreImageFailure" xml:space="preserve"><value>A storage transaction's pre-image does not decode: {0}.</value></data>
   <data name="StorageThrowIfLsnMovedFailure" xml:space="preserve"><value>Page {0} carries LSN {1}, but its storage transaction found it at LSN {2}: the page was changed outside the transaction, and its changes cannot be journaled.</value></data>

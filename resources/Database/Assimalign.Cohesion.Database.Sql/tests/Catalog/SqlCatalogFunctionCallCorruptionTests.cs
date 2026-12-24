@@ -1,9 +1,9 @@
-using System.IO;
 
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
@@ -24,7 +24,7 @@ public sealed class SqlCatalogFunctionCallCorruptionTests
     public void Open_InvalidFunctionIdentityRuns_ShouldRefuseInvalidExpansion(bool check, int runs, int repeat)
     {
         // Arrange: ABS(1) has six characters, so no valid identity vector can contain more than six calls.
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "invalid-function-runs");
+        using var storage = SqlTestCatalog.CreateStorage("invalid-function-runs");
         var record = TableRecord(check).AppendInt32(runs);
         for (int run = 0; run < runs; run++)
         {
@@ -33,7 +33,7 @@ public sealed class SqlCatalogFunctionCallCorruptionTests
         Insert(storage, record.ToArray());
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         failure.Message.ShouldContain("function-call");
@@ -45,12 +45,12 @@ public sealed class SqlCatalogFunctionCallCorruptionTests
     public void Open_BlankFunctionIdentityRun_ShouldRefuseMalformedRecord(bool check)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "blank-function-run");
+        using var storage = SqlTestCatalog.CreateStorage("blank-function-run");
         var record = TableRecord(check).AppendInt32(1).AppendString(" ", Collation.Binary).AppendInt32(1);
         Insert(storage, record.ToArray());
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         failure.Message.ShouldContain("function-call");
@@ -62,12 +62,12 @@ public sealed class SqlCatalogFunctionCallCorruptionTests
     public void Open_TruncatedFunctionIdentityRun_ShouldRefuseMalformedRecord(bool check)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "truncated-function-run");
+        using var storage = SqlTestCatalog.CreateStorage("truncated-function-run");
         var record = TableRecord(check).AppendInt32(1).AppendString("ABS(INT32)", Collation.Binary);
         var location = Insert(storage, record.ToArray());
 
         // Act / Assert
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
         var corruption = StorageCorruptionException.Find(failure).ShouldNotBeNull();
         corruption.PageId.ShouldBe(location.PageId);
         corruption.SlotIndex.ShouldBe(location.SlotIndex);
@@ -97,7 +97,7 @@ public sealed class SqlCatalogFunctionCallCorruptionTests
     private static (PageId PageId, int SlotIndex) Insert(SqlStorage storage, byte[] record)
     {
         using var transaction = storage.BeginTransaction();
-        var location = storage.InsertRow(transaction, record);
+        var location = SqlTestCatalog.Insert(storage, transaction, record);
         transaction.Commit();
         return location;
     }

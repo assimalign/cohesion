@@ -156,8 +156,8 @@ public sealed class SqlDialectDocumentationTests
     [InlineData("Sql.Language", "DIALECT.md", "Format 29 added owned-sequence metadata to format 28's shared sequence records")]
     [InlineData("Sql.Language", "DIALECT.md", "abandoned owners. SQL remains format 29; existing kind-14 reclamation records suffice.")]
     [InlineData("Sql.Language", "DIALECT.md", "Compiled-schema v8 was unchanged by SQ-A.")]
-    [InlineData("Sql", "DESIGN.md", "SQL remains format 29. Failed preparation and crash recovery use kind 14 unchanged.")]
-    [InlineData("Sql", "DESIGN.md", "SQL stays format 29: ordinary table records and kind 14")]
+    [InlineData("Sql", "DESIGN.md", "Failed preparation and crash recovery use the kind 14 reclamation intent.")]
+    [InlineData("Sql", "DESIGN.md", "Recovery restores either no table plus a kind 14 reclamation intent,")]
     [InlineData("Sql.Language", "DIALECT.md", "Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current")]
     [InlineData("Sql.Language", "DIALECT.md", "Current format 51 stores multi-record script receipts in kind 12")]
     [InlineData("Sql", "DESIGN.md", "current format 51 retains index")]
@@ -167,7 +167,7 @@ public sealed class SqlDialectDocumentationTests
     [InlineData("Sql", "DESIGN.md", "Current format 51 also requires extension 10's foreign-key timing byte")]
     [InlineData("Indexing", "DESIGN.md", "B-tree page format 2, but this engine supports only format 3")]
     [InlineData("Graph", "DESIGN.md", "catalog v3 and B-tree page format 2 therefore reports only CK06101")]
-    [InlineData("Graph", "DESIGN.md", "and roots, and catalog v9 records including")]
+    [InlineData("Graph", "DESIGN.md", "and roots, and catalog v12 records including")]
     [InlineData("Sql.Language", "DIALECT.md", "The engine tracks only scripts.")]
     [InlineData("Sql", "DESIGN.md", "SQL remains format 29: ordinary dense table records")]
     public void Documentation_FormatHistory_ShouldDistinguishHistoricalAndCurrentVersions(string project, string file, string expected)
@@ -202,14 +202,14 @@ public sealed class SqlDialectDocumentationTests
     private static string ReadAreaDesign([CallerFilePath] string source = "")
         => File.ReadAllText(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "..", "..", "docs", "resources", "Database", "DESIGN.md"));
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Index admission documents owner waits and chunk retry bounds (#1808)")]
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Index admission documents the checkpoint wait and its statement deadline (#1808)")]
     public void Documentation_IndexAdmission_ShouldDistinguishWaitBoundaries()
     {
         // Arrange
         string dialect = Regex.Replace(ReadDialect(), @"\s+", " ");
         // Act / Assert
         dialect.ShouldNotContain("Session DDL keeps its immediate CK04014 refusal", Case.Sensitive);
-        dialect.ShouldContain("Session catalog mutations keep the immediate CK04014 refusal. Index-owner reservations (CREATE INDEX and index-backed constraints) release the catalog monitor and wait, per refusal, up to the session or engine LockTimeout (no limit at 0), then report CK04014. An ordinary build's first data-allocation refusal stays immediate. Later roots and chunk retries wait outside the apply gate, bounded only by StatementTimeout and cancellation.", Case.Sensitive);
+        dialect.ShouldContain("Catalog mutations, index-owner reservations, roots and copy chunks all wait for a pending journal checkpoint. LockTimeout applies only to lock waits. If StatementTimeout expires during checkpoint admission, SQL reports CK04014 / SQLSTATE 57014.", Case.Sensitive);
     }
 
     private static string ReadDocumentation(string project, string file, [CallerFilePath] string source = "")

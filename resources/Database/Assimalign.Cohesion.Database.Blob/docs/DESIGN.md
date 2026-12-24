@@ -14,8 +14,9 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized: those five sets' .dat/.log/.bak files,
-catalog.dat/catalog.log/catalog.bak and sql.create. The default .cohesion-temp directory is
+one holding only files of an interrupted create or drop is also recognized. Those names
+use the same five stems and the extensions .dat, .log and .bak.
+The default .cohesion-temp directory is
 recognized by name; this model has no configurable temp directory.
 .DS_Store files are recognized. Other root entries, including reparse points, are foreign.
 
@@ -88,7 +89,7 @@ because it records no admission waits. Production cancellation and writer lockin
 The preflight decodes owner-zero catalog metadata through Storage's recovered read-only view,
 including the catalog record version refusal. Chunk pages have no independent open-time format
 gate. Cache has no persisted-format open gate.
-A refusal preserves data, journals, backups, catalog files and sidecars byte for byte, including
+A refusal preserves the data, journal and backup files byte for byte, including
 committed and uncommitted crash records. Acceptance discards the probe, opens the original files
 and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
 its journal before the gate reads it. No format version or diagnostic identity changes.
@@ -210,9 +211,8 @@ index stubs dispatch only through their internal test hook until a real maintena
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
-share one critical section. Provisional and published SQL/Key-Value data file sets keep the same
-lane identity; a published database waits for an outstanding provisional catalog flush before
-flushing that catalog itself. The provisional collection path also rechecks later registrations.
+share one critical section. Provisional and published storage share a flush lane in SQL and
+KeyValuePair. The provisional collection path rechecks later registrations.
 
 Disposal continues joining every lane before storage closes. Root event 36 names each database
 and worker kind still running, once per second while disposal waits. **Open owner question:
@@ -268,14 +268,24 @@ connection rule. Aborted-transaction refusals carry `CB04001` in Diagnostics.
 The internal begin seam exercises both callers without a new
 coordinator API or visibility grant.
 
+## Create and open failures
+
+Under the [shared failure rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#create-and-open-failures),
+a failed file, storage or index operation raises `DatabaseException` with `CB06005`. The message
+names the operation to retry once the condition is resolved. If storage goes offline, create
+reports the same storage failure and open raises `DatabaseOfflineException` with `CB06002`.
+This holds whether or not a commit record was written.
+
+A malformed catalog carries `CB06006`. An I/O failure inside a catalog or index-registration
+wrapper carries `CB06005`.
+Any failure during construction takes the acquired storage offline before disposal.
+This preserves the journal without checkpointing an unfinished creation or partial recovery.
+If taking the storage offline fails, the engine leaves it open.
 
 ## Storage corruption (#1160)
 
-A StorageIOException or IOException while opening storage crosses the engine boundary as
-DatabaseException with structured CB06005 diagnostics (#1364). Open releases any acquired
-file set and publishes no database, so callers may resolve the I/O condition and retry.
-
-The process-crash harness retries that actual open only for an underlying sharing or lock
+The engine reports `CK06008` immediately for a sharing violation.
+The process-crash harness retries open only for an underlying sharing or lock
 violation (HRESULT 0x80070020/0x80070021, or the current platform's EWOULDBLOCK/EAGAIN errno:
 11 on Linux, 35 on macOS), including coded wrappers (#1713). .NET 10's Unix FileShare advisory
 lock path stores the raw errno in IOException.HResult (see .NET 10's
@@ -289,28 +299,13 @@ the thread pool and is raced against both guard and caller cancellation, includi
 that blocks synchronously or ignores its token. A detached observer consumes a late failure or
 disposes a late successful database/engine (asynchronously when supported). Mid-open regressions
 hold both synchronous and asynchronous opens past cancellation and verify late disposal. Other
-I/O, corruption, permission and mixed aggregate failures propagate immediately. Engine open
-behavior and CB06005 are unchanged; a held-file regression proves refusal before release and
+I/O, corruption, permission and mixed aggregate failures propagate immediately.
+A held-file regression proves refusal before release and
 successful retry after release, while a persistent-failure test pins timeout diagnostics.
 
-
-Storage corruption is `CK06003` (#1160). The engine translates a
-`StorageCorruptionException` into `DatabaseCorruptionException`, retaining the storage
-cause and page id, naming the database and page, and advising restoration from a verified
-backup. Its structured diagnostic crosses the existing wire execution-failure path; a
-failed read never becomes an absent row, document, node, key or blob. Legitimate slot
-reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 5
-reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
-
-Corruption translation searches coded inner exceptions and every aggregate branch with
-`StorageCorruptionException.Find`; an existing `DatabaseCorruptionException` is retained.
-This applies to read/statement and transaction failures as well as synchronous and deferred
-create/open failures. A refused open retains any existing model diagnostics in addition to the
-outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
-(`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph sends the cause diagnostics after
-the transaction diagnostic. Source offsets belong only to the original failed statement.
+The [root corruption rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#storage-corruption-1160)
+preserve the original cause and page context. A reclaimed slot reads as absent.
+On create or open, a storage corruption report also carries `CB06004` for unrecoverable files.
 
 ## Wire contract ownership
 
@@ -319,11 +314,19 @@ the transaction diagnostic. Source offsets belong only to the original failed st
 
 ## Model component boundaries
 
-Catalog, Storage and the empty Security satellite projects are consolidated into Assimalign.Cohesion.Database.Blob. The Catalog component is internal. Public Storage types live under `src/Storage/` in the `Assimalign.Cohesion.Database.Blob.Storage` namespace. Internal component types live under src/Internal/Catalog and src/Internal/Storage and declare Assimalign.Cohesion.Database.Blob.Internal.
+The engine's catalog and storage components are internal. Both `src/Internal/Catalog/`
+and `src/Internal/Storage/` use the `Assimalign.Cohesion.Database.Blob.Internal` namespace.
 
-Engine-owned storage strategies, row/entry codecs and catalog-aware persistence glue live in src/Internal/Engine/Storage; the architecture test enforces strategy placement there. TransactionRecordSpace implementations and physical location-packing helpers belong to the Storage layer (src/Internal/Storage, or nested within a public Storage type); adapter placement is also enforced. This refines the original fold folder map without changing namespaces, members or behavior.
+The architecture test checks that the engine keeps storage strategies, codecs and
+catalog-aware persistence in `src/Internal/Engine/Storage/`. Transaction record spaces
+and helpers for packing physical locations belong to `src/Internal/Storage/`.
 
-The dependency direction remains engine → Catalog → Storage → shared kernel. Storage-folder types must reference neither Catalog-folder nor engine types; Catalog-folder types must reference no engine types. The build exports the actual compiler inputs, and this model's architecture test recompiles them with Roslyn and checks resolved type/member symbols by their declaring source folders, including partial and generated types. Referenced types also pass a per-layer containing-assembly allowlist seeded from the retired satellite csprojs at a64426436: Storage permits shared Storage, Transactions, Indexing and the actual BCL reference pack; Catalog additionally permits the area root and Types. Engine code is unrestricted. See the area README for the common placement and assembly rules. Build-generated resource accessors and assembly metadata are shared infrastructure, outside the three layers. No new shipped-assembly visibility grant, wire or disk format, diagnostic code, or behavior is introduced.
+The dependency direction is engine → catalog → storage → shared kernel. Storage cannot
+reference the catalog or the engine. The catalog cannot reference the engine. The architecture
+test uses Roslyn to resolve references against the compiler inputs, including partial and
+generated types. It checks source folders and the assembly rules in the
+[area README](../../README.md). Generated resource accessors and assembly metadata are
+shared infrastructure.
 
 
 ## String comparison and collation (#1025)
@@ -337,10 +340,9 @@ content; configurable blob-name collation is deferred.
 
 ## Composition and lifetime
 
-The engine owns one Blob.Storage file set, one TransactionCoordinator, and one Blob.Catalog
-per logical database. Metadata and content share the same data file and journal. This differs
-from Key-Value's separate catalog file because a blob's head pointer must have the same commit
-decision as its chunk chain. All paging, CRC checks, page allocation, WAL records, recovery,
+The engine owns one `BlobStorage` file set, one `TransactionCoordinator` and one `BlobCatalog`
+per logical database. Metadata and content share the same data file and journal so a blob’s
+head pointer and its chunk chain commit together. All paging, CRC checks, page allocation, WAL records, recovery,
 transaction coordination, locks, and version reclamation come from the shared kernels.
 
 The model client depends on the Blob.Protocol-owned message family and the shared connection client;
@@ -496,10 +498,8 @@ File-backed databases use `<RootPath>/<storage name>/blob.dat`, `blob.log`, and 
 where the storage name is the invariant lower case of the database's name (#1392). Database names
 compare ignoring case, so every spelling of a name reaches that one directory on every OS: on Linux
 an open of `SALES` finds `sales`, a create of `SALES` after `sales` is refused as existing, and a
-drop of `SALES` drops `sales`. Before #1392 the engine scanned the root for a directory whose name
-matched ignoring case, which cost a scan per open and was ambiguous when `sales` and `Sales` both
-existed on a case-sensitive file system; now the directory is a pure function of the name
-(`DatabaseFileNames`, shared with every model; the area design, §3.3, has the reasoning). A name
+drop of `SALES` drops `sales`. Every model uses the same mapping in
+`DatabaseFileNames` (see §3.3 of the area design). A name
 follows the area's one rule, with the same verdict on every OS: 1 to 128 ASCII letters, digits,
 `_`, `-` and `.`; no leading, trailing or doubled dot; no Windows device name before the first
 dot. Database enumeration includes persisted databases and opens them through recovery; health
@@ -507,9 +507,9 @@ uses the non-opening OpenDatabases snapshot described below. Enumeration takes
 each directory that is a lower-case valid name holding `blob.dat`, so it skips a case-variant
 directory made outside the engine (outside the contract: on Windows and macOS the file system
 resolves an open's lower-case path to it). An open needs `blob.dat` too, so a directory without it,
-left by an interrupted create or drop, is not found; a create refuses it with a message that names
-the leftover, and a drop removes it. `TryGetDatabase` is a lookup, so a name that breaks the rule is
-not found rather than refused. A database reports the spelling its storage header kept from
+left by an interrupted create or drop, receives a coded `DatabaseNotFoundException`. Only a
+declared create can retry in an empty directory. An explicit drop removes the directory.
+`TryGetDatabase` returns false when a name breaks the rule. A database reports the spelling its storage header kept from
 its create, whatever spelling opened or listed it. In memory the engine's `DatabaseMemoryFiles`
 keys the file set by the same storage name. `BlobDatabaseNameTests` pins each case in memory and on
 disk, asserting the exact directory names it leaves with ordinal comparison.
@@ -528,6 +528,11 @@ Unhealthy component from DatabaseEngine.FailedOpens, including when GetDatabases
 it. Successful open/create/drop, absence or engine disposal clears that failure record (#1790).
 OpenDatabases retains offline open instances and excludes closing ones.
 
+After startup version negotiation, a disposed engine or engine-wide failure gets
+`Unavailable` first. The server then checks the shared `DatabaseFileNames` rule before
+authentication. An invalid name gets `DatabaseNotFound` with the same reason as
+`AddDatabase` and the SDK.
+
 ### Interrupted creation (#1421)
 
 Missing journals and backups are refused with CB06004 in DatabaseException.Diagnostics,
@@ -537,10 +542,17 @@ lost acknowledged commits. No sidecar is silently recreated, even beside an empt
 database. Preserve ambiguous files and restore a complete backup. This follows Neo4j's
 missing-log refusal (community/configuration/src/main/java/org/neo4j/configuration/GraphDatabaseSettings.java:697-698;
 community/kernel/src/main/java/org/neo4j/kernel/recovery/Recovery.java:1146-1153).
-Drop explicitly deletes the data file before recursively removing the remaining files.
-A file no larger than one page is incomplete creation: create flushes two pages before returning.
-Its refusal names DropDatabaseAsync followed by CreateDatabaseAsync, which can complete. A partial
-final data page proceeds through WAL recovery. Recovery may leave an uncommitted extension torn
+Before any header slot verifies, only a declared create can start over, subject to
+the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create).
+Explicit open and create name `DropDatabaseAsync` then `CreateDatabaseAsync`.
+With surviving sidecar bytes and no data file, finish a known drop or preserve all
+files and restore the complete set from backup. A clean-close journal beside a
+truncated header also requires preservation.
+
+See [file ownership](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership)
+for open conflicts, unrelated entries and the behavior when exclusive locks are unavailable.
+
+A partial final data page proceeds through WAL recovery. Recovery may leave an uncommitted extension torn
 at the tail; storage ignores that tail and overwrites it at the next allocation, preserving all
 committed data. Only corruption is classified as unrecoverable damage. Transient storage I/O
 failures, including a full pinned buffer pool, ask callers to retry open after the condition is
@@ -562,9 +574,7 @@ flowchart TD
     Reader["Reader snapshot"] --> Old
 ```
 
-The authoritative byte layouts are documented in
-[Blob.Storage DESIGN](DESIGN.md#storage-component) and
-[Blob.Catalog DESIGN](DESIGN.md#catalog-component).
+The [storage](#storage-component) and [catalog](#catalog-component) sections specify the byte layouts.
 Both use kernel slotted pages and a 16-byte prefix: little-endian UInt64 writer at offset 0
 and UInt64 deleter at offset 8. The record kind at offset 16 distinguishes container metadata
 (1), blob metadata (2), and chunks (3). Metadata uses owner-zero pages; content uses nonzero
@@ -1011,8 +1021,7 @@ no lock is held across callbacks or transport I/O. Soft stop permits the gracefu
 retains that notice after authentication, even before the ready loop begins.
 Capacity refusals follow the same rule without creating a session. They enter the rejection
 registry before I/O, and Stop joins them after joining the accept loop. Every resource release is
-attempted even when an earlier disposal fails. This Database-side close rule unblocks #1087;
-Connections.Tcp's transport disposal contract remains #1086.
+attempted even when an earlier disposal fails.
 
 TerminalDrainLinger defaults to two seconds and begins after output completion, including for
 capacity refusals. It bounds only the peer-close wait; ShutdownDrainTimeout remains the outer
@@ -1186,8 +1195,8 @@ off, `src/backend/storage/file/fd.c:3966-3987`), scoped to the database.
   `DatabaseOfflineException`, code `CB06002`, carrying the storage's `StorageOfflineException`.
 - `BlobDatabaseServer` answers an operation on an existing session, and a handshake for the
   database, with `Unavailable` and the coded message.
-- A storage bracket whose commit record was written before its flush failed is reported as
-  unconfirmed, never refused (`StorageOfflineException.CommitRecordWritten`).
+- An operation on the published database whose bracket wrote a commit record before
+  its flush failed is reported as unconfirmed (`StorageOfflineException.CommitRecordWritten`).
 - The engine stays `Running`; `BlobDatabaseEngine.OfflineDatabases` names the database, and
   `Database.Hosting` reports the application unhealthy while it is listed.
 - The workers skip the database; closing its sessions, transactions and streams writes nothing.
@@ -1388,7 +1397,7 @@ The engine, database, session and transaction are sealed leaves of the root base
   records a checkpoint failure for a database whose page writes fail, closes it with a rolled-back
   transaction's undo deferred behind a bracket that holds every page, and asserts that the
   checkpointer's failure ends and the engine runs again (without the skip it stayed `Faulted` for
-  the test's 30 seconds). The wire server and Studio run the session's operations.
+  the test's 30 seconds). The wire server runs the session's operations.
 - **Typed surface without casts.** The engine re-exposes `CreateDatabaseAsync`,
   `OpenDatabaseAsync` and `GetDatabasesAsync` typed (`BlobDatabase`) with `new` members over the
   base's public members; a database re-exposes its `Engine` and `CreateSessionAsync`
@@ -1475,8 +1484,9 @@ transaction; after rollback the in-process session remains usable. Blob sends Di
 
 | Code | Meaning |
 | --- | --- |
-| `CB06004` | Missing or unrecoverable database files; preserve files and restore the complete file set from backup |
-| `CB06005` | Storage operation failure (including I/O); original cause retained |
+| `CB06002` | Storage went offline during open or while the database was in use |
+| `CB06004` | Unfinished creation or missing or unrecoverable database files. Follow the remedy in the diagnostic. |
+| `CB06005` | Storage operation failure, including denied access, an ordinary index failure during create or open, or storage going offline during creation |
 | `CB06006` | Malformed or unsupported catalog/index metadata |
 | `CB02007` | Upload stream is failed or its transaction is no longer active |
 
@@ -1499,7 +1509,7 @@ four servers.
 | 15 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -1527,10 +1537,10 @@ engine's or the database's state), `ExchangeFailed`, or `Unknown` (an out-of-mem
 which the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that
 is not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` an engine that refuses
-every database, a database a failing worker refuses (owner decision 42) and an offline database
-(#1243). An engine refusal counts alongside `SessionRejected` at accept or `HandshakeRefused`
-at handshake. A database refusal at handshake counts alongside `HandshakeRefused`.
-Each refusal event shares one interval across its phases.
+every database, a database a failing worker refuses (owner decision 42), or a database that
+cannot open or is offline (#1243). An engine refusal counts alongside `SessionRejected` at accept
+or `HandshakeRefused` at handshake. A database refusal at handshake counts alongside
+`HandshakeRefused`. Each refusal event shares one interval across its phases.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`
@@ -1631,9 +1641,8 @@ The Catalog component is internal to `Assimalign.Cohesion.Database.Blob` and liv
 ### Catalog: Blob catalog design
 
 The catalog keeps container definitions and blob properties as first-class versioned records.
-It shares one Blob.Storage file set and one TransactionCoordinator with the content chains.
-This gives metadata and content a single commit decision, including after a crash. There is
-no independent catalog transaction and no separate catalog journal.
+It shares one `BlobStorage` file set and one TransactionCoordinator with the content chains.
+This gives metadata and content a single commit decision, including after a crash.
 
 The catalog and storage components live in `Database.Blob`. Arrows below show their
 internal dependencies and references to shared kernel packages.
@@ -1649,7 +1658,7 @@ flowchart LR
 | Component or package | Role |
 | --- | --- |
 | `src/Internal/Catalog/` in `Database.Blob` | Metadata format, directory, snapshot selection |
-| `src/Storage/` in `Database.Blob` | Metadata record access and chunk storage |
+| `src/Internal/Storage/` in `Database.Blob` | Metadata record access and chunk storage |
 | `Assimalign.Cohesion.Database.Transactions` | Shared coordinator, snapshots, undo and purge ledger |
 | `Assimalign.Cohesion.Database.Storage` | Pages, page CRC, storage brackets and journal |
 | `Assimalign.Cohesion.Database` | Shared object ownership vocabulary |
@@ -1710,7 +1719,7 @@ same principles as PostgreSQL's single-visible-version chain rule
 At open, the catalog scans only owner-zero metadata pages into a directory from ordinal
 container names and `(container identity, blob name)` pairs to version locations. Chunk pages
 have nonzero owners. Listing consults this directory and rereads candidate metadata through
-Blob.Storage; it never scans chunk content. Each reread takes the kernel page path, including
+`BlobStorage`. It never scans chunk content. Each reread takes the kernel page path, including
 CRC validation. Candidate writer stamps and logical identities must still match, so reclaimed
 slots or pages cannot make stale directory entries address a different record.
 Lookups discard reclaimed references and remove directory keys whose final reference has been
@@ -1773,7 +1782,7 @@ Identities cannot be empty. All fields below occur sequentially starting at offs
 | Created time | Signed 64-bit UTC ticks since 0001-01-01, then signed 16-bit offset minutes |
 | Modified time | Same 10-byte encoding as created time |
 | Content checksum | Unsigned 32-bit CRC-32C |
-| Head location | Unsigned 64-bit packed chunk record reference, as defined by Blob.Storage |
+| Head location | Unsigned 64-bit packed chunk record reference, as defined by `BlobStorage` |
 
 A head of zero is valid exactly when content length is zero. There is no trailing padding or
 extension area. Unknown versions, kinds, invalid ownership, truncated fields, or trailing bytes
@@ -1781,7 +1790,7 @@ raise `BlobCatalogException`. Kernel corruption and I/O errors remain kernel err
 never interpreted as absent metadata. Individual metadata records must fit one kernel page;
 the content they reference has no corresponding one-page limit.
 
-The [Blob.Storage design](DESIGN.md#storage-component)
+The [storage design](DESIGN.md#storage-component)
 defines location packing and the separate chunk record format. The Blob engine preserves the
 original created time across replacements and enforces `DROP CONTAINER` ownership restrictions.
 The catalog intentionally has no provisioning, hosting, wire protocol, or security policy.
@@ -1798,7 +1807,8 @@ Serialization uses explicit BCL primitives with no reflection or generated runti
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Blob`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Blob storage design
 
@@ -1951,10 +1961,6 @@ Container ownership, listing, security, transport, and schema provisioning are
 outside this component.
 
 
-## Public assembly identity changes
-
-`BlobContentReference` and `BlobStorage` moved from the Storage assembly to `Assimalign.Cohesion.Database.Blob` and kept their `Assimalign.Cohesion.Database.Blob.Storage` namespace. The move preserved their members, diagnostics and serialized representations. Consumers must reference the model assembly and recompile because the satellite supplied no type forwarders. The catalog types are internal to the model. Empty Security (and Cache Catalog/Storage) projects had no public types.
-
 ## Checkpoint progress observations (#1284)
 
 The checkpoint lane rechecks the storage's due predicate after dispatch. A foreground holder
@@ -2024,19 +2030,9 @@ still snapshots every value before validation and owns the transferred listener 
 Server creation validates timer and session limits before checking for a configured listener.
 No public Database interface is added; the count remains five.
 
-Database.Tcp replaces Database.Sql.Tcp. Its root-namespace extension
-Listen<TOptions>(this TOptions options, Uri endpoint) where TOptions : DatabaseServerOptions
-returns that same concrete options instance. AddServer(configure) and AddServer(factory) retain
-their existing ownership rules. Engines still reference generic Connections, never the TCP
-integration. App.Database publicly carries Database.Tcp; Connections.Tcp stays runtime-private.
-Consumer source migrates its package reference and imports Assimalign.Cohesion.Database.
-
-Binding preserves the previous SQL helper: Uri.IdnHost, literal IPv4/IPv6, localhost -> IPv4
-loopback, wildcard -> Any; DNS names are refused synchronously with CK07101. Endpoint URIs
-must be absolute, have a host and explicit positive port, and have no user information, query or
-fragment. Port zero remains invalid for a resolved endpoint URI; transport-level ephemeral binds
-remain available through the generic listener option. The old Sql.Tcp design's port-zero claim
-was inconsistent with Uri.ThrowIfNotEndpoint and is not carried forward.
+Both [Database.Tcp listener methods](../../Assimalign.Cohesion.Database.Tcp/docs/DESIGN.md#listener-composition)
+return the same concrete options instance. The application selects plain TCP or TLS.
+The engine uses the generic connection contracts.
 
 Missing Listener, invalid MaxSessions and invalid timers report model, engine and the exact
 option as ParamName, with kernel resx codes CK08001, CK08002 and CK08003. Existing timer

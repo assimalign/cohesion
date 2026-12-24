@@ -18,7 +18,7 @@ using static KeyValueTestHarness;
 /// <summary>
 /// The key-value engine maps every spelling of a database name to one database (#1392). Names
 /// compare ignoring case; on disk a database is the directory named for the lower case of its name,
-/// holding its data set (<c>keyvalue.*</c>) and its catalog set (<c>catalog.*</c>), so a case-variant
+/// holding its data, journal and backup (<c>keyvalue.*</c>), so a case-variant
 /// spelling finds the same files on a case-sensitive file system. Ubuntu CI failed
 /// <c>KeyValueEngineDeclarationTests.BuildAsync_DeclaredDatabaseExists_ShouldOpenItWithItsData</c>
 /// on exactly this before #1392: the declaration of <c>SALES</c> did not find <c>sales</c> and
@@ -115,19 +115,17 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         CheckDiagnostic(failure, "CK03002");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Storage open: missing physical data or catalog sets retain text and shared diagnostic")]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public void OpenStorage_AbsentFileSet_ShouldCarryPhysicalAbsenceDiagnostic(bool onDisk, bool catalog)
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Storage open: an absent storage carries the shared diagnostic")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OpenStorage_AbsentFileSet_ShouldCarryPhysicalAbsenceDiagnostic(bool onDisk)
     {
         // Arrange
         Internal.KeyValueStorageStrategy strategy = onDisk
             ? new Internal.FileSystemKeyValueStorageStrategy(_rootPath)
             : new Internal.InMemoryKeyValueStorageStrategy();
         // Act
-        var failure = Should.Throw<DatabaseException>(() => strategy.OpenStorage("absent", catalog));
+        var failure = Should.Throw<DatabaseException>(() => strategy.OpenStorage("absent"));
         // Assert
         failure.GetType().ShouldBe(typeof(DatabaseException));
         failure.InnerException.ShouldBeNull();
@@ -160,6 +158,26 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         await engine.DisposeAsync();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Create: a closed declared database is established and its files are preserved")]
+    public async Task CreateDatabaseAsync_ClosedDeclaredDatabase_ShouldRefuseWithoutChangingFilesAsync()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using var engine = await Declare("sales").BuildAsync(token);
+        var created = await engine.OpenDatabaseAsync("sales", token);
+        await created.DisposeAsync();
+        engine.TryGetDatabase("sales", out _).ShouldBeFalse();
+        var before = FormatProbeCrash.Snapshot(_rootPath);
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("sales", token));
+
+        // Assert
+        CheckDiagnostic(failure, "CK03001");
+        engine.TryGetDatabase("sales", out _).ShouldBeFalse();
+        FormatProbeCrash.AssertUnchanged(_rootPath, before);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Names: a drop of 'SALES' drops the database created as 'sales' (#1392)")]
     [InlineData(true)]
     [InlineData(false)]
@@ -174,7 +192,7 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         // Act
         await engine.DropDatabaseAsync("SALES", TestTimeout.Token());
 
-        // Assert: both file sets are gone, so the name opens nothing and creates afresh.
+        // Assert: the database files are gone, so the name opens nothing and creates afresh.
         AssertDirectories(onDisk);
         await Should.ThrowAsync<DatabaseNotFoundException>(async () => await engine.OpenDatabaseAsync("sales", TestTimeout.Token()));
         var recreated = await engine.CreateDatabaseAsync("Sales", TestTimeout.Token());
@@ -232,26 +250,18 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         (await ReadAsync(reopened)).ShouldBe("first");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Listing requires the data file set in a valid storage location")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task GetDatabaseNames_WithoutDataFileSet_ShouldOmitName(bool onDisk)
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Listing requires the data file set in a valid storage location")]
+    public async Task GetDatabaseNames_WithoutDataFileSet_ShouldOmitNameAsync()
     {
         // Arrange
         var token = TestTimeout.Token();
-        KeyValueStorageStrategy strategy = onDisk
-            ? new FileSystemKeyValueStorageStrategy(_rootPath)
-            : new InMemoryKeyValueStorageStrategy();
+        var strategy = new FileSystemKeyValueStorageStrategy(_rootPath);
         await using var engine = KeyValueDatabaseEngine.Create("names", new() { StorageStrategy = strategy });
         await engine.CreateDatabaseAsync("valid", token);
-        using (strategy.CreateStorage("orphan", catalog: true)) { }
-        if (onDisk)
-        {
-            string claim = Directory.CreateDirectory(Path.Combine(_rootPath, "claimed")).FullName;
-            await File.WriteAllTextAsync(Path.Combine(claim, "sql.create"), "COHSQLCREATE1\n", token);
-            string stray = Directory.CreateDirectory(Path.Combine(_rootPath, "Stray")).FullName;
-            await File.WriteAllBytesAsync(DatabaseFileNames.GetFiles(stray, KeyValueStorageStrategy.DataFileSet).Data, [], token);
-        }
+        string orphan = Directory.CreateDirectory(Path.Combine(_rootPath, "orphan")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(orphan, "keyvalue.log"), [], token);
+        string stray = Directory.CreateDirectory(Path.Combine(_rootPath, "Stray")).FullName;
+        await File.WriteAllBytesAsync(DatabaseFileNames.GetFiles(stray, KeyValueStorageStrategy.DataFileSet).Data, [], token);
 
         // Act
         var names = strategy.GetDatabaseNames().Select(name => name.ToString()).ToArray();
@@ -296,9 +306,9 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         var token = TestTimeout.Token();
         await using (var first = CreateEngine(onDisk: true))
         {
-            await first.CreateDatabaseAsync("legacy", token);
+            await first.CreateDatabaseAsync("refused", token);
         }
-        StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, "legacy", "keyvalue.dat"), version: 4);
+        StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, "refused", "keyvalue.dat"), version: 4);
         await using var engine = CreateEngine(onDisk: true);
         await using var databases = engine.GetDatabasesAsync(token).GetAsyncEnumerator();
 
@@ -308,7 +318,7 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         // Assert
         refusal.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
         var failure = engine.FailedOpens.ShouldHaveSingleItem();
-        failure.Name.ToString().ShouldBe("legacy");
+        failure.Name.ToString().ShouldBe("refused");
         failure.ExceptionType.ShouldBe(nameof(DatabaseException));
     }
 
@@ -337,7 +347,7 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         await engine.DisposeAsync();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Names: a database's directory is the lower case of its name and holds both file sets, as a case-sensitive file system sees them (#1392)")]
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Names: a database's directory is the lower case of its name and holds exactly the data file, journal and backup (#1392)")]
     public async Task CreateDatabaseAsync_UpperCaseName_ShouldCreateTheLowerCaseDirectory()
     {
         // Arrange
@@ -349,45 +359,44 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         // Assert: the exact entries on disk, compared ordinally.
         AssertDirectories(onDisk: true, "sales");
         Directory.EnumerateFiles(Path.Combine(_rootPath, "sales")).Select(Path.GetFileName).Order(StringComparer.Ordinal)
-            .ShouldBe(["catalog.bak", "catalog.dat", "catalog.log", "keyvalue.bak", "keyvalue.dat", "keyvalue.log"]);
+            .ShouldBe(["keyvalue.bak", "keyvalue.dat", "keyvalue.log"]);
         Directory.EnumerateFiles(_rootPath).ShouldBeEmpty();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Names: a database named 'sales.catalog' beside 'sales' keeps its own files, apart from the catalog of 'sales' (#1392)")]
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Names: a dotted name and its prefix keep independent databases (#1392)")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task CreateDatabaseAsync_NamedLikeAnotherDatabasesCatalog_ShouldKeepTheirFilesApart(bool onDisk)
+    public async Task CreateDatabaseAsync_DottedNameBesideItsPrefix_ShouldKeepTheirFilesApartAsync(bool onDisk)
     {
-        // Arrange: until #1392 the catalog of 'sales' was the storage named 'sales.catalog'.
+        // Arrange
         var engine = CreateEngine(onDisk);
         var sales = await engine.CreateDatabaseAsync("sales", TestTimeout.Token());
         await WriteAsync(sales, "sales-entry");
 
         // Act
-        var lookalike = await engine.CreateDatabaseAsync("sales.catalog", TestTimeout.Token());
+        var lookalike = await engine.CreateDatabaseAsync("sales.audit", TestTimeout.Token());
         await WriteAsync(lookalike, "lookalike-entry");
         await sales.DisposeAsync();
         engine = await CloseAsync(engine, lookalike, onDisk);
 
         // Assert: both reopen with their own entries, and a drop of one leaves the other.
-        AssertDirectories(onDisk, "sales", "sales.catalog");
+        AssertDirectories(onDisk, "sales", "sales.audit");
         (await ReadAsync(await engine.OpenDatabaseAsync("sales", TestTimeout.Token()))).ShouldBe("sales-entry");
-        (await ReadAsync(await engine.OpenDatabaseAsync("sales.catalog", TestTimeout.Token()))).ShouldBe("lookalike-entry");
+        (await ReadAsync(await engine.OpenDatabaseAsync("sales.audit", TestTimeout.Token()))).ShouldBe("lookalike-entry");
         await engine.DropDatabaseAsync("sales", TestTimeout.Token());
-        AssertDirectories(onDisk, "sales.catalog");
-        (await ReadAsync(await engine.OpenDatabaseAsync("SALES.CATALOG", TestTimeout.Token()))).ShouldBe("lookalike-entry");
+        AssertDirectories(onDisk, "sales.audit");
+        (await ReadAsync(await engine.OpenDatabaseAsync("SALES.AUDIT", TestTimeout.Token()))).ShouldBe("lookalike-entry");
         await engine.DisposeAsync();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Names: a directory without a data file is no database: an open does not find it, a create refuses it, a drop clears it (#1392)")]
     public async Task OpenDatabaseAsync_DirectoryWithoutADataFile_ShouldNotFindIt()
     {
-        // Arrange: the directory 'sales' maps to, holding only a catalog set, as an interrupted
-        // drop can leave it.
+        // Arrange: an interrupted drop can leave an empty journal without a data file.
         await using var engine = CreateEngine(onDisk: true);
         string directory = Path.Combine(_rootPath, "sales");
         Directory.CreateDirectory(directory);
-        await File.WriteAllBytesAsync(Path.Combine(directory, "catalog.dat"), [], TestTimeout.Token());
+        await File.WriteAllBytesAsync(Path.Combine(directory, "keyvalue.log"), [], TestTimeout.Token());
 
         // Act
         var open = await Should.ThrowAsync<DatabaseNotFoundException>(async () => await engine.OpenDatabaseAsync("SALES", TestTimeout.Token()));
@@ -397,13 +406,15 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         var afterDrop = Directory.EnumerateDirectories(_rootPath).ToArray();
         var created = await engine.CreateDatabaseAsync("Sales", TestTimeout.Token());
 
-        // Assert: not found, refused with the remedy and without touching the stale catalog set,
-        // then cleared by the drop.
-        open.Message.ShouldBe("Database 'SALES' does not exist.");
+        // Assert: the journal survives both refusals and is cleared by the drop.
+        CheckDiagnostic(open, "CV06106");
+        open.Message.ShouldBe("Creation of database 'SALES' did not finish. Declare it on the engine builder with AddDatabase " +
+            "so the engine finishes creation at startup, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.");
         create.ShouldNotBeOfType<DatabaseNotFoundException>();
-        CheckDiagnostic(create, "CK06004");
-        create.Message.ShouldContain("without a database in it", Case.Sensitive);
-        afterCreate.ShouldBe(["catalog.dat"]);
+        CheckDiagnostic(create, "CV06106");
+        create.Message.ShouldBe("Creation of database 'sales' did not finish. Declare it on the engine builder with AddDatabase " +
+            "so the engine finishes creation at startup, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.");
+        afterCreate.ShouldBe(["keyvalue.log"]);
         afterDrop.ShouldBeEmpty();
         created.Name.ToString().ShouldBe("Sales");
         AssertDirectories(onDisk: true, "sales");
@@ -432,10 +443,10 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
     [InlineData(true)]
     public async Task OpenDatabaseAsync_PartialDrop_ShouldNeverReopen(bool populated)
     {
-        // Arrange: all 63 nonempty subsets, including the legacy sidecar-first deletion states.
-        string[] names = ["keyvalue.dat", "keyvalue.log", "keyvalue.bak", "catalog.dat", "catalog.log", "catalog.bak"];
+        // Arrange: remove each nonempty subset of the database files.
+        string[] names = ["keyvalue.dat", "keyvalue.log", "keyvalue.bak"];
         int refused = 0;
-        for (int removed = 1; removed < 64; removed++)
+        for (int removed = 1; removed < (1 << names.Length); removed++)
         {
             string name = "drop" + removed;
             await using (var first = CreateEngine(onDisk: true))
@@ -459,7 +470,7 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
             foreach (var file in before) { File.ReadAllBytes(Path.Combine(directory, file.Key!)).ShouldBe(file.Value); }
             refused++;
         }
-        refused.ShouldBe(63);
+        refused.ShouldBe(7);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Names: refused create open and drop preserve a sibling directory and every database file (#1219)")]

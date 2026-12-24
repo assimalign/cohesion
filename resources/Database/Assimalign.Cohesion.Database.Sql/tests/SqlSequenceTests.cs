@@ -11,7 +11,6 @@ using Xunit;
 using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
@@ -263,7 +262,7 @@ public sealed class SqlSequenceTests
         catalog.AllocateSequence(recreated).ShouldBe(1);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Sequence: reservation faults release the catalog monitor and never return an uncovered value")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Sequence: reservation faults release the catalog writer monitor and never return an uncovered value")]
     [InlineData(false, false)][InlineData(true, false)][InlineData(false, true)][InlineData(true, true)]
     public async Task AllocateSequence_ReservationHookThrows_ShouldReleaseAndRecover(bool afterCommit, bool identity)
     {
@@ -386,8 +385,8 @@ public sealed class SqlSequenceTests
         var catalog = database.Catalog;
         var sequence = await catalog.CreateSequenceAsync("dbo", "s", new());
         int pending = 0;
-        database.CatalogStorage.OnCommitPending = () =>
-        { database.CatalogStorage.FlushPendingCommits(); pending++; throw new NotSupportedException("Injected reservation wait failure."); };
+        SqlTestCatalog.Storage(database).OnCommitPending = () =>
+        { SqlTestCatalog.Storage(database).FlushPendingCommits(); pending++; throw new NotSupportedException("Injected reservation wait failure."); };
 
         // Act / Assert
         Should.Throw<StorageOfflineException>(() => catalog.AllocateSequence(sequence));
@@ -430,7 +429,7 @@ public sealed class SqlSequenceTests
             catalog.AllocateSequence(sequence).ShouldBe(34);
             using (var recorder = strategy.RecordCrashPoints())
             {
-                database.CatalogStorage.Checkpoint();
+                database.Coordinator.Checkpoint(CancellationToken.None);
                 phases.Add((recorder, 34, "partly issued checkpoint"));
             }
             using (var recorder = strategy.RecordCrashPoints())
@@ -485,7 +484,7 @@ public sealed class SqlSequenceTests
             {
                 entering.Signal();
                 // Every session must finish catalog-dependent planning before the
-                // first allocator holds the catalog monitor at reservation commit.
+                // first allocator holds _writer at reservation commit.
                 entering.Wait(timeout.Token);
             }
         };

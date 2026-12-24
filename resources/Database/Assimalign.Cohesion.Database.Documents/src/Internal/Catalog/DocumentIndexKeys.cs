@@ -8,7 +8,6 @@ using System.Text.Json;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;
 
-using Assimalign.Cohesion.Database.Documents.Catalog;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 

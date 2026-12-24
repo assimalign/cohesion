@@ -8,7 +8,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
@@ -145,7 +144,7 @@ public sealed partial class SqlFunctionPublicationTests
         database.Catalog.FunctionInvalidated += changed.Add;
 
         // Act
-        using (var fault = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1, databaseName: "db", catalog: true))
+        using (var fault = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1, databaseName: "db"))
         {
             await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(() =>
                 ExecuteAsync(session, "CREATE OR REPLACE FUNCTION advance(p INT) RETURNS INT IMMUTABLE RETURN p + 3"));

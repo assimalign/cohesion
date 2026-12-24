@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Assimalign.Cohesion.Database.Graph.Language;
+
 using Assimalign.Cohesion.Database.Graph.Internal;
-using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph;
 
@@ -64,9 +66,12 @@ public sealed class GraphQueryRequest : GraphRequest
     /// expressions or predicates, so the same text parses on a thread with more stack.
     /// </exception>
     public static GraphQueryRequest FromGql(string gql, IReadOnlyDictionary<string, object?>? parameters = null)
+        => FromGql(null, gql, parameters);
+
+    internal static GraphQueryRequest FromGql(QueryParserOptions? options, string gql, IReadOnlyDictionary<string, object?>? parameters)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gql);
-        var statement = (GqlQueryStatement)new GqlQueryParser(allowCustomFunctions: true).Parse(gql);
+        var statement = (GqlQueryStatement)new GqlQueryParser(allowCustomFunctions: true, options).Parse(gql);
         var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         if (error is not null)
         {

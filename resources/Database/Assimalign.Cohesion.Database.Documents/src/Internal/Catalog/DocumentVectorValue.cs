@@ -2,7 +2,6 @@ using System;
 using System.Text.Json;
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;
 

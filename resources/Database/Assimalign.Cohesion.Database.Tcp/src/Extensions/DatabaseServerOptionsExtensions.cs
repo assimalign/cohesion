@@ -1,5 +1,6 @@
 using System;
 
+using Assimalign.Cohesion.Connections.Security;
 using Assimalign.Cohesion.Database.Internal;
 
 namespace Assimalign.Cohesion.Database;
@@ -21,7 +22,7 @@ public static partial class DatabaseServerOptionsExtensions
         /// </exception>
         /// <exception cref="ArgumentException">Thrown when <paramref name="endpoint"/> is not an endpoint URI.</exception>
         /// <exception cref="InvalidOperationException">
-        /// Thrown when the endpoint host is not a literal IP address, <c>localhost</c>, or a wildcard.
+        /// Thrown when the endpoint host is not a literal IP address or <c>localhost</c>.
         /// </exception>
         /// <remarks>
         /// The socket-facing host uses <see cref="Uri.IdnHost"/> by convention, which removes IPv6
@@ -33,6 +34,45 @@ public static partial class DatabaseServerOptionsExtensions
             Uri.ThrowIfNotEndpoint(endpoint);
 
             options.Listener = DatabaseTcpEndpoint.CreateListener(endpoint);
+            return options;
+        }
+
+        /// <summary>
+        /// Configures the server to accept TLS connections on a resolved TCP endpoint.
+        /// </summary>
+        /// <param name="endpoint">The resolved database endpoint.</param>
+        /// <param name="tlsOptions">The server certificate and TLS handshake policy.</param>
+        /// <returns>The same <paramref name="options"/> instance.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/>, <paramref name="endpoint"/> or <paramref name="tlsOptions"/> is null.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// The URI is not an endpoint or the TLS options supply no server certificate (CK07104).
+        /// </exception>
+        /// <exception cref="InvalidOperationException">
+        /// The host is not a literal IP address or <c>localhost</c>.
+        /// </exception>
+        /// <remarks>
+        /// Clients must also use TLS. <see cref="TlsServerOptions.HandshakeTimeout"/> and
+        /// <see cref="TlsServerOptions.MaxConcurrentHandshakes"/> limit the TLS handshake.
+        /// <see cref="DatabaseServerOptions.AuthenticationTimeout"/> and
+        /// <see cref="DatabaseServerOptions.MaxSessions"/> apply only after it succeeds.
+        /// TLS does not establish a database principal. Outside loopback, set
+        /// <see cref="DatabaseServerOptions.Authenticator"/> explicitly. The TLS options
+        /// validate any requested client certificate. The authenticator does not receive it.
+        /// </remarks>
+        public TOptions Listen(Uri endpoint, TlsServerOptions tlsOptions)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            Uri.ThrowIfNotEndpoint(endpoint);
+            ArgumentNullException.ThrowIfNull(tlsOptions);
+            if (tlsOptions.AuthenticationOptions is null or
+                { ServerCertificate: null, ServerCertificateContext: null, ServerCertificateSelectionCallback: null })
+            {
+                throw new ArgumentException(ErrorMessages.ServerCertificateRequired, nameof(tlsOptions));
+            }
+
+            options.Listener = DatabaseTcpEndpoint.CreateListener(endpoint).UseTls(tlsOptions);
             return options;
         }
     }

@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Internal;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -23,12 +22,10 @@ internal sealed partial class SqlPlanExecutor
     internal static Action<StorageTransaction>? IndexBuildBracketOpened { get; set; }
 
     private async Task BuildIndexAsync(SqlCatalogTable table, IndexDefinition definition,
-        int[] ordinals, SqlStatementContext statement, Action created, CancellationToken cancellationToken, SqlCatalogIndex? metadata = null,
-        bool retryRootAdmission = false)
+        int[] ordinals, SqlStatementContext statement, Action created, CancellationToken cancellationToken, SqlCatalogIndex? metadata = null)
     {
-        ulong eventOwner = await WithCatalogCheckpointAdmissionAsync(
-            () => _catalog.ReserveIndexTreeOwner(table.ObjectId, cancellationToken), statement, cancellationToken).ConfigureAwait(false);
-        bool buildSucceeded = false;
+        ulong eventOwner = await _catalog.ReserveIndexTreeOwnerAsync(table.ObjectId, cancellationToken).ConfigureAwait(false);
+        bool registered = false;
         try
         {
             _catalog.BeginIndexBuild(eventOwner);
@@ -40,35 +37,32 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var row in ScanVersions(table, cancellationToken)) { total++; }
             }
             statement.ProvisioningProgress?.Invoke(0, total);
-            long journalStart = 0;
-            // B-tree brackets share a data durability wait before catalog publication.
-            bool waitPerBracket = definition.Kind == IndexKind.Posting;
+            // Publication confirms the root and every build bracket in journal order.
+            // The reservation covers an abandoned tree until that commit.
             PostingIndex? posting = null;
-            var index = await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction,
+            var index = await statement.Coordinator.ApplyStatementAsync(statement.Transaction,
                 async bracket =>
                 {
                     IndexBuildBracketOpened?.Invoke(bracket);
-                    journalStart = _storage.JournalLength - 38;
                     if (definition.Kind == IndexKind.Posting)
                     {
                         posting = await _indexManager.CreatePostingAsync(statement.Transaction, table.ObjectId, eventOwner,
                             definition, cancellationToken).ConfigureAwait(false);
                     }
                     var createdIndex = posting is not null ? null
-                        : await _indexManager.CreateIndexAsync(statement.Transaction, table.ObjectId, definition, cancellationToken, eventOwner).ConfigureAwait(false);
+                        : await _indexManager.CreateIndexAsync(statement.Transaction, table.ObjectId, eventOwner, definition, cancellationToken).ConfigureAwait(false);
                     // Track registration before the bracket's commit can fail.
                     created();
+                    registered = true;
                     IndexBuildBoundary?.Invoke("root-before-commit", 0, _storage.JournalLength);
                     return createdIndex;
                 },
-                durable: waitPerBracket, cancellationToken, waitForAdmission: false), false, statement, cancellationToken,
-                retryIndexAdmission: retryRootAdmission).ConfigureAwait(false);
+                durable: false, cancellationToken).ConfigureAwait(false);
+            _storage.ConfirmPendingCommits();
             IndexBuildBoundary?.Invoke("root-committed", 0, _storage.JournalLength);
-            await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
             if (posting is not null)
             {
                 await BuildPostingsAsync(table, metadata!, posting, ordinals, statement, cancellationToken).ConfigureAwait(false);
-                buildSucceeded = true;
                 return;
             }
             long processed = 0;
@@ -80,10 +74,9 @@ internal sealed partial class SqlPlanExecutor
             {
                 var included = metadata?.Predicate is null ? batch : batch.Where(version => MatchesIndex(table, metadata, version.Values, cancellationToken: cancellationToken, record: false)).ToArray();
                 IndexBuildBoundary?.Invoke("chunk-start", batch.Length, _storage.JournalLength);
-                await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
+                await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
                 {
                     IndexBuildBracketOpened?.Invoke(bracket);
-                    journalStart = _storage.JournalLength - 38;
                     foreach (var version in included)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -93,10 +86,9 @@ internal sealed partial class SqlPlanExecutor
                     }
                     IndexBuildBoundary?.Invoke("chunk-before-commit", included.Length, _storage.JournalLength);
                     return true;
-                }, durable: waitPerBracket, cancellationToken, waitForAdmission: false), false, statement, cancellationToken,
-                    retryIndexAdmission: true).ConfigureAwait(false);
+                }, durable: false, cancellationToken).ConfigureAwait(false);
+                _storage.ConfirmPendingCommits();
                 IndexBuildBoundary?.Invoke("chunk-committed", batch.Length, _storage.JournalLength);
-                await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
                 processed += batch.Length;
                 statement.ProvisioningProgress?.Invoke(processed, Math.Max(processed, total));
             }, _ => default, cancellationToken,
@@ -109,23 +101,13 @@ internal sealed partial class SqlPlanExecutor
             await ValidateBuiltUniqueIndexAsync(table, index!, statement, cancellationToken,
                 metadata is not null && (metadata.Predicate is not null || statement.ProvisioningProgress is null) ? ordinals : null,
                 metadata?.Predicate is not null).ConfigureAwait(false);
-            if (!waitPerBracket)
-            {
-                // The catalog has a separate journal. Cover the root (even for an
-                // empty table) and every chunk before publication can be appended.
-                try { _storage.ConfirmDdlCommit(_storage.WriteAheadJournal.LastLsn); }
-                catch (StorageOfflineException offline)
-                {
-                    throw DatabaseTransactionCommitUnconfirmedException.Create(SqlDatabase.OfflineCode, statement.DatabaseName, offline);
-                }
-            }
             statement.ProvisioningProgress?.Invoke(processed, processed);
-            buildSucceeded = true;
         }
         finally
         {
-            if (!buildSucceeded) { _catalog.EndIndexBuild(eventOwner, false); }
-            if (!buildSucceeded) { _catalog.AbandonTableAs(eventOwner); }
+            // After registration the caller detaches and abandons on failure.
+            // Before it, even a canceled apply leaves a durable intent to reclaim.
+            if (!registered) { _catalog.AbandonTableAs(eventOwner); }
         }
     }
 

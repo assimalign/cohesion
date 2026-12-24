@@ -9,8 +9,8 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -120,8 +120,9 @@ public sealed class SqlOnUpdateTests : IDisposable
     [InlineData("SET DEFAULT", SqlCatalogReferentialAction.SetDefault)]
     [InlineData("RESTRICT", SqlCatalogReferentialAction.Restrict)]
     [InlineData("NO ACTION", SqlCatalogReferentialAction.NoAction)]
-    public async Task OpenAsync_CatalogAction_ShouldRetainMetadata(string action, SqlCatalogReferentialAction expected)
+    public async Task OpenAsync_CatalogAction_ShouldRetainMetadata(string action, object value)
     {
+        var expected = (SqlCatalogReferentialAction)value;
         // Arrange
         await using (var engine = CreateEngine())
         {
@@ -185,11 +186,11 @@ public sealed class SqlOnUpdateTests : IDisposable
             await ExecuteAsync(session, "CREATE TABLE c(pid INT REFERENCES p(id))");
             await database.Catalog.SetRecordSpaceFormatVersionAsync(29, CancellationToken.None);
         }
-        using (var storage = new FileSystemSqlStorageStrategy(_rootPath).OpenStorage("app", catalog: true))
+        using (var storage = SqlTestCatalog.OpenStorage(new FileSystemSqlStorageStrategy(_rootPath), "app"))
         {
             (Assimalign.Cohesion.Database.Storage.PageId PageId, int SlotIndex)? location = null;
             long objectId = 0;
-            using (var iterator = storage.GetUnitIterator())
+            using (var iterator = SqlTestCatalog.Scan(storage))
             {
                 while (iterator.MoveNext())
                 {
@@ -217,7 +218,7 @@ public sealed class SqlOnUpdateTests : IDisposable
                 .AppendInt32(-1).AppendInt32(0).AppendNull().AppendInt32(0).AppendInt32(0)
                 .AppendBoolean(false).AppendNull().AppendBoolean(false);
             using var transaction = storage.BeginTransaction();
-            storage.UpdateRow(transaction, target.PageId, target.SlotIndex, old.ToArray());
+            SqlTestCatalog.Update(storage, transaction, target.PageId, target.SlotIndex, old.ToArray());
             transaction.Commit();
         }
         var before = Directory.GetFiles(_rootPath, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);

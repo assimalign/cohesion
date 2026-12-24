@@ -19,7 +19,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Copy pending pages remain charged until a checkpoint (#1778)")]
     public async Task ExecuteAsync_UncheckpointedCopyBrackets_ShouldRetainEveryAllocatedPage()
     {
-        // Arrange: keep the whole rewrite below the forced checkpoint threshold.
+        // Arrange: disable size and interval checkpoints during the rewrite.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var builder = Builder(new());
         builder.Options.CheckpointJournalSize = 0;
@@ -34,7 +34,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             database.Coordinator.Checkpoint(guard.Token);
             var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, guard.Token);
             var statement = new SqlStatementContext(transaction, database.Coordinator, provisioningSchema: "typed",
-                provisioningProgress: (_, _) => { }, checkpointCopy: true);
+                provisioningProgress: (_, _) => { });
             long start = database.TableReclamation.CaptureAllocationCount();
             long free = database.DataStorage.FreeSpaceMap.FreePageCount;
             long pages = database.DataStorage.PageManager.PageCount;
@@ -43,7 +43,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             using var events = new EventSourceRecorder(EventSource.GetSources().Single(value => value.Name == "Assimalign.Cohesion.Database.Storage"), EventLevel.Informational);
             SqlPlanExecutor.RewriteStage = (stage, _) =>
             {
-                if (stage != "CopyCommitted") { return; }
+                if (stage != "Copied") { return; }
                 long growth = database.DataStorage.PageManager.PageCount - pages;
                 samples.Add((growth + free - database.DataStorage.FreeSpaceMap.FreePageCount,
                     database.TableReclamation.CaptureAllocationCount() - start));

@@ -155,7 +155,7 @@ imported by the base `Sdk.targets`, so every chained SDK gets it. In-repo projec
   at run time: a framework cannot be subset.
 - Only `Reference` and `Analyzer` items whose `FrameworkReferenceName` is `Microsoft.NETCore.App`
   are removed. A NuGet package that brings `Microsoft.Extensions.*` is a package reference and is
-  untouched (`tooling/Studio/Assimalign.Cohesion.Database.Studio`'s MAUI closure keeps working).
+  untouched.
 - A package compiled against one of these types fails with CS0012 where such a type appears in
   what the consumer uses. `CohesionHideFrameworkExtensions=false` turns the hide off for one project.
 - cohesion-platforms carries the same target in its own build, because it consumes Cohesion as

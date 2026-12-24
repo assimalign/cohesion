@@ -153,8 +153,8 @@ public sealed partial class SqlSortSpillConformanceTests
             var actual = await RefusalAsync(session, sql);
 
             // Assert the binding separately. Some DML sources already use only the base path.
-            (bound.ShouldNotBeNull().WindowUsage & (SqlWindowUsage.Window | SqlWindowUsage.KeepBase))
-                .ShouldBe(SqlWindowUsage.Window | SqlWindowUsage.KeepBase, sql);
+            (bound.ShouldNotBeNull().WindowUsage & SqlWindowUsage.Window).ShouldBe(SqlWindowUsage.Window, sql);
+            bound.WindowSpillMode.ShouldBe(SqlValueSpillMode.None, sql);
             actual.ShouldBe(original);
             actual.ShouldBeOneOf("CS05079", "CS05067");
             (SqlHashSpillMetrics.For(session.LastStatementMetrics!)?.Runs ?? 0).ShouldBe(baseRuns);

@@ -1,11 +1,20 @@
 # Assimalign.Cohesion.Database.Client — Design
 
+`DatabaseConnectionSettings.Parse` trims the key and value of each pair, including
+`Database`, before validation. An empty or whitespace-only value fails. The typed
+`DatabaseConnectionSettings.For` and `DatabaseClient.Create` validate the supplied
+string verbatim with the shared `Database.Types/shared/DatabaseNames` rule.
+Settings remain mutable. Each `RentAsync` validates a snapshot before reusing a
+session or dialing. A newly invalid name gives `DatabaseClientException` with
+`ProtocolErrorCode.DatabaseNotFound` and the shared rule sentence. A new connector
+uses that same snapshot for startup.
+
 ## Engine dependency guard
 
 COHDBCLIENT001 checks every project whose project name or evaluated AssemblyName is the shared
 Database.Client or matches Database.*.Client, case-insensitively with exact suffix boundaries.
 Only complete tests/examples/samples/fixtures segments below CohesionRepositoryDirectory exempt
-harnesses; checkout ancestors and exemption properties do not. Embedded and Studio are outside scope.
+harnesses; checkout ancestors and exemption properties do not. Embedded is outside scope.
 
 Before ResolveAssemblyReferences and CoreCompile the guard rejects all evaluated engine
 ProjectReference items, including name-only/private, transitive and ReferenceOutputAssembly=false
@@ -368,7 +377,9 @@ clients derive from the exchange bases using their model's exact family.
 No reflection, code generation, driver discovery, model parser, or model result
 policy is required. The streaming path adds no dependencies or shipped-library
 `InternalsVisibleTo` grants and remains compatible with `net11.0` and NativeAOT.
-TLS remains a connection-factory concern.
+TLS belongs to the connection factory. For a server configured with
+`server.Listen(endpoint, tlsOptions)`, use `new TcpConnectionFactory().UseTls(clientOptions)`
+and set `clientOptions.AuthenticationOptions.TargetHost` to the server certificate's name.
 
 
 ## Concrete types (concrete-types plan, phase 5, #1261)

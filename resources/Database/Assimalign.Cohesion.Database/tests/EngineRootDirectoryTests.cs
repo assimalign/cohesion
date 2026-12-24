@@ -319,7 +319,7 @@ public sealed class EngineRootDirectoryTests : IDisposable
         secondEvents.Events.ShouldNotContain(e => e.EventName == "EngineRootPermissionsTightened" || e.EventId == 0);
     }
 
-    [UnixTheory(DisplayName = "Cohesion Test [Database] - Engine root: interrupted create and drop directories reach the existing coded action after tightening")]
+    [UnixTheory(DisplayName = "Cohesion Test [Database] - Engine root: interrupted create and drop directories get the appropriate coded remedy after tightening")]
     [InlineData("Sql", false)]
     [InlineData("KeyValuePair", false)]
     [InlineData("Documents", false)]
@@ -340,12 +340,6 @@ public sealed class EngineRootDirectoryTests : IDisposable
         {
             foreach (string file in new[] { DataFileSet(model) + ".log", DataFileSet(model) + ".bak" })
             { File.WriteAllBytes(Path.Combine(directory, file), []); }
-            if (model is "Sql" or "KeyValuePair")
-            {
-                foreach (string file in new[] { "catalog.dat", "catalog.log", "catalog.bak" })
-                { File.WriteAllBytes(Path.Combine(directory, file), []); }
-            }
-            if (model == "Sql") { File.WriteAllBytes(Path.Combine(directory, "sql.create"), []); }
         }
         File.SetUnixFileMode(_root, (UnixFileMode)493);
         using var events = Record(model);
@@ -358,10 +352,48 @@ public sealed class EngineRootDirectoryTests : IDisposable
         File.GetUnixFileMode(_root).ShouldBe(ownerMode);
         CheckWarning(events, model, 493);
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(model switch
-        { "Documents" => "CD06103", "Graph" => "CG06018", "Blob" => "CB06004", _ => "CK06004" });
-        error.Message.ShouldContain(model is "Sql" or "KeyValuePair" ? "without a database in it" : "DropDatabaseAsync", Case.Sensitive);
+        {
+            "Documents" => "CD06103",
+            "Graph" => "CG06018",
+            "Blob" => "CB06004",
+            "Sql" => "CS03401",
+            "KeyValuePair" => "CV06106",
+            _ => throw new ArgumentOutOfRangeException(nameof(model))
+        });
+        error.Message.ShouldContain("DropDatabaseAsync", Case.Sensitive);
+        error.Message.ShouldContain("did not finish. Declare it on the engine builder with AddDatabase", Case.Sensitive);
         await engine.DropDatabaseAsync("sales", CancellationToken.None);
         Directory.Exists(directory).ShouldBeFalse();
+    }
+
+    [UnixTheory(DisplayName = "Cohesion Test [Database] - A link in an unfinished database prevents create and drop")]
+    [InlineData("Sql")]
+    [InlineData("KeyValuePair")]
+    [InlineData("Documents")]
+    [InlineData("Graph")]
+    [InlineData("Blob")]
+    [UnsupportedOSPlatform("windows")]
+    public async Task Create_UnixLinkedSidecar_ShouldLeaveBothFilesInPlace(string model)
+    {
+        // Arrange
+        Directory.CreateDirectory(_root, ownerMode);
+        string directory = Directory.CreateDirectory(Path.Combine(_root, "sales")).FullName;
+        string data = Path.Combine(directory, DataFileSet(model) + ".dat");
+        string journal = Path.ChangeExtension(data, ".log");
+        File.WriteAllBytes(data, []);
+        File.CreateSymbolicLink(journal, data);
+        await using var engine = Create(model, _root);
+
+        // Act
+        var create = await Should.ThrowAsync<DatabaseException>(() => engine.CreateDatabaseAsync("sales", CancellationToken.None).AsTask());
+        var drop = await Should.ThrowAsync<DatabaseException>(() => engine.DropDatabaseAsync("sales", CancellationToken.None).AsTask());
+
+        // Assert
+        create.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06004");
+        create.Message.ShouldContain("Preserve the files", Case.Sensitive);
+        drop.Message.ShouldBe(create.Message);
+        File.ReadAllBytes(data).ShouldBeEmpty();
+        new FileInfo(journal).LinkTarget.ShouldBe(data);
     }
 
     [UnixTheory(DisplayName = "Cohesion Test [Database] - Engine root: Sql recognizes default and configured temp space beside an existing database")]

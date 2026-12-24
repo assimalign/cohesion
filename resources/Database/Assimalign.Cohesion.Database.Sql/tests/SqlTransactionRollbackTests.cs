@@ -175,7 +175,7 @@ public sealed class SqlTransactionRollbackTests
         await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
-        database.CatalogStorage.HasOwnerPages(owner).ShouldBeFalse();
+        SqlTestCatalog.HasIntent(database, owner).ShouldBeFalse();
         database.Coordinator.Checkpoint();
     }
 

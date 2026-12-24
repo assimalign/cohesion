@@ -10,7 +10,6 @@ using Xunit;
 using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
@@ -191,10 +190,10 @@ public sealed partial class SqlTableRewriteTests
         await ExecAsync(session, "ALTER TABLE t ADD COLUMN n INT", timeout.Token);
 
         // Act
-        var failure = await Should.ThrowAsync<SqlCatalogException>(() => database.RewriteTableAsync(previous, timeout.Token).AsTask());
+        var failure = await Should.ThrowAsync<SqlDefinitionChangedException>(() => database.RewriteTableAsync(previous, timeout.Token).AsTask());
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04064");
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04006");
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         await database.RewriteTableAsync(Table(database), timeout.Token);
     }
@@ -266,7 +265,6 @@ public sealed partial class SqlTableRewriteTests
                 if (stage == "Reserved") { preparedOwner = checked((ulong)value); }
                 if (stage != "Copied") { return; }
                 database.Coordinator.Checkpoint(timeout.Token);
-                database.CatalogStorage.Checkpoint();
                 checkpoints++;
                 if (cancel) { cancellation.Cancel(); }
             };
@@ -275,11 +273,10 @@ public sealed partial class SqlTableRewriteTests
                 Interlocked.Increment(ref reclaimedBatches);
                 if (!database.DataStorage.HasOwnerPages(owner))
                 {
-                    // This boundary is inside reclamation, after durable frees and before
-                    // the catalog removes the intent. Checkpoint both stores here too.
-                    database.CatalogStorage.GetOwnerPages(owner).ShouldNotBeEmpty();
+                    // This boundary is inside reclamation, after committed frees and before
+                    // the catalog removes the intent. Checkpoint here too.
+                    SqlTestCatalog.IntentCount(database, owner).ShouldBe(1);
                     database.Coordinator.Checkpoint(timeout.Token);
-                    database.CatalogStorage.Checkpoint();
                     Interlocked.Increment(ref freedBeforeIntentRemoval);
                 }
             };
@@ -293,7 +290,6 @@ public sealed partial class SqlTableRewriteTests
                     await pin.RollbackAsync(timeout.Token);
                     await ReclamationWait.WaitDoneAsync(database, [cancel ? preparedOwner : old], timeout.Token);
                     database.Coordinator.Checkpoint(timeout.Token);
-                    database.CatalogStorage.Checkpoint();
                 }
             }
             finally

@@ -128,6 +128,8 @@ public sealed class DuplexPipeStream : Stream
 
             if (result.IsCompleted)
             {
+                // End this read so callers can read again at EOF, as SslStream does after its empty read.
+                _input.AdvanceTo(buffer.End);
                 return 0;
             }
 

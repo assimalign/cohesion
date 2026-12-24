@@ -64,14 +64,14 @@ public sealed class SqlAlterTableRecoveryTests
         newCount.ShouldBeGreaterThan(0);
     }
 
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - ALTER lock waits: stale DML returns a coded retry instead of using old metadata")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - ALTER lock waits: an INSERT uses the new definition")]
     [InlineData("RENAME TO renamed")]
     [InlineData("RENAME v TO renamed")]
     [InlineData("ALTER v SET DEFAULT 9")]
     [InlineData("ALTER v DROP DEFAULT")]
     [InlineData("ALTER v SET NOT NULL")]
     [InlineData("ALTER v DROP NOT NULL")]
-    public async Task ExecuteAsync_WriterWaitingBehindAlter_ShouldReturnCodedRetry(string action)
+    public async Task ExecuteAsync_WriterWaitingBehindAlter_ShouldUseNewDefinition(string action)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("rename-wait", new SqlDatabaseEngineOptions());
@@ -93,9 +93,17 @@ public sealed class SqlAlterTableRecoveryTests
             await coordinator.CommitAsync(context, TestTimeout.Token());
 
             // Assert
-            var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await waiting);
-            failure.Diagnostics.Count.ShouldBe(1);
-            failure.Diagnostics[0].Code.ShouldBe("CS04006");
+            if (action is "RENAME TO renamed" or "ALTER v DROP DEFAULT")
+            {
+                var failure = await Should.ThrowAsync<DatabaseException>(async () => await waiting);
+                failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(action == "RENAME TO renamed" ? "CS01014" : "CS03024");
+            }
+            else
+            {
+                (await waiting).AffectedCount.ShouldBe(1);
+                (await SqlAlterTableExecutionTests.RowsAsync(writer, "SELECT * FROM t")).ShouldHaveSingleItem()
+                    .ShouldBe(new object?[] { 1, action == "ALTER v SET DEFAULT 9" ? 9 : 7 });
+            }
         }
         finally
         {
@@ -294,25 +302,16 @@ public sealed class SqlAlterTableRecoveryTests
             while (!Volatile.Read(ref done) && clock.Elapsed < TimeSpan.FromSeconds(20))
             {
                 int before = Volatile.Read(ref renames);
-                try
+                await using var result = (await reader.ExecuteAsync(query, cancellationToken: timeout.Token)).ShouldBeAssignableTo<DatabaseResultSet>();
+                int rows = 0;
+                await foreach (var row in result.GetRowsAsync(timeout.Token))
                 {
-                    await using var result = (await reader.ExecuteAsync(query, cancellationToken: timeout.Token)).ShouldBeAssignableTo<DatabaseResultSet>();
-                    int rows = 0;
-                    await foreach (var row in result.GetRowsAsync(timeout.Token))
-                    {
-                        row.GetValue(0).ShouldBe(1);
-                        row.GetValue(1).ShouldBe(7);
-                        rows++;
-                    }
-                    rows.ShouldBe(1);
-                    Interlocked.Increment(ref reads);
+                    row.GetValue(0).ShouldBe(1);
+                    row.GetValue(1).ShouldBe(7);
+                    rows++;
                 }
-                catch (DatabaseException error) when (join && error.Message.Contains("changed while the statement was waiting", StringComparison.Ordinal))
-                {
-                    // Joins recheck after taking Shared locks. A rename that won that wait
-                    // requires retry; an unknown index key (CS01015) must never escape.
-                    error.Diagnostics.ShouldNotContain(diagnostic => diagnostic.Code == "CS01015");
-                }
+                rows.ShouldBe(1);
+                Interlocked.Increment(ref reads);
                 if (Volatile.Read(ref renames) > before) { Interlocked.Increment(ref overlaps); }
             }
         }

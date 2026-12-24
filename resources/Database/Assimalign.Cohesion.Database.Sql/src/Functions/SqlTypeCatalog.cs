@@ -4,7 +4,6 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
@@ -45,7 +44,7 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
             .ToFrozenDictionary(static type => type.Name, StringComparer.OrdinalIgnoreCase);
         _castsByKey = _casts.ToFrozenDictionary(static cast => LookupKey(cast.Source, cast.Target));
         HasDomainChecks = _types.Any(static type => type.Check is not null);
-        if (_types.Any(static type => type.IsEnum)) { EnumBinding = new(); }
+        HasEnums = _types.Any(static type => type.IsEnum);
         HasApplicationCasts = _casts.Any(static cast => !SqlStandardCasts.Contains(cast));
     }
 
@@ -57,8 +56,7 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
     /// context carries the statement's cancellation token.
     /// </summary>
     internal bool HasDomainChecks { get; }
-    internal SqlCatalog.EnumBinding? EnumBinding { get; }
-    internal bool HasEnums => EnumBinding is not null;
+    internal bool HasEnums { get; }
 
     /// <summary>
     /// Gets whether an application registered a cast: its code a <c>CAST</c> runs, which never sees

@@ -427,8 +427,7 @@ public sealed class DatabaseWorkerFailureWindowTests
     [Fact(DisplayName = "Cohesion Test [Database] - Worker failure window: several failures of one database in a pass count as one failed pass")]
     public async Task ReportFailure_SeveralInOnePass_ShouldCountOnePass()
     {
-        // Arrange: each pass fails a twice, as a write-back of a database with two file sets does;
-        // the minimum is two passes.
+        // Arrange: each pass reports two failures for database a. The minimum is two passes.
         var clock = new ManualTimeProvider();
         await using var engine = new TestEngine(engineName, workerFailureWindow: _window, workerFailureMinimumPasses: 2, time: clock);
         await engine.CreateDatabaseAsync("a");
@@ -436,8 +435,8 @@ public sealed class DatabaseWorkerFailureWindowTests
         var worker = new ScriptedWorker((self, _) =>
         {
             self.Begin("a").ShouldBeTrue();
-            counts.Add(self.Fail("a", new InvalidOperationException("data file set"), TimeSpan.Zero));
-            counts.Add(self.Fail("a", new InvalidOperationException("catalog file set"), TimeSpan.Zero));
+            counts.Add(self.Fail("a", new InvalidOperationException("first page"), TimeSpan.Zero));
+            counts.Add(self.Fail("a", new InvalidOperationException("second page"), TimeSpan.Zero));
         }, name: engineName + "/page-writeback", kind: DatabaseEngineWorkerKind.PageWriteBack);
         engine.Attach(worker);
 

@@ -7,7 +7,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
@@ -21,8 +22,8 @@ public sealed class SqlCatalogNamespaceTests
         // Arrange
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
-        using var storage = SqlStorage.Create(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "namespaces");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage(new NonClosingStream(data), new NonClosingStream(journal), new MemoryStream(), "namespaces");
+        var catalog = SqlTestCatalog.Open(storage);
         catalog.Namespaces.ShouldBeEmpty();
         catalog.DdlGeneration.ShouldBe(0UL);
 
@@ -31,7 +32,7 @@ public sealed class SqlCatalogNamespaceTests
         var capture = catalog.CaptureSnapshot();
         await catalog.CreateSchemaAsync(new SqlCatalogNamespace("empty"), CancellationToken.None);
         using var reopenedStorage = Reopen(data, journal);
-        var reopened = SqlCatalog.Open(reopenedStorage);
+        var reopened = SqlTestCatalog.Open(reopenedStorage);
 
         // Assert
         capture.Namespaces.ShouldHaveSingleItem().Name.ShouldBe("Sales");
@@ -54,15 +55,15 @@ public sealed class SqlCatalogNamespaceTests
         using var data = new MemoryStream();
         using var journal = new MemoryStream();
         var journalHandle = new CatalogDurabilityHandle(journal);
-        using var storage = SqlStorage.Create(new StorageStream(new CatalogDurabilityHandle(data)), new StorageStream(journalHandle),
+        using var storage = SqlTestCatalog.CreateStorage(new StorageStream(new CatalogDurabilityHandle(data)), new StorageStream(journalHandle),
             new StorageStream(new CatalogDurabilityHandle(new MemoryStream())), "namespace-atomic");
-        var catalog = SqlCatalog.Open(storage);
+        var catalog = SqlTestCatalog.Open(storage);
         await catalog.CreateSchemaAsync(new SqlCatalogNamespace("sales"), CancellationToken.None);
         var parent = await catalog.CreateTableAsync("sales", "parent", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), false,
             identity: new SqlCatalogIdentity(true, 1, 1))], ["id"], cancellationToken: CancellationToken.None);
-        await catalog.CreateTableAsync("sales", "sibling", [Column()], [], DatabaseObjectOwner.Adhoc, null, CancellationToken.None, constraints:
+        await catalog.CreateTableAsync("sales", "sibling", [Column()], [], CancellationToken.None, constraints:
             [new SqlCatalogConstraint("fk_sibling", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"])]);
-        await catalog.CreateTableAsync("dbo", "external", [Column()], [], DatabaseObjectOwner.Adhoc, null, CancellationToken.None, constraints:
+        await catalog.CreateTableAsync("dbo", "external", [Column()], [], CancellationToken.None, constraints:
             [new SqlCatalogConstraint("fk_external", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"])]);
         catalog.AllocateIdentity(parent).ShouldBe(1L);
         ulong generation = catalog.DdlGeneration;
@@ -76,7 +77,7 @@ public sealed class SqlCatalogNamespaceTests
         else { await catalog.DropSchemaAsync("sales", true, CancellationToken.None); }
         journalHandle.SupportsDurableFlush = true;
         using var reopenedStorage = Reopen(data, journal);
-        var reopened = SqlCatalog.Open(reopenedStorage);
+        var reopened = SqlTestCatalog.Open(reopenedStorage);
 
         // Assert
         foreach (var image in new[] { catalog, reopened })
@@ -102,15 +103,15 @@ public sealed class SqlCatalogNamespaceTests
     public void Open_MalformedNamespace_ShouldRefuseRecord(string json)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "invalid-namespace");
+        using var storage = SqlTestCatalog.CreateStorage("invalid-namespace");
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, new DatabaseKeyWriter().AppendInt32(15).AppendString(json, Collation.Binary).ToArray());
+            SqlTestCatalog.Insert(storage, transaction, new DatabaseKeyWriter().AppendInt32(15).AppendString(json, Collation.Binary).ToArray());
             transaction.Commit();
         }
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("namespace record");
+        Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage)).Message.ShouldContain("namespace record");
     }
 
     private static SqlCatalogColumn Column() => new("id", new DatabaseTypeInfo(DatabaseType.Int32), false);
@@ -123,6 +124,6 @@ public sealed class SqlCatalogNamespaceTests
         var journalCopy = new MemoryStream();
         journalCopy.Write(journal.ToArray());
         journalCopy.Position = 0;
-        return SqlStorage.Open(dataCopy, journalCopy, new MemoryStream());
+        return SqlTestCatalog.OpenStorage(dataCopy, journalCopy, new MemoryStream());
     }
 }

@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics.Tracing;
-using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -12,7 +11,6 @@ using Xunit;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -36,6 +34,8 @@ public sealed partial class SqlPhysicalMaintenanceTests
             await session.ExecuteAsync("CREATE TABLE retired(payload TEXT)", cancellationToken: guard.Token);
             database.Catalog.TryGetTable("dbo", "retired", out var table).ShouldBeTrue();
             SeedOwner(database, table, [new string('x', 7000)], 96);
+            // The raw seed brackets can pause admission. The checkpoint pump is parked.
+            database.Coordinator.Checkpoint(guard.Token);
             await session.ExecuteAsync("DROP TABLE retired", cancellationToken: guard.Token);
             long reclaimed = database.TableReclamation.ReclaimedPages;
             database.TableReclamation.Request();
@@ -44,7 +44,6 @@ public sealed partial class SqlPhysicalMaintenanceTests
             for (int cycle = 0; cycle < 8 && database.Catalog.CaptureTableReclamations().Length != 0; cycle++)
             {
                 database.Coordinator.Checkpoint(guard.Token);
-                database.CatalogStorage.Checkpoint();
                 engine.CheckpointNeededSignal.Reset();
                 database.TableReclamation.RunBatch(guard.Token);
             }
@@ -78,7 +77,6 @@ public sealed partial class SqlPhysicalMaintenanceTests
             SeedOwner(database, table, [new string('x', 7000)], 128);
             await session.ExecuteAsync("DROP TABLE retired", cancellationToken: guard.Token);
             database.Coordinator.Checkpoint(guard.Token);
-            database.CatalogStorage.Checkpoint();
             database.DataStorage.CheckpointJournalSize = 64 * 1024;
             var worker = engine.Workers.OfType<SqlCheckpointWorker>().Single();
             int deferrals = 0, commits = 0;
@@ -91,8 +89,14 @@ public sealed partial class SqlPhysicalMaintenanceTests
                 {
                     // The worker cannot checkpoint a gated reclamation bracket. Only the
                     // deliberately ungated bracket below can make the releasing attempt busy.
-                    Task.Factory.StartNew(() => PollCheckpoint(worker, database, TimeSpan.FromDays(1), guard.Token),
-                        CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).GetAwaiter().GetResult().ShouldBeFalse();
+                    // The engine starts its workers without a caller's flow, so this one has none either.
+                    Task<bool> poll;
+                    using (ExecutionContext.SuppressFlow())
+                    {
+                        poll = Task.Factory.StartNew(() => PollCheckpoint(worker, database, TimeSpan.FromDays(1), guard.Token),
+                            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    }
+                    poll.GetAwaiter().GetResult().ShouldBeFalse();
                     deferrals++;
                     outside = database.DataStorage.BeginTransaction("OutsideTest");
                 }

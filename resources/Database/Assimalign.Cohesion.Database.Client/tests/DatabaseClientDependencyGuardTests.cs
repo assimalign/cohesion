@@ -120,9 +120,8 @@ public sealed class DatabaseClientDependencyGuardTests
         result.Output.ShouldContain("COHDBCLIENT001", Case.Sensitive);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Client] - Embedded, Studio and client-name suffixes are outside scope")]
+    [Theory(DisplayName = "Cohesion Test [Database.Client] - Embedded and client-name suffixes are outside scope")]
     [InlineData("Assimalign.Cohesion.Database.Embedded")]
-    [InlineData("Assimalign.Cohesion.Database.Studio")]
     [InlineData("Assimalign.Cohesion.Database.Sql.Client.Tests")]
     [InlineData("Assimalign.Cohesion.Database.Blob.Client.StreamingFixture")]
     [InlineData("Assimalign.Cohesion.Database.Sql.Client.Mapping")]

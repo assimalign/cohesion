@@ -6,9 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Internal;
-using Assimalign.Cohesion.Database.Graph.Catalog;
 using Assimalign.Cohesion.Database.Graph.Internal;
-using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -22,20 +20,13 @@ namespace Assimalign.Cohesion.Database.Graph;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A database composes its graph storage, the transaction coordinator every session binds to,
-/// the catalog of labels, relationship types, property keys and indexes
-/// (<see cref="GraphCatalog"/>), and the store of nodes, relationships, adjacency and property
-/// indexes (<see cref="GraphStore"/>). The typed node and relationship members run as statements
-/// of the given session, so they follow its transaction exactly as GQL does: a failure inside an
-/// explicit transaction aborts it (#1188).
+/// The catalog describes labels, relationship types, property keys and indexes. The transaction
+/// coordinator binds each session to the database. Typed node and relationship operations run
+/// as statements of that session, so a failure inside an explicit transaction aborts it (#1188).
 /// </para>
 /// <para>
-/// <b>Shape (concrete-types plan, phase 4, #1260).</b> A public sealed leaf of
-/// <see cref="DatabaseInstance"/> with an internal constructor, replacing the former
-/// <c>IGraphDatabase</c> interface and its internal implementation; the engine creates and opens
-/// it. The base owns the name, the owning engine (re-exposed typed with <c>new</c>) and the
-/// disposed flag. Disposing it outside the engine closes it for every session; once the close
-/// ends the engine forgets it (owner decision 33 of 2026-10-06, #1289), and
+/// Disposing the database outside the engine closes it for every session. The engine forgets
+/// the instance when the close ends (#1289). A call to
 /// <see cref="GraphDatabaseEngine.OpenDatabaseAsync(DatabaseName, System.Threading.CancellationToken)"/>
 /// opens it again from its files, with its nodes and relationships, as a new instance. Until then
 /// its workers skip it, so the engine stays <see cref="EngineState.Running"/>.
@@ -88,7 +79,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
 
         var recovery = recover ? Coordinator.AnalyzeAndScrub() : null;
-        Catalog = GraphCatalog.Open(storage, Coordinator);
+        Catalog = GraphCatalog.Open(storage, Coordinator, name.ToString());
         Store = GraphStore.Open(storage, Coordinator);
         Store.AnalyzeText = AnalyzeText;
         Store.ReadPointKey = (name, snapshot, record) =>
@@ -366,7 +357,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
                 using var memory = new GraphMemoryOwner(budget.Memory);
                 await Store.DeleteNodeAsync(id.Value, true, operation.Context, cancellationToken, budget.Consume, memory.Add).ConfigureAwait(false);
             }
-            else { await Store.DeleteNodeAsync(id.Value, true, operation.Context, cancellationToken).ConfigureAwait(false); }
+            else { await Store.DeleteNodeAsync(id.Value, true, operation.Context, cancellationToken, visit: null, reserve: null).ConfigureAwait(false); }
             return found;
         }, cancellationToken);
 
@@ -430,7 +421,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
                 using var memory = new GraphMemoryOwner(budget.Memory);
                 await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken, budget.Consume, memory.Add).ConfigureAwait(false);
             }
-            else { await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken).ConfigureAwait(false); }
+            else { await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken, visit: null, reserve: null).ConfigureAwait(false); }
             return found;
         }, cancellationToken);
 
@@ -552,9 +543,14 @@ public sealed partial class GraphDatabase : DatabaseInstance
             operation.Updates.Charge(32L + 8L * labels.Count);
             labels = labels.ToArray();
             properties = CopyClosedProperties(operation, properties);
+            properties = GraphNumberAssignment.Assign(operation, labels, null, properties);
             ValidateClosedNodeWrite(operation, labels, properties, false, token);
         }
-        else { await ValidateOpenNodeAsync(operation, labels, properties, token).ConfigureAwait(false); }
+        else
+        {
+            properties = GraphNumberAssignment.Assign(operation, labels, null, properties);
+            await ValidateOpenNodeAsync(operation, labels, properties, token).ConfigureAwait(false);
+        }
         if (Store.HasBudgetedIndexes)
         {
             var budget = operation.EnsureQueryBudget();
@@ -563,7 +559,8 @@ public sealed partial class GraphDatabase : DatabaseInstance
             return Materialize(await Store.CreateNodeAsync(new StoredGraphNode((ulong)DataStorage.ReserveTransactionSequence(), labels, properties ?? new Dictionary<string, object?>()),
                 NodeLabelIds(labels, operation), operation.Context, token, budget.Consume, memory.Add).ConfigureAwait(false));
         }
-        return Materialize(await Store.CreateNodeAsync(new StoredGraphNode((ulong)DataStorage.ReserveTransactionSequence(), labels, properties ?? new Dictionary<string, object?>()), NodeLabelIds(labels, operation), operation.Context, token).ConfigureAwait(false));
+        return Materialize(await Store.CreateNodeAsync(new StoredGraphNode((ulong)DataStorage.ReserveTransactionSequence(), labels, properties ?? new Dictionary<string, object?>()),
+            NodeLabelIds(labels, operation), operation.Context, token, visit: null, reserve: null).ConfigureAwait(false));
     }
 
     internal IReadOnlyDictionary<string, Guid> NodeLabelIds(IReadOnlyList<string> labels, GraphOperation operation)
@@ -598,7 +595,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
                 metadata = new GraphLabelMetadata(Guid.NewGuid(), label);
                 await Catalog.SaveLabelAsync(metadata.Value, operation.Context, token).ConfigureAwait(false);
             }
-            await ValidatePropertiesAsync(metadata.Value.Id, properties, operation, token, deferRequired).ConfigureAwait(false);
+            await ValidatePropertiesAsync(metadata.Value.Id, label, properties, operation, token, deferRequired).ConfigureAwait(false);
         }
     }
 
@@ -608,17 +605,18 @@ public sealed partial class GraphDatabase : DatabaseInstance
         if (!deferRequired)
         {
             foreach (string label in type.ImpliedLabels)
-            { if (!labels.Contains(label, StringComparer.Ordinal)) { Refuse(label, impliedLabel: true); } }
+            {
+                if (!labels.Contains(label, StringComparer.Ordinal))
+                {
+                    throw DatabaseException.CreateGraphFailure(existingData ? "CG03010" : "CG03012",
+                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphImpliedLabelMissing, type.IdentifyingLabel, label));
+                }
+            }
         }
         foreach (var property in type.Properties)
         {
-            object? value = null;
-            bool present = properties?.TryGetValue(property.Name, out value) == true && value is not null;
-            if (!deferRequired && property.Required && !present || present && TypeOf(value) != property.Type) { Refuse(property.Name); }
+            GraphNumberAssignment.Validate(properties, type.IdentifyingLabel, property.Name, property.Type, !deferRequired && property.Required);
         }
-        void Refuse(string name, bool impliedLabel = false) => throw DatabaseException.CreateGraphFailure(
-            existingData ? "CG03010" : impliedLabel ? "CG03012" : "CG03003",
-            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphTypeViolation, type.IdentifyingLabel, name));
     }
 
     internal async ValueTask<GraphRelationship> CreateRelationshipCoreAsync(GraphOperation operation, GraphNodeId from, GraphNodeId to,
@@ -630,10 +628,12 @@ public sealed partial class GraphDatabase : DatabaseInstance
         if (Catalog.ClosedEndpoints is not null)
         {
             properties = CopyClosedProperties(operation, properties);
+            properties = GraphNumberAssignment.Assign(operation, null, type, properties);
             typeId = ValidateClosedEdgeWrite(operation, type, properties, false, null, null, token, out edgeType, from, to);
         }
         else
         {
+            properties = GraphNumberAssignment.Assign(operation, null, type, properties);
             edgeType = Catalog.GetEdgeTypeForWrite(type, operation.Context.Snapshot, LatestSnapshot(operation.Context));
             if (edgeType is not null)
             {
@@ -679,7 +679,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         {
             if (sourceLabels is not null && targetLabels is not null)
             { ValidateEdgeType(edgeType, sourceLabels, targetLabels, properties, deferRequired, false); }
-            else { ValidateEdgeProperties(edgeType, properties, deferRequired, false); }
+            else { ValidateEdgeProperties(edgeType, properties, deferRequired); }
         }
         var metadata = Catalog.FindRelationshipType(type, operation.Context.Snapshot);
         if (metadata != Catalog.FindRelationshipType(type, LatestSnapshot(operation.Context))) { DatabaseTransactionAbortedException.ThrowGraphConflict(); }
@@ -688,7 +688,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
             metadata = new GraphRelationshipTypeMetadata(Guid.NewGuid(), type);
             await Catalog.SaveRelationshipTypeAsync(metadata.Value, operation.Context, token).ConfigureAwait(false);
         }
-        await ValidatePropertiesAsync(metadata.Value.Id, properties, operation, token, deferRequired).ConfigureAwait(false);
+        await ValidatePropertiesAsync(metadata.Value.Id, type, properties, operation, token, deferRequired).ConfigureAwait(false);
         return metadata.Value.Id;
     }
 
@@ -701,19 +701,15 @@ public sealed partial class GraphDatabase : DatabaseInstance
         if (!deferRequired && (!sourceLabels.Contains(type.SourceNodeType, StringComparer.Ordinal) || !targetLabels.Contains(type.TargetNodeType, StringComparer.Ordinal)))
         { throw DatabaseException.CreateGraphFailure(existingData ? "CG03010" : "CG03013", string.Format(System.Globalization.CultureInfo.CurrentCulture,
             ErrorMessages.GraphEdgeEndpointViolation, type.RelationshipType, type.SourceNodeType, type.TargetNodeType)); }
-        ValidateEdgeProperties(type, properties, deferRequired, existingData);
+        ValidateEdgeProperties(type, properties, deferRequired);
     }
 
     private static void ValidateEdgeProperties(GraphEdgeTypeDeclaration type, IReadOnlyDictionary<string, object?>? properties,
-        bool deferRequired, bool existingData)
+        bool deferRequired)
     {
         foreach (var property in type.Properties)
         {
-            object? value = null;
-            bool present = properties?.TryGetValue(property.Name, out value) == true && value is not null;
-            if (!deferRequired && property.Required && !present || present && TypeOf(value) != property.Type)
-            { throw DatabaseException.CreateGraphFailure(existingData ? "CG03010" : "CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.GraphEdgePropertyViolation, type.RelationshipType, property.Name)); }
+            GraphNumberAssignment.Validate(properties, type.RelationshipType, property.Name, property.Type, !deferRequired && property.Required);
         }
     }
 
@@ -721,48 +717,28 @@ public sealed partial class GraphDatabase : DatabaseInstance
     internal static GraphRelationship Materialize(StoredGraphRelationship relationship)
         => new(new GraphRelationshipId(relationship.Id), relationship.Type, new GraphNodeId(relationship.SourceId), new GraphNodeId(relationship.TargetId), relationship.Properties);
 
-    private async ValueTask ValidatePropertiesAsync(Guid definition, IReadOnlyDictionary<string, object?>? properties, GraphOperation operation, CancellationToken token, bool deferRequired = false)
+    private async ValueTask ValidatePropertiesAsync(Guid definition, string owner, IReadOnlyDictionary<string, object?>? properties, GraphOperation operation, CancellationToken token, bool deferRequired = false)
     {
-        var keys = ValidateIndependentProperties(definition, properties, operation, deferRequired);
-        // Discovery records untyped keys; explicitly supplied metadata can constrain them.
-        var knownKeys = keys.Select(key => key.Name).ToHashSet(StringComparer.Ordinal);
-        bool? schemaOwned = null;
-        foreach (var property in properties ?? new Dictionary<string, object?>())
+        ValidateConstraints(definition, owner, properties, operation, deferRequired);
+        if (properties is null) { return; }
+        foreach (var property in properties)
         {
-            if (!knownKeys.Contains(property.Key))
+            if (!Catalog.HasPropertyKey(definition, property.Key, operation.Context.Snapshot))
             {
-                // Schema-owned definitions remain closed to ad-hoc metadata changes.
-                schemaOwned ??= Catalog.FindLabel(definition, operation.Context.Snapshot)?.Owner == DatabaseObjectOwner.Schema ||
-                    Catalog.FindRelationshipType(definition, operation.Context.Snapshot)?.Owner == DatabaseObjectOwner.Schema;
-                if (!schemaOwned.Value)
-                {
-                    await Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(definition, property.Key), operation.Context, token).ConfigureAwait(false);
-                }
-                else
-                {
-                    await Catalog.DiscoverPropertyKeyAsync(property.Key, operation.Context, token).ConfigureAwait(false);
-                }
+                await Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(definition, property.Key), operation.Context, token).ConfigureAwait(false);
             }
         }
     }
 
-    private IReadOnlyList<GraphPropertyKeyMetadata> ValidateIndependentProperties(Guid definition,
+    private void ValidateConstraints(Guid definition, string owner,
         IReadOnlyDictionary<string, object?>? properties, GraphOperation operation, bool deferRequired)
     {
-        var keys = Catalog.GetPropertyKeys(definition, operation.Context.Snapshot);
-        if (!keys.SequenceEqual(Catalog.GetPropertyKeys(definition, LatestSnapshot(operation.Context)))) { DatabaseTransactionAbortedException.ThrowGraphConflict(); }
-        foreach (var key in keys)
+        var rules = Catalog.GetConstraints(definition, operation.Context.Snapshot);
+        if (!rules.SequenceEqual(Catalog.GetConstraints(definition, LatestSnapshot(operation.Context)))) { DatabaseTransactionAbortedException.ThrowGraphConflict(); }
+        foreach (var rule in rules)
         {
-            object? value = null;
-            bool present = properties?.TryGetValue(key.Name, out value) == true && value is not null;
-            if (!deferRequired && key.Required && !present || present && key.Type is { } type && type != TypeOf(value))
-            {
-                string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatePropertiesAsyncDatabase, key.Name);
-                throw new DatabaseException(message, [new Diagnostic
-                { Code = "CG03003", Message = message, Severity = DiagnosticSeverity.Error }]);
-            }
+            GraphNumberAssignment.Validate(properties, owner, rule.PropertyKey, rule.Type, !deferRequired && rule.Type is null);
         }
-        return keys;
     }
 
     internal static DatabaseType TypeOf(object? value) => value switch
@@ -775,8 +751,6 @@ public sealed partial class GraphDatabase : DatabaseInstance
         DatabaseGeometry or DatabaseGeography or Array => throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.PropertyKindUnsupported),
         _ => throw DatabaseException.CreateEngineFailure("CG03003", ErrorMessages.GraphDatabaseTypeOfDatabase),
     };
-
-    internal static bool SupportsPropertyType(DatabaseType type) => GraphPropertyType.Supports(type);
 
     /// <inheritdoc />
     protected override ValueTask<DatabaseSession> CreateSessionCoreAsync(CancellationToken cancellationToken)

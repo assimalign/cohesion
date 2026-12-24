@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -47,6 +46,7 @@ internal sealed partial class SqlPlanExecutor
             }
             return await ExecuteCoreAsync(plan, statement, cancellationToken).ConfigureAwait(false);
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch when (!_storage.IsOffline)
         {
             locks.ReleaseSince(mark);

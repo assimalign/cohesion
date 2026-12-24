@@ -75,7 +75,7 @@ public sealed partial class SqlTableReclamationTests
 
             // Assert
             database.DataStorage.GetOwnerPages(owner).ShouldBeEmpty();
-            database.CatalogStorage.GetOwnerPages(owner).ShouldBeEmpty();
+            SqlTestCatalog.IntentCount(database, owner).ShouldBe(0);
             duringVisit.IsCompleted.ShouldBeFalse("The purge lane is still finishing the visit");
             release.Set();
             await duringPublication.ShouldNotBeNull();
@@ -85,6 +85,92 @@ public sealed partial class SqlTableReclamationTests
         {
             SqlPlanExecutor.TruncatePublished = null;
             purge.AfterDatabase = null;
+            release.Set();
+        }
+    }
+
+    /// <summary>
+    /// A pass bounds the work of one database and resumes in discovery order even after rollback.
+    /// </summary>
+    /// <param name="failFirst">Whether every bracket of the first discovered owner fails.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - RunBatch: Should give each retired owner a turn within the 64 bracket limit")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunBatch_HundredRetiredTables_ShouldBoundEachPassAndResumeInOrderAsync(bool failFirst)
+    {
+        // Arrange: hold the worker outside reclamation so only the explicit passes run.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var release = new ManualResetEventSlim();
+        await using var engine = SqlDatabaseEngine.Create("bounded-reclamation", new()
+        {
+            CheckpointJournalSize = 0,
+            CheckpointInterval = TimeSpan.FromHours(1),
+            MaintenanceInterval = TimeSpan.FromHours(1)
+        });
+        var worker = engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
+        worker.BeforeDatabase = _ => release.Wait(timeout.Token);
+        try
+        {
+            var database = await engine.CreateDatabaseAsync("db", timeout.Token);
+            await using var session = await database.CreateSessionAsync(timeout.Token);
+            async Task<ulong> RetireAsync()
+            {
+                await session.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: timeout.Token);
+                await session.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: timeout.Token);
+                ulong id = TableId(database, "t");
+                await session.ExecuteAsync("DROP TABLE t", cancellationToken: timeout.Token);
+                return id;
+            }
+            for (int i = 0; i < 100; ++i) { await RetireAsync(); }
+            var owners = database.Catalog.CaptureTableReclamations().Select(item => item.ObjectId).ToArray();
+            owners.Length.ShouldBe(100);
+            var reclamation = database.TableReclamation;
+            var completed = new List<ulong>();
+            reclamation.AfterBatch = (owner, _) => completed.Add(owner);
+            var failure = new IOException("Injected failure before reclamation commit.");
+            reclamation.BeforeBatchCommit = (owner, _) =>
+            {
+                if (failFirst && owner == owners[0]) { throw failure; }
+            };
+
+            // Act
+            if (failFirst)
+            {
+                Should.Throw<IOException>(() => reclamation.RunBatch(timeout.Token)).ShouldBeSameAs(failure);
+                reclamation.ReclaimedPages.ShouldBe(0L);
+            }
+            reclamation.RunBatch(timeout.Token);
+
+            // Assert
+            var expected = owners.Skip(failFirst ? 1 : 0).ToList();
+            completed.ShouldBe(expected.Take(64));
+            reclamation.ReclaimedPages.ShouldBe(64L);
+            database.Catalog.CaptureTableReclamations().Length.ShouldBe(36);
+            reclamation.HasWork.ShouldBeTrue();
+            if (failFirst)
+            {
+                // Reuse a freed dictionary slot. The new owner follows all 35
+                // waiting owners before the pass wraps to the failing owner.
+                expected.Add(await RetireAsync());
+                Should.Throw<IOException>(() => reclamation.RunBatch(timeout.Token)).ShouldBeSameAs(failure);
+                database.Catalog.CaptureTableReclamations().ShouldHaveSingleItem().ObjectId.ShouldBe(owners[0]);
+                database.DataStorage.GetOwnerPages(owners[0]).ShouldHaveSingleItem();
+            }
+            else
+            {
+                reclamation.RunBatch(timeout.Token);
+                database.Catalog.CaptureTableReclamations().ShouldBeEmpty();
+                reclamation.HasWork.ShouldBeFalse();
+            }
+            completed.ShouldBe(expected);
+            reclamation.ReclaimedPages.ShouldBe(100L);
+            foreach (ulong owner in expected) { database.DataStorage.GetOwnerPages(owner).ShouldBeEmpty(); }
+            reclamation.BeforeBatchCommit = null;
+        }
+        finally
+        {
+            worker.BeforeDatabase = null;
             release.Set();
         }
     }
@@ -174,9 +260,8 @@ public sealed partial class SqlTableReclamationTests
             await ReclamationWait.WaitDoneAsync(held, [owner], timeout.Token);
             reclamation.ReclaimedPages.ShouldBe(control.TableReclamation.ReclaimedPages);
             held.DataStorage.GetOwnerPages(owner).ShouldBeEmpty();
-            held.CatalogStorage.GetOwnerPages(owner).ShouldBeEmpty();
+            SqlTestCatalog.IntentCount(held, owner).ShouldBe(0);
             held.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(control.DataStorage.FreeSpaceMap.FreePageCount);
-            held.CatalogStorage.FreeSpaceMap.FreePageCount.ShouldBe(control.CatalogStorage.FreeSpaceMap.FreePageCount);
         }
         finally
         {
@@ -210,8 +295,19 @@ public sealed partial class SqlTableReclamationTests
             await using var engine = SqlDatabaseEngine.Create("catalog-discovery-race", options);
             var database = await engine.CreateDatabaseAsync("db", timeout.Token);
             var worker = engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
-            var observed = new ConcurrentQueue<DatabaseWorkerPass>();
-            worker.PassCompleted = observed.Enqueue;
+            // The pump makes up to 180,000 passes a second while a lane works. Keep the failed passes only:
+            // on a slow device the work floor takes minutes, and a record of every pass fills the memory.
+            var failed = new ConcurrentQueue<DatabaseWorkerPass>();
+            int observed = 0;
+            worker.PassCompleted = pass =>
+            {
+                Interlocked.Increment(ref observed);
+                if (pass.PassThrew || pass.Visits.Any(visit => visit.Reason == DatabaseWorkerPass.VisitReason.Failed
+                    || visit.Offline || visit.GiveUpRequested))
+                {
+                    failed.Enqueue(pass);
+                }
+            };
             int pumpBackoffs = 0;
             using var pump = WorkerPumpObservation.Create(worker,
                 _ => Interlocked.Increment(ref pumpBackoffs), _ => { });
@@ -252,17 +348,14 @@ public sealed partial class SqlTableReclamationTests
             foreach (ulong id in retired)
             {
                 database.DataStorage.GetOwnerPages(id).ShouldBeEmpty();
-                database.CatalogStorage.GetOwnerPages(id).ShouldBeEmpty();
+                SqlTestCatalog.IntentCount(database, id).ShouldBe(0);
             }
             database.Catalog.Tables.ShouldBeEmpty();
             database.TableReclamation.ReclaimedPages.ShouldBe(retired.Count);
             AssertSpaceMap(database.DataStorage);
-            AssertSpaceMap(database.CatalogStorage);
             _output.WriteLine($"DDL cycles={retired.Count}; full passes={passes}; completed batches={batches}; failures={worker.FailureCount}");
-            observed.ShouldNotBeEmpty();
-            observed.Where(pass => pass.PassThrew || pass.Visits.Any(visit =>
-                visit.Reason == DatabaseWorkerPass.VisitReason.Failed || visit.Offline || visit.GiveUpRequested))
-                .Select(pass => $"pass {pass.Number}: {string.Join(", ", pass.Visits.Select(visit => visit.Reason))}")
+            Volatile.Read(ref observed).ShouldBeGreaterThan(0);
+            failed.Select(pass => $"pass {pass.Number}: {string.Join(", ", pass.Visits.Select(visit => visit.Reason))}")
                 .ShouldBeEmpty();
             Volatile.Read(ref pumpBackoffs).ShouldBe(0);
             pump.Failure.ShouldBeNull();
@@ -312,7 +405,7 @@ public sealed partial class SqlTableReclamationTests
             database.Catalog.TryGetTable("dbo", "t", out _).ShouldBeFalse();
             database.TableReclamation.ReclaimedPages.ShouldBe(0);
             database.DataStorage.GetOwnerPages(id).Count.ShouldBe(rowsPages);
-            database.CatalogStorage.GetOwnerPages(id).Count.ShouldBe(1);
+            SqlTestCatalog.IntentCount(database, id).ShouldBe(1);
             await session.ExecuteAsync("INSERT INTO other VALUES (7)", cancellationToken: timeout.Token);
             await session.ExecuteAsync("CREATE TABLE t (id INT PRIMARY KEY, payload VARCHAR(2000))", cancellationToken: timeout.Token);
             TableId(database, "t").ShouldNotBe(id);
@@ -322,7 +415,7 @@ public sealed partial class SqlTableReclamationTests
             // Assert: index pages as well as rows return to the FSM, with the replacement intact.
             database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(rowsPages);
             database.DataStorage.GetOwnerPages(id).ShouldBeEmpty();
-            database.CatalogStorage.GetOwnerPages(id).ShouldBeEmpty();
+            SqlTestCatalog.IntentCount(database, id).ShouldBe(0);
             database.DataStorage.FreeSpaceMap.FreePageCount.ShouldBeGreaterThan(freeBefore);
             batches.ShouldBeGreaterThan(1);
             await FillAsync(session, "t", 300, timeout.Token);
@@ -383,7 +476,17 @@ public sealed partial class SqlTableReclamationTests
             oldPages.ShouldBeGreaterThan(SqlTableReclamation.BatchSize);
             pages = database.DataStorage.PageManager.PageCount;
             database.TableReclamation.BeforeBatch = (owner, token) =>
-            { Volatile.Write(ref executingOwner, owner); entered.Set(); release.Wait(token); };
+            {
+                // Persist the preceding owner's removal before attributing any further
+                // writes to this one. The last removal is covered after the pass.
+                if (Volatile.Read(ref executingOwner) != 0)
+                {
+                    database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
+                }
+                Volatile.Write(ref executingOwner, owner);
+                entered.Set();
+                release.Wait(token);
+            };
             if (wire) { await ExecuteWireAsync(engine, "DROP TABLE t", timeout.Token); }
             else { await session.ExecuteAsync("DROP TABLE t", cancellationToken: timeout.Token); }
             entered.Wait(timeout.Token);
@@ -391,7 +494,6 @@ public sealed partial class SqlTableReclamationTests
             replacementId = TableId(database, "t");
             replacementId.ShouldBeGreaterThan(oldId);
             database.DataStorage.Checkpoint();
-            database.CatalogStorage.Checkpoint();
 
             // Act: retain every durable change through rollback, all data commits, and retirement.
             using (recorder = strategy.RecordCrashPoints())
@@ -414,30 +516,33 @@ public sealed partial class SqlTableReclamationTests
                     if (count < SqlTableReclamation.BatchSize)
                     {
                         database.DataStorage.GetOwnerPages(oldId).ShouldBeEmpty();
-                        database.CatalogStorage.GetOwnerPages(oldId).Count.ShouldBe(1);
+                        SqlTestCatalog.IntentCount(database, oldId).ShouldBe(1);
+                        // Give the recorder the prefix with the last free but still the intent.
+                        database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
                         finalPoint = recorder.Count - 1;
                         Interlocked.Increment(ref finalBatches);
                     }
                 };
-                strategy.DurableStorageChanged = catalog =>
+                strategy.DurableChanged = () =>
                 {
-                    if (catalog && Volatile.Read(ref finalBatches) > 0 && Volatile.Read(ref executingOwner) == oldId)
+                    if (Volatile.Read(ref finalBatches) > 0 && Volatile.Read(ref executingOwner) == oldId)
                     {
-                        // These callbacks run inside retirement I/O, before its Commit returns.
+                        // Record the durable changes through the removal's journal flush.
                         retirementPoints.Add(recorder.Count - 1);
                     }
                 };
-                strategy.StorageWriteStarting = catalog =>
+                strategy.WriteStarting = () =>
                 {
-                    if (catalog && Volatile.Read(ref finalBatches) > 0 && Volatile.Read(ref executingOwner) == oldId)
+                    if (Volatile.Read(ref finalBatches) > 0 && Volatile.Read(ref executingOwner) == oldId)
                     {
                         retirementWriteStarts.Add(recorder.Count - 1);
                     }
                 };
                 release.Set();
                 await ReclamationWait.WaitDoneAsync(database, retiredOwners, timeout.Token);
-                strategy.DurableStorageChanged = null;
-                strategy.StorageWriteStarting = null;
+                database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
+                strategy.DurableChanged = null;
+                strategy.WriteStarting = null;
             }
 
             // Assert the corpus covers the required boundaries, not merely pauses between batches.
@@ -479,28 +584,26 @@ public sealed partial class SqlTableReclamationTests
             if (point == finalPoint)
             {
                 recovered.DataStorage.GetOwnerPages(oldId).ShouldBeEmpty();
-                recovered.CatalogStorage.GetOwnerPages(oldId).Count.ShouldBe(1);
+                SqlTestCatalog.IntentCount(recovered, oldId).ShouldBe(1);
             }
             if (retirementWriteStarts.Contains(point))
             {
                 // Retirement has begun but its journal write has not reached the backing store.
-                recovered.CatalogStorage.GetOwnerPages(oldId).Count.ShouldBe(1);
+                SqlTestCatalog.IntentCount(recovered, oldId).ShouldBe(1);
             }
             AssertSpaceMap(recovered.DataStorage);
-            AssertSpaceMap(recovered.CatalogStorage);
             resume.Set();
             await ReclamationWait.WaitDoneAsync(recovered, retiredOwners, timeout.Token);
             recovered.DataStorage.GetOwnerPages(oldId).ShouldBeEmpty();
-            recovered.CatalogStorage.GetOwnerPages(oldId).ShouldBeEmpty();
+            SqlTestCatalog.IntentCount(recovered, oldId).ShouldBe(0);
             foreach (ulong owner in oldIndexOwners)
             {
                 recovered.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
-                recovered.CatalogStorage.GetOwnerPages(owner).ShouldBeEmpty();
+                SqlTestCatalog.IntentCount(recovered, owner).ShouldBe(0);
             }
             AssertSpaceMap(recovered.DataStorage, oldId);
-            AssertSpaceMap(recovered.CatalogStorage, oldId);
             long free = recovered.DataStorage.FreeSpaceMap.FreePageCount;
-            free.ShouldBe(recovered.DataStorage.PageManager.PageCount - 4); // headers, replacement row and PK root
+            free.ShouldBe(recovered.DataStorage.PageManager.PageCount - 4); // header, catalog, replacement row and PK root
             recovered.TableReclamation.Request();
             recovered.TableReclamation.RunBatch(timeout.Token);
             recovered.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(free);
@@ -778,7 +881,6 @@ public sealed partial class SqlTableReclamationTests
     internal static void AssertPageAccounting(SqlDatabase database, ulong? retired = null)
     {
         AssertSpaceMap(database.DataStorage, retired);
-        AssertSpaceMap(database.CatalogStorage, retired);
         database.DataStorage.GetIndexOwners(0, int.MaxValue).Select(item => item.OwnerId).ShouldBe(
             database.Catalog.GetIndexRegistrations().Select(database.IndexManager.PageOwner).Order());
     }

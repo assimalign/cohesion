@@ -11,6 +11,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Tests;
@@ -387,12 +388,6 @@ public sealed class MaintenanceCapacityTests
             await session.ExecuteAsync("CREATE TABLE t (id INT)");
             await session.ExecuteAsync("INSERT INTO t VALUES (1)");
             database.DataStorage.OnCheckpointNeeded = null;
-            database.CatalogStorage.OnCheckpointNeeded = null;
-            if (kind == DatabaseEngineWorkerKind.Checkpoint)
-            {
-                database.DataStorage.CheckpointJournalSize = 1;
-                database.CatalogStorage.CheckpointJournalSize = 1;
-            }
         }
         using var held = new ManualResetEventSlim();
         var worker = engine.Workers.Single(current => current.Kind == kind);
@@ -421,10 +416,20 @@ public sealed class MaintenanceCapacityTests
                 if (index >= 0) { Interlocked.Increment(ref completed[index]); }
             }
         }
-        if (kind == DatabaseEngineWorkerKind.Checkpoint) { checkpoint.BeforeCheckpoint = Hold; checkpoint.PassCompleted = Observe; }
-        if (kind == DatabaseEngineWorkerKind.PageWriteBack) { write.BeforeDatabase = Hold; write.PassCompleted = Observe; }
-        if (kind == DatabaseEngineWorkerKind.VersionPurge) { purge.BeforeDatabase = Hold; purge.PassCompleted = Observe; }
-        clock.Advance(TimeSpan.FromHours(1));
+        if (kind == DatabaseEngineWorkerKind.Checkpoint)
+        {
+            checkpoint.BeforeCheckpoint = Hold;
+            checkpoint.PassCompleted = Observe;
+            // Make the journals due by size. Advancing the clock would also schedule
+            // index pruning, whose gate release can run a checkpoint ahead of this worker.
+            foreach (var database in databases) { database.DataStorage.CheckpointJournalSize = 1; }
+        }
+        else
+        {
+            if (kind == DatabaseEngineWorkerKind.PageWriteBack) { write.BeforeDatabase = Hold; write.PassCompleted = Observe; }
+            if (kind == DatabaseEngineWorkerKind.VersionPurge) { purge.BeforeDatabase = Hold; purge.PassCompleted = Observe; }
+            clock.Advance(TimeSpan.FromHours(1));
+        }
         var duration = Stopwatch.StartNew();
         try
         {

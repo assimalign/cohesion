@@ -170,11 +170,10 @@ on `DatabaseSession`.
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.Documents`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The [internal catalog](DESIGN.md#model-component-boundaries) lives in `src/Internal/Catalog/`.
+The model namespace exposes `DocumentConstraintViolationException` for UNIQUE index violations.
 
-### Catalog: Documents catalog component
-
-The `src/Catalog/` component supplies the sealed `DocumentCatalog`, over the
+`DocumentCatalog` uses the
 same `DocumentStorage` file set as document content. It stores collection
 ownership, versioned document identities/content references, and secondary index definitions.
 Its B+Trees come from `Database.Indexing`, and every data/index mutation joins the caller's
@@ -189,41 +188,34 @@ commit the caller's transaction. The engine takes the logical database's exclusi
 rejects write conflicts and stale index definitions, and enforces schema ownership before calling
 the catalog.
 
-`CreateIndexAsync` builds scalar-path indexes or typed DISTINCT array descriptors immediately. The typed overload also persists `IncludeMissing`; OQL array-index syntax and planning follow in OQ-I2. Index definitions and registrations use v4, and the pre-recovery fence refuses v1/v2/v3 with CD06105 and a recreate remedy. `SaveDocumentAsync` and
-`DeleteDocumentAsync` maintain every visible index alongside metadata writes; queries do not
-rebuild indexes. The Documents engine reaches index creation and deletion through planned OQL
-`CREATE INDEX` and `DROP INDEX` statements; these catalog methods remain lower-level transactional
-composition seams. `SearchIndexAsync` performs a B+Tree equality or range seek and resolves only
+OQL `CREATE INDEX` and `DROP INDEX` manage scalar and DISTINCT array indexes.
+Document writes maintain every visible index in the same transaction as the metadata.
+`SearchIndexAsync` performs a B+Tree equality or range seek and resolves only
 snapshot-visible document versions, ordered by ordinal identity. See [DESIGN.md](DESIGN.md) for
 the format and the precise scalar/array posting semantics.
 
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Documents`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Documents storage component
 
-The `src/Storage/` component stores immutable UTF-8 JSON content as chunk
+The component stores immutable UTF-8 JSON content as chunk
 chains over `Database.Storage`. `Database.Transactions` supplies the shared logical coordinator,
-version stamps, undo ledger, and recovery classification. The package has no dependency on the
+version stamps, undo ledger, and recovery classification. The storage component has no dependency on the
 document engine, Hosting or a serializer that discovers runtime types.
 
-Create a file set with `DocumentStorage.Create`; construct a `TransactionCoordinator` using
-`WriteAheadJournal` and `Records`. `WriteContentAsync` validates a document, writes its chunks in
-the supplied transaction, and returns a `DocumentContentReference`. Publish that reference through
-Documents.Catalog before committing. `ReadContent` validates integrity and returns the original
+The engine writes chunks through `DocumentStorage.WriteContentAsync` and publishes the
+returned `DocumentContentReference` in the catalog within the same transaction.
+`ReadContent` validates integrity and returns the original
 bytes. JSON objects, arrays, and scalar roots are supported, including mixed document shapes.
 
-The streaming chunk helpers follow the Blob storage precedent. They transport bytes and require
-their caller to validate document syntax before publication; the engine uses the validated memory
-helper. Documents are currently materialized for query evaluation and limited to `Int32.MaxValue`
-content bytes. This is a format/implementation boundary rather than an eager allocation promise.
-
-The original `InsertDocument`, `ReadDocument`, `UpdateDocument`, and `DeleteDocument` methods are
-retained low-level, unstamped record helpers for existing consumers. They are not the engine's
-document write path and must not be mixed into engine-owned file sets. See [DESIGN.md](DESIGN.md)
-for the exact format, compatibility policy, and recovery order.
+The engine validates the complete JSON value before it writes a chunk. Query evaluation
+materializes documents in memory. The format allows up to `Int32.MaxValue` bytes per
+document. Available memory can impose a smaller limit. See [DESIGN.md](DESIGN.md)
+for the record format and recovery order.
 
 Offline refusals and unconfirmed commits expose their existing model code through Diagnostics,
 with unprefixed exception detail and the original cause. Failure tracing reads that carrier;
@@ -244,10 +236,9 @@ change. The callback follows the current manager after catalog/store reattachmen
 ## Confirmed decode failures (#1372)
 
 Storage's D1 seqlock confirms private record copies before models decode them. Malformed
-copies report the existing corruption code with page and slot. Direct catalog APIs retain
-their model exception type and cause; engine boundaries use the common corruption exception. The shared version store rejects records shorter than its
-16-byte stamp header and retains failed undo/prune work for retry. StorageCorruptionException
-adds a record-scoped constructor and nullable SlotIndex. Formats and wire frames are unchanged.
+copies cause a corruption exception with the page, slot and decoding cause. The version
+store rejects records shorter than the 16-byte stamp header and retains failed undo
+and prune work for retry.
 
 Documents keeps the existing model refusal for a recognized unsupported catalog version;
 its location is appended to the original format remedy. Current-format damage carries the
@@ -261,9 +252,10 @@ identities before reading JSON; full residual filtering, ordering, snapshot and 
 remain intact. EXPLAIN names IndexSeek/IndexIntersection and labels entry estimates or bounds,
 without executing the statement. There are no persisted statistics, ANALYZE command or format
 changes. See DESIGN for probe budgets, eligibility thresholds and the limits of incomplete counts.
-All five server-options leaves inherit DatabaseServerOptions. Database.Tcp provides generic
-Listen(Uri), retaining the concrete options type, and is public in App.Database (#1391, D7 B).
-The SQL-specific TCP integration is removed; import Assimalign.Cohesion.Database for the helper.
+The server options for all five models derive from `DatabaseServerOptions`.
+Import `Assimalign.Cohesion.Database` for
+[plain TCP and TLS listeners](../../Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md).
+Both `Listen` overloads return the concrete options type.
 
 ## Error and construction conventions (#1470)
 
@@ -306,15 +298,10 @@ Local predicate guards remain with the policies they validate; reusable uncondit
 throws use exception-type extension members. Private cold comparison and location-attachment
 paths retain their allocation and exception-identity behavior.
 
-## Internal convention maintenance
+## Catalog failures
 
-Internal conflict/resource helpers follow the folder convention, and private/test-only names follow the coding rules. Existing public component namespaces, messages and behavior are preserved; see [DESIGN.md](DESIGN.md).
-
-## Direct catalog diagnostics
-
-`DocumentCatalogException.Diagnostics` is non-null and preserves the existing catalog error identities
-without changing exception ancestry or message text. See [DESIGN.md](DESIGN.md#direct-catalog-diagnostic-carriers)
-for producer codes and the legacy public-constructor contract.
+The engine reports catalog failures through `DatabaseException`. See the
+[catalog diagnostics](DESIGN.md#direct-catalog-diagnostic-carriers) for codes and causes.
 
 ## Shared lifecycle diagnostic completion
 

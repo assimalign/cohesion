@@ -5,7 +5,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 
@@ -43,16 +42,19 @@ internal enum SqlValueSpillMode : byte
 internal sealed class SqlBoundTableCache
 {
     // Per-database test seams: no public option, global state, or ordinary-statement counters.
-    internal bool ForceSelectRetentionBasePath { get; set; }
-    internal Action<string, bool, int>? ObserveSelectRetention { get; set; }
+    internal bool ForceSelectRetentionBasePath { get => _source?.ForceSelectRetentionBasePath ?? field; set; }
+    internal Action<string, bool, int>? ObserveSelectRetention { get => _source?.ObserveSelectRetention ?? field; set; }
 
-    internal int ExpressionNestingLimit { get; init; } = SqlQueryParserOptions.DefaultExpressionNestingLimit;
+    internal int ExpressionNestingLimit { get => _source?.ExpressionNestingLimit ?? field; init; } = SqlQueryParserOptions.DefaultExpressionNestingLimit;
     internal bool HasQueryFunctions => _state.HasQueryFunctions;
     internal bool CurrentGenerationMatches => _state.IsCurrent;
-    internal long StatementMemoryBudget { get; init; } = 64L * 1024 * 1024;
+    internal long StatementMemoryBudget { get => _source?.StatementMemoryBudget ?? field; init; } = 64L * 1024 * 1024;
     private readonly SqlCatalog _catalog;
     private readonly SqlFunctionEnvironment _native;
     private readonly object _sync;
+    private readonly SqlBoundTableCache? _source;
+    // Replace a state only together with its retirement. Otherwise statements that still
+    // hold it cannot learn of the next change. The catalog takes its lock before _sync.
     private CacheState _state;
     private SqlBindingEntry<CacheState>? _pending;
     private long _bindCount;
@@ -75,6 +77,7 @@ internal sealed class SqlBoundTableCache
         _native = functions ?? SqlFunctionEnvironment.Standard;
         _state = Load(cancellationToken);
         PrepareDefinitions(_state, cancellationToken);
+        _catalog.DefinitionsChanging += Retire;
     }
 
     /// <summary>
@@ -116,14 +119,11 @@ internal sealed class SqlBoundTableCache
     {
         // The statement and the database access the same validation entries.
         // Keep their lock and the database-wide binding counters shared.
+        _source = source;
         _sync = source._sync;
         _catalog = source._catalog;
         _native = source._native;
         _state = state;
-        ExpressionNestingLimit = source.ExpressionNestingLimit;
-        StatementMemoryBudget = source.StatementMemoryBudget;
-        ObserveSelectRetention = source.ObserveSelectRetention;
-        ForceSelectRetentionBasePath = source.ForceSelectRetentionBasePath;
     }
 
     // Readers and writers retain the same set of CHECKs, DEFAULTs and predicates
@@ -131,17 +131,18 @@ internal sealed class SqlBoundTableCache
     internal SqlBoundTableCache ForStatement()
     {
         var state = Volatile.Read(ref _state);
-        return state.StatementBindings ?? this;
+        return state.StatementBindings;
     }
 
     internal SqlBoundTableCache PrepareReplacement(SqlCatalogFunction replacement, HashSet<string> changed, CancellationToken token)
     {
+        var previous = Volatile.Read(ref _state);
         var functions = _catalog.Functions.Select(item =>
             item.Signature.Equals(replacement.Signature, StringComparison.OrdinalIgnoreCase) ? replacement : item).ToArray();
         var environment = SqlDefinitionBinder.Load(functions, _catalog.Domains, _catalog.DefaultCollation, _native, token, _catalog, changed);
-        var state = new CacheState(this, environment);
+        var state = new CacheState(this, environment) { Replaces = previous };
         PrepareDefinitions(state, token);
-        return state.StatementBindings!;
+        return state.StatementBindings;
     }
 
     internal SqlBoundTableCache PrepareEnum(SqlCatalogDomain previous, SqlCatalogDomain replacement, CancellationToken token)
@@ -150,14 +151,42 @@ internal sealed class SqlBoundTableCache
         var environment = SqlDefinitionBinder.Load(_catalog.Functions, domains, _catalog.DefaultCollation, _native, token, _catalog);
         var state = new CacheState(this, environment);
         PrepareDefinitions(state, token);
-        return state.StatementBindings!;
+        return state.StatementBindings;
     }
 
-    internal void Publish(SqlBoundTableCache candidate) => Volatile.Write(ref _state, candidate._state);
+    internal SqlCatalogSnapshot? RetiredImage
+    {
+        get
+        {
+            var state = Volatile.Read(ref _state);
+            return Volatile.Read(ref state.RetiredImage) ??
+                (state.Replaces is { } previous ? Volatile.Read(ref previous.RetiredImage) : null);
+        }
+    }
+
+    private void Retire(SqlCatalogSnapshot before)
+    {
+        // Publication cannot run a binder or wait for a load. Only the first image
+        // still matches these definitions, even if several changes precede the next load.
+        lock (_sync)
+        {
+            if (_state.RetiredImage is null) { Volatile.Write(ref _state.RetiredImage, before); }
+            Volatile.Write(ref _pending, new SqlBindingEntry<CacheState>(Load));
+        }
+    }
+
+    internal void Publish(SqlBoundTableCache candidate)
+    {
+        lock (_sync)
+        {
+            candidate._state.Replaces = null;
+            Volatile.Write(ref _state, candidate._state);
+            Volatile.Write(ref _pending, null);
+        }
+    }
 
     internal void RefreshDefinitions(CancellationToken cancellationToken)
     {
-        lock (_sync) { Volatile.Write(ref _pending, new SqlBindingEntry<CacheState>(Load)); }
         EnsureDefinitions(cancellationToken);
         PrepareDefinitions(Volatile.Read(ref _state), cancellationToken);
     }
@@ -657,7 +686,9 @@ internal sealed class SqlBoundTableCache
         internal readonly ConditionalWeakTable<SqlCatalogTable, ConditionalWeakTable<SqlCatalogIndex, SqlBindingEntry<SqlBoundExpression>>> IndexPredicates = new();
         internal bool IsCurrent => ReferenceEquals(Volatile.Read(ref _owner._state), this);
         internal void RecordValidationWalk() => Interlocked.Increment(ref _owner._validationWalkCount);
-        internal readonly SqlBoundTableCache? StatementBindings;
+        internal readonly SqlBoundTableCache StatementBindings;
+        internal CacheState? Replaces;
+        internal SqlCatalogSnapshot? RetiredImage;
         internal readonly bool HasQueryFunctions;
         internal readonly SqlFunctionEnvironment Functions;
         internal readonly SqlValueSpillMode ValueSpillMode;
@@ -671,11 +702,8 @@ internal sealed class SqlBoundTableCache
             _owner = owner;
             Functions = functions;
             ValueSpillMode = GetValueSpillMode(functions);
-            if (functions.Types.HasEnums || functions.Catalog.HasApplicationFunctions && functions.Catalog.OfType<SqlExpressionFunction>().Any())
-            {
-                HasQueryFunctions = functions.Catalog.OfType<SqlExpressionFunction>().Any(function => function.Query is not null);
-                StatementBindings = new SqlBoundTableCache(owner, this);
-            }
+            HasQueryFunctions = functions.Catalog.OfType<SqlExpressionFunction>().Any(function => function.Query is not null);
+            StatementBindings = new SqlBoundTableCache(owner, this);
             // A refresh inherits any failures until validation of the new environment.
             // Index predicates also need protection before their first binding.
             HasUnresolvedPredicates = owner._state?.HasUnresolvedPredicates == true || owner._catalog.Tables.Any(table =>

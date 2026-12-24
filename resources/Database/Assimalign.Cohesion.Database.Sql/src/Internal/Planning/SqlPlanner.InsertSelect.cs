@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 
@@ -50,7 +49,8 @@ internal sealed partial class SqlPlanner
             }
             if (projections[i].HasUnresolvedResult) { SqlWindowBinding.Include(SqlWindowUsage.UnknownRead); }
             var sourceType = projections[i].Type;
-            SqlWindowBinding.Assignment(target, sourceType, projections[i].Metadata?.DomainName);
+            // Write includes target domain checks after the source dependency test.
+            SqlWindowBinding.Assignment(target, sourceType, projections[i].Metadata?.DomainName, checkDomain: false);
             if (target.Enum is { } enumeration && sourceType != DatabaseType.Null &&
                 projections[i].Expression is not (SqlLiteralExpression { LiteralType: SqlLiteralType.String } or SqlParameterExpression) &&
                 (projections[i].Metadata?.DomainName is not { } name || _functions.Types.Find(name)?.Enum != enumeration))

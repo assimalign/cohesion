@@ -9,7 +9,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Connections;
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Storage;
@@ -299,9 +298,34 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
 
             SetNegotiatedVersion(negotiated);
 
-            DocumentDatabase? database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
+            var state = _engine.State;
+            if (state == EngineState.Disposed || state == EngineState.Faulted && _engine.HasEngineWideFailure)
+            {
+                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseServerEngineUnavailable, state),
+                    startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
 
-            if (database is null)
+            if (DatabaseFileNames.GetRefusalMessage(startup.Database) is { } refusal)
+            {
+                await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, refusal, startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
+
+            DocumentDatabase? database = null;
+            DatabaseException? openFailure = null;
+            try
+            {
+                database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
+            }
+            catch (DatabaseException exception)
+            {
+                // Only an authenticated peer may learn why an existing database cannot open.
+                openFailure = exception;
+            }
+
+            if (database is null && openFailure is null)
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, string.Format(ErrorMessages.DatabaseNotFound, startup.Database), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -342,6 +366,12 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
+            if (database is null)
+            {
+                await RefuseHandshakeAsync(openFailure!, startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
+
             try
             {
                 _databaseSession = await database.CreateSessionAsync(handshakeSource.Token).ConfigureAwait(false);
@@ -350,8 +380,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             {
                 // The database went offline after a failed durable flush (#1243): every session is
                 // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, exception.Message, startup.Database, startup.Principal,
-                    DatabaseWire.PrepareDiagnostics(exception.Diagnostics)).ConfigureAwait(false);
+                await RefuseHandshakeAsync(exception, startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
             }
 
@@ -446,7 +475,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
         {
             if (execute is not null)
             {
-                var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true).Parse(execute.Statement);
+                var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true, _engine.ParserOptions).Parse(execute.Statement);
                 using var parametersJson = JsonDocument.Parse(execute.Parameters, new JsonDocumentOptions { MaxDepth = 256 });
                 var result = await _databaseSession!.ExecuteStatementAsync(() =>
                 {
@@ -528,22 +557,14 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
         const int maximumDiagnostics = 256;
         var bounded = diagnostics.Take(maximumDiagnostics).Select(diagnostic => new Diagnostic
         {
-            Code = diagnostic.Code is null ? null : BoundFailureText(diagnostic.Code, 256),
-            Message = diagnostic.Message is null ? null : BoundFailureText(diagnostic.Message, 4096),
+            Code = diagnostic.Code is null ? null : DatabaseWire.BoundFailureText(diagnostic.Code, 256),
+            Message = diagnostic.Message is null ? null : DatabaseWire.BoundFailureText(diagnostic.Message),
             Start = diagnostic.Start, End = diagnostic.End, Line = diagnostic.Line,
             Severity = diagnostic.Severity, Location = diagnostic.Location,
         }).ToArray();
-        message = BoundFailureText(message, 4096);
+        message = DatabaseWire.BoundFailureText(message);
         if (diagnostics.Count > maximumDiagnostics) { message += ErrorMessages.DiagnosticsOmitted; }
         return new(code, message, bounded);
-    }
-
-    private static string BoundFailureText(string value, int limit)
-    {
-        if (value.Length <= limit) { return value; }
-        // Do not split a UTF-16 surrogate pair at the truncation boundary.
-        if (char.IsHighSurrogate(value[limit - 1])) { limit--; }
-        return value[..limit] + ErrorMessages.DiagnosticTruncated;
     }
 
     private async Task WriteResultAsync(DatabaseResult result, CancellationToken cancellationToken, Location? location = null)
@@ -688,15 +709,9 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
     /// Resolves the startup-requested database on the server's one engine:
     /// already-open databases first, then an open attempt.
     /// </summary>
+    /// <exception cref="DatabaseException">The engine refused to open the database.</exception>
     private async ValueTask<DocumentDatabase?> ResolveDatabaseAsync(string name, CancellationToken cancellationToken)
     {
-        // A name that breaks the area's name rule names no database the engine can hold, so it is
-        // not found, instead of the open's ArgumentException faulting the session (#1392).
-        if (string.IsNullOrWhiteSpace(name) || DatabaseFileNames.GetRefusal(name) is not null)
-        {
-            return null;
-        }
-
         if (_engine.TryGetDatabase(name, out var open))
         {
             return open;
@@ -721,7 +736,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
     }
 
     private ValueTask WriteErrorAsync(ProtocolErrorCode code, string message, CancellationToken cancellationToken)
-        => WriteFrameAsync(ProtocolMessageType.Error, new ProtocolErrorMessage(code, BoundFailureText(message, 4096)).Encode(), cancellationToken);
+        => WriteFrameAsync(ProtocolMessageType.Error, DatabaseWire.EncodeError(code, message), cancellationToken);
 
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.
@@ -755,11 +770,23 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
     /// Refuses the handshake: records why the session ends, writes the <c>HandshakeRefused</c>
     /// event, and sends the coded error frame (best effort).
     /// </summary>
-    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal, byte[]? diagnostics = null)
+    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal)
     {
         _closeReason = DocumentDatabaseEventSource.CloseReason.HandshakeRefused;
         DocumentDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
-        return TryWriteErrorAsync(code, detail, diagnostics);
+        return TryWriteErrorAsync(code, detail);
+    }
+
+    /// <summary>
+    /// Refuses the handshake of an authenticated peer because its database cannot be used. The event
+    /// keeps the engine's whole message; the peer gets it without the details of the server's files.
+    /// </summary>
+    private ValueTask RefuseHandshakeAsync(DatabaseException refusal, string database, string principal)
+    {
+        _closeReason = DocumentDatabaseEventSource.CloseReason.HandshakeRefused;
+        DocumentDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.Unavailable, refusal.Message);
+        string message = DatabaseWire.PrepareRefusal(refusal, database, out var diagnostics);
+        return TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics);
     }
 
     /// <summary>

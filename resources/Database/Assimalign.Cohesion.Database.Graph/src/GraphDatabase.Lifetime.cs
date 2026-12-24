@@ -5,8 +5,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Graph.Internal;
-using Assimalign.Cohesion.Database.Graph.Catalog;
-using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -70,6 +68,12 @@ public sealed partial class GraphDatabase
                 try { operation.Updates.Dispose(); }
                 finally { operation.ReleaseMerge(); }
             }
+            if (session.Script is not null)
+            {
+                // Even a read-only statement writes its record. Both changes use this autocommit context.
+                await LockWriterAsync(operation.Context, token).ConfigureAwait(false);
+                await Catalog.SaveScriptAsync(session.Script, operation.Context, token).ConfigureAwait(false);
+            }
             await operation.CompleteAsync().ConfigureAwait(false);
             return result;
         }
@@ -130,7 +134,7 @@ public sealed partial class GraphDatabase
         // wrote nothing for it. It derives from StorageException, so it is matched first.
         GraphElementTooLargeException => new DatabaseException(error.Message, [new Types.Diagnostic
             { Code = "CG02009", Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error),
-        _ when DatabaseFailure.Find<StorageException>(error) is not null || DatabaseFailure.Find<System.IO.IOException>(error) is not null
+        _ when DatabaseFailure.IsStorageOperationFailure(error)
             || DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexException>(error) is not null
             || DatabaseFailure.Find<GraphCatalogException>(error) is { IsConflict: false, IsCallerError: false }
             => new DatabaseException(error.Message, [new Types.Diagnostic

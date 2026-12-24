@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -8,9 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Internal;
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Documents.Internal;
-using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -357,7 +354,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         foreach (var document in visible)
         {
             await DataStorage.TombstoneContentAsync(Coordinator, operation.Context, Content(document), token).ConfigureAwait(false);
-            await Catalog.DeleteDocumentAsync(collection.Id, document.Id, operation.Context, token).ConfigureAwait(false);
+            await Catalog.DeleteDocumentAsync(collection.Id, document.Id, operation.Context, token, long.MaxValue).ConfigureAwait(false);
         }
         foreach (var index in Catalog.GetIndexes(collection.Id, operation.Context.Snapshot))
         {
@@ -471,9 +468,9 @@ public sealed class DocumentDatabase : DatabaseInstance
         TransactionDeadlockException => DatabaseTransactionDeadlockException.CreateEngineDeadlock(error),
         TransactionAbortedException => DatabaseTransactionAbortedException.CreateEngineAbort("CD04101", error),
         TransactionCommitUnconfirmedException unconfirmed => DatabaseTransactionCommitUnconfirmedException.Create(OfflineCode, Name, unconfirmed),
-        _ when DatabaseFailure.Find<IOException>(error) is not null || DatabaseFailure.Find<Assimalign.Cohesion.Database.Storage.StorageException>(error) is not null => CodedFailure("CD06104", error),
+        _ when DatabaseFailure.IsStorageOperationFailure(error) => CodedFailure("CD06104", error),
         _ when DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexException>(error) is not null => CodedFailure("CD06105", error),
-        DocumentCatalogException catalog => CodedFailure(catalog.Code ?? "CD06105", catalog),
+        DocumentCatalogException catalog => CodedFailure(catalog.Code, catalog),
         InsufficientExecutionStackException stack => new DatabaseException(ErrorMessages.StatementTooComplex,
             [new Types.Diagnostic { Code = "CD05021", Message = ErrorMessages.StatementTooComplex, Severity = Types.DiagnosticSeverity.Error }], stack),
         _ => error,

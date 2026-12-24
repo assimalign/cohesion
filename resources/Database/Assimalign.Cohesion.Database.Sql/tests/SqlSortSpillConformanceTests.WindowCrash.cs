@@ -45,7 +45,7 @@ public sealed partial class SqlSortSpillConformanceTests
             SqlPlanExecutor.TableAsStage = (phase, id) =>
             {
                 owner = id;
-                if (phase == "Copied") { database.Coordinator.Checkpoint(guard.Token); database.CatalogStorage.Checkpoint(); }
+                if (phase == "Copied") { database.Coordinator.Checkpoint(guard.Token); }
             };
             try
             {

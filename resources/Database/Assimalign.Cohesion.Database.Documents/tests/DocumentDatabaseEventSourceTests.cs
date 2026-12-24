@@ -12,6 +12,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Tests;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
@@ -25,6 +26,19 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 [Collection(nameof(DocumentDatabaseEventSourceCollection))]
 public sealed class DocumentDatabaseEventSourceTests
 {
+    public DocumentDatabaseEventSourceTests()
+    {
+        // A previous test may have reported any of these process-wide events.
+        DocumentDatabaseEventSource.Log.ResetThrottlesForTest();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - A refused open logs the full reason once")]
+    public Task HandshakeRefused_OpenFailure_ShouldKeepFileDetail()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertOpenRefusalEventAsync(DocumentDatabaseEventSource.Log, 5);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Documents] - DocumentDatabaseEventSource: Should be named for its assembly")]
     public void GetName_DocumentDatabaseEventSource_ShouldEqualAssemblyName()
     {

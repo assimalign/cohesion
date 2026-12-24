@@ -7,11 +7,10 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Graph.Catalog;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Protocol;
-using Assimalign.Cohesion.Database.Graph.Storage;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
@@ -44,8 +43,8 @@ public sealed class GraphHygieneTests
     [InlineData(true)]
     public async Task Encode_CatalogNameAtRecordLimit_ShouldAcceptExactFitAndRefuseOverflow(bool multibyte)
     {
-        // Arrange: a label's fixed header and null schema occupy 43 bytes.
-        int capacity = SlottedPage.MaxRecordSize - 43;
+        // Arrange: a label's header and UTF-8 length occupy 38 bytes.
+        int capacity = SlottedPage.MaxRecordSize - 38;
         string name = multibyte ? new string('é', capacity / 2) + new string('x', capacity % 2) : new string('x', capacity);
         var label = new GraphLabelMetadata(Guid.NewGuid(), name);
 
@@ -60,8 +59,9 @@ public sealed class GraphHygieneTests
         await using var engine = GraphDatabaseEngine.Create("catalog-exact-fit", new());
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await GraphSchema.Open(database, session).SaveLabelAsync(label, CancellationToken.None);
-        (await GraphSchema.Open(database, session).GetLabelsAsync(CancellationToken.None)).ShouldHaveSingleItem().ShouldBe(label);
+        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(label, context, CancellationToken.None), CancellationToken.None);
+        (await GraphStatements.RowsAsync(session, "SHOW LABELS", CancellationToken.None)).ShouldHaveSingleItem().ShouldBe(new object?[] { "test", label.Id, label.Name });
+        (await GraphStatements.RowsAsync(session, "SHOW OBJECT OWNERSHIP")).ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Graph] - Wire: oversized catalog names fail with CG02009 and preserve the session")]
@@ -95,32 +95,32 @@ public sealed class GraphHygieneTests
         await client.SendAsync(ProtocolMessageType.Ping);
         await client.ExpectAsync(ProtocolMessageType.Pong);
         var session = (GraphDatabaseSession)harness.Server.Sessions.Single().DatabaseSession!;
-        (await GraphSchema.Open(session.Database, session).GetLabelsAsync(CancellationToken.None)).ShouldBeEmpty();
-        (await GraphSchema.Open(session.Database, session).GetRelationshipTypesAsync(CancellationToken.None)).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW LABELS", CancellationToken.None)).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES", CancellationToken.None)).ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Catalog: metadata-only overflow carries structured CG02009")]
-    public async Task SaveLabelAsync_CatalogOnlyOverflow_ShouldReportStructuredSizeFailure()
+    public async Task ExecuteAsync_CatalogOnlyOverflow_ShouldReportStructuredSizeFailure()
     {
-        // Arrange: the label name fits a node record; only the catalog stores its owner name.
+        // Arrange: only the catalog stores the index name.
         await using var engine = GraphDatabaseEngine.Create("catalog-only-size", new());
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         string name = "Fits";
-        var label = new GraphLabelMetadata(Guid.NewGuid(), name, DatabaseObjectOwner.Schema, new string('s', 9000));
+        var label = new GraphLabelMetadata(Guid.NewGuid(), name);
         var record = new StoredGraphNode(1, [name], new Dictionary<string, object?>());
         GraphRecordCodec.Encode(new GraphRecord(1, 1, Node: record, LabelIds: [label.Id]), new TransactionSequence(1)).Length
             .ShouldBeLessThan(SlottedPage.MaxRecordSize);
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-            await GraphSchema.Open(database, session).SaveLabelAsync(label, CancellationToken.None));
+            await session.ExecuteAsync($"CREATE INDEX {new string('s', 9000)} FOR (n:{name}) ON (n.p)", cancellationToken: CancellationToken.None));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG02009");
         failure.Message.ShouldNotStartWith("CG02009:", Case.Sensitive);
         failure.InnerException.ShouldBeOfType<GraphElementTooLargeException>().Message.ShouldContain("Graph catalog metadata encodes to", Case.Sensitive);
-        (await GraphSchema.Open(database, session).GetLabelsAsync(CancellationToken.None)).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW LABELS", CancellationToken.None)).ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Schema: an unknown relationship type error names the type")]
@@ -133,7 +133,7 @@ public sealed class GraphHygieneTests
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
-            await GraphSchema.Open(database, session).DropRelationshipTypeAsync("MissingType", CancellationToken.None));
+            await GraphStatements.RunAsync(session, "DROP RELATIONSHIP TYPE MissingType", CancellationToken.None));
 
         // Assert
         error.Message.ShouldContain("MissingType", Case.Sensitive);
@@ -154,11 +154,10 @@ public sealed class GraphHygieneTests
         for (int index = 0; index < values.Length; index++)
         {
             object value = values[index];
-            var schema = GraphSchema.Open(database, session);
-            var label = new GraphLabelMetadata(Guid.NewGuid(), "Unsigned" + index);
-            await schema.SaveLabelAsync(label, CancellationToken.None);
-            await schema.SavePropertyKeyAsync(new(label.Id, "v", types[index], Required: true), CancellationToken.None);
-            var node = await database.CreateNodeAsync(session, [label.Name], new Dictionary<string, object?> { ["v"] = value }, CancellationToken.None);
+            string label = "Unsigned" + index;
+            await session.ExecuteAsync($"CREATE CONSTRAINT type{index} FOR (n:{label}) REQUIRE n.v IS :: {types[index].ToString().ToUpperInvariant()}");
+            await session.ExecuteAsync($"CREATE CONSTRAINT required{index} FOR (n:{label}) REQUIRE n.v IS NOT NULL");
+            var node = await database.CreateNodeAsync(session, [label], new Dictionary<string, object?> { ["v"] = value }, CancellationToken.None);
             var stored = (await database.GetNodeAsync(session, node.Id, CancellationToken.None))!.Value.Properties["v"];
 
             // Assert

@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Types.Text;
 
@@ -63,7 +62,7 @@ public sealed class DocumentSearchLimitTests
     [Fact(DisplayName = "Cohesion Test [Documents] - Per-document vector capacity includes aligned position arrays")]
     public void Analyze_VectorLimit_ShouldRefuseCrossingTheLastByte()
     {
-        var index = new DocumentIndexMetadata(Guid.NewGuid(), "words", "t", 1) { AnalyzerId = 1 };
+        var index = new DocumentIndexMetadata(Guid.NewGuid(), "words", [DocumentIndexKey.Scalar("t")], false, false, 1) { AnalyzerId = 1 };
         string stem = new string('a', 1020);
         DocumentText Analyze(int count)
         {

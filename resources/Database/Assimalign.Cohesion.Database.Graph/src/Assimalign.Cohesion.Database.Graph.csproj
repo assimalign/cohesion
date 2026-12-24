@@ -3,6 +3,7 @@
 		<RootNamespace>Assimalign.Cohesion.Database.Graph</RootNamespace>
 	</PropertyGroup>
 	<ItemGroup>
+        <CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Database.Graph.Protocol" Module="Encoding" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Execution" Module="Parameters" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="Engine" />

@@ -8,7 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -24,11 +24,11 @@ public sealed class FormatProbePreScanTests
     public async Task Open_EarlierFormat_ShouldRefuseRepeatedlyWithoutWrites(bool clean, int format)
     {
         // Arrange: the crash fixture includes committed changes and uncommitted
-        // full page images in both file sets. Clean mode checkpoints those sets.
+        // full page images. Clean mode finishes with a checkpoint.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-sql-format" + format + "-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("Sql", root, legacy: false, (clean ? "clean-" : "") + "format" + format);
+            await SqlFormatProbe.SeedAsync(root, (clean ? "clean-" : "") + "format" + format);
             if (!clean) { FormatProbeCrash.AssertUncommittedImages(root); }
             var before = FormatProbeCrash.Snapshot(root);
 
@@ -52,11 +52,11 @@ public sealed class FormatProbePreScanTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Unclean format 34 refuses before alternate-owner validation and preserves every byte (#1744, #1777)")]
     public async Task Open_Format34WithInvalidAlternateOwner_ShouldRefuseRecoveredFormatWithoutWrites()
     {
-        // Arrange: the catalog marker and poisoned root are committed in unclean journals.
+        // Arrange: the catalog marker and poisoned root are committed in the journal.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-sql-format34-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("Sql", root, legacy: false, "format34-owner");
+            await SqlFormatProbe.SeedAsync(root, "format34-owner");
             FormatProbeCrash.AssertUncommittedImages(root);
             var before = FormatProbeCrash.Snapshot(root);
 
@@ -87,7 +87,7 @@ public sealed class FormatProbePreScanTests
         string root = Path.Combine(Path.GetTempPath(), "cohesion-sql-prescan-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("Sql", root, legacy: false, clean ? "clean-current" : "current");
+            await SqlFormatProbe.SeedAsync(root, clean ? "clean-current" : "current");
             var strategy = new TrackingStrategy(root);
             await using var engine = SqlDatabaseEngine.Create("probe", new() { RootPath = root, StorageStrategy = strategy });
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -96,42 +96,40 @@ public sealed class FormatProbePreScanTests
             await engine.OpenDatabaseAsync("probe", cancellation.Token);
 
             // Assert.
-            strategy.Tokens.Count.ShouldBe(clean ? 2 : 1);
+            strategy.Tokens.Count.ShouldBe(1);
             strategy.Tokens.ShouldAllBe(token => token == cancellation.Token);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Pre-scan: built-in memory strategy forwards cancellation (#1744)")]
-    public void RequiresRecovery_CanceledMemoryPreScan_ShouldThrowCancellation()
+    public void OpenStorage_CanceledMemoryPreScan_ShouldThrowCancellation()
     {
         // Arrange.
         var strategy = new InMemorySqlStorageStrategy();
-        using (var data = strategy.CreateStorage("probe", catalog: false)) { }
-        using (var catalog = strategy.CreateStorage("probe", catalog: true)) { }
+        using (strategy.CreateStorage("probe")) { }
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
         // Act and assert.
-        Should.Throw<OperationCanceledException>(() => strategy.RequiresRecovery("probe", catalog: true, cancellation.Token));
+        Should.Throw<OperationCanceledException>(() => strategy.OpenStorage("probe", cancellationToken: cancellation.Token));
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Pre-scan: built-in file strategy forwards cancellation (#1744)")]
-    public void RequiresRecovery_CanceledFilePreScan_ShouldThrowCancellation()
+    public void OpenStorage_CanceledFilePreScan_ShouldThrowCancellation()
     {
         // Arrange.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-sql-cancel-" + Guid.NewGuid().ToString("N"));
         try
         {
-            Directory.CreateDirectory(Path.Combine(root, "probe"));
-            File.WriteAllBytes(Path.Combine(root, "probe", "catalog.dat"), new byte[8192]);
-            File.WriteAllBytes(Path.Combine(root, "probe", "catalog.log"), []);
+            Directory.CreateDirectory(root);
             var strategy = new FileSystemSqlStorageStrategy(root);
+            using (strategy.CreateStorage("probe")) { }
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
 
             // Act and assert.
-            Should.Throw<OperationCanceledException>(() => strategy.RequiresRecovery("probe", catalog: true, cancellation.Token));
+            Should.Throw<OperationCanceledException>(() => strategy.OpenStorage("probe", cancellationToken: cancellation.Token));
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
@@ -139,18 +137,20 @@ public sealed class FormatProbePreScanTests
     private sealed class TrackingStrategy : SqlStorageStrategy
     {
         private readonly FileSystemSqlStorageStrategy _inner;
+
         internal TrackingStrategy(string root) => _inner = new FileSystemSqlStorageStrategy(root);
+
         internal List<CancellationToken> Tokens { get; } = [];
-        internal override bool RequiresRecovery(string databaseName, bool catalog, CancellationToken cancellationToken = default)
+
+        public override SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
         {
             Tokens.Add(cancellationToken);
-            return _inner.RequiresRecovery(databaseName, catalog, cancellationToken);
+            return _inner.OpenStorage(databaseName, resume, cancellationToken);
         }
-        public override SqlStorage CreateStorage(string databaseName, bool catalog) => _inner.CreateStorage(databaseName, catalog);
-        public override SqlStorage OpenStorage(string databaseName, bool catalog, CancellationToken cancellationToken = default, bool readOnly = false)
-            => _inner.OpenStorage(databaseName, catalog, cancellationToken, readOnly);
+
+        public override SqlStorage CreateStorage(string databaseName) => _inner.CreateStorage(databaseName);
         public override void DropStorage(string databaseName) => _inner.DropStorage(databaseName);
-        public override bool StorageExists(string databaseName, bool catalog) => _inner.StorageExists(databaseName, catalog);
+        public override bool StorageExists(string databaseName) => _inner.StorageExists(databaseName);
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => _inner.GetDatabaseNames();
     }
 }

@@ -18,7 +18,7 @@ internal sealed class GraphReductionAnalysis
 
     internal GraphReductionAnalysis(GraphReductionWork work) { _work = work; }
     internal void Visit(GqlExpression expression) => _work.Visit(expression);
-    internal bool ScalarList(GqlExpression expression, IReadOnlyDictionary<string, object?>? parameters, out bool scalars)
+    internal bool ScalarList(GqlExpression expression, GraphParameters? parameters, out bool scalars)
     {
         scalars = false;
         if (expression is not (GqlListExpression or GqlParameterExpression)) { return false; }

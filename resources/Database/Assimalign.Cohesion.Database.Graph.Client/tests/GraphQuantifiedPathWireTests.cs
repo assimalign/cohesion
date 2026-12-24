@@ -42,7 +42,7 @@ public sealed class GraphQuantifiedPathWireTests
             }
         }
         await using (var session = await harness.Database.CreateSessionAsync(harness.Token))
-        { await GraphSchema.Open(harness.Database, session).CreateIndexAsync("V", "by_name", "name", harness.Token); }
+        { await session.ExecuteAsync("CREATE INDEX by_name FOR (n:V) ON (n.name)", cancellationToken: harness.Token); }
         var reverse = new List<GraphPath>();
         await foreach (var path in connection.QueryPathsAsync("MATCH p = (a)-[:T]->{1,3}(b:V {name:'D'}) RETURN p", cancellationToken: harness.Token))
         { reverse.Add(path); }

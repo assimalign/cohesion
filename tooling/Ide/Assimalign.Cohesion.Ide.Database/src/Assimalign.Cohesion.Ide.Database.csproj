@@ -25,7 +25,10 @@
         <CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Language" />
     </ItemGroup>
     <ItemGroup>
+        <CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Hosting" Module="DevelopmentFiles" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Database.Hosting" Module="DatabaseDevelopmentFiles" />
     </ItemGroup>
+    <!-- Outside resources/Database, link DatabaseNames above and import its targets to embed the rule's messages and generate their internal accessor. -->
+    <Import Project="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Types\shared\DatabaseNames\DatabaseNames.targets" />
 </Project>

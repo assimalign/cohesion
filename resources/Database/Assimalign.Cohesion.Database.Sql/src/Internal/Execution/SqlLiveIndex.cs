@@ -1,5 +1,4 @@
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -20,7 +19,7 @@ internal readonly record struct SqlLiveIndex(SqlCatalogIndex Metadata, object Ha
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogIndex Metadata => _target.Metadata;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogIndex Metadata => _target.Metadata;
         public object Handle => _target.Handle;
         public int[] KeyOrdinals => _target.KeyOrdinals;
     }

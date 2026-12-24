@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -126,9 +125,8 @@ internal sealed partial class SqlPlanExecutor
         var defaults = _definitions.Get(plan.Table, cancellationToken).DefaultValues.ToArray();
         defaults[ordinal] = declaredDefault;
         _definitions.GetDeclared(replacement, defaults, cancellationToken);
-        await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.PublishTableAsync(replacement, [], PublishedRegistrations([]),
-            replaceExisting: true, cancellationToken) : _catalog.PublishTableAsync(replacement, [], PublishedRegistrations([]),
-            replaceExisting: true, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.PublishTableAsync(replacement, [], PublishedRegistrations([]),
+            replaceExisting: true, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
         return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
     }
 }

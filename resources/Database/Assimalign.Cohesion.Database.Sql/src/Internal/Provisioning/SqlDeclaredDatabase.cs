@@ -98,8 +98,14 @@ internal sealed partial class SqlDeclaredDatabase
         {
             if (Mode == SqlProvisioningMode.Verify)
             {
+                string refusal = missing.Diagnostics[0].Code switch
+                {
+                    "CK03002" => ErrorMessages.DatabaseOpenOrCreateAsyncFailure,
+                    "CS03401" => ErrorMessages.VerifyCreationIncomplete,
+                    _ => ErrorMessages.VerifyOpenFailed
+                };
                 throw new DatabaseException(
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenOrCreateAsyncFailure, SqlProvisioningCodes.Drift, engine.Name, Name),
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, refusal, SqlProvisioningCodes.Drift, engine.Name, Name, missing.Message),
                     missing.Diagnostics, missing);
             }
         }

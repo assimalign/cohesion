@@ -67,10 +67,38 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     private readonly TransactionCheckpointInterlock _applyGate;
     private readonly Func<TransactionSequence, CancellationToken, ValueTask<long>>? _indexPruner;
 
-    // True in the async flow of a statement apply or undo control holding the apply gate, which is not
-    // reentrant: a checkpoint asked for from inside the apply is refused instead of waiting for
-    // the gate its own caller holds.
+    // The default tracks apply and partial undo. A coordinator that opts in uses
+    // revocable ownership for these operations and its other writer scopes.
     private readonly AsyncLocal<bool> _insideApply = new();
+
+    /// <summary>
+    /// Gets or initializes whether this coordinator guards independent raw writers on its storage.
+    /// </summary>
+    /// <remarks>
+    /// Set per coordinator at construction. The default is false. Both settings detect
+    /// statement apply, partial undo and the thread holding a raw scope. Enabling the
+    /// guard also marks logical end, undo, pruning, recovery and checkpoints so a flow
+    /// carrying an active marker cannot wait for this storage's gate. SQL enables it.
+    /// A raw writer entering through <see cref="TransactionCheckpointInterlock.EnterIndependent"/>
+    /// always marks its own flow. See <see cref="TransactionCheckpointInterlock.Enter"/>
+    /// for the two ways a participating helper can share admission.
+    /// </remarks>
+    public bool GuardIndependentWrites { get; init; }
+
+    private bool IsApplying => GuardIndependentWrites ? _applyGate.IsApplying : _insideApply.Value;
+
+    private TransactionCheckpointInterlock.Ownership? BeginApplyScope()
+    {
+        if (GuardIndependentWrites) { return _applyGate.MarkOwnership(apply: true); }
+        _insideApply.Value = true;
+        return null;
+    }
+
+    private void EndApplyScope(TransactionCheckpointInterlock.Ownership? ownership)
+    {
+        if (GuardIndependentWrites) { ownership?.Dispose(); }
+        else { _insideApply.Value = false; }
+    }
 
     private readonly Dictionary<ulong, StorageTransaction> _statementBrackets = new();
     private readonly Dictionary<ulong, TransactionContext> _openContexts = new();
@@ -155,10 +183,10 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             ReserveSequence,
             time,
             database);
-        locks.EnterEngineMode(_manager.IsTracked, () => _insideApply.Value, database);
+        locks.EnterEngineMode(_manager.IsTracked, () => IsApplying, database);
         _lockManager = locks;
         // Publish callbacks only after every field they can observe is initialized.
-        _applyGate.ConfigureCheckpoint(this, () => _log.CheckpointUnderGate(_storage), () => _insideApply.Value);
+        _applyGate.ConfigureCheckpoint(this, () => _log.CheckpointUnderGate(_storage), () => IsApplying);
     }
 
     /// <summary>
@@ -201,6 +229,12 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// exercise a lost abort record on a storage that stays online.
     /// </remarks>
     internal Action<long>? BeforeAbortRecord { get; set; }
+
+    /// <summary>
+    /// Invoked by tests with the writer sequence under the lifecycle monitor just
+    /// before the commit record is appended. A throw rejects the commit.
+    /// </summary>
+    internal Action<long>? BeforeCommitRecord { get; set; }
 
     // The manager's sequence allocator: the storage's counter, so the journal carries one
     // sequence namespace.
@@ -722,9 +756,10 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             // Admission freezes this writer's ledger and end before prefix work. Other
             // writers retain the apply gate until physical undo actually needs it.
             await _applyGate.WaitAsync(bracketClass: "PartialUndo", owner: unchecked((long)context.Sequence.Value), drain: true).ConfigureAwait(false);
-            _insideApply.Value = true;
+            TransactionCheckpointInterlock.Ownership? ownership = null;
             try
             {
+                ownership = BeginApplyScope();
                 await _versionStore.RollbackToMarkerUnderGateAsync(context.Sequence, marker!).ConfigureAwait(false);
                 _lockManager.RollbackToUndoMarker(context.Sequence, marker!);
                 undoOwner.CompletePartialUndo();
@@ -733,7 +768,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             finally
             {
                 try { _applyGate.Release(); }
-                finally { _insideApply.Value = false; }
+                finally { EndApplyScope(ownership); }
             }
         }
         finally { undoOwner.ExitApply(undoControl: true); }
@@ -812,11 +847,9 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <param name="context">The transaction the statement belongs to.</param>
     /// <param name="apply">The physical mutations, given the statement bracket.</param>
     /// <param name="durable">
-    /// When true the bracket commits durably — the self-committing DDL posture
-    /// (an index build must not be provable-after-crash only through a user
-    /// transaction's later commit record, because its registration in the
-    /// catalog file set commits independently). When false the transaction's
-    /// commit record owns durability (the DML statement posture).
+    /// When true the bracket commits durably before the apply returns. When false
+    /// the logical transaction's commit record or a later durable bracket in the
+    /// same journal confirms the changes.
     /// </param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>The apply result.</returns>
@@ -833,26 +866,24 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// the statement and repair failures in an inner <see cref="AggregateException"/>.
     /// </exception>
     /// <exception cref="OperationCanceledException">Gate acquisition or a wait for a memory-only undo control was canceled.</exception>
-    /// <param name="waitForAdmission">False to refuse a pause immediately, including a pause that begins during physical acquisition while the caller retains a monitor or metadata lease.</param>
-    /// <exception cref="TransactionAdmissionCanceledException">Admission was refused without waiting, or a pause wait was canceled.</exception>
+    /// <exception cref="TransactionAdmissionCanceledException">The wait for a journal checkpoint was canceled.</exception>
     /// <exception cref="StorageOfflineException">The storage is offline.</exception>
     /// <exception cref="ObjectDisposedException">Admission has closed.</exception>
-    /// <remarks>Waits for the database apply gate and any admitted marker create or release.</remarks>
+    /// <remarks>Waits for checkpoint admission, the database apply gate and any admitted marker create or release.</remarks>
     public async ValueTask<T> ApplyStatementAsync<T>(
         TransactionContext context,
         Func<StorageTransaction, ValueTask<T>> apply,
         bool durable = false,
-        CancellationToken cancellationToken = default, bool waitForAdmission = true)
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(apply);
 
-        await _applyGate.WaitAsync(cancellationToken, "Statement", unchecked((long)context.Sequence.Value),
-            waitForAdmission: waitForAdmission).ConfigureAwait(false);
-        _insideApply.Value = true;
-
+        await _applyGate.WaitAsync(cancellationToken, "Statement", unchecked((long)context.Sequence.Value)).ConfigureAwait(false);
+        TransactionCheckpointInterlock.Ownership? ownership = null;
         try
         {
+            ownership = BeginApplyScope();
             // Admission under the gate: a statement queued on the gate when its
             // transaction's end began is refused, and an end waits for the one
             // admitted apply of its context to exit before it undoes or commits.
@@ -928,7 +959,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         finally
         {
             try { _applyGate.Release(); }
-            finally { _insideApply.Value = false; }
+            finally { EndApplyScope(ownership); }
         }
     }
 
@@ -944,8 +975,10 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <see cref="CompleteRecovery"/> — the checkpoint must come last because
     /// the truncation destroys the lifecycle records classification reads.
     /// </summary>
-    /// <param name="cancellationToken">Cancels classification and scrub between records.</param>
+    /// <param name="cancellationToken">Checked between anchor and journal identities during
+    /// classification and before each page, slot and mutation batch during the scrub.</param>
     /// <returns>The recovery classification, for the caller's own scrub passes.</returns>
+    /// <exception cref="StorageTransactionException">The flow is already writing on this storage.</exception>
     /// <exception cref="OperationCanceledException">Recovery was interrupted; the caller must retain its classification journal.</exception>
     /// <remarks>
     /// The classification also covers the sequences the storage's checkpoint anchor names
@@ -956,18 +989,24 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     public TransactionRecoveryPlan AnalyzeAndScrub(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var plan = TransactionRecovery.Analyze(_journal, _storage.CheckpointActiveTransactions, cancellationToken);
+        if (GuardIndependentWrites) { _applyGate.ThrowIfWriteNested(); }
+        var ownership = _applyGate.MarkOwnership();
+        try
+        {
+            var plan = TransactionRecovery.Analyze(_journal, _storage.CheckpointActiveTransactions, cancellationToken);
 
-        _versionStore.ScrubRecovered(plan.Aborted, cancellationToken);
+            _versionStore.ScrubRecovered(plan.Aborted, cancellationToken);
 
-        // Anchor the prune bound above every pre-restart stamp: the fresh
-        // manager has assigned nothing yet, so its idle oldest-active bound
-        // trails the storage's sequence namespace — a reserved sequence is a
-        // proven ceiling over every stamp the record space can carry.
-        _recoveredSequenceFloor = new TransactionSequence((ulong)_storage.ReserveTransactionSequence());
+            // Anchor the prune bound above every pre-restart stamp: the fresh
+            // manager has assigned nothing yet, so its idle oldest-active bound
+            // trails the storage's sequence namespace — a reserved sequence is a
+            // proven ceiling over every stamp the record space can carry.
+            _recoveredSequenceFloor = new TransactionSequence((ulong)_storage.ReserveTransactionSequence());
 
-        TransactionEventSource.Log.RecoveryAnalyzed(_storage, plan);
-        return plan;
+            TransactionEventSource.Log.RecoveryAnalyzed(_storage, plan);
+            return plan;
+        }
+        finally { _applyGate.ClearOwnership(ownership); }
     }
 
     /// <summary>
@@ -980,7 +1019,9 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     public void CompleteRecovery(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _storage.Checkpoint();
+        var ownership = _applyGate.MarkOwnership();
+        try { _storage.Checkpoint(); }
+        finally { _applyGate.ClearOwnership(ownership); }
     }
 
     /// <summary>
@@ -996,7 +1037,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// </summary>
     /// <exception cref="StorageTransactionException">
     /// A storage-level bracket is still active, or the call came from inside a statement apply
-    /// of this coordinator (<see cref="ApplyStatementAsync{T}(TransactionContext, Func{StorageTransaction, ValueTask{T}}, bool, CancellationToken, bool)"/>),
+    /// of this coordinator (<see cref="ApplyStatementAsync{T}(TransactionContext, Func{StorageTransaction, ValueTask{T}}, bool, CancellationToken)"/>),
     /// whose apply gate the checkpoint would wait for forever.
     /// </exception>
     public void Checkpoint() => Checkpoint(CancellationToken.None);
@@ -1013,12 +1054,13 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// </exception>
     /// <exception cref="OperationCanceledException">The wait for the apply gate was canceled.</exception>
     /// <remarks>
-    /// A checkpoint truncates the journal only while no storage bracket is active. Every
-    /// statement, undo, prune and recovery-scrub bracket of the coordinator runs under the apply
-    /// gate, so without taking it a checkpoint under a sustained write load found a bracket
-    /// open nearly every time, was refused as busy, and the journal grew without bound. Taking
+    /// A checkpoint truncates the journal only while no storage bracket is active. The
+    /// coordinator runs statement, logical undo and prune brackets under the apply gate.
+    /// Recovery scrubs run outside the gate during exclusive open, before any session exists.
+    /// Without the gate, a checkpoint under sustained writes found a bracket open nearly
+    /// every time, was refused as busy, and the journal grew without bound. Taking
     /// the gate waits for the statement already applying, however long it runs (an index build
-    /// or an <c>INSERT ... SELECT</c> applies in one bracket); a caller that checkpoints several
+    /// or an <c>UPDATE</c> applies in one bracket); a caller that checkpoints several
     /// databases in turn uses <see cref="TryCheckpoint"/>, so one long statement does not hold
     /// up the others (#1254).
     /// </remarks>
@@ -1060,7 +1102,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <para>
     /// The engines' checkpoint workers visit every database of an engine in turn on one thread.
     /// Waiting for the gate without a bound let one database's long statement (a large
-    /// <c>CREATE INDEX</c>, <c>UPDATE</c> or <c>INSERT ... SELECT</c>) park that thread, and every
+    /// <c>CREATE INDEX</c> or <c>UPDATE</c>) park that thread, and every
     /// other database's journal grew past its size meanwhile (#1254 review: 130 times a 4 MiB
     /// size in six seconds). Any bounded wait fixes that, but trades the busy database against
     /// the others: a short one rarely catches the end of a long statement, a long one lets the
@@ -1088,7 +1130,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// </summary>
     private void ThrowIfInsideApply()
     {
-        if (_insideApply.Value)
+        if (IsApplying)
         {
             throw new StorageTransactionException(
                 ErrorMessages.CoordinatorThrowIfInsideApplyFailure);
@@ -1182,12 +1224,18 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             try
             {
                 _applyGate.Wait(cancellationToken, "IndexPrune", waitForAdmission: false);
+                TransactionCheckpointInterlock.Ownership? ownership = null;
                 try
                 {
+                    ownership = _applyGate.MarkOwnership();
                     var pending = _indexPruner(bound, cancellationToken);
                     total += pending.IsCompletedSuccessfully ? pending.Result : pending.AsTask().GetAwaiter().GetResult();
                 }
-                finally { _applyGate.Release(); }
+                finally
+                {
+                    try { _applyGate.Release(); }
+                    finally { _applyGate.ClearOwnership(ownership); }
+                }
             }
             catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested) { }
             catch (Exception exception) when (exception is not (ObjectDisposedException or OperationCanceledException or OutOfMemoryException)
@@ -1459,6 +1507,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                     return default;
                 }
 
+                using var ownership = _coordinator._applyGate.MarkOwnership();
+                _coordinator.BeforeCommitRecord?.Invoke((long)sequence.Value);
                 lsn = _coordinator._journal.AppendCommit((long)sequence.Value);
                 Forget((long)sequence.Value);
             }
@@ -1507,6 +1557,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
 
                 try
                 {
+                    using var ownership = _coordinator._applyGate.MarkOwnership();
                     _coordinator.BeforeAbortRecord?.Invoke((long)sequence.Value);
                     _coordinator._journal.AppendRollback((long)sequence.Value);
                 }

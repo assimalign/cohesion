@@ -132,7 +132,7 @@ public sealed class CheckpointPassObservationTests
         var database = await engine.CreateDatabaseAsync("target");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t (id INT)");
-        database.CatalogStorage.CheckpointJournalSize = 1;
+        SqlTestCatalog.Storage(database).CheckpointJournalSize = 1;
         var passes = new List<DatabaseWorkerPass>();
         worker.PassCompleted = passes.Add;
         worker.BeforeCheckpoint = _ =>
@@ -158,7 +158,7 @@ public sealed class CheckpointPassObservationTests
             collected.Collected.ShouldBeTrue();
             collected.Attempted.ShouldBeFalse();
             collected.Due.ShouldNotBeNull().IsDue.ShouldBeFalse();
-            database.CatalogStorage.JournalBytesSinceCheckpoint.ShouldBe(0);
+            SqlTestCatalog.Storage(database).JournalBytesSinceCheckpoint.ShouldBe(0);
             collected.Reason.ShouldBe(DatabaseWorkerPass.VisitReason.Completed);
         }
         finally

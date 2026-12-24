@@ -162,7 +162,7 @@ internal sealed partial class SqlPlanExecutor
 
                 return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, replacements.Count)
                     : MaterializeProjected(plan.Returning!, returned, replacements.Count), cancellationToken).ConfigureAwait(false);
-            }, durable: false, cancellationToken, waitForAdmission: statement.ProvisioningSchema is null).ConfigureAwait(false);
+            }, durable: false, cancellationToken).ConfigureAwait(false);
         }
         catch (IndexUniqueViolationException exception)
         {
@@ -289,7 +289,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, targets.Count)
                             : MaterializeProjected(plan.Returning!, returned, targets.Count), cancellationToken).ConfigureAwait(false);
-                    }, durable: false, cancellationToken, waitForAdmission: statement.ProvisioningSchema is null).ConfigureAwait(false);
+                    }, durable: false, cancellationToken).ConfigureAwait(false);
                 }
                 catch (SqlCascadeLockRetry refused)
                 {
@@ -307,6 +307,7 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch when (!applyStarted && !_storage.IsOffline)
         {
             // Unwritten failures release even the retained wait grants. Previous

@@ -21,7 +21,7 @@ internal static partial class GraphValueExpressions
             static (current, body) => current || body, true).At(depth);
     }
 
-    private static bool ReduceMayReturn(GqlReduceExpression expression, IReadOnlyDictionary<string, object?>? parameters,
+    private static bool ReduceMayReturn(GqlReduceExpression expression, GraphParameters? parameters,
         bool entity, Func<string, int, bool, bool>? outer, int depth, Func<GqlNamedFunctionCallExpression, GraphFunctionType>? functions,
         Func<GqlNamedFunctionCallExpression, GqlExpression?>? native, GraphReductionAnalysis? analysis)
     {
@@ -33,7 +33,7 @@ internal static partial class GraphValueExpressions
             static (current, body) => current || body, true, outer).At(depth);
     }
 
-    private static bool ReduceScalar(GqlReduceExpression expression, IReadOnlyDictionary<string, object?>? parameters,
+    private static bool ReduceScalar(GqlReduceExpression expression, GraphParameters? parameters,
         Func<string, int, bool> outer, int depth, Func<GqlNamedFunctionCallExpression, GraphFunctionType>? functions,
         Func<GqlNamedFunctionCallExpression, GqlExpression?>? native, GraphReductionAnalysis? analysis)
     {

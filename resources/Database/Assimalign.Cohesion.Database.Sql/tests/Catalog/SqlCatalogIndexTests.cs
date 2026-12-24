@@ -8,7 +8,8 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
@@ -31,10 +32,10 @@ public class SqlCatalogIndexTests
 
         public SqlCatalog Open()
         {
-            var storage = SqlStorage.Create(
+            var storage = SqlTestCatalog.CreateStorage(
                 new NonClosingStream(_data), new NonClosingStream(_journal), new MemoryStream(), "index-catalog-test");
             Storage = storage;
-            return SqlCatalog.Open(storage);
+            return SqlTestCatalog.Open(storage);
         }
 
         public SqlCatalog Reopen()
@@ -44,8 +45,8 @@ public class SqlCatalogIndexTests
             var journalCopy = new MemoryStream();
             journalCopy.Write(_journal.ToArray());
 
-            var storage = SqlStorage.Open(dataCopy, journalCopy, new MemoryStream());
-            return SqlCatalog.Open(storage);
+            var storage = SqlTestCatalog.OpenStorage(dataCopy, journalCopy, new MemoryStream());
+            return SqlTestCatalog.Open(storage);
         }
     }
 
@@ -239,7 +240,7 @@ public class SqlCatalogIndexTests
             [existing], CancellationToken.None);
         var table = publication == 1
             ? await catalog.ReserveTableAsync("dbo", "new_users", original.Columns, [], [],
-                DatabaseObjectOwner.Adhoc, null, CancellationToken.None)
+                null, CancellationToken.None)
             : new SqlCatalogTable(original.ObjectId, original.Schema, original.Name,
                 [.. original.Columns, Column("added", DatabaseType.Int32)]);
         var index = new SqlCatalogIndex(table.ObjectId, "ix_email", ["email"], true);

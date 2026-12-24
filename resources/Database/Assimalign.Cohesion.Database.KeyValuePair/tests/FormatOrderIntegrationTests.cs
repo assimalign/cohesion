@@ -24,8 +24,7 @@ public sealed class FormatOrderIntegrationTests
         string root = Path.Combine(Path.GetTempPath(), "cohesion-KeyValuePair-format-order-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("KeyValuePair", root, legacy: true,
-                (clean ? "clean-" : "") + (format == 1 ? "legacy-index2" : "entry2-index2"));
+            await KeyValueFormatProbe.SeedAsync(root, clean ? "clean-index2" : "index2", format);
             if (!clean) { FormatProbeCrash.AssertUncommittedImages(root); }
             var before = FormatProbeCrash.Snapshot(root);
             // Act / Assert: repeat after disposal so a refusal cannot silently scrub/checkpoint.

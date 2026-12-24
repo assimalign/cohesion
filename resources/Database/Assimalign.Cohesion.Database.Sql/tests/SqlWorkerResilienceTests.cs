@@ -100,10 +100,10 @@ public sealed class SqlWorkerResilienceTests
         using var commits = new GroupCommitRecorder();
         await using var engine = SqlDatabaseEngine.Create("provisional-engine", options);
         var worker = WorkerOf(engine, DatabaseEngineWorkerKind.WriteAheadFlush);
-        var faults = strategy.Faults(failingDatabaseName, catalog: true);
+        var faults = strategy.Faults(failingDatabaseName);
         faults.SwitchOn(fault);
 
-        // Act: the constructor receives the failed flush and disposes the provisional file sets.
+        // Act: the constructor receives the failed flush and disposes the provisional storage.
         try
         {
             var failure = await Record.ExceptionAsync(async () => await engine.CreateDatabaseAsync(failingDatabaseName));
@@ -120,7 +120,7 @@ public sealed class SqlWorkerResilienceTests
         commits.MissedCount(healthyDatabaseName).ShouldBe(0);
         worker.FailureCount.ShouldBe(0);
         worker.Fault.ShouldBeNull();
-        engine.GetStorageSnapshot().Length.ShouldBe(2);
+        engine.GetStorageSnapshot().Length.ShouldBe(1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Workers: grouped create and reopen commits are flushed before publication")]
@@ -400,9 +400,9 @@ public sealed class SqlWorkerResilienceTests
             clock.Advance(options.WorkerFailureWindow);
             while (!failing.IsOffline) { await Task.Delay(10, guard.Token); }
             var refusal = await Should.ThrowAsync<DatabaseOfflineException>(async () => await failing.CreateSessionAsync(guard.Token));
-            long writes = storage.PageWrites(healthyDatabaseName, catalog: false);
+            long writes = storage.PageWrites(healthyDatabaseName);
             await InsertAsync(healthy, 0, 1);
-            while (storage.PageWrites(healthyDatabaseName, catalog: false) == writes || worker.Fault is not null)
+            while (storage.PageWrites(healthyDatabaseName) == writes || worker.Fault is not null)
             { await Task.Delay(10, guard.Token); }
 
             // Assert
@@ -450,7 +450,7 @@ public sealed class SqlWorkerResilienceTests
             source.Name == "Assimalign.Cohesion.Database.Storage"), EventLevel.Verbose);
         int EventsFor(string database, int id) => commits.Events.Count(item => item.EventId == id
             && item.Payload is { Count: > 0 } payload
-            && (Equals(payload[0], database) || Equals(payload[0], database + "/catalog")));
+            && SqlTestCatalog.MatchesLabel(payload[0], database));
         var worker = WorkerOf(engine, DatabaseEngineWorkerKind.WriteAheadFlush);
         var faults = strategy.Faults(failingDatabaseName);
         await using var session = await failing.CreateSessionAsync();
@@ -517,7 +517,6 @@ public sealed class SqlWorkerResilienceTests
         bool offline = await Eventually(() => engine.OfflineDatabases.Contains((DatabaseName)failingDatabaseName));
         long journalAtTheFault = failing.DataStorage.JournalLength;
         var dataAtTheFault = strategy.Capture(failingDatabaseName);
-        var catalogAtTheFault = strategy.Capture(failingDatabaseName, catalog: true);
 
         var refusals = new List<DatabaseOfflineException>
         {
@@ -531,7 +530,6 @@ public sealed class SqlWorkerResilienceTests
         long healthyWritten = healthy.DataStorage.JournalLength;
         bool healthyCheckpointed = await Eventually(() => healthy.DataStorage.JournalLength < healthyWritten);
         var dataAfter = strategy.Capture(failingDatabaseName);
-        var catalogAfter = strategy.Capture(failingDatabaseName, catalog: true);
 
         faults.Clear();
         var reopened = await engine.OpenDatabaseAsync(failingDatabaseName);
@@ -546,8 +544,6 @@ public sealed class SqlWorkerResilienceTests
         failing.DataStorage.JournalLength.ShouldBe(journalAtTheFault);
         dataAfter.Data.ShouldBe(dataAtTheFault.Data);
         dataAfter.Journal.ShouldBe(dataAtTheFault.Journal);
-        catalogAfter.Data.ShouldBe(catalogAtTheFault.Data);
-        catalogAfter.Journal.ShouldBe(catalogAtTheFault.Journal);
         healthyCheckpointed.ShouldBeTrue();
         worker.Fault.ShouldBeNull();
         worker.FailureCount.ShouldBe(0);
@@ -651,8 +647,8 @@ public sealed class SqlWorkerResilienceTests
 
     /// <summary>
     /// The checkpointer skips a database its holder closed, rather than only tolerating its
-    /// disposed file sets (the closed-database fix, concrete-types plan §6.4 "Sql at P4"). A close
-    /// that is not idle leaves the data journal untruncated: here another storage bracket holds
+    /// disposed storage (the closed-database fix, concrete-types plan §6.4 "Sql at P4"). A close
+    /// that is not idle leaves the journal untruncated: here another storage bracket holds
     /// every data page through the close, so the rolled-back transaction's deferred undo still
     /// fails when the close retries it, and the close keeps its writer in flight (#1226). The
     /// closed data set then stays due for a checkpoint that can never run, and the storage refuses

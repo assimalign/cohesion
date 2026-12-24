@@ -8,8 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -435,7 +435,7 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
     /// is one n-ary node of any length (#1151), so 400 comparisons, more than the default nesting
     /// limit of 256 levels, are three levels deep, and the canonical text the catalog stores for
     /// them reads back to the same chain. 400 is about as many as fit: the table's definition,
-    /// its CHECK text included, must fit in one 8,092-byte catalog record.
+    /// its CHECK text included, must fit in one 8,076-byte catalog payload.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Persisted definitions: a long AND chain declares, opens and enforces in linear time")]
     public async Task Check_LongConjunction_ShouldDeclareOpenAndEnforceInLinearTime()
@@ -466,12 +466,12 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - A CHECK just below or at the catalog limit reopens and enforces its last term")]
-    [InlineData("ck")]    // 8,089 bytes.
-    [InlineData("ckqty")] // 8,092 bytes.
+    [InlineData("ck")]   // 8,074 bytes.
+    [InlineData("ckqt")] // 8,076 bytes.
     public async Task Check_AtCatalogBoundary_ShouldDeclareReopenAndEnforce(string name)
     {
         // Arrange
-        string predicate = QuantityCheck(538);
+        string predicate = QuantityCheck(537);
 
         // Act
         await using (var engine = CreateEngine("persisted-boundary", _rootPath))
@@ -487,14 +487,23 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
 
         // Assert
         Check(restored, "t", name).CheckExpression.ShouldBe(predicate);
-        await WriteFailsAsync(restored, reader, "INSERT INTO t VALUES (538)");
-        await WriteAsync(restored, reader, "INSERT INTO t VALUES (539)");
-        (await RowsAsync(reader, "SELECT qty FROM t")).ShouldHaveSingleItem().ShouldBe([539]);
+        using (var records = SqlTestCatalog.Scan(restored))
+        {
+            var sizes = new List<int>();
+            while (records.MoveNext())
+            {
+                if (records.Current.Kind == 1) { sizes.Add(records.Current.Data.Length); }
+            }
+            sizes.ShouldHaveSingleItem().ShouldBe(name == "ck" ? SqlTestCatalog.PayloadLimit - 2 : SqlTestCatalog.PayloadLimit);
+        }
+        await WriteFailsAsync(restored, reader, "INSERT INTO t VALUES (537)");
+        await WriteAsync(restored, reader, "INSERT INTO t VALUES (538)");
+        (await RowsAsync(reader, "SELECT qty FROM t")).ShouldHaveSingleItem().ShouldBe([538]);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - An oversized table CHECK reserves no name or identity and creates no sequence or index")]
     [InlineData("qty INT", "ck", 539)]
-    [InlineData("qty INT", "ck_qty", 538)] // 8,093 bytes, one byte over the limit.
+    [InlineData("qty INT", "ckqty", 537)] // 8,077 bytes, one byte over the limit.
     [InlineData("id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, qty INT", "ck", 539)]
     public Task CreateTable_OversizedTableCheck_ShouldLeaveCatalogUnchanged(string columns, string name, int terms)
         => AssertCreateRefusedAsync($"CREATE TABLE t ({columns}, CONSTRAINT {name} CHECK ({QuantityCheck(terms)}))");
@@ -541,7 +550,7 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
         diagnostic.Code.ShouldBe("CS05042");
         diagnostic.Message.ShouldBe(failure.Message);
         failure.Message.ShouldStartWith("The definition of table 'dbo.t' encodes to ", Case.Sensitive);
-        failure.Message.ShouldContain("more than the 8092 bytes a catalog record can hold.", Case.Sensitive);
+        failure.Message.ShouldContain("more than the 8076 bytes a catalog record can hold.", Case.Sensitive);
     }
 
     private static void AssertNoCreation(SqlCatalog catalog, ulong generation, ulong nextIdentity)

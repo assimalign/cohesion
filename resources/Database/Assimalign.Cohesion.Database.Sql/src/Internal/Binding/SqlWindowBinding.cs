@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 
@@ -17,6 +16,7 @@ internal enum SqlWindowUsage : byte
     KeepBase = 4,
     View = 8,
     UnknownRead = 16,
+    Json = 32,
 }
 
 /// <summary>
@@ -87,7 +87,7 @@ internal readonly struct SqlWindowBinding : IDisposable
     }
 
     internal static SqlValueSpillMode Mode(SqlWindowUsage usage)
-        => (usage & SqlWindowUsage.KeepBase) != 0 ? SqlValueSpillMode.None
+        => (usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.Json)) != 0 ? SqlValueSpillMode.None
             : (usage & SqlWindowUsage.SqlFunction) != 0 ? SqlValueSpillMode.ValueRuns
             : SqlValueSpillMode.ValueRunsAndIndexedPartitions;
 
@@ -138,12 +138,12 @@ internal readonly struct SqlWindowBinding : IDisposable
         }
     }
 
-    internal static void Assignment(SqlCatalogColumn column, DatabaseType source, string? sourceDomain)
+    internal static void Assignment(SqlCatalogColumn column, DatabaseType source, string? sourceDomain, bool checkDomain = true)
     {
         if (_environment is not { } functions) { return; }
         var types = functions.Types;
         var domain = column.DomainName is { } name ? types.Find(name) : null;
-        if (column.DomainName is not null && (domain is null || domain.Check is not null)) { Include(SqlWindowUsage.KeepBase); }
+        if (checkDomain && column.DomainName is not null && (domain is null || domain.Check is not null)) { Include(SqlWindowUsage.KeepBase); }
         if (!types.HasApplicationCasts) { return; }
         var target = domain ?? SqlType.ForStorage(column.Type);
         var from = sourceDomain is null ? null : types.Find(sourceDomain);
@@ -161,7 +161,7 @@ internal readonly struct SqlWindowBinding : IDisposable
     }
 
     internal bool CanStream(SqlInsertSelectPlan insert)
-        => _collectTables && (_usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.UnknownRead)) == 0
+        => insert.OnConflict is null && _collectTables && (_usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.UnknownRead)) == 0
             && _tables?.Contains(SqlObjectIdentity.Table(insert.Table.Schema, insert.Table.Name)) != true
             && SqlPlanExecutor.StatementInput(insert.Source) is SqlSelectPlan or SqlSystemViewPlan or SqlConstantPlan
                 or SqlJoinPlan or SqlGroupPlan or SqlSetOperationPlan or SqlWindowAggregatePlan or SqlDistinctOnPlan;

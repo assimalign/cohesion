@@ -12,19 +12,22 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSequenceGroupingTests
 {
+    // Sequence ordering retains selected candidates and their projected rows together.
+    // The SELECT collector can peak higher for a narrow window. The final batch also
+    // needs 272 bytes per pair of integers, even for LIMIT 1.
     [Theory(DisplayName = "Cohesion Test [Sql] - Sequence sorting: LIMIT and deep OFFSET bound ordinary and sequence INSERT SELECT peaks")]
-    [InlineData(0, 0, 51_200, 40_960)]
-    [InlineData(0, 1, 200, 160)]
-    [InlineData(0, 2, 40_200, 32_160)]
-    [InlineData(1, 0, 51_200, 45_056)]
+    [InlineData(0, 0, 51_200, 59_392)]
+    [InlineData(0, 1, 272, 272)]
+    [InlineData(0, 2, 40_200, 46_632)]
+    [InlineData(1, 0, 51_200, 63_488)]
     [InlineData(1, 1, 296, 272)]
-    [InlineData(1, 2, 40_296, 35_472)]
-    [InlineData(2, 0, 178_176, 151_552)]
-    [InlineData(2, 1, 127_176, 106_672)]
-    [InlineData(2, 2, 167_176, 141_872)]
-    [InlineData(3, 0, 318_508, 302_124)]
-    [InlineData(3, 1, 267_508, 247_044)]
-    [InlineData(3, 2, 307_508, 290_244)]
+    [InlineData(1, 2, 40_296, 49_848)]
+    [InlineData(2, 0, 178_176, 169_984)]
+    [InlineData(2, 1, 127_176, 106_744)]
+    [InlineData(2, 2, 167_176, 156_344)]
+    [InlineData(3, 0, 318_508, 320_556)]
+    [InlineData(3, 1, 267_508, 247_116)]
+    [InlineData(3, 2, 307_508, 304_716)]
     public async Task Execute_BoundedSequenceSortCorpus_ShouldMatchOrdinaryAndSequencePeaks(
         int shape, int window, int ordinaryPeak, int sequencePeak)
     {
@@ -65,9 +68,10 @@ public sealed partial class SqlSequenceGroupingTests
         await Exec(session, "DELETE FROM dim");
         int retained = 0;
         SqlPlanExecutor.SequenceCandidatesRetained = value => retained = Math.Max(retained, value);
+
+        // Act
         try
         {
-            // Act
             await Exec(session, "INSERT INTO dim SELECT nextval('s'), k" + clauses + page);
             var metrics = session.LastStatementMetrics!;
 

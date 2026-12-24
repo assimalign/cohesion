@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Schema.Internal;
@@ -42,12 +43,6 @@ internal sealed class CSharpSchemaExtractor
     private const string schemaExtensionsType = migrationsAssembly + ".SqlSchemaExtensions";
     private const string databaseBuilderType = engineAssembly + ".SqlDatabaseBuilder";
     private const string engineBuilderType = engineAssembly + ".SqlDatabaseEngineBuilder";
-
-    // Characters no artifact file name may carry on any build host. The engines' database-name rule
-    // is stricter (ASCII letters, digits, '_', '-' and '.', and no Windows device name; #1392), so a
-    // name that fails here names no database either, but one that passes can still be refused when
-    // the engine's builder declares it at startup. The SDK does not share that rule's source yet.
-    private static readonly char[] _invalidFileNameCharacters = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 
     private static readonly SymbolDisplayFormat _typeDisplayFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
@@ -216,7 +211,7 @@ internal sealed class CSharpSchemaExtractor
         (InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel model, _) = declaration;
         ExpressionSyntax? nameExpression = GetArgument(invocation, method, "name", 0);
         string? name = nameExpression is null ? null : ConstantString(model, nameExpression);
-        if (string.IsNullOrWhiteSpace(name))
+        if (name is null)
         {
             Error("COHDBSDK102", $"SqlSchema.{method.Name} name must be a non-empty compile-time string constant.", nameExpression?.GetLocation() ?? invocation.GetLocation());
             name = null;
@@ -240,7 +235,7 @@ internal sealed class CSharpSchemaExtractor
             ? GetArgument(invocation, method, "builder", 0)
             : (invocation.Expression as MemberAccessExpressionSyntax)?.Expression;
         string? name = EnclosingDatabaseName(model, invocation, receiver);
-        if (string.IsNullOrWhiteSpace(name))
+        if (name is null)
         {
             Error(
                 "COHDBSDK102",
@@ -312,16 +307,11 @@ internal sealed class CSharpSchemaExtractor
     private bool ValidateDatabaseName(string name, SchemaDeclaration declaration, Dictionary<string, Location> declaredAt)
     {
         Location location = declaration.Invocation.GetLocation();
-        if (name.IndexOfAny(_invalidFileNameCharacters) >= 0 ||
-            name.Any(char.IsControl) ||
-            name is "." or ".." ||
-            name.EndsWith('.') ||
-            name.EndsWith(' '))
+        if (DatabaseFileNames.GetRefusalMessage(name) is { } refusal)
         {
             Error(
                 "COHDBSDK102",
-                $"Database name '{name}' cannot name its schema artifact '{name}.schema.json': a database name cannot contain " +
-                "'\\', '/', ':', '*', '?', '\"', '<', '>', '|' or a control character, or end with '.' or a space.",
+                $"Database name '{name}' cannot name its schema artifact '{name}.schema.json'. {refusal}",
                 location);
             return false;
         }

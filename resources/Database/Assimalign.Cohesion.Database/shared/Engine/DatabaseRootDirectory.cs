@@ -123,11 +123,10 @@ internal static class DatabaseRootDirectory
 
     private static bool IsFileSetFile(string name)
     {
-        if (name == "sql.create") { return true; }
         string extension = Path.GetExtension(name);
         if (extension is not (".dat" or ".log" or ".bak")) { return false; }
         string set = Path.GetFileNameWithoutExtension(name);
-        return set == DatabaseFileNames.CatalogFileSet || DataFileSets.Contains(set);
+        return DataFileSets.Contains(set);
     }
 
     internal static string Octal(UnixFileMode mode) => Convert.ToString((int)mode, 8).PadLeft(4, '0');

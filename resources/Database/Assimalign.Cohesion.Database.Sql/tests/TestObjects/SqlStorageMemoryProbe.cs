@@ -6,6 +6,9 @@ namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 // UnsafeAccessor binds statically and is NativeAOT-compatible.
 internal static class SqlStorageMemoryProbe
 {
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_PreImageBudget")]
+    internal static extern void SetPreImageBudget(Assimalign.Cohesion.Database.Storage.Storage storage, long budget);
+
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PreImageBytes")]
     internal static extern long PreImageBytes(Assimalign.Cohesion.Database.Storage.Storage storage);
 

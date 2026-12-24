@@ -4,9 +4,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Documents.Internal;
-using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
@@ -109,11 +107,12 @@ public sealed class DocumentCollection
     /// <paramref name="expectedVersion"/>, a session belonging to another
     /// database, a collection bound to another session, a closed or busy session, a transaction
     /// refusing statements (<c>CD04101</c>), or a collection absent from the statement's snapshot.
+    /// An index can reject a composite key over 1024 bytes (<c>CD02026</c>), a point outside its planar extent
+    /// (<c>CD02032</c>) or maintenance beyond the statement memory budget (<c>CD05018</c>).
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CD06102</c>, #1243).</exception>
     /// <exception cref="DatabaseTransactionAbortedException">The document, the collection or its indexes changed since the transaction's snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit statement's commit record could not be confirmed durable.</exception>
-    /// <exception cref="DocumentCatalogException">The composite index key exceeds 1024 bytes, a point lies outside a planar index extent (<c>CD02032</c>), or index maintenance exceeds the statement memory budget (<c>CD05018</c>).</exception>
     /// <exception cref="DocumentConstraintViolationException">A UNIQUE index rejects a duplicate valued scalar key or a non-scalar component.</exception>
     public ValueTask<Document> PutAsync(DocumentDatabaseSession session, DocumentId id, ReadOnlyMemory<byte> content, DocumentVersion? expectedVersion = null, CancellationToken cancellationToken = default)
     {

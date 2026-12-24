@@ -14,6 +14,7 @@ using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -163,7 +164,8 @@ public sealed class SqlDdlMemoryTests
     public async Task ExecuteAsync_UniqueBuild_ShouldAllocateLessThanAFullHexKeySet(bool deferred, bool constraint)
     {
         // Arrange: compare identical tree builds, then isolate duplicate detection's
-        // allocation. Minimums of three rounds exclude setup, warm-up and drops.
+        // allocation. Finish reclamation before sampling process-wide allocation.
+        // Discard the warm-up and take the minimum of three rounds for each build.
         await using var engine = SqlDatabaseEngine.Create("unique-allocation", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
@@ -201,9 +203,13 @@ public sealed class SqlDdlMemoryTests
 
         async Task<long> MeasureAsync(string sql)
         {
+            await ReclamationWait.WaitDoneAsync(database, [], TestTimeout.Token(300));
+            long reclaimed = database.TableReclamation.ReclaimedPages;
             long before = GC.GetTotalAllocatedBytes(precise: true);
             await session.ExecuteAsync(sql, cancellationToken: TestTimeout.Token(300));
-            return GC.GetTotalAllocatedBytes(precise: true) - before;
+            long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+            database.TableReclamation.ReclaimedPages.ShouldBe(reclaimed);
+            return allocated;
         }
     }
 

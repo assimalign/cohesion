@@ -30,7 +30,7 @@ public sealed partial class SqlIdentityColumnTests
         db.Catalog.TryGetTable("dbo", "t", out var previous).ShouldBeTrue();
         await Exec(session, ddl);
         // Act
-        var failure = Should.Throw<Catalog.SqlCatalogException>(() => db.Catalog.IdentitySequence(previous.ObjectId, "id"));
+        var failure = Should.Throw<SqlCatalogException>(() => db.Catalog.IdentitySequence(previous.ObjectId, "id"));
         // Assert
         failure.Diagnostics[0].Code.ShouldBe("CS04067");
     }

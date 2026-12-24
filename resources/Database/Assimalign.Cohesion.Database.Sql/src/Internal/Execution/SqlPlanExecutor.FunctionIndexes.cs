@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -17,8 +16,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (index.PredicateFunctionCalls.Count != 0)
             {
-                throw new SqlExecutionException(SqlExecutionException.SerializationFailureCode,
-                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionIndexStale, index.Name));
+                throw new SqlDefinitionChangedException(table);
             }
         }
     }

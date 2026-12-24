@@ -23,9 +23,9 @@ public sealed partial class SqlSelectWideMemoryTests
     [InlineData(true)]
     public async Task ExecuteAsync_BinaryCloneHeap_ShouldReportMeasuredGrowth(bool forceBase)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_BinaryCloneHeap_ShouldReportMeasuredGrowth, forceBase);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_BinaryCloneHeap_ShouldReportMeasuredGrowth, forceBase);
             return;
         }
 

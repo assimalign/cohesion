@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
+		<GenerateProgramFile>false</GenerateProgramFile>
 		<RootNamespace>Assimalign.Cohesion.Database.Documents.Tests</RootNamespace>
 		<OutputType>Exe</OutputType>
 		<IsPackable>false</IsPackable>
@@ -15,6 +16,8 @@
 		<RuntimeHostConfigurationOption Include="System.Threading.ThreadPool.ThreadTimeoutMs" Value="-1" />
 	</ItemGroup>
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="DatabaseNameTests" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EngineTests" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Documents" Module="SearchTests" />
 	</ItemGroup>
 	<ItemGroup>

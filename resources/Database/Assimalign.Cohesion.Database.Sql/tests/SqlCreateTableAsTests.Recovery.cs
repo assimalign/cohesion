@@ -7,7 +7,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -47,7 +46,6 @@ public sealed partial class SqlCreateTableAsTests
             // Force the first nonfinal bracket through the durable checkpoint before
             // conversion of row 65; capture the exact failure-point crash image.
             database.Coordinator.Checkpoint(timeout.Token);
-            database.CatalogStorage.Checkpoint();
             database.DataStorage.HasOwnerPages(owner).ShouldBeTrue();
             int rows = 0;
             using (var iterator = database.DataStorage.GetUnitIterator(owner))
@@ -146,7 +144,6 @@ public sealed partial class SqlCreateTableAsTests
                 prepared = owner;
                 if (stage != "Copied") { return; }
                 database.Coordinator.Checkpoint(timeout.Token);
-                database.CatalogStorage.Checkpoint();
                 checkpoints++;
                 if (cancel) { cancellation.Cancel(); }
             };
@@ -159,7 +156,6 @@ public sealed partial class SqlCreateTableAsTests
                     else { await ExecAsync(session, "CREATE TABLE copy AS SELECT id FROM src", timeout.Token); }
                     await ReclamationWait.WaitDoneAsync(database, cancel ? [prepared] : [], timeout.Token);
                     database.Coordinator.Checkpoint(timeout.Token);
-                    database.CatalogStorage.Checkpoint();
                 }
             }
             finally { SqlPlanExecutor.TableAsStage = null; }

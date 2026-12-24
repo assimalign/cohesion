@@ -252,7 +252,7 @@ public sealed class DocumentWorkerResilienceTests
             source.Name == "Assimalign.Cohesion.Database.Storage"), EventLevel.Verbose);
         int EventsFor(string database, int id) => commits.Events.Count(item => item.EventId == id
             && item.Payload is { Count: > 0 } payload
-            && (Equals(payload[0], database) || Equals(payload[0], database + "/catalog")));
+            && Equals(payload[0], database));
         var worker = WorkerOf(engine, DatabaseEngineWorkerKind.WriteAheadFlush);
         var faults = strategy.Faults(failingDatabaseName);
         await using var session = await failing.CreateSessionAsync();

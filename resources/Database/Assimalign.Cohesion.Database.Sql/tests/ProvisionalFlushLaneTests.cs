@@ -46,7 +46,10 @@ public sealed class ProvisionalFlushLaneTests
         using var flushRelease = new ManualResetEventSlim();
         using var registered = new ManualResetEventSlim();
         using var commits = new GroupCommitRecorder();
-        strategy.BeforeCreationComplete = () => { publicationEntered.Set(); publishRelease.Wait(); };
+        commits.Checkpointed = name =>
+        {
+            if (name == "constructing") { publicationEntered.Set(); publishRelease.Wait(TimeSpan.FromSeconds(30)); }
+        };
         var worker = engine.Workers.OfType<SqlWriteAheadFlushWorker>().Single();
         var passes = new ConcurrentQueue<DatabaseWorkerPass>();
         int pauseNextRunning = 0;
@@ -122,7 +125,7 @@ public sealed class ProvisionalFlushLaneTests
         finally
         {
             flushRelease.Set(); publishRelease.Set();
-            worker.BeforeDatabase = null; worker.PassCompleted = null; commits.Flushed = null;
+            worker.BeforeDatabase = null; worker.PassCompleted = null; commits.Flushed = null; commits.Checkpointed = null;
             await Task.WhenAll(first, second, create).WaitAsync(TimeSpan.FromSeconds(30));
         }
     }

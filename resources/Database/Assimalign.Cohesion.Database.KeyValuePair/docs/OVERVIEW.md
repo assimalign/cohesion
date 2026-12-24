@@ -22,20 +22,17 @@ keys order by unsigned lexicographic byte comparison.
 
 ## Scope
 
-- `KeyValueDatabaseEngine` + `KeyValueDatabaseEngineOptions` — the data machine:
-  create → use → dispose, engine-owned background workers, two file sets per
-  database (`keyvalue.*` + `catalog.*`, in a directory named for the lower case of the
-  database's name, so every spelling of a name is one database; #1392). `KeyValueDatabaseEngineBuilder` (from
-  `CreateBuilder(name)` or the `AddKeyValueEngine(name, ...)` verb) carries the engine's `Options`
-  (copied at build), the databases it declares (`AddDatabase(name)`: opened or created by the
-  build, never dropped while declared), and its servers (`AddServer(options => ...)` or a
-  factory) and workers. `KeyValueDatabaseEngine.Create(name, options)` creates a standalone
-  engine; no options type carries the engine name. Open refuses a missing catalog with
-  `CV06106` before opening either storage (#1238). File-system data of at most one page
-  indicates interrupted creation and requires `DropDatabaseAsync`, then `CreateDatabaseAsync`;
-  longer data with a missing catalog requires preserving storage and restoring the complete
-  backup. Messages are storage-neutral, including in memory. Existing catalogs are validated before the
-  data set opens or recovers (#1270); create still creates both file sets.
+- `KeyValueDatabaseEngine` and `KeyValueDatabaseEngineOptions` manage one storage
+  per database. The lower-case directory under `RootPath` holds `keyvalue.dat`,
+  `keyvalue.log` and `keyvalue.bak`. The data file contains entries, statistics,
+  catalog records and the primary index. One pool and one journal serve all four.
+  Without a root the engine retains the three streams in memory.
+- `KeyValueDatabaseEngineBuilder` (from `CreateBuilder(name)` or
+  `AddKeyValueEngine(name, ...)`) carries the options, declarations, servers
+  and workers. Build opens or creates each `AddDatabase(name)` declaration.
+  Only a declared create can restart or resume an interrupted creation. An
+  ordinary open leaves it untouched. A declaration prevents dropping its database.
+  `KeyValueDatabaseEngine.Create(name, options)` creates a standalone engine.
 - `KeyValueDatabase` — the typed model surface (get/put/delete/exists/scan with
   etag-conditional writes); `KeyValueDatabaseSession` and
   `KeyValueDatabaseTransaction` are its typed session and explicit transaction.
@@ -67,8 +64,8 @@ keys order by unsigned lexicographic byte comparison.
   wire-protocol server, carrying its own full copy of the server machinery
   (servers are per-model and each model package owns its copy — owner decision
   2026-07-14; see DESIGN.md for the placement history).
-- Storage operations: a failed journal or data fsync takes the database offline, both file
-  sets at once, and every later operation, in process and over the server, is refused with
+- A failed journal or data fsync takes the database offline.
+  Every later operation, in process and over the server, is refused with
   `DatabaseOfflineException` (`CV06102`) until `OpenDatabaseAsync` reopens it and recovery
   decides the unconfirmed commit (#1243); `OfflineDatabases` feeds health. `BufferPoolCapacity` (32 MiB), `CheckpointJournalSize` (256 MiB) and
   `CheckpointInterval` (5 minutes) size the pool and trigger checkpoints (#1254). See
@@ -81,8 +78,8 @@ keys order by unsigned lexicographic byte comparison.
 - `Assimalign.Cohesion.Database` — the area root (contracts + child-root rollup).
 - `Assimalign.Cohesion.Database.KeyValuePair.Protocol` — independently shared wire contracts.
 - `Assimalign.Cohesion.Connections` — the transport abstraction for the model server.
-- Storage and Catalog are components in this assembly (`src/Storage/` and `src/Catalog/`):
-  the `KeyValueStorage` binding, index registrations and entry-space format marker.
+- This assembly includes the `KeyValueStorage` binding in `src/Internal/Storage/` and the catalog
+  for index registrations and the entry-space format marker in `src/Internal/Catalog/`.
 - `Assimalign.Cohesion.Database.Storage` / `.Types` / `.Indexing` — durability options,
   the shared tuple codec and B+Tree (direct references; the rest of the kernel arrives
   through the root).
@@ -119,12 +116,14 @@ then execution through the public typed NVI. Results use `DatabaseResult` and
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.KeyValuePair`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The catalog and its snapshot are internal to `Assimalign.Cohesion.Database.KeyValuePair`.
+Only `KeyValueCatalogException` is public, under `src/Exceptions/` in the model namespace.
+The [model component boundaries](DESIGN.md#model-component-boundaries) govern the component's dependencies.
 
 ### Catalog: KeyValuePair catalog overview
 
-The key-value model's metadata catalog: the sealed `KeyValueCatalog`, opened over a
-database's dedicated catalog storage file set (`KeyValueCatalog.Open`).
+The engine loads one sealed `KeyValueCatalog` from a reserved chain of Data pages
+in the database's storage.
 
 #### Catalog: Purpose
 
@@ -132,11 +131,11 @@ Persists exactly what re-attaches a key-value database on open:
 
 - **Index registrations** — the physical identity (object id, definition, root
   page id) of the database's primary key index, exported by the index manager and
-  re-persisted at the engine's persistence points (a backstop: the B+Tree keeps its
-  root page fixed through splits since #1159).
+  saved during bootstrap. Close saves any changed registration. The B-tree
+  keeps its root page fixed through splits.
 - **Entry-space format version** — format 5 covers entry records, the primary
   index tree and the fixed statistics record. The engine checks it before
-  attaching the primary tree. Only an unregistered catalog without a marker can be initialized.
+  attaching the primary tree. Bootstrap commits the marker before registering the tree.
 
 #### Catalog: Scope
 
@@ -148,20 +147,21 @@ named key spaces, per-entry expiration (TTL) metadata.
 #### Catalog: Dependencies
 
 - `Assimalign.Cohesion.Database` — the area root (`DatabaseException` ancestry).
-- `Assimalign.Cohesion.Database.Storage` through the local `src/Storage/` component —
-  the catalog file set the records persist on.
+- `Assimalign.Cohesion.Database.Storage` through the local `src/Internal/Storage/` component
+  for owner-scoped records and self-committing writes.
 - `Assimalign.Cohesion.Database.Types` — the shared tuple codec records encode with.
 - `Assimalign.Cohesion.Database.Indexing` — `BTreeIndexRegistration`.
 
 #### Catalog: Usage
 
-The engine (`Assimalign.Cohesion.Database.KeyValuePair`) opens one catalog per
-database over its `catalog` file set; consumers never compose it directly.
+The engine opens the catalog internally. `KEYSPACES` returns a read-only view
+of the implicit key space.
 
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.KeyValuePair`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: KeyValuePair storage overview
 
@@ -171,30 +171,25 @@ file set (`StorageModel.KeyValue`) the key-value engine composes over the shared
 
 #### Storage: Purpose
 
-`KeyValueStorage` derives from the kernel's `Storage` base and exposes exactly the
-record surface the key-value engine needs — entry-record insert/read/update/delete
-on the transactional page substrate, with owner-chain inserts keyed by the engine's
-key-space object id (per-object page locality). No physical machinery lives here:
-pages, buffer pool, free-space map, WAL, and recovery are the kernel's, unchanged.
+`KeyValueStorage` derives from the kernel's `Storage` base. Entries follow the
+key-space owner's chain. Statistics occupy the single slot on page 1. A catalog
+adapter writes records with zero writer and deleter stamps under owner `1UL << 63`.
 
 #### Storage: Scope
 
-- `KeyValueStorage` — factories (`Create`/`Open`, with the `checkpointOnOpen: false`
-  open the engine's recovery analysis requires) and the entry-record operations.
-- Nothing else. Entry encoding (version stamps + key/value tuple) belongs to the
-  engine (`Assimalign.Cohesion.Database.KeyValuePair`), mirroring the SQL family
-  split where `SqlRowCodec` lives in `Database.Sql`, not `Sql.Storage`.
+- The engine opens with `checkpointOnOpen: false` so recovery can classify
+  writers before a checkpoint truncates the journal.
+- Entry encoding belongs to the model. The kernel owns physical pages, buffer
+  pool, free-space map, journal and physical recovery.
 
 #### Storage: Dependencies
 
-- `Assimalign.Cohesion.Database.Storage` — the shared physical kernel (pages, WAL,
-  recovery, transactional record surface).
+- `Assimalign.Cohesion.Database.Storage` supplies pages, journal, recovery and record operations.
+- `Assimalign.Cohesion.Database.Transactions` supplies the stamp width and checkpoint interlock.
 
 #### Storage: Usage
 
-The engine's storage strategies (`Assimalign.Cohesion.Database.KeyValuePair`'s
-in-memory and file-system strategies) create and open instances; consumers never
-compose this type directly.
+The engine's in-memory and file-system strategies create and open `KeyValueStorage`.
 
 Offline refusals and unconfirmed commits expose their existing model code through Diagnostics,
 with unprefixed exception detail and the original cause. Failure tracing reads that carrier;
@@ -215,14 +210,16 @@ change. The callback follows the current manager after catalog/store reattachmen
 ## Confirmed decode failures (#1372)
 
 Storage's D1 seqlock confirms private record copies before models decode them. Malformed
-copies report the existing corruption code with page and slot. Direct catalog APIs retain
-their model exception type and cause; engine boundaries use the common corruption exception. The shared version store rejects records shorter than its
+copies report the existing corruption code with page and slot. The catalog retains
+the cause in `KeyValueCatalogException`. Engine boundaries use the common corruption
+exception. The shared version store rejects records shorter than its
 16-byte stamp header and retains failed undo/prune work for retry. StorageCorruptionException
 adds a record-scoped constructor and nullable SlotIndex. Formats and wire frames are unchanged.
 
-All five server-options leaves inherit DatabaseServerOptions. Database.Tcp provides generic
-Listen(Uri), retaining the concrete options type, and is public in App.Database (#1391, D7 B).
-The SQL-specific TCP integration is removed; import Assimalign.Cohesion.Database for the helper.
+The server options for all five models derive from `DatabaseServerOptions`.
+Import `Assimalign.Cohesion.Database` for
+[plain TCP and TLS listeners](../../Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md).
+Both `Listen` overloads return the concrete options type.
 
 ## Error and construction conventions (#1470)
 
@@ -273,10 +270,10 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-An orphan directory without its data file refuses creation with CK06004 and the unchanged remedy.
-A directly opened missing physical data/catalog set carries CK06005. In-memory and file-backed
-strategies share the same condition identities. The orphan-directory format text is resourced
-through this assembly's existing Engine binding; no new public helper or reference is required.
+Without a data file, an explicit create reports CV06106 for an empty directory or
+only empty sidecars and CK06004 for journal or backup bytes or foreign entries.
+A direct storage open reports CK06005 if the data file is absent. In-memory and file-backed
+strategies share the same condition identities.
 
 ## Model failure producer completion
 

@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,8 +7,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -25,7 +23,7 @@ public sealed class SqlIndexIncludeMigrationTests
     [InlineData(1, false)]
     public void OpenCatalog_InvalidIncludeVector_ShouldRefuse(int count, bool overlap)
     {
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "include-catalog");
+        using var storage = SqlTestCatalog.CreateStorage("include-catalog");
         var record = new DatabaseKeyWriter().AppendInt32(5).AppendInt64(1).AppendString("ix", Collation.Binary)
             .AppendBoolean(false).AppendInt32(1).AppendString("k", Collation.Binary)
             .AppendInt8((sbyte)DatabaseObjectOwner.Adhoc).AppendNull().AppendInt32(4).AppendBoolean(false)
@@ -33,11 +31,11 @@ public sealed class SqlIndexIncludeMigrationTests
         if (overlap) { record.AppendString("K", Collation.Binary); }
         using (var bracket = storage.BeginTransaction())
         {
-            storage.InsertRow(bracket, record.ToArray());
+            SqlTestCatalog.Insert(storage, bracket, record.ToArray());
             bracket.Commit();
         }
 
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06059");
     }

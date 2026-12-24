@@ -10,7 +10,8 @@ using Xunit;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Client;
-using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -109,8 +110,8 @@ public sealed class SqlQualifierConformanceTests
             await using (var engine = SqlDatabaseEngine.Create("persisted-check", new() { RootPath = directory }))
             {
                 var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
-                await database.Catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("a", new DatabaseTypeInfo(DatabaseType.Int32), true)], [], DatabaseObjectOwner.Adhoc, null,
-                    constraints: [new SqlCatalogConstraint("ck_old", SqlCatalogConstraintKind.Check, ["a"], checkExpression: "nosuch.a > 0")], cancellationToken: CancellationToken.None);
+                await database.Catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("a", new DatabaseTypeInfo(DatabaseType.Int32), true)], [], cancellationToken: CancellationToken.None,
+                    constraints: [new SqlCatalogConstraint("ck_old", SqlCatalogConstraintKind.Check, ["a"], checkExpression: "nosuch.a > 0")]);
             }
 
             // Act

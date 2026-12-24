@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -55,11 +54,11 @@ internal sealed partial class SqlPlanExecutor
         if (!_catalog.HasSequences) { return; }
         var owners = tables.Select(table => table.ObjectId).ToHashSet();
         if (_catalog.Sequences.Any(sequence => owners.Contains(sequence.OwnerTableId) && !grants.Contains(sequence.ObjectId)))
-        { throw new SqlPlanningException("CS04067", ErrorMessages.SequenceChanged); }
+        { throw new SqlDefinitionChangedException(ErrorMessages.SequenceChanged, "CS04067"); }
     }
 
-    // Lock/latch order: owned sequence X grants by id, then table X, then apply
-    // gate, catalog monitor and storage latches. No catalog monitor spans a wait.
+    // Acquire owned sequence X grants by id, then table X. Catalog allocation
+    // takes the writer before admission, outside the data apply gate.
     // Transaction/session cleanup owns every grant, including failures and cancellation.
     private async ValueTask<IReadOnlySet<ulong>> LockOwnedSequencesAsync(IEnumerable<SqlCatalogTable> tables, SqlStatementContext statement, CancellationToken cancellationToken)
     {

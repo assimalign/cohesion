@@ -10,8 +10,7 @@ Repository maintenance scripts live in [root scripts](../scripts/README.md).
 | [IDE host](Ide/Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md) | NativeAOT executable that owns a window's tools and serves requests over standard streams. |
 | [IDE Database tool](Ide/Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md) | SQL, OQL and GQL query documents, key scans and multi-file Blob uploads over TCP. |
 | [IDE Web APIs tool](Ide/Assimalign.Cohesion.Ide.Web/docs/OVERVIEW.md) | Local route and OpenAPI browsing, HTTP requests and response display. |
-| [Templates](templates/README.md) | `Assimalign.Cohesion.Templates`: `dotnet new` applications and standalone resources. |
-| [Database Studio](Studio/Assimalign.Cohesion.Database.Studio/README.md) | Throw-away, Windows-only MAUI editor for exercising the Database engines as a consumer. Not shipped: `IsPackable=false`, in no solution or CI matrix. |
+| [Templates](templates/README.md) | `Assimalign.Cohesion.Templates` supplies `dotnet new` templates for libraries, applications and standalone resources. |
 
 ## IDE tools
 
@@ -55,13 +54,14 @@ is nonblank, because a launch profile would otherwise override the inherited val
 developer-machine environment; Development is an ordinary deployed environment with strict
 security requirements. The framework's unset default remains Production.
 
-The shipped `new` names are:
-
-`cohesion-app`, `cohesion-web`, `cohesion-spa`, `cohesion-database`,
-`cohesion-secretstore`, `cohesion-configurationstore`, `cohesion-identityhub`, `cohesion-rezolvr`.
+The `new` command accepts `cohesion-app`, `cohesion-library`,
+`cohesion-console`, `cohesion-web`, `cohesion-spa`, `cohesion-database`, `cohesion-secretstore`,
+`cohesion-configurationstore`, `cohesion-identityhub` and `cohesion-rezolvr`.
 
 Names are accepted case-insensitively and forwarded verbatim. Template options such as `-n`
-pass through. A failed valid-template invocation prints one install hint using
+pass through. For `cohesion-library` and `cohesion-console`, `--libraries` adds a reference to
+the `Assimalign.Cohesion.App` hosting kernel.
+A failed valid-template invocation prints one install hint using
 `Assimalign.Cohesion.Templates::<CLI version>`; the version is required for the prerelease
 package and is read from the CLI assembly, not hard-coded.
 

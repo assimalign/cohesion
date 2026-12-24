@@ -8,7 +8,7 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
-using Assimalign.Cohesion.Database.Graph.Storage;
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -240,7 +240,7 @@ public sealed class GraphIndexReclamationReviewTests
                 GraphTextIndexTests.Registrations(recovered).ShouldNotContain(entry => entry.Id == abandoned);
                 await using var reader = await recovered.CreateSessionAsync(CancellationToken.None);
                 (await GraphTextIndexTests.RowsAsync(reader, "MATCH (n:N) RETURN n.k")).Count.ShouldBe(10);
-                (await GraphSchema.Open(recovered, reader).GetIndexesAsync(CancellationToken.None)).ShouldBeEmpty();
+                (await GraphStatements.RowsAsync(reader, "SHOW INDEXES", CancellationToken.None)).ShouldBeEmpty();
             }
             finally { await recovered.DisposeAsync(); }
         }

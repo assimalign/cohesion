@@ -8,7 +8,6 @@ namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests;
 
@@ -77,30 +76,22 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
 
     internal void ObserveDataReads(string databaseName, Action<long, int>? observer)
     {
-        lock (_sync) { _live[Key(databaseName, false)].Data.ReadStarting = observer; }
+        lock (_sync) { _live[DatabaseFileNames.GetStorageName(databaseName)].Data.ReadStarting = observer; }
     }
 
     internal void ObserveDataWrites(string databaseName, Action? observer)
     {
-        lock (_sync) { _live[Key(databaseName, false)].Data.WriteStarting = observer; }
+        lock (_sync) { _live[DatabaseFileNames.GetStorageName(databaseName)].Data.WriteStarting = observer; }
     }
 
-    internal int JournalFlushes(string databaseName, bool catalog = false)
+    internal int JournalFlushes(string databaseName)
     {
-        lock (_sync) { return _live[Key(databaseName, catalog)].Journal.FlushCount; }
+        lock (_sync) { return _live[DatabaseFileNames.GetStorageName(databaseName)].Journal.FlushCount; }
     }
 
     internal long PageWrites(string databaseName)
     {
-        lock (_sync)
-        {
-            return _live[Key(databaseName, false)].Data.PageWrites + _live[Key(databaseName, true)].Data.PageWrites;
-        }
-    }
-
-    internal long PageWrites(string databaseName, bool catalog)
-    {
-        lock (_sync) { return _live[Key(databaseName, catalog)].Data.PageWrites; }
+        lock (_sync) { return _live[DatabaseFileNames.GetStorageName(databaseName)].Data.PageWrites; }
     }
 
     /// <summary>
@@ -158,27 +149,27 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
     }
 
     internal Action? DurableChanged { get; set; }
-    internal Action<bool>? DurableStorageChanged { get; set; }
-    internal Action<bool>? StorageWriteStarting { get; set; }
-    internal Action<bool>? StorageCreated { get; set; }
+    internal Action? WriteStarting { get; set; }
+    internal Action? StorageCreated { get; set; }
+    internal int OpenCount { get; private set; }
+    internal Action<long, int>? OpeningDataRead { get; set; }
 
-    private void OnWriteStarting(bool catalog)
+    private void OnWriteStarting()
     {
         lock (_sync)
         {
             _recorder?.Add(CaptureImagesLocked());
         }
-        StorageWriteStarting?.Invoke(catalog);
+        WriteStarting?.Invoke();
     }
 
-    private void OnDurableChange(bool catalog)
+    private void OnDurableChange()
     {
-        DurableChanged?.Invoke();
         lock (_sync)
         {
             _recorder?.Add(CaptureImagesLocked());
         }
-        DurableStorageChanged?.Invoke(catalog);
+        DurableChanged?.Invoke();
     }
 
     private void StopRecording(CrashPointRecorder recorder)
@@ -209,7 +200,9 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
             _owner = owner;
         }
 
-        /// <summary>Gets the number of recorded crash points.</summary>
+        /// <summary>
+        /// Gets the number of recorded crash points.
+        /// </summary>
         public int Count
         {
             get
@@ -244,6 +237,14 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
         /// <inheritdoc />
         public void Dispose() => _owner.StopRecording(this);
 
+        /// <summary>
+        /// Retains the current crash image even when the stage did no file I/O.
+        /// </summary>
+        internal void Capture()
+        {
+            lock (_owner._sync) { Add(_owner.CaptureImagesLocked()); }
+        }
+
         internal void Add(Dictionary<string, (byte[] Data, byte[] Journal, byte[] Backup)> point) => _points.Add(point);
     }
 
@@ -252,11 +253,10 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
     /// has made durable so far, or the image a never-opened one was given.
     /// </summary>
     /// <param name="databaseName">The database name.</param>
-    /// <param name="catalog">True for the database's catalog file set; false for its data set.</param>
     /// <returns>Copies of the storage's data, journal and backup images.</returns>
-    public (byte[] Data, byte[] Journal, byte[] Backup) GetDurableImage(string databaseName, bool catalog = false)
+    public (byte[] Data, byte[] Journal, byte[] Backup) GetDurableImage(string databaseName)
     {
-        string key = Key(databaseName, catalog);
+        string key = DatabaseFileNames.GetStorageName(databaseName);
         lock (_sync)
         {
             if (_live.TryGetValue(key, out var streams))
@@ -273,13 +273,25 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
         }
     }
 
-    /// <inheritdoc />
-    public override SqlStorage CreateStorage(string databaseName, bool catalog)
+    /// <summary>
+    /// Writes a durable image to an existing database directory.
+    /// </summary>
+    internal void WriteDurableImages(string databaseName, string directory)
     {
-        string key = Key(databaseName, catalog);
+        var image = GetDurableImage(databaseName);
+        string prefix = Path.Combine(directory, DataFileSet);
+        File.WriteAllBytes(prefix + ".dat", image.Data);
+        File.WriteAllBytes(prefix + ".log", image.Journal);
+        File.WriteAllBytes(prefix + ".bak", image.Backup);
+    }
+
+    /// <inheritdoc />
+    public override SqlStorage CreateStorage(string databaseName)
+    {
+        string key = DatabaseFileNames.GetStorageName(databaseName);
         lock (_sync)
         {
-            if (_live.ContainsKey(key))
+            if (_live.ContainsKey(key) || _images.ContainsKey(key))
             {
                 throw DatabaseException.CreateEngineFailure("CK03001", $"Crash-capture storage for '{key}' already exists.");
             }
@@ -288,19 +300,18 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
             // immediately "on disk"); the journal honors flush-gated durability.
             // None promises process-crash persistence only: retain bytes written to the OS,
             // without pretending that its unflushed journal survives a power loss.
-            Action changed = () => OnDurableChange(catalog);
-            Action writing = () => OnWriteStarting(catalog);
+            Action changed = OnDurableChange;
+            Action writing = OnWriteStarting;
             var streams = (Data: new GatedStream(writeThrough: true, changed, writing, OnGrowing, () => UnixSparseGrowth),
                 Journal: new GatedStream(writeThrough: _durability == StorageCommitDurability.None, changed, writing, OnGrowing, () => UnixSparseGrowth),
                 Backup: new GatedStream(writeThrough: true, changed, writing, OnGrowing, () => UnixSparseGrowth));
             _live[key] = streams;
-            if (!catalog) { _images[CreationKey(databaseName)] = (System.Text.Encoding.UTF8.GetBytes(CreationSignature), [], []); }
             var storage = SqlStorage.Create(new StorageStream(new SimulatedDurableFileHandle(streams.Data)),
                 new StorageStream(new SimulatedDurableFileHandle(streams.Journal)),
-                new StorageStream(new SimulatedDurableFileHandle(streams.Backup)), GetLabel(databaseName, catalog), _durability);
+                new StorageStream(new SimulatedDurableFileHandle(streams.Backup)), databaseName, _durability);
             try
             {
-                StorageCreated?.Invoke(catalog);
+                StorageCreated?.Invoke();
                 return storage;
             }
             catch
@@ -312,9 +323,9 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
     }
 
     /// <inheritdoc />
-    public override SqlStorage OpenStorage(string databaseName, bool catalog, CancellationToken cancellationToken = default, bool readOnly = false)
+    public override SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
     {
-        string key = Key(databaseName, catalog);
+        string key = DatabaseFileNames.GetStorageName(databaseName);
         lock (_sync)
         {
             if (!_images.TryGetValue(key, out var image))
@@ -322,19 +333,20 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
                 throw DatabaseException.CreateEngineFailure("CK06005", $"Crash-capture storage for '{key}' does not exist.");
             }
 
-            if (readOnly) { return ProbeStorage(databaseName, catalog)!.Open(); }
-            Action changed = () => OnDurableChange(catalog);
-            Action writing = () => OnWriteStarting(catalog);
+            Action changed = OnDurableChange;
+            Action writing = OnWriteStarting;
             var streams = (Data: new GatedStream(image.Data, writeThrough: true, changed, writing, OnGrowing, () => UnixSparseGrowth),
                 Journal: new GatedStream(image.Journal, writeThrough: _durability == StorageCommitDurability.None, changed, writing, OnGrowing, () => UnixSparseGrowth),
                 Backup: new GatedStream(image.Backup, writeThrough: true, changed, writing, OnGrowing, () => UnixSparseGrowth));
             _live[key] = streams;
 
+            ++OpenCount;
+            streams.Data.ReadStarting = OpeningDataRead;
             // Deferred checkpoint per the strategy contract: the engine analyzes
             // the recovered journal before truncation.
-            return SqlStorage.Open(new StorageStream(new SimulatedDurableFileHandle(streams.Data)),
+            return OpenExisting(databaseName, new StorageStream(new SimulatedDurableFileHandle(streams.Data)),
                 new StorageStream(new SimulatedDurableFileHandle(streams.Journal)),
-                new StorageStream(new SimulatedDurableFileHandle(streams.Backup)), checkpointOnOpen: false, _durability, cancellationToken);
+                new StorageStream(new SimulatedDurableFileHandle(streams.Backup)), _durability, resume, cancellationToken);
         }
     }
 
@@ -343,19 +355,16 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
     {
         lock (_sync)
         {
-            _images.Remove(CreationKey(databaseName));
-            foreach (bool catalog in new[] { false, true })
-            {
-                _live.Remove(Key(databaseName, catalog));
-                _images.Remove(Key(databaseName, catalog));
-            }
+            string key = DatabaseFileNames.GetStorageName(databaseName);
+            _live.Remove(key);
+            _images.Remove(key);
         }
     }
 
     /// <inheritdoc />
-    public override bool StorageExists(string databaseName, bool catalog)
+    public override bool StorageExists(string databaseName)
     {
-        string key = Key(databaseName, catalog);
+        string key = DatabaseFileNames.GetStorageName(databaseName);
         lock (_sync)
         {
             return _live.ContainsKey(key) || _images.ContainsKey(key);
@@ -364,58 +373,12 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
 
     internal override IEnumerable<DatabaseName> GetDatabaseNames()
     {
-        const string suffix = "/" + DataFileSet;
         lock (_sync)
         {
             return _live.Keys.Union(_images.Keys, StringComparer.OrdinalIgnoreCase)
-                .Where(key => key.EndsWith(suffix, StringComparison.Ordinal))
-                .Select(key => new DatabaseName(key[..^suffix.Length])).ToArray();
+                .Select(key => new DatabaseName(key)).ToArray();
         }
     }
-
-    internal Exception? DataProbeFailure { get; set; }
-
-    internal override SqlStorageProbe? ProbeStorage(string databaseName, bool catalog)
-    {
-        if (!StorageExists(databaseName, catalog)) { return null; }
-        var image = GetDurableImage(databaseName, catalog);
-        var probe = new SqlStorageProbe(image.Data.LongLength, image.Data, image.Journal, image.Backup);
-        return !catalog && DataProbeFailure is { } failure
-            ? probe with { OpenReadOnly = () => throw failure } : probe;
-    }
-
-    internal override SqlStorage RestartStorage(string databaseName, bool catalog)
-    {
-        lock (_sync)
-        {
-            _images.Remove(Key(databaseName, catalog));
-            _live.Remove(Key(databaseName, catalog));
-            if (!catalog) { _images.Remove(CreationKey(databaseName)); }
-            return CreateStorage(databaseName, catalog);
-        }
-    }
-
-    internal override bool IsCreationPending(string databaseName)
-    {
-        lock (_sync) { return _images.ContainsKey(CreationKey(databaseName)); }
-    }
-
-    internal override void CompleteCreation(string databaseName)
-    {
-        lock (_sync)
-        {
-            _images.Remove(CreationKey(databaseName));
-            _recorder?.Add(CaptureImagesLocked());
-        }
-    }
-
-    private static string CreationKey(string databaseName)
-        => DatabaseFileNames.GetStorageName(databaseName) + "/" + CreationFileName;
-
-    // A file set's key: the database's lower-case storage name and the set, as the file-based
-    // strategy finds it in the database's directory (#1392).
-    private static string Key(string databaseName, bool catalog)
-        => DatabaseFileNames.GetStorageName(databaseName) + "/" + GetFileSet(catalog);
 
     /// <summary>
     /// Write-through files have a single image. For a flush-gated journal retain

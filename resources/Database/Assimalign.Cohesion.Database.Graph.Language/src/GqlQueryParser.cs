@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+
 using Assimalign.Cohesion.Database.Graph.Language.Internal;
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Language;
@@ -14,6 +16,8 @@ namespace Assimalign.Cohesion.Database.Graph.Language;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Language.GqlQueryParser.DebugView))]
 public sealed partial class GqlQueryParser : QueryParser
 {
+    private const int maximumDiagnostics = 256;
+    private readonly long _parseMemoryLimit;
     private readonly bool _allowCustomFunctions;
     private readonly List<Lexeme> _tokens = [];
     private readonly List<Diagnostic> _diagnostics = [];
@@ -34,14 +38,23 @@ public sealed partial class GqlQueryParser : QueryParser
     private const string statementTooDeepCode = "CG00009";
 
     /// <summary>Initializes a GQL parser.</summary>
-    /// <param name="options">Optional shared analyzer configuration.</param>
+    /// <param name="options">The parse memory limit and analyzers, or null to use the defaults.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="QueryParserOptions.ParseMemoryLimit"/> is not positive.
+    /// </exception>
     public GqlQueryParser(QueryParserOptions? options = null) : this(false, options) { }
 
     /// <summary>Initializes a parser which can defer named function resolution to an engine.</summary>
     /// <param name="allowCustomFunctions">Whether ordinary named calls are admitted.</param>
-    /// <param name="options">Optional shared analyzer configuration.</param>
-    public GqlQueryParser(bool allowCustomFunctions, QueryParserOptions? options = null) : base(options ?? new QueryParserOptions(), serializeCalls: true)
-    { _allowCustomFunctions = allowCustomFunctions; }
+    /// <param name="options">The parse memory limit and analyzers, or null to use the defaults.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="QueryParserOptions.ParseMemoryLimit"/> is not positive.
+    /// </exception>
+    public GqlQueryParser(bool allowCustomFunctions, QueryParserOptions? options = null) : base(options ??= new QueryParserOptions(), serializeCalls: true)
+    {
+        _parseMemoryLimit = options.ParseMemoryLimit;
+        _allowCustomFunctions = allowCustomFunctions;
+    }
 
     /// <inheritdoc />
     protected override QueryLanguageProfile Profile => GqlLanguageProfile.Instance;
@@ -49,7 +62,7 @@ public sealed partial class GqlQueryParser : QueryParser
     /// <inheritdoc />
     protected override QueryStatement ParseCore(TokenLexer lexer, ReadOnlySpan<char> query)
     {
-        _source = query.ToString();
+        _source = string.Empty;
         _tokens.Clear();
         _diagnostics.Clear();
         _parameterFormPositions.Clear();
@@ -58,6 +71,15 @@ public sealed partial class GqlQueryParser : QueryParser
         _position = 0;
         _collectionBar = -1;
         _callDepth = 0;
+
+        var memory = new ParseMemory(_parseMemoryLimit);
+        if (!memory.TryCharge(256 + ParseMemory.StringBytes(query.Length)))
+        {
+            while (lexer.MoveNext() && lexer.Current.Type == TokenType.Comment) { }
+            return RefuseMemory(lexer.Current, 1 + TokenLexer.CountLineBreaks(query[..lexer.Current.Position]));
+        }
+
+        _source = query.ToString();
         int line = 1;
         int scanned = 0;
         while (lexer.MoveNext())
@@ -67,12 +89,14 @@ public sealed partial class GqlQueryParser : QueryParser
             // own is exact: a token never starts with LF, so no CR LF straddles two gaps.
             line += TokenLexer.CountLineBreaks(_source.AsSpan(scanned, token.Position - scanned));
             scanned = token.Position;
-            var lexeme = new Lexeme(token.Type, token.Value.ToString(), token.Position,
+            if (!memory.TryCharge(TokenBytes(token, _tokens.Count == 0))) { return RefuseMemory(token, line); }
+            string text = token.Type == TokenType.Comment ? string.Empty : token.Value.ToString();
+            var lexeme = new Lexeme(token.Type, text, token.Position,
                 token.Position + token.Value.Length, line);
             if (token.Type == TokenType.Comment)
             {
-                if (!IsCompleteComment(lexeme.Text)) { Error("CG00003", ErrorMessages.GqlQueryParserParseCoreVoid, lexeme); }
-                else if (lexeme.Text.StartsWith("--", StringComparison.Ordinal)) { _lineComments[lexeme.Start] = lexeme; }
+                if (!IsCompleteComment(token.Value)) { Error("CG00003", ErrorMessages.GqlQueryParserParseCoreVoid, lexeme); }
+                else if (token.Value.StartsWith("--", StringComparison.Ordinal)) { _lineComments[lexeme.Start] = lexeme; }
             }
             else
             {
@@ -80,6 +104,7 @@ public sealed partial class GqlQueryParser : QueryParser
                 if (token.Type == TokenType.Equals && _tokens.Count > 0 && _tokens[^1] is { Type: TokenType.Plus } plus && plus.End == lexeme.Start)
                 { _tokens[^1] = plus with { Type = TokenType.Unrecognized, Text = "+=", End = lexeme.End }; }
                 else { _tokens.Add(lexeme); }
+                if (_diagnostics.Count == maximumDiagnostics) { continue; }
                 if (token.Type is TokenType.String or TokenType.QuotedIdentifier && !IsCompleteQuoted(lexeme.Text))
                 {
                     Error("CG00003", ErrorMessages.GqlQueryParserParseCoreVoid2, lexeme);
@@ -156,7 +181,7 @@ public sealed partial class GqlQueryParser : QueryParser
             }
             else
             {
-                Unsupported($"EXPLAIN {Current.Text}", Current);
+                Unsupported($"EXPLAIN {ParseMemory.Preview(Current.Text)}", Current);
                 expression = EmptyExpression();
             }
         }
@@ -173,7 +198,7 @@ public sealed partial class GqlQueryParser : QueryParser
             {
                 Error("CG00002", ErrorMessages.GqlQueryParserParseCoreVoid5, Current);
             }
-            else { Unsupported(Current.Text, Current); }
+            else { Unsupported(ParseMemory.Preview(Current.Text), Current); }
             expression = EmptyExpression();
         }
 
@@ -191,12 +216,13 @@ public sealed partial class GqlQueryParser : QueryParser
         {
             if (token.Type != TokenType.Unrecognized || token.Text != "?") { continue; }
             if (_questionedPathPositions.Contains(token.Start)) { continue; }
+            expression = EmptyExpression();
+            if (_diagnostics.Count >= maximumDiagnostics) { break; }
             if (!_parameterFormPositions.Contains(token.Start))
             {
                 _diagnostics.RemoveAll(diagnostic => diagnostic.Start == token.Start);
                 Error("CG00002", ErrorMessages.GqlQueryParserParseCoreVoid7, token);
             }
-            expression = EmptyExpression();
         }
         expression.SetStatementText(_source);
         var statement = new GqlQueryStatement(expression);
@@ -225,7 +251,7 @@ public sealed partial class GqlQueryParser : QueryParser
         bool inUpdate = false;
         var label = LabelScan.None;
         int labelParens = 0;
-        for (int i = start; i < (endExclusive ?? _tokens.Count); i++)
+        for (int i = start; i < (endExclusive ?? _tokens.Count) && _diagnostics.Count < maximumDiagnostics; i++)
         {
             var token = _tokens[i];
             if (token.Type == TokenType.Semicolon) { break; }
@@ -400,7 +426,7 @@ public sealed partial class GqlQueryParser : QueryParser
                 !(IsConjunctionAt(i) && FollowsCompositeValue(i)) &&
                 !GqlUnsupportedVocabulary.TryFind(value, out _) && token.Type != TokenType.Function && !_allowCustomFunctions)
             {
-                Error("CG00010", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserFindUnsupportedVoid, token.Text), token);
+                Error("CG00010", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserFindUnsupportedVoid, ParseMemory.Preview(token.Text)), token);
                 continue;
             }
             if (value == "WITH" && valuePosition && i > 0 && (IsWordAt(i - 1, "STARTS") || IsWordAt(i - 1, "ENDS"))) { continue; }
@@ -686,11 +712,17 @@ public sealed partial class GqlQueryParser : QueryParser
     private bool UnsupportedConstruct(string construct, Lexeme start, Lexeme end)
     {
         if (construct != "CALL" && Supports(construct)) { return false; }
-        _diagnostics.Add(QueryDiagnostics.UnsupportedClause(construct, Profile.Language, Span(start, end)));
+        AddDiagnostic(QueryDiagnostics.UnsupportedClause(construct, Profile.Language, Span(start, end)));
         return true;
     }
 
-    private GqlQueryExpression EmptyExpression() => new([], null, [], [], false, [], Span(Current, Current));
+    private void AddDiagnostic(Diagnostic diagnostic)
+    {
+        if (_diagnostics.Count < maximumDiagnostics) { _diagnostics.Add(diagnostic); }
+    }
+
+    private GqlQueryExpression EmptyExpression() => EmptyExpression(Current);
+    private static GqlQueryExpression EmptyExpression(Lexeme token) => new([], null, [], [], false, [], Span(token, token));
     private Lexeme Current => _tokens[Math.Min(_position, _tokens.Count - 1)];
     private Lexeme Previous => _tokens[Math.Max(0, _position - 1)];
     private bool Failed => _diagnostics.Count != 0;
@@ -753,9 +785,9 @@ public sealed partial class GqlQueryParser : QueryParser
         return false;
     }
     private void Unsupported(string clause, Lexeme token) =>
-        _diagnostics.Add(QueryDiagnostics.UnsupportedClause(clause, Profile.Language, Span(token, token)));
+        AddDiagnostic(QueryDiagnostics.UnsupportedClause(clause, Profile.Language, Span(token, token)));
     private void Error(string code, string message, Lexeme token) => Error(code, message, token.Start, token.End, token.Line);
-    private void Error(string code, string message, int start, int end, int line) => _diagnostics.Add(new Diagnostic
+    private void Error(string code, string message, int start, int end, int line) => AddDiagnostic(new Diagnostic
     {
         Code = code, Message = message, Start = start, End = end,
         Line = line, Severity = DiagnosticSeverity.Error, Location = DiagnosticLocation.Absolute,
@@ -787,7 +819,7 @@ public sealed partial class GqlQueryParser : QueryParser
         }
         return false;
     }
-    private static bool IsCompleteComment(string text)
+    private static bool IsCompleteComment(ReadOnlySpan<char> text)
     {
         if (!text.StartsWith("/*", StringComparison.Ordinal)) { return true; }
         int depth = 0;

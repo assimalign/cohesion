@@ -10,23 +10,23 @@ using System.Threading.Tasks;
 using Shouldly;
 
 using Assimalign.Cohesion.Database.Blob.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Tests;
 
 namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 // Linked into each engine test assembly. The seeder exits without unwinding its live brackets.
 internal static class FormatProbeCrash
 {
-    internal static async Task SeedAsync(string model, string root, bool legacy, string? refusal = null)
+    private static async Task<string> RunAsync(CancellationToken token, params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet")
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "FormatProbeFixture", "Assimalign.Cohesion.Database.Storage.FormatProbeFixture.dll"));
-        start.ArgumentList.Add(model); start.ArgumentList.Add(root); start.ArgumentList.Add(refusal ?? (legacy ? "legacy" : "current"));
+        foreach (string argument in arguments) { start.ArgumentList.Add(argument); }
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start format-probe fixture.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        try { await process.WaitForExitAsync(timeout.Token); }
+        try { await process.WaitForExitAsync(token); }
         finally
         {
             if (!process.HasExited)
@@ -37,7 +37,26 @@ internal static class FormatProbeCrash
             }
         }
         process.ExitCode.ShouldBe(0, await output + await error);
-        (await output).ShouldContain("SEEDED", Case.Sensitive);
+        return await output;
+    }
+
+    internal static async Task<string> ProbeOpenAsync(string root, string model, bool declared)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        string output = await RunAsync(timeout.Token, "database-open-probe", root, model, declared ? "declare" : "open");
+        return output.Trim();
+    }
+
+    internal static Task SeedAsync(string model, string root, bool legacy, string? refusal = null)
+        => SeedAsync(model, root, refusal ?? (legacy ? "legacy" : "current"), rootPageId: null);
+
+    internal static async Task SeedAsync(string model, string root, string mode, long? rootPageId)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        string output = rootPageId is { } page
+            ? await RunAsync(timeout.Token, model, root, mode, page.ToString(CultureInfo.InvariantCulture))
+            : await RunAsync(timeout.Token, model, root, mode);
+        output.ShouldContain("SEEDED", Case.Sensitive);
         foreach (string path in Directory.GetFiles(root, "*.dat", SearchOption.AllDirectories))
         {
             await CrashReopen.OpenAsync(path, _ =>
@@ -107,7 +126,7 @@ internal static class FormatProbeCrash
         foreach (string marker in Directory.GetFiles(root, "*.page", SearchOption.AllDirectories))
         {
             long page = long.Parse(File.ReadAllText(marker), CultureInfo.InvariantCulture);
-            using var data = new FileStream(Path.ChangeExtension(marker, ".dat"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var data = HeldFile.Open(Path.ChangeExtension(marker, ".dat"));
             data.Position = page * Units.Page.Size + 512;
             data.ReadByte().ShouldBe(0x43, marker);
         }

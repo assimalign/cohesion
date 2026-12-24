@@ -9,7 +9,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 
@@ -292,9 +291,9 @@ public sealed class SqlIdentityTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecAsync(session, "CREATE TABLE ids (id INT IDENTITY PRIMARY KEY)");
         int pending = 0;
-        database.CatalogStorage.OnCommitPending = () =>
+        SqlTestCatalog.Storage(database).OnCommitPending = () =>
         {
-            database.CatalogStorage.FlushPendingCommits();
+            SqlTestCatalog.Storage(database).FlushPendingCommits();
             Interlocked.Increment(ref pending);
             throw new NotSupportedException("Injected identity reservation durability wait failure after the commit record.");
         };

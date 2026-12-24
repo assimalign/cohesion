@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -71,8 +70,8 @@ internal sealed partial class SqlPlanExecutor
 
         // Lock/latch order: metadata admission precedes ascending table X locks (old and
         // reserved owners), then coordinator apply gate, tree directory/tree latch/page pins.
-        // No apply gate or page/tree latch spans a catalog publication. The catalog lock's
-        // own storage bracket is innermost. Reclamation waits for transaction AND statement
+        // Release the data gate and latches before taking the snapshot gate and
+        // catalog writer. Reclamation waits for transaction AND statement
         // pins, so cancellation/rollback cannot expose pages while this flow still uses them.
         var previous = targets.Values.OrderBy(table => table.ObjectId).ToArray();
         var ownedGrants = await LockOwnedSequencesAsync(previous, statement, cancellationToken).ConfigureAwait(false);
@@ -80,14 +79,7 @@ internal sealed partial class SqlPlanExecutor
         {
             await statement.Coordinator.LockManager.AcquireAsync(statement.DdlLockOwner,
                 LockResource.Object(previous[index].ObjectId), LockMode.Exclusive, cancellationToken).ConfigureAwait(false);
-            if (!_catalog.TryGetTable(previous[index].Schema, previous[index].Name, out var current))
-            {
-                if (!named.Any(table => table.ObjectId == previous[index].ObjectId))
-                {
-                    throw new SqlExecutionException(SqlExecutionException.SerializationFailureCode, ErrorMessages.TruncateClosureChanged);
-                }
-                current = ReadCurrentTable(previous[index]);
-            }
+            var current = ReadCurrentTable(previous[index]);
             EnsureSameIdentity(previous[index], current);
             previous[index] = current;
         }

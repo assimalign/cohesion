@@ -140,6 +140,13 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
                 return false;
             }
 
+            if (databaseName.Length != 0 && DatabaseFileNames.GetRefusalMessage(databaseName) is { } refusal)
+            {
+                Log.LogError(null, "COHDBSDK102", null, null, 0, 0, 0, 0,
+                    $"CohesionDatabaseName '{databaseName}' is invalid. {refusal}");
+                return false;
+            }
+
             string? declaredName = declared.FirstOrDefault(name => string.Equals(name, databaseName, StringComparison.OrdinalIgnoreCase));
             if (declaredName is null)
             {

@@ -12,7 +12,6 @@ using Xunit;
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Connections.Tcp;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
@@ -88,7 +87,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             var wrongTarget = new SqlCatalogScriptPublication("drop", new string('A', 64), 1, null,
                 catalog.DdlGeneration, "I:\"dbo\".\"items\".\"other\"");
             var refusal = await Should.ThrowAsync<SqlCatalogException>(async () =>
-                await catalog.DropIndexAsync(table, "lost", [], wrongTarget, guard.Token));
+                await catalog.DropIndexAsync(table, "lost", [], guard.Token, wrongTarget));
             refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
             catalog.GetPendingTableReclamations().ShouldBeEmpty();
             catalog.GetIndexRegistrations().ShouldHaveSingleItem().ShouldBe(original);
@@ -184,8 +183,8 @@ public sealed partial class SqlPhysicalMaintenanceTests
         var commits = new List<long>(); var deltas = new List<long>();
         // Most chunks only append. A size checkpoint may flush and truncate at gate
         // release, so also sample the journal during that flush before it shrinks.
-        strategy.DurableStorageChanged = catalog =>
-        { if (!catalog && inChunk) { committedLength = Math.Max(committedLength, database.DataStorage.JournalLength); } };
+        strategy.DurableChanged = () =>
+        { if (inChunk) { committedLength = Math.Max(committedLength, database.DataStorage.JournalLength); } };
         SqlPlanExecutor.IndexBuildBoundary = (stage, _, length) =>
         {
             if (stage == "chunk-start") { start = length; committedLength = length; inChunk = true; }
@@ -200,11 +199,10 @@ public sealed partial class SqlPhysicalMaintenanceTests
 
         // Act.
         try { await writer.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: guard.Token); }
-        finally { SqlPlanExecutor.IndexBuildBoundary = null; strategy.DurableStorageChanged = null; }
+        finally { SqlPlanExecutor.IndexBuildBoundary = null; strategy.DurableChanged = null; }
         database.Coordinator.Checkpoint(guard.Token);
 
-        // Assert: all data-file checkpoint starts, including creator lifecycle records.
-        // Catalog publication has its own file and journal.
+        // Assert: every checkpoint start, including reservation and index publication.
         commits.Count.ShouldBe(128);
         var peaks = events.Events.Where(item => item.EventId == 5 && Equals(item.Payload![0], database.DataStorage.Name.ToString()))
             .Select(item => (long)item.Payload![2]!).ToArray();
@@ -237,7 +235,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         database.IsOffline.ShouldBeFalse();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - A held checkpoint makes the next ordinary index chunk wait and retry (#1808)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - A held checkpoint makes the next ordinary index chunk wait before entry (#1808)")]
     public async Task ExecuteAsync_HeldCheckpointBetweenChunks_ShouldRetryWithoutAbandoningOwner()
     {
         // Arrange: keep the pause open so the checkpoint worker cannot win the race.
@@ -266,7 +264,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         var building = Task.Run(async () => await writer.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: guard.Token), guard.Token);
         try
         {
-            // Act: observe the actual refused/waiting admission, rather than a duration.
+            // Act: observe the actual admission wait, rather than a duration.
             while (!events.Events.Any(item => item.EventId == 25 && Equals(item.Payload![0], database.DataStorage.Name.ToString())))
             {
                 if (building.IsCompleted) { await building; }
@@ -275,11 +273,13 @@ public sealed partial class SqlPhysicalMaintenanceTests
             building.IsCompleted.ShouldBeFalse();
             Volatile.Read(ref committed).ShouldBe(1);
             gate.IsAdmissionPaused.ShouldBeTrue();
-            gate.JournalSizeLimit = 0; holder.Rollback(); database.DataStorage.CheckpointJournalSize = 0;
+            gate.JournalSizeLimit = long.MaxValue;
+            holder.Rollback();
+            database.DataStorage.CheckpointJournalSize = 0;
             database.Coordinator.Checkpoint(guard.Token);
             await building.WaitAsync(guard.Token);
 
-            // Assert: the retried chunk contributes each row once, and publication succeeds.
+            // Assert: the resumed chunk contributes each row once, and publication succeeds.
             committed.ShouldBe(3);
             var registration = database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();

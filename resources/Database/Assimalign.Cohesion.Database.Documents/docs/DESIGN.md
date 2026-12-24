@@ -14,8 +14,9 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized: those five sets' .dat/.log/.bak files,
-catalog.dat/catalog.log/catalog.bak and sql.create. The default .cohesion-temp directory is
+one holding only files of an interrupted create or drop is also recognized. Those names
+use the same five stems and the extensions .dat, .log and .bak.
+The default .cohesion-temp directory is
 recognized by name; this model has no configurable temp directory.
 .DS_Store files are recognized. Other root entries, including reparse points, are foreign.
 
@@ -88,7 +89,7 @@ because it records no admission waits. Production cancellation and writer lockin
 DocumentCatalog.EnsureIndexFormat reads metadata kind/version headers, physical registrations and
 every registered B-tree root. The engine performs this preflight through Storage's recovered
 read-only view before acquiring writable file handles.
-A refusal preserves data, journals, backups, catalog files and sidecars byte for byte, including
+A refusal preserves the data, journal and backup files byte for byte, including
 committed and uncommitted crash records. Acceptance discards the probe, opens the original files
 and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
 its journal before the gate reads it. No format version or diagnostic identity changes.
@@ -191,9 +192,8 @@ index stubs dispatch only through their internal test hook until a real maintena
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
-share one critical section. Provisional and published SQL/Key-Value data file sets keep the same
-lane identity; a published database waits for an outstanding provisional catalog flush before
-flushing that catalog itself. The provisional collection path also rechecks later registrations.
+share one critical section. Provisional and published storage share a flush lane in SQL and
+KeyValuePair. The provisional collection path rechecks later registrations.
 
 Disposal continues joining every lane before storage closes. Root event 36 names each database
 and worker kind still running, once per second while disposal waits. **Open owner question:
@@ -250,15 +250,29 @@ there is nothing to report (#1264). Failure frames retain their existing diagnos
 
 ## Child-root failure boundaries (#1247, #1364)
 
-Attached-index damage becomes `DatabaseCorruptionException` / `CK06003`, retaining the
+During statement execution, attached-index damage becomes `DatabaseCorruptionException` / `CK06003`, retaining the
 index cause, `CK06102`, and model diagnostic `CD06105`. Other index failures use
-`CD06105`. I/O inside catalog/index-registration wrappers remains `CD06104`, including
-open before publication. Explicit and automatic transaction begin use the same full translator.
+`CD06105`. I/O inside catalog or index-registration wrappers carries `CD06104`.
+Explicit and automatic transaction begin use the same full translator.
 Wire execution returns `ExecutionFailure` with diagnostics and preserves the session; a
 regression damages an actual non-root B-tree leaf and proves both embedded and wire behavior.
 Aborted-transaction refusals carry `CD04101` in Diagnostics; Error carries the plain message.
 The internal begin fault seam exercises both begin callers without widening the coordinator.
 
+## Create and open failures
+
+Under the [shared failure rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#create-and-open-failures),
+a failed file, storage or index operation raises `DatabaseException` with `CD06104`. The message
+names the operation to retry once the condition is resolved. If storage goes offline, create
+reports the same storage failure and open raises `DatabaseOfflineException` with `CD06102`.
+This holds whether or not a commit record was written.
+
+A malformed catalog carries `CD06105`. In particular, both the format check and catalog
+load identify the page and slot of a second registration for the same index owner. An I/O
+failure inside a catalog or index-registration wrapper carries `CD06104`.
+Any failure during construction takes the acquired storage offline before disposal.
+This preserves the journal without checkpointing an unfinished creation or partial recovery.
+If taking the storage offline fails, the engine leaves it open.
 
 ## Storage corruption (#1160)
 
@@ -267,30 +281,11 @@ open use Blob's linked test-only `CrashReopen` source (#1713). Only native shari
 (0x80070020/0x80070021, or EWOULDBLOCK/EAGAIN errno 11 on Linux and 35 on macOS), including
 coded storage wrappers, retry. Open success decides readiness;
 25 ms pacing avoids spinning and a 30-second hang guard names the file and last error.
-The engine still reports CD06104 immediately for a sharing violation; production behavior is unchanged.
+The engine reports `CK06008` immediately for a sharing violation.
 
-A StorageIOException or IOException while opening storage crosses the engine boundary as
-DatabaseException with structured CD06104 diagnostics (#1364). Open releases any acquired
-file set and publishes no database, so callers may resolve the I/O condition and retry.
-
-
-Storage corruption is `CK06003` (#1160). The engine translates a
-`StorageCorruptionException` into `DatabaseCorruptionException`, retaining the storage
-cause and page id, naming the database and page, and advising restoration from a verified
-backup. Its structured diagnostic crosses the existing wire execution-failure path; a
-failed read never becomes an absent row, document, node, key or blob. Legitimate slot
-reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 5
-reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
-
-Corruption translation searches coded inner exceptions and every aggregate branch with
-`StorageCorruptionException.Find`; an existing `DatabaseCorruptionException` is retained.
-This applies to read/statement and transaction failures as well as synchronous and deferred
-create/open failures. A refused open retains any existing model diagnostics in addition to the
-outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
-(`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph sends the cause diagnostics after
-the transaction diagnostic. Source offsets belong only to the original failed statement.
+The [root corruption rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#storage-corruption-1160)
+preserve the original cause and page context. A reclaimed slot reads as absent.
+On create or open, a storage corruption report also carries `CD06103` for unrecoverable files.
 
 ## Wire contract ownership
 
@@ -299,12 +294,20 @@ the transaction diagnostic. Source offsets belong only to the original failed st
 
 ## Model component boundaries
 
-Catalog, Storage and the empty Security satellite projects are consolidated into Assimalign.Cohesion.Database.Documents. Public Catalog and Storage types keep their existing namespaces and live under src/Catalog and src/Storage; their assembly identity is now Assimalign.Cohesion.Database.Documents. Internal component types live under src/Internal/Catalog and src/Internal/Storage and declare Assimalign.Cohesion.Database.Documents.Internal.
+The engine's catalog and storage components are internal. Both `src/Internal/Catalog/`
+and `src/Internal/Storage/` use the `Assimalign.Cohesion.Database.Documents.Internal` namespace.
+The model namespace exposes `DocumentConstraintViolationException` for UNIQUE index violations.
 
-Engine-owned storage strategies, row/entry codecs and catalog-aware persistence glue live in src/Internal/Engine/Storage; the architecture test enforces strategy placement there. TransactionRecordSpace implementations and physical location-packing helpers belong to the Storage layer (src/Internal/Storage, or nested within a public Storage type); adapter placement is also enforced. This refines the original fold folder map without changing namespaces, members or behavior.
+The engine owns storage strategies, entry codecs and catalog-aware persistence in
+`src/Internal/Engine/Storage/`. Record spaces and physical location packing belong to
+the storage layer in `src/Internal/Storage/`.
 
-The dependency direction remains engine → Catalog → Storage → shared kernel. Storage-folder types must reference neither Catalog-folder nor engine types; Catalog-folder types must reference no engine types. The build exports the actual compiler inputs, and this model's architecture test recompiles them with Roslyn and checks resolved type/member symbols by their declaring source folders, including partial and generated types. Referenced types also pass a per-layer containing-assembly allowlist seeded from the retired satellite csprojs at a64426436: Storage permits shared Storage, Transactions, Indexing and the actual BCL reference pack; Catalog additionally permits the area root and Types. Engine code is unrestricted. See the area README for the common placement and assembly rules. Build-generated resource accessors and assembly metadata are shared infrastructure, outside the three layers. No new shipped-assembly visibility grant, wire or disk format, diagnostic code, or behavior is introduced.
-
+The architecture test checks engine → catalog → storage → shared kernel by resolving symbols
+against the compiler's actual sources and references, including partial and generated types.
+It treats the public constraint exception as part of the catalog layer.
+Storage can reference shared Storage, Transactions, Indexing and the platform reference pack.
+The catalog can also reference the Database root and Types. Generated resources and assembly
+metadata are shared infrastructure.
 
 ## Request parameters (#1102)
 
@@ -401,7 +404,7 @@ flowchart TD
 | --- | --- |
 | `Database.Documents` | Engine, bound sessions, CRUD, OQL query/index-DDL plans and execution, document protocol family, builder extension |
 | `Database.Documents.Language` | Profile, parser, AST, stable diagnostic locations |
-| `Catalog/` in Database.Documents | Versioned collection/document/index metadata and transactional index maintenance |
+| `Internal/Catalog/` in Database.Documents | Versioned collection/document/index metadata and transactional index maintenance |
 | `Storage/` in Database.Documents | Explicit JSON validation, stamped metadata/chunk records, kernel record-space adapter |
 | `Database` and child roots | Shared contracts, transaction coordinator, lock manager, WAL, pages, B+Tree |
 
@@ -671,8 +674,9 @@ CD00007 for the same count rule at parse and plan time:
 
 | Code | Meaning |
 | --- | --- |
-| `CD06103` | Missing or unrecoverable database files; preserve files and restore the complete file set from backup |
-| `CD06104` | Storage operation failure (including I/O); original cause retained |
+| `CD06102` | Storage went offline during open or while the database was in use |
+| `CD06103` | Unfinished creation or missing or unrecoverable database files. Follow the remedy in the diagnostic. |
+| `CD06104` | Storage operation failure, including denied access, an ordinary index failure during create or open, or storage going offline during creation |
 | `CD06105` | Malformed or unsupported catalog/index metadata |
 | `CD05001` | Invalid statement, index definition, expression or grouping context |
 | `CD01002` | Collection does not exist |
@@ -765,7 +769,7 @@ The index metadata has no independent ownership, so the ownership source reports
 collections and does not invent an index owner. Index paths retain the catalog's
 canonical document-path spelling; physical generation IDs and B+Tree pages remain
 internal. PATH/PATHS preserve document-relative keys, including leading fields named after the
-collection, so CREATE INDEX replay and the typed catalog API retain the same meaning.
+collection, so replaying CREATE INDEX binds the same fields.
 `FIELDS` infers a bounded field catalog when queried. Collections have no enforced
 field schema, and writes record no inferred field metadata.
 
@@ -1656,8 +1660,8 @@ an absent value has `IsMissing(ordinal) == true`, `IsNull(ordinal) == false`, an
 whole source value. SQL, Graph and KeyValuePair leaves keep the default unsupported capability.
 The evaluator's sentinel remains internal to Documents; no catalog value or public sentinel
 type is introduced. Index definitions and physical registrations use v8. Collections,
-documents and content retain their current versions. Leading MISSING omits a sparse index entry; the typed catalog IncludeMissing mode retains it;
-trailing MISSING and NULL have distinct component tags. See the catalog's key-layout contract.
+documents and content retain their current versions. A leading MISSING omits a sparse index entry
+unless `IncludeMissing` is set. Trailing MISSING and NULL have distinct component tags.
 Unary NULL/MISSING/VALUED tests never select an index seek.
 
 ### Predicate truth tables (#1127)
@@ -2383,8 +2387,9 @@ memory, with no spill. Exceeding the grant fails with CD05018 and abandons the o
 
 Advance `PostingIndex.BulkBuild` under checkpoint admission for each storage transaction
 of at most 64 input records. Checkpointing can proceed between steps. The final advance
-installs the trees. Only then does a durable bracket flip the sign of the registration
-and insert the versioned definition. Reattach the directory, publish the in-memory version
+installs the trees. A durable bracket then flips the sign of the registration and inserts
+the versioned definition. Its commit confirms the preceding build records, including
+installation. Reattach the directory, publish the in-memory version
 and commit the DDL transaction. A crash before publication leaves a retirement receipt.
 A crash between publication and logical commit leaves an aborted definition for recovery
 to discard and a registered orphan for retirement. After logical commit both trees and
@@ -2442,9 +2447,7 @@ clean or crashed file sets byte-identical, for both older definition and registr
 `DROP INDEX [IF EXISTS] <index-name> ON <collection>` are OQL statements. `DocumentPlanner` binds them to
 catalog-operation plans and `DocumentPlanExecutor` executes those plans under an autocommit
 statement's `TransactionContext`. The session refuses OQL DDL inside an explicit transaction
-with CD04105 before planning. This replaced the former extension-member entry point and gives
-`DocumentDatabase` and `DocumentDatabaseSession` no index-management members; there is no runtime
-switch on internal database implementations.
+with CD04105 before planning.
 
 The create path uses the same segment grammar as a WHERE path, including nested object fields,
 array subscripts, and bracket-string property names. Planning converts those segments to the
@@ -2452,7 +2455,7 @@ catalog's lossless canonical path without changing their case or treating a prop
 punctuation as structure.
 
 CREATE INDEX paths remain document-relative: the collection name is not an alias in index keys.
-ON items(items.g) stores items.g, matching DocumentCatalog.CreateIndexAsync with that path.
+ON items(items.g) stores the path items.g.
 Queries reach this index through WHERE items.items.g = 9; WHERE items.g = 9 means g and uses (g).
 DISTINCT ARRAY source paths follow the same rule; projection and WHEN paths remain relative to
 their element variable. Couchbase's algebra/index_create.go:93-95 uses the keyspace formalizer;
@@ -2464,7 +2467,7 @@ document-relative spelling, including self-named fields, with no persisted forma
 
 The executor takes the logical database's exclusive writer lock, enforces schema ownership using
 the specific `CREATE INDEX` or `DROP INDEX` operation name, and delegates the transactional
-catalog/tree work to Documents.Catalog. The catalog owns index definitions and maintains shared
+catalog/tree work to `DocumentCatalog`. The catalog owns index definitions and maintains shared
 B+Trees during every Put/Delete and collection drop. Index creation populates existing documents
 in its transaction; queries never lazily build trees. Dropping an index removes its visible
 definition in the same transaction, so subsequent physical plans stop selecting it while older
@@ -2478,7 +2481,7 @@ retains its ownership refusal before document/index-set conflict checks; an abse
 DROP still checks those conflicts before returning its no-op. Index definitions and populated
 entries share one autocommit transaction; OQL DDL is refused inside an explicit transaction.
 INSERT, UPSERT, UPDATE, DELETE and CRUD share eager atomic maintenance of every index.
-UNIQUE violations use the catalog-owned public DocumentConstraintViolationException, CD03020
+UNIQUE violations use `DocumentConstraintViolationException`, CD03020
 (23505); non-scalar UNIQUE components use CD02021. NULL and MISSING components never conflict.
 Checks are immediate per row, so a swap can fail; a failed explicit transaction requires caller
 RollbackAsync before session reuse (#1225). The wire sends ExecutionFailure (6) and remains usable.
@@ -2605,7 +2608,7 @@ definitions. A zero-match delete succeeds with affected count zero. Schema owner
 content mutation; system sources remain read-only and missing collections give CD01002.
 Without RETURNING, the existing Complete affected count reports deletions with no Document frames. USE KEYS and DELETE LIMIT remain deferred. No catalog-format or protocol change is needed.
 The process-exit fixture checks document reads and index-seek query results after committed
-and interrupted uncommitted deletions. Documents.Catalog restart tests inspect the recovered
+and interrupted uncommitted deletions. Catalog restart tests inspect the recovered
 `by_rank` B-tree directly under the latest snapshot: a committed-deleted key has no live entry,
 and an abandoned deletion restores exactly one. The engine's journal fault-injection test also
 checks document reads and indexed lookup after an uncommitted DELETE's abort record is lost.
@@ -2837,17 +2840,14 @@ File-backed databases have `document.dat`, `document.log`, and `document.bak` un
 one directory, `<RootPath>/<storage name>`, where the storage name is the invariant lower case of
 the database's name (#1392). Database names compare ignoring case, so every spelling reaches that
 one directory on every OS: on Linux an open of `SALES` finds `sales`, a create of `SALES` after
-`sales` is refused as existing, and a drop of `SALES` drops `sales`. Before #1392 the engine
-scanned the root for a directory whose name matched ignoring case (a scan per open, and ambiguous
-when `sales` and `Sales` both existed on a case-sensitive file system); now the directory is a pure
-function of the name (`DatabaseFileNames`, shared with every model; the area design, §3.3, has the
-reasoning). A name follows the area's one rule, with the same verdict on every OS: 1 to 128 ASCII
+`sales` is refused as existing, and a drop of `SALES` drops `sales`. The mapping
+in `DatabaseFileNames` is shared with every model (see §3.3 of the area design). A name follows the area's one rule, with the same verdict on every OS: 1 to 128 ASCII
 letters, digits, `_`, `-` and `.`; no leading, trailing or doubled dot; no Windows device name
 before the first dot. Enumeration takes each directory that is a lower-case valid name holding
 `document.dat`, so it skips a case-variant directory made outside the engine (outside the
 contract: on Windows and macOS the file system resolves an open's lower-case path to it). An open
-needs `document.dat` too, so a directory without it, left by an interrupted create or drop, is not
-found; a create refuses it with a message that names the leftover, and a drop removes it.
+needs `document.dat` too. A directory without it receives a coded `DatabaseNotFoundException`.
+Only a declared create can retry in an empty directory. An explicit drop removes the directory.
 `TryGetDatabase` is a lookup, so a name that breaks the rule is not found rather than refused. A
 database reports the spelling its storage header kept from its create, whatever spelling opened or
 listed it. In memory the engine's `DatabaseMemoryFiles` keys the file set by the same storage name.
@@ -2874,6 +2874,11 @@ Unhealthy component from DatabaseEngine.FailedOpens, including when GetDatabases
 it. Successful open/create/drop, absence or engine disposal clears that failure record (#1790).
 OpenDatabases retains offline open instances and excludes closing ones.
 
+After startup version negotiation, a disposed engine or engine-wide failure gets
+`Unavailable` first. The server then checks the shared `DatabaseFileNames` rule before
+authentication. An invalid name gets `DatabaseNotFound` with the same reason as
+`AddDatabase` and the SDK.
+
 ### Interrupted creation (#1421)
 
 Missing journals and backups are refused with CD06103 in DatabaseException.Diagnostics,
@@ -2883,10 +2888,17 @@ lost acknowledged commits. No sidecar is silently recreated, even beside an empt
 database. Preserve ambiguous files and restore a complete backup. This follows Neo4j's
 missing-log refusal (community/configuration/src/main/java/org/neo4j/configuration/GraphDatabaseSettings.java:697-698;
 community/kernel/src/main/java/org/neo4j/kernel/recovery/Recovery.java:1146-1153).
-Drop explicitly deletes the data file before recursively removing the remaining files.
-A file no larger than one page is incomplete creation: create flushes two pages before returning.
-Its refusal names DropDatabaseAsync followed by CreateDatabaseAsync, which can complete. A partial
-final data page proceeds through WAL recovery. Recovery may leave an uncommitted extension torn
+Before any header slot verifies, only a declared create can start over, subject to
+the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create).
+Explicit open and create name `DropDatabaseAsync` then `CreateDatabaseAsync`.
+With surviving sidecar bytes and no data file, finish a known drop or preserve all
+files and restore the complete set from backup. A clean-close journal beside a
+truncated header also requires preservation.
+
+See [file ownership](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership)
+for open conflicts, unrelated entries and the behavior when exclusive locks are unavailable.
+
+A partial final data page proceeds through WAL recovery. Recovery may leave an uncommitted extension torn
 at the tail; storage ignores that tail and overwrites it at the next allocation, preserving all
 committed data. Only corruption is classified as unrecoverable damage. Transient storage I/O
 failures, including a full pinned buffer pool, ask callers to retry open after the condition is
@@ -2906,9 +2918,9 @@ with `CD06102` (owner decision 24). Every later operation —
 a new session, an OQL statement or typed request, a collection call, BEGIN, and the COMMIT or
 ROLLBACK of a transaction open at the failure — is refused with `DatabaseOfflineException`, code
 `CD06102`, carrying the storage's `StorageOfflineException`. The wire server returns this refusal as an Unavailable failure with structured CD06102 diagnostics.
-The workers skip the database; closing its sessions and transactions writes nothing. A storage
-bracket whose commit record was written before its flush failed is reported as unconfirmed,
-never refused (`StorageOfflineException.CommitRecordWritten`). The engine stays `Running`;
+The workers skip the database. Closing its sessions and transactions writes nothing. A statement
+whose storage bracket wrote a commit record before its flush failed is reported as
+unconfirmed (`StorageOfflineException.CommitRecordWritten`). The engine stays `Running`;
 `DocumentDatabaseEngine.OfflineDatabases` names the database, and `Database.Hosting` reports the
 application unhealthy while it is listed. A header slot write that fails takes the database
 offline the same way (#1268): no header write may run again in that process, so no checkpoint
@@ -3017,8 +3029,7 @@ no lock is held across callbacks or transport I/O. Soft stop permits the gracefu
 retains that notice after authentication, even before the ready loop begins.
 Capacity refusals follow the same rule without creating a session. They enter the rejection
 registry before I/O, and Stop joins them after joining the accept loop. Every resource release is
-attempted even when an earlier disposal fails. This Database-side close rule unblocks #1087;
-Connections.Tcp's transport disposal contract remains #1086.
+attempted even when an earlier disposal fails.
 
 TerminalDrainLinger defaults to two seconds and begins after output completion, including for
 capacity refusals. It bounds only the peer-close wait; ShutdownDrainTimeout remains the outer
@@ -3054,13 +3065,15 @@ MaxSessions (100), AuthenticationTimeout (10 seconds), IdleTimeout (30 minutes),
 ShutdownDrainTimeout (30 seconds) and TerminalDrainLinger (two seconds). Authentication and idle
 timers may be infinite; the drain budget and linger must be positive and finite in the runtime timer range. Stop cancels accepts and idle/handshake reads, drains active operations,
 then aborts them when the drain budget expires. Rejected-peer cleanup is tracked through Stop.
-An unset authenticator selects `DatabaseAuthenticator.AllowAll` on loopback or a listener without
-an IP endpoint. A non-loopback TCP listener requires an explicit authenticator at creation (`CK07103`).
+An unset authenticator selects `DatabaseAuthenticator.AllowAll` on loopback or listeners without
+a network address (in-memory, named pipe, Unix domain socket).
+A non-loopback TCP listener requires an explicit authenticator at creation (`CK07103`).
 Readiness is the shared DatabaseServer state after a successful bind. The engine remains owned
 by the composition root; an engine-built server is disposed by that engine.
 
 Each connection binds one database at the shared handshake (A5/R1). Authentication precedes
-opening its engine session. Unknown databases, refused authentication, incompatible shared
+opening its engine session. Only an authenticated peer gets `Unavailable` with the reason an
+existing database cannot open. Unknown databases, refused authentication, incompatible shared
 versions and malformed requests receive coded shared Error frames and close. Ping/Pong and
 Terminate use the shared protocol. Requests cannot select another database or model.
 
@@ -3197,8 +3210,8 @@ JsonElement values. Whole-document results retain JSON values in `DocumentResult
 A lone SELECT * and Put/Get retain exact stored bytes; constructed and other projected values may change whitespace and escape spelling.
 The [client design](../../Assimalign.Cohesion.Database.Documents.Client/docs/DESIGN.md) shows the
 full exchange diagram, API ownership, pool evidence and telemetry. Real server/client tests run
-all advertised clauses and commands on both InMemory and TCP; the NativeAOT consumer and Studio
-smoke independently exercise the transport surface.
+all advertised clauses and commands on both InMemory and TCP; the NativeAOT consumer
+independently exercises the transport surface.
 
 
 ## Phase 29: deferred hosting composition
@@ -3305,7 +3318,7 @@ The engine, database, session and transaction are sealed leaves of the root base
   transaction, so a caller that awaited it before ending the transaction waited until its token
   was canceled. Decision 32 removed them: the session is the one entry point, a collection handle
   is always bound to the session that produced it, and the self-wait, its caveat and its test are
-  gone. Studio already used the session's operations.
+  gone.
 - **Typed surface without casts.** The engine re-exposes `CreateDatabaseAsync`,
   `OpenDatabaseAsync` and `GetDatabasesAsync` typed (`DocumentDatabase`) with `new` members over
   the base's public members; a database re-exposes its `Engine` and `CreateSessionAsync`
@@ -3390,7 +3403,7 @@ The model raises its own events through one internal event source, named for the
 | 2 | `IndexRecoveryStop` | Informational | `database`, `status` (`Success`, or `Error` for a recovery that threw), `durationMilliseconds` (written when the recovery ends, whatever ended it) |
 | 3 | `SessionAccepted` | Verbose, Sessions | engineName, sessionId, activeSessions |
 | 4 | `SessionRejected` | Warning | engineName, reason, activeSessions, maxSessions, suppressedCount |
-| 5 | `HandshakeRefused` | Warning | sessionId, database, principal, code, detail, suppressedCount |
+| 5 | `HandshakeRefused` | Warning | sessionId, database, principal, code, detail (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), suppressedCount |
 | 6 | `HandshakeTimedOut` | Warning | sessionId, timeoutMilliseconds, suppressedCount |
 | 7 | `SessionClosed` | Verbose, Sessions | sessionId, reason, durationMilliseconds |
 | 8 | `SessionProtocolViolation` | Warning | sessionId, exceptionMessage, suppressedCount |
@@ -3482,13 +3495,11 @@ diagnostics with separate codes and message text.
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.Documents`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
-
 ### Catalog: Document catalog design
 
 #### Catalog: Family and responsibilities
 
-Documents.Catalog depends on the Database root for ownership vocabulary, Documents.Storage for
+`DocumentCatalog` depends on the Database root for ownership vocabulary, `DocumentStorage` for
 record/content access, Database.Transactions for MVCC and statement brackets, Database.Indexing
 for B+Trees, and Database.Types for scalar key encoding. The engine uses this component and
 owns sessions, OQL planning/execution, lock acquisition, ownership enforcement, and
@@ -3506,11 +3517,8 @@ flowchart LR
     Cat --> Types["Database.Types"]
 ```
 
-`DocumentCatalog.Open` returns the sealed `DocumentCatalog`, which has a private constructor; its
-record and codecs are internal. The former `IDocumentCatalog` interface, `DocumentCatalog` static
-factory and internal `DefaultDocumentCatalog` collapsed into it (concrete-types plan, phase 4,
-#1260), and its index members (`CreateIndexAsync`, `DeleteIndexAsync`, `SearchIndexAsync`) now
-check their reference arguments themselves. Public metadata records are immutable values.
+`DocumentCatalog.Open` rebuilds the version directory and attaches the physical indexes.
+The catalog stores immutable definitions and content references.
 
 #### Catalog: Snapshot directory and ownership
 
@@ -3644,15 +3652,13 @@ array definitions and IncludeMissing with a leading array key are malformed curr
 with located CD06105 / CK06003.
 
 `DocumentIndexMetadata.Keys` is an immutable snapshot with descriptor value equality, including
-WHEN and IncludeMissing in conflict checks. `Paths` retains scalar-only definitions; it is
-empty for an array index, preventing the existing scalar planner from inferring completeness
-from an array index's scalar prefix. Array-aware consumers use Keys. Path returns an empty string
-for an array index or default metadata. Both older scalar-path constructors validate every path
-and throw ArgumentException for invalid paths; the list constructor also retains its null-list
-and 1..32 count guards. The default metadata's formatting is safe.
+WHEN and IncludeMissing in conflict checks. For an array index, `Paths` is empty so the scalar
+planner cannot infer completeness from the scalar prefix. Array-aware consumers use `Keys`.
+`Path` returns an empty string for an array index or default metadata. The key factories
+reject invalid paths with `ArgumentException`. The default metadata's formatting is safe.
 
 Kind 3 content chunks use the format in
-[Documents.Storage](DESIGN.md#storage-component).
+[document storage](DESIGN.md#storage-component).
 Collection IDs cannot be empty, names cannot be blank, document versions start at 1, content
 heads cannot be zero, and document lengths must be positive and fit in an Int32. Owner is the
 underlying `DatabaseObjectOwner` byte (`Adhoc = 0`, `Schema = 1`). Unknown kinds, versions, invalid
@@ -3666,17 +3672,14 @@ storage limit. Document content has its separate multi-page chunk mechanism.
 
 #### Catalog: Index definition and key semantics
 
-Index definitions are lower-level catalog mutations, not a second public engine entry point. The
-Documents planner turns OQL `CREATE INDEX` and `DROP INDEX` expressions into catalog-operation
-plans, and the plan executor invokes this component under the statement's `TransactionContext`
-after lock acquisition and ownership enforcement. `DocumentDatabase` therefore needs no index
-members, and the catalog and B+Tree updates retain the same transaction as the DDL statement.
+The plan executor invokes the catalog under the DDL statement's `TransactionContext`
+after lock acquisition and ownership checks. The index definition and the B+Tree
+updates share that transaction.
 
 Each index has 1..32 ordered keys and immutable UNIQUE and IncludeMissing flags. Scalar keys are case-sensitive paths. The cap
 matches PostgreSQL `src/include/pg_config_manual.h:79` (INDEX_MAX_KEYS). Paths retain the
 lossless dotted/bracket-string encoding: `customer.address.zip`, `items[0].price`, and
-`['root.name']`. Wildcards and sort directions remain unsupported. The typed catalog API additionally admits one DISTINCT array key (#1530).
-The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v8.
+`['root.name']`. Wildcards and sort directions remain unsupported. One key can be a DISTINCT array projection (#1530).
 
 A scalar-only document index emits one entry when the leading path is not MISSING, or when IncludeMissing is true. Absent members, incompatible
 shapes, navigation through NULL and out-of-range subscripts yield MISSING; reading a NULL
@@ -3690,7 +3693,7 @@ IS NULL, IS MISSING, AND, OR and NOT; constants normalize to null, Boolean, Deci
 There are no functions, callbacks, parameters, subqueries, nested comprehensions, document-relative
 WHEN operands or arbitrary engine ASTs. Catalog therefore never depends on the engine evaluator.
 Only TRUE admits an element, with OQL scalar type comparisons, ordinal strings and unknown-value
-propagation. The typed Compare API accepts null, Boolean, Byte, SByte, Int16, UInt16, Int32,
+propagation. `DocumentIndexPredicate.Compare` accepts null, Boolean, Byte, SByte, Int16, UInt16, Int32,
 UInt32, Int64, UInt64, Decimal and String constants. Integral values normalize to Decimal.
 Single and Double are refused with ArgumentException, even for finite exactly representable
 values such as 1.0d. AND, OR and NOT throw ArgumentException if the resulting predicate exceeds
@@ -3727,7 +3730,7 @@ at planning with located CD03027, including in WHEN, before any catalog mutation
 WHEN binds only element paths, scalar literal comparisons, IS NULL/MISSING, AND, OR and NOT;
 negated tests normalize to NOT(test). Numeric text converts directly to Decimal, including scale
 and exponent spellings within its domain. CLR Single/Double literals in a directly constructed
-AST are refused (CD02027), like the typed catalog API. Parameters, computed mappings and sources,
+AST are refused (CD02027). Parameters, computed mappings and sources,
 and other WHEN expressions are refused before catalog mutation with located CD01028/CD02027/
 CD03027/CD03028 diagnostics. Catalog CD03025 still refuses multiple array keys and UNIQUE arrays.
 ALL remains CK00001; INCLUDE MISSING is now a leading scalar-key suffix (#1632). No format changes beyond existing v3.
@@ -3813,9 +3816,9 @@ document found by the uniqueness probe and the incoming document supplies the va
 The build releases its cursor before using the two entry references to resolve the IDs.
 Only the duplicate's content is read for display. Its byte buffer, JSON metadata and path
 workspace use the same memory charges as index extraction.
-Both use the public `DocumentConstraintViolationException : DatabaseException` owned by this
-catalog package. The physical B+Trees deliberately stay nonunique: the catalog implements
-NULLS DISTINCT and arbitration. Kind 4 and kind 5 retain the UNIQUE flag across restart.
+Both raise `DocumentConstraintViolationException`, a `DatabaseException` in the model namespace.
+The physical B+Trees stay nonunique because the catalog implements NULLS DISTINCT
+and arbitration. Kind 4 and kind 5 retain the UNIQUE flag across restart.
 An immediate multi-row key swap fails, and the engine's transaction boundary undoes the statement.
 
 `SearchIndexAsync` accepts leading scalar equality values plus lower/upper bounds on the
@@ -3936,23 +3939,22 @@ the `IndexFormatException` as its inner exception. Clean and crashed databases a
 byte-identical: gates precede all writes, using the recovered read-only preflight when replay is needed (#1744). There is no upgrade path (owner decision
 of 2026-10-02; #1152). The fence runs one way only: engines before #1194 check neither the page
 format nor anything this catalog changed, so they cannot detect a database this engine wrote and
-must not open one (owner review of #1194). Former raw, unstamped DocumentStorage stub files are unsupported
-as engine databases. Catalog format failures, including truncated physical registrations at the pre-scrub fence, raise
-`DocumentCatalogException`; shared storage
-corruption remains a storage exception. Invalid JSON/numeric-domain input is rejected by the
+must not open one (owner review of #1194). Catalog format failures, including truncated physical registrations at the pre-scrub fence, reach the caller as
+`DatabaseException` with `CD06105`. The engine reports physical corruption separately. Invalid JSON/numeric-domain input is rejected by the
 validated storage write helper before publication. Public package APIs require no reflection,
 dynamic code generation, or Microsoft.Extensions dependencies.
 
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Documents`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Document storage design
 
 #### Storage: Composition and lifecycle
 
-Documents.Storage depends on Database.Storage for pages, checksums, file headers, journaling,
+`DocumentStorage` depends on `Database.Storage` for pages, checksums, file headers, journaling,
 write-back, and physical recovery, and on Database.Transactions for logical transactions and
 record-version bookkeeping. It duplicates none of those mechanisms. The engine supplies one
 coordinator for one storage instance. Catalog metadata and content occupy the same file set.
@@ -4002,9 +4004,8 @@ applications may encode them as ordinary strings or arrays.
 Validation occurs before any chunk write in `WriteContentAsync`. A malformed write creates no
 chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON bytes before
 reading property names for duplicate detection. Every backslash in parsed JSON belongs to
-a string or name, so this check needs no decoded string allocation. The raw `OpenWrite`
-stream also checks surrogate escapes across chunk boundaries and aborts a failed upload
-before publishing its reference. It leaves general JSON parsing to the caller.
+a string or name, so this check needs no decoded string allocation. `OpenWrite` takes the
+validated bytes and streams them to the chunk chain.
 `ReadContent` verifies the length, chain topology, complete checksum, JSON syntax, duplicate
 names and decimal domain. It relies on write-time Unicode validation and
 returns an independent byte array; changing it cannot mutate storage. The implementation uses
@@ -4026,7 +4027,7 @@ and allocation are specified by Database.Storage. The writer/deleter prefix foll
 | 17 | 1 | Record-format version by kind, 2 for collections and documents, 1 for chunks, 7 for index definitions and registrations |
 
 Collection, document, and index-definition metadata use owner-zero pages and the formats in
-[Documents.Catalog](DESIGN.md#catalog-component).
+[the document catalog](DESIGN.md#catalog-component).
 Physical tree registrations use owner-one pages, writer/deleter zero, and physical statement
 atomicity; logical metadata controls whether a tree is queryable.
 
@@ -4096,22 +4097,11 @@ implicit scalar conversion: a number becoming a string changes its query/index t
 
 Changing the on-disk envelope, field ordering, scalar domain, or checksum requires a new format
 version and an explicit reader/writer compatibility design. Unknown versions fail closed; there
-is no automatic format migration. Files produced by the former unstamped `DocumentStorage` stub
-are not supported as engine file sets. Its retained low-level record APIs remain separately usable
-and do not validate or stamp data. They are intentionally excluded from engine composition.
+is no automatic format migration.
 
 Compiled-schema provisioning, compression, binary-JSON field-offset tables, encryption,
 replication, and a wire streaming protocol are outside this component's scope.
 
-
-## Public assembly identity changes
-
-The following public types move from their Catalog or Storage assembly into Assimalign.Cohesion.Database.Documents. Their namespaces, members, diagnostic codes and serialized representations are unchanged. Public members whose signatures expose these types also reference their new assembly identity. Consumers must replace satellite project/package/assembly references with the model reference and recompile; assembly-qualified type names change. No type forwarding or compatibility assembly is supplied. Empty Security (and Cache Catalog/Storage) projects had no public types.
-
-- From `Assimalign.Cohesion.Database.Documents.Catalog`: `Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalog`, `Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalogEntry`, `Assimalign.Cohesion.Database.Documents.Catalog.DocumentCatalogException`, `Assimalign.Cohesion.Database.Documents.Catalog.DocumentCollectionMetadata`, `Assimalign.Cohesion.Database.Documents.Catalog.DocumentConstraintViolationException`, `Assimalign.Cohesion.Database.Documents.Catalog.DocumentIndexMetadata`.
-- From `Assimalign.Cohesion.Database.Documents.Storage`: `Assimalign.Cohesion.Database.Documents.Storage.DocumentContentReference`, `Assimalign.Cohesion.Database.Documents.Storage.DocumentStorage`.
-
-Identical resource keys `IndexPathCount` are stored once with their unchanged values.
 
 ## Checkpoint progress observations (#1284)
 
@@ -4296,7 +4286,7 @@ scanning a broad index merely to filter a tiny selective driver. Incomplete inpu
 driver; no unmeasured independence assumption supplies a combined cardinality.
 
 Catalog searches return deduplicated, snapshot-visible metadata in ordinal identity order.
-The executor merges those ordered identities before calling ReadDocument or parsing JSON,
+The executor merges those ordered identities before reading document content or parsing JSON,
 stopping when the intersection becomes empty. The full predicate, including unused conjuncts,
 is reapplied after the merge. Select, UPDATE, DELETE and INSERT/UPSERT SELECT share this path.
 Mutations still stage all selected identities before writes, preserving Halloween safety and
@@ -4350,19 +4340,9 @@ still snapshots every value before validation and owns the transferred listener 
 Server creation validates timer and session limits before checking for a configured listener.
 No public Database interface is added; the count remains five.
 
-Database.Tcp replaces Database.Sql.Tcp. Its root-namespace extension
-Listen<TOptions>(this TOptions options, Uri endpoint) where TOptions : DatabaseServerOptions
-returns that same concrete options instance. AddServer(configure) and AddServer(factory) retain
-their existing ownership rules. Engines still reference generic Connections, never the TCP
-integration. App.Database publicly carries Database.Tcp; Connections.Tcp stays runtime-private.
-Consumer source migrates its package reference and imports Assimalign.Cohesion.Database.
-
-Binding preserves the previous SQL helper: Uri.IdnHost, literal IPv4/IPv6, localhost -> IPv4
-loopback, wildcard -> Any; DNS names are refused synchronously with CK07101. Endpoint URIs
-must be absolute, have a host and explicit positive port, and have no user information, query or
-fragment. Port zero remains invalid for a resolved endpoint URI; transport-level ephemeral binds
-remain available through the generic listener option. The old Sql.Tcp design's port-zero claim
-was inconsistent with Uri.ThrowIfNotEndpoint and is not carried forward.
+Both [Database.Tcp listener methods](../../Assimalign.Cohesion.Database.Tcp/docs/DESIGN.md#listener-composition)
+return the same concrete options instance. The application selects plain TCP or TLS.
+The engine uses the generic connection contracts.
 
 Missing Listener, invalid MaxSessions and invalid timers report model, engine and the exact
 option as ParamName, with kernel resx codes CK08001, CK08002 and CK08003. Existing timer
@@ -4417,18 +4397,12 @@ Local predicate guards remain with the policies they validate; reusable uncondit
 throws use exception-type extension members. Private cold comparison and location-attachment
 paths retain their allocation and exception-identity behavior.
 
-## Internal convention maintenance
-
-Catalog conflict extension members and assembly-local Engine resource bindings live under `src/Internal/`. The bindings retain the shared module's marked namespace exception; public Catalog and Storage namespaces remain the component contracts. Test tuple extensions use the language's `extension(...)` syntax. Private identifiers follow the field and constant conventions without changing their values or validation order.
-
 ## Direct catalog diagnostic carriers
 
-`DocumentCatalogException` keeps its existing base class and public constructors and adds
-`public IReadOnlyList<Diagnostic> Diagnostics { get; }`. The collection is never null; existing
-public constructors leave it empty. Internal catalog producers attach `CD06105` for malformed or unsupported catalog data, `CD01002` for an absent collection, and `CD01025` for an absent index.
-Exception types, message text, locations and inner causes remain intact. Engine boundaries
-retain these diagnostics while applying their existing corruption/I/O translation. No catalog
-format, protocol layout or version changes.
+The internal `DocumentCatalogException` carries a diagnostic for malformed or unsupported
+metadata (`CD06105`), an absent collection (`CD01002`) or an absent index (`CD01025`).
+The engine reports a `DatabaseException` and retains the cause. Storage failures and
+corruption follow the create, open and statement error rules.
 
 ## Shared lifecycle diagnostic completion
 
@@ -4586,7 +4560,7 @@ byte. This model retains no state requiring a family reset and declares no reset
 return therefore sends only a needed ROLLBACK. The exact two-byte public record/payload replaces
 the former form without a compatibility reader; see Database.Protocol DESIGN.
 
-Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition whose receipt was already deleted releases its owner-directory reference on the next pass. Ordinary writes keep the original apply helper; only build chunks use the durable helper. Per-checkpoint journal peaks include final publication metadata and must fit the configured trigger plus the largest measured chunk delta.
+Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition whose receipt was already deleted releases its owner-directory reference on the next pass. The durable apply helper handles root creation, B-tree build chunks and publication. Per-checkpoint journal peaks include final publication metadata and must fit the configured trigger plus the largest measured chunk delta.
 A short snapshot fence advances the coordinator's idle horizon beyond each reserved build owner before allocation. The older logical creator pins that owner for the entire build; after a failed creator ends, committed chunks can retire without waiting for another user transaction. Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
 
 Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for name references, resolved source chunks, posting chunks and extracted-key sets. The packed-undo Release fixture on .NET 11 Arm64 measures PUT/DELETE minima of 23,072/14,016 bytes without an index and 35,936/26,760 bytes with one. Guards allow 128 bytes of runtime headroom and reject an injected 129-byte allocation.

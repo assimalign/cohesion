@@ -10,14 +10,12 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database;
-using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Documents.Internal;
-using Assimalign.Cohesion.Database.Documents.Storage;
-using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
-using Assimalign.Cohesion.Database.Types;
-
 using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Internal;
+using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents;
 
@@ -108,6 +106,7 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
     {
         Functions = functions;
         _options = options;
+        ParserOptions = options.CreateParserOptions();
         JournalSizeLimit = DatabaseWorkerLimits.GetJournalSizeLimit(options.JournalSizeLimit, options.CheckpointJournalSize);
         _rootPath = options.StorageStrategy is null && options.RootPath is { IsEmpty: false } root ? Path.GetFullPath(root) : null;
         _memory = options.StorageStrategy is null && _rootPath is null ? new DatabaseMemoryFiles() : null;
@@ -148,6 +147,9 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
     public DocumentFunctionCatalog Functions { get; }
 
     internal DocumentDatabaseEngineOptions EngineOptions => _options;
+
+    // The engine budget is fixed at construction. Sessions share the options, never the parser.
+    internal QueryParserOptions ParserOptions { get; }
 
     /// <summary>
     /// Gets the journal size limit the checkpointer applies, resolved from
@@ -346,7 +348,10 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was created.</exception>
-    /// <exception cref="DatabaseException">A database with the same name already exists.</exception>
+    /// <exception cref="DatabaseException">
+    /// A database with the same name already exists.
+    /// A storage operation failed or the storage went offline during creation with code <c>CD06104</c>.
+    /// </exception>
     public new async ValueTask<DocumentDatabase> CreateDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (DocumentDatabase)await base.CreateDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
 
@@ -362,14 +367,16 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the database was opened.</exception>
     /// <exception cref="DatabaseNotFoundException">The database does not exist.</exception>
-    /// <exception cref="DatabaseException">The database's file set or index format was refused.</exception>
+    /// <exception cref="DatabaseException">
+    /// The database's file set or index format was refused.
+    /// A storage operation failed (<c>CD06104</c>).
+    /// </exception>
+    /// <exception cref="DatabaseOfflineException">Storage went offline during open (<c>CD06102</c>). Reopen to run recovery.</exception>
     /// <remarks>
     /// A database a holder closed is forgotten once its close ends (owner decision 33, #1289), and
     /// this opens it again, with recovery over its files, in memory as on disk. An open that finds
-    /// the close still running waits for it to end first. Until that decision the engine refused
-    /// the reopen with <see cref="ObjectDisposedException"/> until the database was dropped.
-    /// A missing journal or backup file is refused with a coded error and is never recreated. Incomplete data files receive a coded
-    /// refusal with recovery instructions; a directory without its data file remains not found.
+    /// the close still running waits for it to end first.
+    /// A missing journal or backup file is refused with a coded error and is never recreated. Incomplete file sets receive a coded refusal with recovery instructions.
     /// </remarks>
     public new async ValueTask<DocumentDatabase> OpenDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
         => (DocumentDatabase)await base.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
@@ -461,12 +468,7 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
             }
             else if (directory is not null)
             {
-                if (Directory.Exists(directory))
-                {
-                    // Remove the database identity before deleting sidecars: no partial drop may reopen.
-                    File.Delete(DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
-                    Directory.Delete(directory, recursive: true);
-                }
+                DatabaseFileLease.Drop(name, directory, DataFileSet);
             }
             else
             {
@@ -585,6 +587,19 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
 
     private ValueTask<DatabaseInstance> GetDatabase(DatabaseName name, bool create)
     {
+        try { return GetDatabaseFiles(name, create); }
+        catch (Exception error)
+        {
+            var failure = DatabaseFailure.TranslateOpenFailure<DocumentCatalogException>(
+                name, create, error, "CD06104", DocumentDatabase.OfflineCode,
+                "CD06105", RefuseInterruptedCreation);
+            if (failure is null) { throw; }
+            throw failure;
+        }
+    }
+
+    private ValueTask<DatabaseInstance> GetDatabaseFiles(DatabaseName name, bool create)
+    {
         ValidateName(name);
         lock (_sync)
         {
@@ -614,30 +629,11 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
                 RebuildSnapshot();
                 existing.Dispose();
             }
-            // Every spelling of the name maps to the one directory, so a case-variant of an existing
-            // database is that database on a case-sensitive file system too (#1392). A create claims
-            // the directory, so one already there refuses it; an open needs the data file, as
-            // listing does, so a directory an interrupted create or drop left is not found.
             var directory = GetDirectory(name);
-            if (_options.StorageStrategy is null && directory is not null && Directory.Exists(directory))
+            if (_options.StorageStrategy is null && directory is not null)
             {
-                var files = DatabaseFileNames.GetFiles(directory, DataFileSet);
-                if (!HasDataFile(directory))
-                {
-                    var refusal = RefuseInterruptedCreation(name);
-                    if (!create)
-                    {
-                        // Preserve absence semantics for a directory without its data file.
-                        throw new DatabaseNotFoundException(refusal.Message, refusal.Diagnostics, refusal);
-                    }
-                    throw refusal;
-                }
-                long dataLength = new FileInfo(files.Data).Length;
-                if (!File.Exists(files.Journal) || !File.Exists(files.Backup)
-                    || dataLength <= Page.Size)
-                {
-                    throw RefuseInterruptedCreation(name, preserve: dataLength > Page.Size);
-                }
+                DatabaseCreation.CheckFiles(name, directory, DataFileSet, create,
+                    DatabaseDeclarations.TryFind(DeclaredDatabases, name, out _), unfinishedGeneration: 0, RefuseInterruptedCreation);
             }
             if (create && StorageExists(name, directory))
             {
@@ -689,58 +685,13 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
                 _databases.Add(name, database);
                 return new ValueTask<DatabaseInstance>(database);
             }
-            catch (Exception exception) when (StorageCorruptionException.Find(exception) is { } corruption)
+            catch (Exception failure)
             {
-                var diagnostics = RefuseInterruptedCreation(name, preserve: true).Diagnostics;
-                var existingDiagnostics = exception is AggregateException aggregate
-                    ? aggregate.Flatten().InnerExceptions.OfType<DatabaseException>().SelectMany(failure => failure.Diagnostics)
-                    : (exception as DatabaseException)?.Diagnostics ?? [];
-                var refusal = DatabaseCorruptionException.Create(name, corruption,
-                    [.. diagnostics, .. existingDiagnostics.Where(diagnostic => diagnostic.Code != StorageCorruptionException.ErrorCode
-                        && diagnostic.Code != interruptedCreationCode)]);
-                storage?.TakeOffline(StorageOfflineCause.RecoveryInterrupted, refusal.Message, exception);
-                storage?.Dispose();
-                throw refusal;
-            }
-            catch (Exception exception) when (StorageCorruptionException.Find(exception) is null
-                && DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexCorruptionException>(exception) is { } indexCorruption)
-            {
-                var refusal = DatabaseCorruptionException.Create(name, indexCorruption, [new Types.Diagnostic
-                { Code = "CD06105", Message = exception.Message, Severity = Types.DiagnosticSeverity.Error }]);
-                storage?.TakeOffline(StorageOfflineCause.RecoveryInterrupted, refusal.Message, exception);
-                storage?.Dispose();
-                throw refusal;
-            }
-            catch (Exception exception) when (DatabaseFailure.Find<IOException>(exception) is not null || DatabaseFailure.Find<StorageIOException>(exception) is not null)
-            {
-                string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenFailed, name, exception.Message);
-                storage?.TakeOffline(StorageOfflineCause.RecoveryInterrupted, message, exception);
-                storage?.Dispose();
-                throw new DatabaseException(message, [new Types.Diagnostic
-                { Code = "CD06104", Message = message, Severity = Types.DiagnosticSeverity.Error }], exception);
-            }
-            catch (Assimalign.Cohesion.Database.Indexing.IndexException exception)
-            {
-                storage?.Dispose();
-                throw new DatabaseException(exception.Message, [new Types.Diagnostic
-                { Code = "CD06105", Message = exception.Message, Severity = Types.DiagnosticSeverity.Error }], exception);
-            }
-            catch (Documents.Catalog.DocumentCatalogException exception)
-            {
-                storage?.Dispose();
-                throw new DatabaseException(exception.Message, [new Types.Diagnostic
-                { Code = "CD06105", Message = exception.Message, Severity = Types.DiagnosticSeverity.Error }], exception);
-            }
-            catch (StorageFormatException exception)
-            {
-                // The storage refused the file set before recovery wrote anything; the refusal
-                // names the formats and the remedy, and this names the database.
-                storage?.Dispose();
-                throw DatabaseException.CreateEngineFailure(StorageFormatException.ErrorCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogOpenFailed, name, exception.Message), exception);
-            }
-            catch
-            {
-                storage?.Dispose();
+                if (storage is not null)
+                {
+                    DatabaseFiles.CloseAfterFailure(storage,
+                        string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseInitializationInterrupted, name), failure);
+                }
                 throw;
             }
             finally { RebuildSnapshot(); }
@@ -768,16 +719,20 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
             }
             else
             {
-                var mode = create ? FileMode.CreateNew : FileMode.Open;
-                var files = DatabaseFileNames.GetFiles(directory, DataFileSet);
-                data = readOnly ? new StorageStream(new FileStream(files.Data, FileMode.Open, FileAccess.Read, FileShare.Read)) : StorageStream.FromFile(files.Data, mode, FileShare.Read);
-                journal = readOnly ? new StorageStream(new FileStream(files.Journal, FileMode.Open, FileAccess.Read, FileShare.Read)) : StorageStream.FromFile(files.Journal, create ? FileMode.CreateNew : FileMode.Open, FileShare.Read);
-                backup = readOnly ? new StorageStream(new FileStream(files.Backup, FileMode.Open, FileAccess.Read, FileShare.Read)) : StorageStream.FromFile(files.Backup, create ? FileMode.CreateNew : FileMode.Open, FileShare.Read);
+                DatabaseFiles.Open(name, directory, DataFileSet, create, readOnly, out data, out journal, out backup);
             }
 
             return create ? DocumentStorage.Create(data!, journal!, backup!, name, durability) : DocumentStorage.Open(data!, journal!, backup!, checkpointOnOpen: false, readOnly ? null : durability);
         }
-        catch { data?.Dispose(); journal?.Dispose(); backup?.Dispose(); throw; }
+        catch
+        {
+            // Only a successful TryCreate owns the memory files it can discard.
+            if (create && directory is null && data is not null) { memory!.Drop(name); }
+            data?.Dispose();
+            journal?.Dispose();
+            backup?.Dispose();
+            throw;
+        }
     }
 
     private static DatabaseException RefuseInterruptedCreation(string name, bool preserve = false)
@@ -792,16 +747,17 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
     // and key-value strategies do.
     private bool StorageExists(string name, string? directory)
         => _options.StorageStrategy?.StorageExists(name)
-            ?? (directory is not null ? Directory.Exists(directory) : _memory?.Exists(name, DataFileSet) ?? false);
+            ?? (directory is not null ? DatabaseFileLease.DirectoryExists(name, directory) : _memory?.Exists(name, DataFileSet) ?? false);
 
     // Whether a database is there to open: as StorageExists, except that its directory must hold
     // the data file, the test listing applies, so an open of a directory an interrupted create or
     // drop left is not found instead of failing on the missing file.
     private bool HasDatabase(string name, string? directory)
-        => _options.StorageStrategy is null && directory is not null ? HasDataFile(directory) : StorageExists(name, directory);
+        => _options.StorageStrategy is null && directory is not null ? HasDataFile(name, directory) : StorageExists(name, directory);
 
     // Whether a database's directory holds its data file.
-    private static bool HasDataFile(string directory) => File.Exists(DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
+    private static bool HasDataFile(string name, string directory)
+        => DatabaseFileLease.FileExists(name, DatabaseFileNames.GetFiles(directory, DataFileSet).Data);
 
     // The databases as one typed sequence, which GetDatabasesAsync hands out without a per-item
     // cast: the sequence is covariant, so it is the base's sequence too. Each name found in
@@ -813,7 +769,9 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
         lock (_sync)
         {
             ThrowIfDisposed();
-            names = _databases.Keys.Concat(_options.StorageStrategy is { } strategy ? strategy.GetDatabaseNames().Select(name => name.ToString()) : _rootPath is null ? _memory?.Names ?? [] : FindStoredNames(_rootPath))
+            var stored = _options.StorageStrategy is { } strategy ? strategy.GetDatabaseNames().Select(name => name.ToString())
+                : _rootPath is null ? _memory?.Names ?? [] : DatabaseFileLease.FindDatabases(_rootPath, DataFileSet);
+            names = _databases.Keys.Concat(stored)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         }
         foreach (string name in names)
@@ -832,13 +790,6 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
             yield return database;
         }
     }
-
-    // The storage names of the databases under the root: each directory a database's name maps to
-    // (lower case, following the name rule) that holds a data file. Listing skips any other
-    // directory, a case-variant one made outside the engine included (#1392).
-    private static IEnumerable<string> FindStoredNames(string rootPath) => Directory.EnumerateDirectories(rootPath)
-        .Select(path => Path.GetFileName(path))
-        .Where(name => DatabaseFileNames.IsStorageName(name) && HasDataFile(Path.Combine(rootPath, name)));
 
     // A database's directory under the root, named for the lower case of its name, whatever
     // spelling the caller used (#1392); null for an engine whose databases are not in a directory.

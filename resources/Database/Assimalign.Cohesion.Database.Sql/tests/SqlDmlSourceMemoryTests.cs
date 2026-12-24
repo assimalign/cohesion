@@ -26,9 +26,8 @@ public sealed class SqlDmlSourceMemoryTests
     {
         const int rows = 16;
         const long peak = 272 * rows;
-        // Keep the #1828 path with an empty target lookup. It releases its
-        // subquery frame before the two lists reach their original peak.
-        const string insert = "INSERT INTO dst SELECT id,k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0)";
+        // Conflict arbitration retains the whole batch. The source releases each row as it moves.
+        const string insert = "INSERT INTO dst SELECT id,k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0) ON CONFLICT DO NOTHING";
         foreach (long grant in new[] { peak, peak - 1 })
         {
             // Arrange
@@ -55,7 +54,7 @@ public sealed class SqlDmlSourceMemoryTests
                 error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05067");
             }
             var metrics = session.LastStatementMetrics.ShouldNotBeNull();
-            // At peak - 1, the last 136-byte copy cannot be admitted.
+            // The last admission replaces a 136-byte source row with a 272-byte batch row.
             metrics.PeakHashMemoryBytes.ShouldBe(grant == peak ? peak : peak - 136);
             metrics.PlainSelectMemoryBytes.ShouldBe(0);
             metrics.HashMemoryBytes.ShouldBe(0);
@@ -66,7 +65,7 @@ public sealed class SqlDmlSourceMemoryTests
             }
             var streamed = await session.ExecuteAsync("INSERT INTO dst SELECT id,k FROM src", cancellationToken: CancellationToken.None);
             streamed.AffectedCount.ShouldBe(rows);
-            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(0);
+            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(272);
         }
     }
 
@@ -124,7 +123,7 @@ public sealed class SqlDmlSourceMemoryTests
         var parameters = new Dictionary<string, object?> { ["payload"] = new string('x', 1024) };
 
         // Act
-        var inserted = await session.ExecuteAsync("INSERT INTO dst SELECT @payload FROM src WHERE NOT EXISTS (SELECT 1 FROM dst)", parameters, CancellationToken.None);
+        var inserted = await session.ExecuteAsync("INSERT INTO dst SELECT @payload FROM src WHERE NOT EXISTS (SELECT 1 FROM dst) ON CONFLICT DO NOTHING", parameters, CancellationToken.None);
 
         // Assert
         inserted.AffectedCount.ShouldBe(4);
@@ -134,7 +133,7 @@ public sealed class SqlDmlSourceMemoryTests
         metrics.HashMemoryBytes.ShouldBe(0);
         var streamed = await session.ExecuteAsync("INSERT INTO dst SELECT @payload FROM src", parameters, CancellationToken.None);
         streamed.AffectedCount.ShouldBe(4);
-        session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(0);
+        session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(2 * 64 + 2072 + 64);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - INSERT SELECT: refusal preserves observed source effects and precedes target defaults and RETURNING (#1828)")]
@@ -214,7 +213,7 @@ public sealed class SqlDmlSourceMemoryTests
         const long grant = 1048576;
         const long priorReservation = 37;
         using var cancellation = new CancellationTokenSource();
-        int sourceCalls = 0, copies = 0, returningCalls = 0;
+        int sourceCalls = 0, admissions = 0, returningCalls = 0;
         var builder = SqlDatabaseEngine.CreateBuilder("dml-interrupted");
         builder.Options.StatementMemoryBudget = grant;
         builder.Functions.Add(SqlScalarFunction.Create("source_probe", (int k) =>
@@ -234,21 +233,17 @@ public sealed class SqlDmlSourceMemoryTests
         string value = stage == "unique" ? "CASE WHEN k=2 THEN 11 ELSE k+100 END" : "k+100";
         string sql = $"INSERT INTO target SELECT source_probe(k),{value} FROM s RETURNING returning_probe(id)";
         SqlStatementMetrics? observed = null;
-        SqlStatementMetrics.AfterMemoryReservation = (metrics, _) =>
+        SqlStatementMetrics.AfterMemoryReservation = (metrics, bytes) =>
         {
+            if (stage == "handoff" && bytes == 272 && ++admissions == 3) { cancellation.Cancel(); }
             if (observed is not null) { return; }
             observed = metrics;
             metrics.ReservePlainSelectMemory(priorReservation, grant);
         };
+
+        // Act
         try
         {
-            SqlPlanExecutor.SkipDmlSourceReservation = (site, _) =>
-            {
-                if (site == "copy" && ++copies == 3 && stage == "handoff") { cancellation.Cancel(); }
-                return false;
-            };
-
-            // Act
             if (stage == "unique")
             {
                 var error = await Should.ThrowAsync<SqlConstraintViolationException>(async () => await session.ExecuteAsync(sql, cancellationToken: cancellation.Token));
@@ -261,7 +256,6 @@ public sealed class SqlDmlSourceMemoryTests
         }
         finally
         {
-            SqlPlanExecutor.SkipDmlSourceReservation = null;
             SqlStatementMetrics.AfterMemoryReservation = null;
         }
 
@@ -271,7 +265,7 @@ public sealed class SqlDmlSourceMemoryTests
         observed.HashMemoryBytes.ShouldBe(priorReservation);
         observed.ReleasePlainSelectMemory(priorReservation);
         sourceCalls.ShouldBe(stage == "source" ? 2 : 3);
-        if (stage == "handoff") { copies.ShouldBe(3); }
+        if (stage == "handoff") { admissions.ShouldBe(3); }
         returningCalls.ShouldBe(stage is "write" or "unique" ? 1 : 0);
         await SqlDmlSourceMemoryFixture.VerifyTransactionAsync(session, database);
     }
@@ -312,8 +306,8 @@ public sealed class SqlDmlSourceMemoryTests
     [InlineData("AppendMembership.retained", "UPDATE dst SET id=42 WHERE id<ALL (SELECT k FROM src)")]
     [InlineData("AdmitMembershipCopy.copy", "UPDATE dst SET id=42 WHERE id<ALL (SELECT k FROM src)")]
     [InlineData("frame", "DELETE FROM dst WHERE id IN (SELECT k FROM src) AND id<=ALL (SELECT k FROM src)")]
-    [InlineData("result", "INSERT INTO dst SELECT k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0)")]
-    [InlineData("copy", "INSERT INTO dst SELECT k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0)")]
+    [InlineData("collector", "INSERT INTO dst SELECT k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0) ORDER BY k,k+1,k+2")]
+    [InlineData("frame", "INSERT INTO dst SELECT k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0) AND k IN (SELECT k FROM src) AND k<=ALL (SELECT k+4 FROM src)")]
     public async Task ExecuteAsync_RetainedBuffer_ShouldRejectSkippedReservation(string site, string sql)
     {
         // Arrange: measure the natural statement peak, then execute on both sides of its own grant.

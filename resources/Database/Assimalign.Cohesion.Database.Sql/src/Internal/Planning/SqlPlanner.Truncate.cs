@@ -4,15 +4,16 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanner
 {
-    private void UseTruncateSnapshot(TransactionSnapshot? snapshot)
+    private void UseTruncateSnapshot(TransactionSnapshot? snapshot, SqlBoundTableCache? definitions)
     {
         if (ViewImageState is not null || snapshot is null) { return; }
-        var retained = _catalog.CaptureTruncateReadSnapshot(snapshot);
-        if (retained is null && _functions.Types.EnumBinding is { } binding)
-        {
-            retained = _catalog.RetiredEnumImage(binding);
-            if (retained is not null && _statementMetrics is { } metrics) { metrics.CatalogSnapshot ??= retained; }
-        }
+        var retired = definitions?.RetiredImage;
+        var retained = _catalog.CaptureTruncateReadSnapshot(snapshot, retired);
+        // A failed planning pass may have captured a system relation after publication.
+        // Only a snapshot supplied at BEGIN takes precedence over the bindings' image.
+        if (retired is not null && _statementMetrics is { } metrics &&
+            (metrics.CatalogSnapshot is null || metrics.CatalogSnapshotCaptures != 0))
+        { metrics.CatalogSnapshot = retired; }
         if (retained is null) { return; }
         var directory = GetViewImageDirectory();
         lock (directory.Sync)

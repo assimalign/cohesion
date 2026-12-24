@@ -1,5 +1,8 @@
 # Assimalign.Cohesion.Database.Sql.Schema — Design
 
+`SqlSchema.Create` checks the shared `DatabaseFileNames` rule before invoking the declaration
+callback. Compiled schemas validate the database name with the same rule and refusal text.
+
 Compiled columns and domains with vector storage fail validation with `UnsupportedType`.
 
 ## Planning a forward-only script
@@ -548,7 +551,7 @@ a type whose base supplies both debugger attributes inherits that view.
 Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
 or materialize lazy results. The additions are debugger metadata and nested helper types; existing
 instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK and Studio source are outside this rule's scope.
+not change. SDK source is outside this rule's scope.
 
 Compiled-schema views expose already constructed declaration metadata. CanonicalDocument
 and Hash are omitted: those getters serialize/hash lazily and update computation counters.

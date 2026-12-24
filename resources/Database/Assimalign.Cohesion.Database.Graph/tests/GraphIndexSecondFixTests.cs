@@ -1,8 +1,6 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -14,7 +12,7 @@ using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Protocol;
-using Assimalign.Cohesion.Database.Graph.Storage;
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -32,12 +30,12 @@ public sealed class GraphIndexSecondFixTests
     [InlineData(true, true)] [InlineData(false, true)]
     public async Task OpenDatabaseAsync_CorruptCrashImage_ShouldPreserveEveryFileAsync(bool text, bool revision)
     {
-        // Arrange: a child exits without cleanup while the DROP or node update is uncommitted.
+        // Arrange: copy the files while the DROP or node update is uncommitted.
         string root = TemporaryRoot();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try
         {
-            await CreateCrashImageAsync(root, text, revision, timeout.Token);
+            await GraphIndexCrashImage.CreateAsync(root, text, revision, timeout.Token);
             string directory = Path.Combine(root, "image");
             var before = Directory.GetFiles(directory).ToDictionary(path => path, File.ReadAllBytes);
 
@@ -64,7 +62,7 @@ public sealed class GraphIndexSecondFixTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try
         {
-            ulong id = await CreateCrashImageAsync(root, text, revision: false, timeout.Token);
+            ulong id = await GraphIndexCrashImage.CreateAsync(root, text, revision: false, timeout.Token);
             using var storage = OpenImage(root);
             await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
             coordinator.AnalyzeAndScrub(timeout.Token);
@@ -88,7 +86,7 @@ public sealed class GraphIndexSecondFixTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try
         {
-            ulong id = await CreateCrashImageAsync(root, text, revision: false, timeout.Token);
+            ulong id = await GraphIndexCrashImage.CreateAsync(root, text, revision: false, timeout.Token);
             using var storage = OpenImage(root);
             GraphStore store = null!;
             await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records,
@@ -235,30 +233,14 @@ public sealed class GraphIndexSecondFixTests
             failure.ShouldNotBeNull().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
             database.DataStorage.PageManager.PageCount.ShouldBe(pages);
             GraphIndexReclamationReviewTests.IndexOwners(database).Keys.Order().ShouldBe(owners);
-            (await GraphSchema.Open(database, session).GetIndexesAsync(CancellationToken.None)).ShouldBeEmpty();
         }
         session.LastStatementMetrics!.Physical.ShouldBe(work);
         (database.Store.LabelEntriesVisited - visited).ShouldBe(postings);
+        if (failure is not null)
+        {
+            (await GraphStatements.RowsAsync(session, "SHOW INDEXES", CancellationToken.None)).ShouldBeEmpty();
+        }
         _output.WriteLine($"oversized={oversized}; grant={grant}; code={failure?.Diagnostics[0].Code ?? "success"}; work={work}; label_postings={postings}; new_pages={(code is null ? "success" : (database.DataStorage.PageManager.PageCount - pages).ToString())}");
-    }
-
-    private static async Task<ulong> CreateCrashImageAsync(string root, bool text, bool revision, CancellationToken token)
-    {
-        string fixture = Path.Combine(AppContext.BaseDirectory, "GraphRecoveryFixture", "Assimalign.Cohesion.Database.Graph.RecoveryFixture.dll");
-        string host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
-        var start = new ProcessStartInfo(host)
-        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add(fixture);
-        start.ArgumentList.Add("index-" + (revision ? "revision-" : "receipt-") + (text ? "text" : "exact"));
-        start.ArgumentList.Add(root);
-        using var process = Process.Start(start).ShouldNotBeNull();
-        Task<string> output = process.StandardOutput.ReadToEndAsync(token);
-        Task<string> errors = process.StandardError.ReadToEndAsync(token);
-        try { await process.WaitForExitAsync(token); }
-        finally { if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); } }
-        process.ExitCode.ShouldBe(0, await errors);
-        string line = (await output).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Single(value => value.StartsWith("index-owner=", StringComparison.Ordinal));
-        return ulong.Parse(line.AsSpan("index-owner=".Length), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static async Task VerifyAfterReceiptRepairAsync(GraphStorage storage, TransactionCoordinator coordinator, ulong id, bool text, CancellationToken token)
@@ -274,7 +256,7 @@ public sealed class GraphIndexSecondFixTests
         try
         {
             store.GetIndexes(context.Snapshot).ShouldHaveSingleItem().IsText.ShouldBe(text);
-            (Catalog.GraphCatalog.Open(storage, coordinator).FindIndex("t", context.Snapshot).ShouldNotBeNull().Kind == Catalog.GraphIndexKind.Text).ShouldBe(text);
+            (Internal.GraphCatalog.Open(storage, coordinator).FindIndex("t", context.Snapshot).ShouldNotBeNull().Kind == GraphIndexKind.Text).ShouldBe(text);
             store.StreamLabels(["Other"], context.Snapshot, token).ShouldHaveSingleItem().Properties["p"].ShouldBe("keep");
             if (text)
             {

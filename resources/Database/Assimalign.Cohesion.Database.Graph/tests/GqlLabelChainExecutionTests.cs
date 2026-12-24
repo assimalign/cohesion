@@ -13,7 +13,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
-using Assimalign.Cohesion.Database.Graph.Storage;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
@@ -257,7 +257,8 @@ public sealed class GqlLabelChainExecutionTests
     public async Task Execute_NestingPastTheStack_ShouldFailWithCohdbg008Async(string template, string open, string leaf)
     {
         // Arrange
-        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
+        // The parser needs a 256 MiB allowance to reach the stack guard on every shape.
+        await using var engine = GraphDatabaseEngine.Create("graph-engine", new() { QueryMemoryBudget = 1L << 30 });
         await using var session = await SeedAsync(engine);
         const int depth = 100_000;
         string gql = string.Format(CultureInfo.InvariantCulture, template,
@@ -426,13 +427,12 @@ public sealed class GqlLabelChainExecutionTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         string longName = new('n', 600);
         await session.ExecuteAsync("INSERT (:X {name: 'x'}), (:Y {name: '" + longName + "'})", cancellationToken: CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
-        await schema.CreateIndexAsync("X", "by_name", "name");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:X) ON (n.name)");
 
         // Act
         var insert = await Should.ThrowAsync<DatabaseException>(async () =>
             await session.ExecuteAsync("INSERT (:X {name: '" + longName + "'})", cancellationToken: CancellationToken.None));
-        var build = await Should.ThrowAsync<DatabaseException>(async () => await schema.CreateIndexAsync("Y", "y_by_name", "name"));
+        var build = await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, "CREATE INDEX y_by_name FOR (n:Y) ON (n.name)"));
         var inline = await ColumnAsync(session, "MATCH (n:X {name: '" + longName + "'}) RETURN n.name");
         var equality = await ColumnAsync(session, "MATCH (n:X) WHERE n.name = '" + longName + "' RETURN n.name");
 
@@ -463,11 +463,10 @@ public sealed class GqlLabelChainExecutionTests
         string[] hundred = _labels.Take(100).ToArray();
         await session.ExecuteAsync("INSERT (:" + string.Join("&", hundred) + " {name: 'all'}), (:A:B {p: 1, q: 2, name: 'ab'}), " +
             "(:A {p: 1, q: 3, name: 'a'})", cancellationToken: CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
-        for (int i = 0; i < 20; i++) { await schema.CreateIndexAsync(hundred[i], "ix" + i.ToString(CultureInfo.InvariantCulture), "zz"); }
-        await schema.CreateIndexAsync("A", "by_q", "q");
-        await schema.CreateIndexAsync("A", "by_p", "p");
-        await schema.CreateIndexAsync("B", "b_by_p", "p");
+        for (int i = 0; i < 20; i++) { await GraphStatements.RunAsync(session, $"CREATE INDEX ix{i.ToString(CultureInfo.InvariantCulture)} FOR (n:{hundred[i]}) ON (n.zz)"); }
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_q FOR (n:A) ON (n.q)");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_p FOR (n:A) ON (n.p)");
+        await GraphStatements.RunAsync(session, "CREATE INDEX b_by_p FOR (n:B) ON (n.p)");
         string conjunction = string.Join("&", hundred);
         string sameKey = "MATCH (n:" + conjunction + ") WHERE " + string.Join(" AND ", Enumerable.Repeat("n.name = 'all'", chainLength)) + " RETURN n.name";
         string distinctKeys = "MATCH (n:" + conjunction + ") WHERE " +

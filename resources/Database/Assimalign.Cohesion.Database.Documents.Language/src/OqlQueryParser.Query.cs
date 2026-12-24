@@ -92,7 +92,7 @@ public sealed partial class OqlQueryParser
             // grammar does (src/backend/parser/gram.y:13586-13593).
             if (isLimit && HasCommaCount())
             {
-                _diagnostics.Add(QueryDiagnostics.UnsupportedClause("LIMIT m, n (use LIMIT n OFFSET m)", Profile.Language, Span(clause, clause)));
+                AddDiagnostic(QueryDiagnostics.UnsupportedClause("LIMIT m, n (use LIMIT n OFFSET m)", Profile.Language, Span(clause, clause)));
                 break;
             }
             var count = ParseCount(clause.Text.ToUpperInvariant());
@@ -102,7 +102,7 @@ public sealed partial class OqlQueryParser
         if (ordering.Count == 0 && limit is null && offset is null) { return query; }
         if (query.OrderBy.Count > 0 || query.Limit is not null || query.Offset is not null)
         {
-            _diagnostics.Add(QueryDiagnostics.UnsupportedClause("outer ordering or paging on a lone parenthesized query", Profile.Language, Span(tailStart, Previous)));
+            AddDiagnostic(QueryDiagnostics.UnsupportedClause("outer ordering or paging on a lone parenthesized query", Profile.Language, Span(tailStart, Previous)));
             return query;
         }
         if (query is OqlSetOperationExpression compound)

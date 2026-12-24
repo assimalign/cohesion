@@ -16,12 +16,12 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
 /// <summary>
@@ -154,7 +154,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     {
         // Arrange
         await CreateDatabaseAsync(formatVersion: 7);
-        using (var journal = new FileStream(Path.Combine(_rootPath, testDatabase, "catalog.log"), FileMode.Append, FileAccess.Write))
+        using (var journal = new FileStream(Path.Combine(_rootPath, testDatabase, "sql.log"), FileMode.Append, FileAccess.Write))
         {
             journal.Write([1, 2, 3]);
         }
@@ -196,16 +196,15 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     public async Task Open_MissingMarker_ShouldRefuseWithoutTouchingFiles()
     {
         await CreateDatabaseAsync(formatVersion: null);
-        using (var storage = new FileSystemSqlStorageStrategy(_rootPath).OpenStorage(testDatabase, catalog: true))
+        using (var storage = OpenRawStorage())
         {
-            using var iterator = storage.GetUnitIterator();
+            using var iterator = SqlTestCatalog.Scan(storage);
             while (iterator.MoveNext())
             {
                 var unit = iterator.Current;
-                var reader = new DatabaseKeyReader(unit.Data.Span);
-                if (reader.ReadInt32() != 8) { continue; }
+                if (unit.Kind != 8) { continue; }
                 using var transaction = storage.BeginTransaction();
-                storage.DeleteRow(transaction, unit.PageId, unit.SlotIndex);
+                SqlTestCatalog.Delete(storage, transaction, unit.PageId, unit.SlotIndex);
                 transaction.Commit();
                 break;
             }
@@ -215,8 +214,8 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         await using var engine = CreateEngine();
         var refusal = await Should.ThrowAsync<SqlDataStorageFormatException>(async () => await engine.OpenDatabaseAsync(testDatabase));
 
-        refusal.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06041");
-        refusal.Message.ShouldContain("format marker is missing");
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
+        refusal.Message.ShouldContain("inconsistent creation metadata", Case.Sensitive);
         AssertUnchanged(before);
     }
 
@@ -253,9 +252,9 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         await CreateDatabaseAsync(formatVersion: SqlRowCodec.RecordSpaceFormatVersion + 1);
         if (unknownRecord)
         {
-            using var storage = new FileSystemSqlStorageStrategy(_rootPath).OpenStorage(testDatabase, catalog: true);
+            using var storage = OpenRawStorage();
             using var transaction = storage.BeginTransaction();
-            storage.InsertRow(transaction, new DatabaseKeyWriter().AppendInt32(999).AppendInt32(1).ToArray());
+            SqlTestCatalog.Insert(storage, transaction, new DatabaseKeyWriter().AppendInt32(999).AppendInt32(1).ToArray());
             transaction.Commit();
         }
         var before = Snapshot();
@@ -271,7 +270,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         AssertUnchanged(before);
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - CREATE DATABASE: every accepted crash image contains dbo")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - CREATE DATABASE: every crash image completes through a declaration with dbo")]
     public async Task CreateDatabaseAsync_EveryCrashPoint_ShouldPublishDboBeforeCurrentFormat()
     {
         // Arrange
@@ -283,76 +282,70 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         await creator.CreateDatabaseAsync(testDatabase, CancellationToken.None);
         recording.Dispose();
 
-        // Assert: every point is exercised through create, open and application Build.
+        // Assert: exercise real directories through create, open and application Build.
         int preHeader = 0;
+        int established = 0;
+        var token = TestTimeout.Token();
         for (int point = 0; point < recording.Count; point++)
         {
-            for (int route = 0; route < 3; route++)
+            var image = recording.Open(point);
+            string root = Path.Combine(_rootPath, point.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            bool exists = image.StorageExists(testDatabase);
+            bool ready = false;
+            if (exists)
             {
-                var image = recording.Open(point);
-                bool incompleteHeader = image.ProbeStorage(testDatabase, catalog: false)?.IsPreHeader == true
-                    || image.ProbeStorage(testDatabase, catalog: true)?.IsPreHeader == true;
-                if (incompleteHeader) { preHeader++; }
-                if (route == 2)
+                string directory = Directory.CreateDirectory(Path.Combine(root, testDatabase)).FullName;
+                image.WriteDurableImages(testDatabase, directory);
+                var files = image.GetDurableImage(testDatabase);
+                ready = StorageHeaderSlotFormat.TryReadSlot(files.Data, 1, out var slot) && slot.Generation > 1;
+                if (!ready && !StorageHeaderSlotFormat.TryReadSlot(files.Data, 0, out _)) { preHeader++; }
+                bool unfinished = !ready && files.Journal.Length == 0 && files.Backup.Length == 0;
+                if (ready) { established++; }
+                var before = FormatProbeCrash.Snapshot(root);
+                await using var engine = SqlDatabaseEngine.Create("creation-image", new() { RootPath = root });
+                var refused = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync(testDatabase, token));
+                refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(unfinished ? "CS03401" : "CK03001");
+                FormatProbeCrash.AssertUnchanged(root, before);
+                if (ready)
                 {
-                    var builder = Assimalign.Cohesion.Database.Hosting.DatabaseApplication.CreateBuilder();
-                    builder.AddSqlEngine("creation-build", sql =>
-                    {
-                        sql.Options.StorageStrategy = image;
-                        sql.AddDatabase(testDatabase);
-                    });
-                    await using var application = builder.Build(CancellationToken.None);
-                    var engine = application.Context.GetEngine("creation-build").ShouldBeOfType<SqlDatabaseEngine>();
-                    engine.TryGetDatabase(testDatabase, out SqlDatabase? built).ShouldBeTrue();
-                    built!.Catalog.RecordSpaceFormatVersion.ShouldBe(SqlRowCodec.RecordSpaceFormatVersion);
-                    built.Catalog.Namespaces.ShouldHaveSingleItem().Name.ShouldBe("dbo", $"Build crash point {point}");
-                    await using var builtSession = await built.CreateSessionAsync(CancellationToken.None);
-                    (await builtSession.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: CancellationToken.None)).Status.ShouldBe(DatabaseResultStatus.Success);
-                    (await builtSession.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: CancellationToken.None)).Status.ShouldBe(DatabaseResultStatus.Success);
-                    (await IdsAsync(builtSession, "SELECT id FROM t", 0)).ShouldBe([1]);
-                    continue;
-                }
-                await using var reopened = SqlDatabaseEngine.Create("creation-image", new() { StorageStrategy = image });
-                SqlDatabase database;
-                if (route == 0)
-                {
-                    try { database = await reopened.CreateDatabaseAsync(testDatabase, CancellationToken.None); }
-                    catch (DatabaseException failure)
-                    {
-                        failure.Message.ShouldContain("already exists", Case.Sensitive);
-                        database = await reopened.OpenDatabaseAsync(testDatabase, CancellationToken.None);
-                    }
+                    var database = await engine.OpenDatabaseAsync(testDatabase, token);
+                    database.Catalog.RecordSpaceFormatVersion.ShouldBe(SqlRowCodec.RecordSpaceFormatVersion);
+                    database.Catalog.Namespaces.ShouldHaveSingleItem().Name.ShouldBe("dbo", $"Crash point {point}");
                 }
                 else
                 {
-                    try { database = await reopened.OpenDatabaseAsync(testDatabase, CancellationToken.None); }
-                    catch (DatabaseNotFoundException failure)
-                    {
-                        if (incompleteHeader)
-                        {
-                            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
-                            failure.Message.ShouldContain("CreateDatabaseAsync", Case.Sensitive);
-                        }
-                        database = await reopened.CreateDatabaseAsync(testDatabase, CancellationToken.None);
-                    }
+                    var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync(testDatabase, token));
+                    failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
+                    failure.Message.ShouldContain("CreateDatabaseAsync", Case.Sensitive);
+                    FormatProbeCrash.AssertUnchanged(root, before);
                 }
-                database.Catalog.RecordSpaceFormatVersion.ShouldBe(SqlRowCodec.RecordSpaceFormatVersion);
-                database.Catalog.Namespaces.ShouldHaveSingleItem().Name.ShouldBe("dbo", $"Crash point {point}, route {route}");
-                await using var session = await database.CreateSessionAsync(CancellationToken.None);
-                (await session.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: CancellationToken.None)).Status.ShouldBe(DatabaseResultStatus.Success);
-                (await session.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: CancellationToken.None)).Status.ShouldBe(DatabaseResultStatus.Success);
-                (await IdsAsync(session, "SELECT id FROM t", 0)).ShouldBe([1]);
             }
+
+            var builder = Assimalign.Cohesion.Database.Hosting.DatabaseApplication.CreateBuilder();
+            builder.AddSqlEngine("creation-build", sql =>
+            {
+                sql.Options.RootPath = root;
+                sql.AddDatabase(testDatabase);
+            });
+            await using var application = builder.Build(token);
+            var declared = application.Context.GetEngine("creation-build").ShouldBeOfType<SqlDatabaseEngine>();
+            declared.TryGetDatabase(testDatabase, out SqlDatabase? built).ShouldBeTrue();
+            built!.Catalog.RecordSpaceFormatVersion.ShouldBe(SqlRowCodec.RecordSpaceFormatVersion);
+            built.Catalog.Namespaces.ShouldHaveSingleItem().Name.ShouldBe("dbo", $"Build crash point {point}");
+            await using var session = await built.CreateSessionAsync(token);
+            (await session.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: token)).Status.ShouldBe(DatabaseResultStatus.Success);
+            (await session.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: token)).Status.ShouldBe(DatabaseResultStatus.Success);
+            (await IdsAsync(session, "SELECT id FROM t", 0)).ShouldBe([1]);
         }
         recording.Count.ShouldBeGreaterThan(1);
-        preHeader.ShouldBeGreaterThanOrEqualTo(6);
+        preHeader.ShouldBeGreaterThanOrEqualTo(2);
+        established.ShouldBeGreaterThan(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Data-storage format: a format-4 database with key-ordered index pages is refused by the gate, its files untouched (#1194)")]
     public async Task Open_FormatFourWithFormatOneIndexPages_ShouldBeRefusedByTheGate()
     {
-        // Arrange: what an engine before #1194 left behind — the format-4 marker and
-        // index trees in B-tree page format 1.
+        // Arrange: a format-4 marker and trees in B-tree page format 1.
         await CreateDatabaseAsync(formatVersion: 4);
         LegacyBTreePages.DowngradeDataFiles(_rootPath).ShouldBeGreaterThan(0);
         var before = Snapshot();
@@ -398,23 +391,12 @@ public sealed class SqlDataStorageFormatTests : IDisposable
             .Message.ShouldBe(refusal.Message);
     }
 
-    /// <summary>
-    /// Below the data-storage format sits the storage format of each file set (#1251): the
-    /// storage refuses a file set in another storage format with <c>CK06001</c> before
-    /// anything is read through it. A database has two file sets, so the engine names the
-    /// database and the one that was refused, and forwards the refusal like its own format
-    /// errors.
-    /// </summary>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Storage format: a file set in storage format 4 is refused with CK06001 naming the database and the file set, its files untouched (#1251, #1253)")]
-    [InlineData("catalog")]
-    [InlineData("data")]
-    public async Task Open_FileSetInPreviousStorageFormat_ShouldBeRefusedNamingTheDatabaseAndTheFileSet(string role)
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Storage format: refusal names the database and preserves its files")]
+    public async Task Open_UnsupportedStorageFormat_ShouldNameDatabaseAndPreserveFiles()
     {
-        // Arrange: a closed database whose page 0 in one file set names storage format 4.
+        // Arrange
         await CreateDatabaseAsync(formatVersion: null);
-        bool catalog = role == "catalog";
-        string storageName = catalog ? testDatabase + "/catalog" : testDatabase;
-        StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, testDatabase, catalog ? "catalog.dat" : "sql.dat"), version: 4);
+        StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, testDatabase, "sql.dat"), version: 4);
         var before = Snapshot();
 
         // Act
@@ -425,7 +407,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         refusal.ShouldBeOfType<SqlDataStorageFormatException>();
         refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06001");
         refusal.Message.ShouldStartWith(
-            $"Database '{testDatabase}' cannot be opened: its {role} file set '{storageName}' was refused. {StorageFormatException.ErrorCode}: ",
+            $"Database '{testDatabase}' cannot be opened: its files were refused. {StorageFormatException.ErrorCode}: ",
             Case.Sensitive);
         refusal.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
         refusal.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
@@ -433,30 +415,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         AssertUnchanged(before);
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Data-storage format: a populated database without catalog storage is refused without creating one (#1099)")]
-    public async Task Open_MissingCatalogStorage_ShouldBeRefusedWithoutCreatingIt()
-    {
-        // Arrange: a database whose creation stopped before its catalog existed.
-        await CreateDatabaseAsync(formatVersion: null);
-        foreach (string extension in new[] { ".dat", ".log", ".bak" })
-        {
-            File.Delete(Path.Combine(_rootPath, testDatabase, "catalog" + extension));
-        }
-
-        var before = Snapshot();
-
-        // Act
-        await using var engine = CreateEngine();
-        var refusal = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync(testDatabase));
-
-        // Assert: the orphaned data is refused and no replacement catalog is created.
-        refusal.Message.ShouldContain($"Database '{testDatabase}' has missing or incomplete catalog storage");
-        refusal.Message.ShouldContain("#1152");
-        File.Exists(Path.Combine(_rootPath, testDatabase, "catalog.dat")).ShouldBeFalse();
-        AssertUnchanged(before);
-    }
-
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Data-storage format: a crashed older database is refused without opening its data files and keeps its journals (#1099, #1787)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Data-storage format: a crash image with an unsupported marker retains the entire journal")]
     [InlineData(3)]
     [InlineData(34)]
     [InlineData(35)]
@@ -495,7 +454,6 @@ public sealed class SqlDataStorageFormatTests : IDisposable
 
         var crashed = strategy.CaptureDurableImages();
         var dataImage = crashed.GetDurableImage(testDatabase);
-        var catalogImage = crashed.GetDurableImage(testDatabase, catalog: true);
 
         // Act: open twice with an engine that refuses the older format.
         string message;
@@ -506,33 +464,23 @@ public sealed class SqlDataStorageFormatTests : IDisposable
                 .ShouldHaveMessage(message);
         }
 
-        // Assert: refused on the catalog alone. The data file set was never
-        // opened, so recovery did not replay into it, and the catalog's journal
-        // survived its own open and close.
+        // Assert: the recovered view exposed the marker before any write.
         message.ShouldContain($"Database '{testDatabase}' uses data-storage format {version}");
         AssertSameBytes(crashed.GetDurableImage(testDatabase).Data, dataImage.Data, "data file");
-        AssertSameBytes(crashed.GetDurableImage(testDatabase).Journal, dataImage.Journal, "data journal");
-        AssertSameBytes(crashed.GetDurableImage(testDatabase).Backup, dataImage.Backup, "data backup");
-        AssertSameBytes(crashed.GetDurableImage(testDatabase, catalog: true).Journal, catalogImage.Journal, "catalog journal");
-        AssertSameBytes(crashed.GetDurableImage(testDatabase, catalog: true).Data, catalogImage.Data, "catalog data");
-        AssertSameBytes(crashed.GetDurableImage(testDatabase, catalog: true).Backup, catalogImage.Backup, "catalog backup");
+        AssertSameBytes(crashed.GetDurableImage(testDatabase).Journal, dataImage.Journal, "journal");
+        AssertSameBytes(crashed.GetDurableImage(testDatabase).Backup, dataImage.Backup, "backup");
 
-        // The engine that wrote the database can still recover it. Stand in for
-        // it by re-forging the marker to this engine's format over the post-refusal
-        // images (its index pages are this engine's): the open then classifies the
-        // journal and scrubs the uncommitted writer.
-        var refused = crashed.CaptureDurableImages();
-        var catalogStorage = refused.OpenStorage(testDatabase, catalog: true);
-        try
+        // Correct the forged marker using the storage directly. Retain the journal
+        // across disposal so the next open can classify the uncommitted writer.
+        string directory = Directory.CreateDirectory(Path.Combine(_rootPath, testDatabase)).FullName;
+        crashed.WriteDurableImages(testDatabase, directory);
+        using (var storage = OpenRawStorage())
         {
-            await SqlCatalog.Open(catalogStorage).SetRecordSpaceFormatVersionAsync(SqlRowCodec.RecordSpaceFormatVersion);
-        }
-        finally
-        {
-            catalogStorage.Dispose();
+            await SqlTestCatalog.Open(storage).SetRecordSpaceFormatVersionAsync(SqlRowCodec.RecordSpaceFormatVersion);
+            storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, "Stop before recovery.", new IOException());
         }
 
-        await using (var recoveringEngine = SqlDatabaseEngine.Create("format-crash-recover", new SqlDatabaseEngineOptions { StorageStrategy = refused.CaptureDurableImages() }))
+        await using (var recoveringEngine = CreateEngine())
         {
             var recovered = await recoveringEngine.OpenDatabaseAsync(testDatabase);
             await using var verify = await recovered.CreateSessionAsync();
@@ -561,16 +509,18 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         {
             var refusal = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync(testDatabase));
 
-            // Assert: the format-3 catalog was not declared current...
-            refusal.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format 3");
-            refusal.Message.ShouldContain("this engine supports only format 51");
+            // Assert: a strategy cannot let creation stamp a populated database.
+            refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06041");
+            refusal.Message.ShouldBe($"Database '{testDatabase}' cannot be created: its catalog already holds data-storage format 3 and 1 table(s). " +
+                "SqlStorageStrategy.CreateStorage must return new, empty storage.");
         }
 
-        // ...so its files are as they were, and a real open still refuses it.
+        // The files are unchanged and a real open still refuses the marker.
         AssertUnchanged(before);
         await using var reopening = CreateEngine();
-        (await Should.ThrowAsync<DatabaseException>(async () => await reopening.OpenDatabaseAsync(testDatabase)))
-            .Message.ShouldContain("uses data-storage format 3");
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await reopening.OpenDatabaseAsync(testDatabase));
+        failure.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format 3", Case.Sensitive);
+        failure.Message.ShouldContain("this engine supports only format 51", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Data-storage format: a client whose startup names a refused database gets the refusal over the wire (#1099, B2)")]
@@ -609,6 +559,8 @@ public sealed class SqlDataStorageFormatTests : IDisposable
 
         // Act
         await client.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, testDatabase, "tester").Encode());
+        await client.ExpectAsync(ProtocolMessageType.Authenticate);
+        await client.SendAsync(ProtocolMessageType.AuthenticateResponse);
 
         // Assert: the engine's actionable refusal, not an opaque internal error,
         // and the session closes.
@@ -624,11 +576,6 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     private SqlDatabaseEngine CreateEngine()
         => SqlDatabaseEngine.Create("format", new SqlDatabaseEngineOptions { RootPath = _rootPath });
 
-    /// <summary>
-    /// Creates and closes a file-backed database holding a temporal index; when
-    /// <paramref name="formatVersion"/> is set, its catalog marker is then forged
-    /// to that version before the close.
-    /// </summary>
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Large older catalogs: a refusal preserves every file before real recovery (#1158)")]
     [InlineData(false)]
     [InlineData(true)]
@@ -647,20 +594,18 @@ public sealed class SqlDataStorageFormatTests : IDisposable
                     .Status.ShouldBe(DatabaseResultStatus.Success);
             }
             await database.Catalog.SetRecordSpaceFormatVersionAsync(7, CancellationToken.None);
-            var catalog = strategy.GetDurableImage(testDatabase, catalog: true);
-            catalog.Data.Length.ShouldBeGreaterThan(2 * Assimalign.Cohesion.Database.Storage.Units.Page.Size);
-            catalog.Journal.ShouldNotBeEmpty();
             var data = strategy.GetDurableImage(testDatabase);
+            data.Data.Length.ShouldBeGreaterThan(2 * Page.Size);
+            data.Journal.ShouldNotBeEmpty();
             crash = new Dictionary<string, byte[]>
             {
-                ["catalog.dat"] = catalog.Data, ["catalog.log"] = catalog.Journal, ["catalog.bak"] = catalog.Backup,
                 ["sql.dat"] = data.Data, ["sql.log"] = data.Journal, ["sql.bak"] = data.Backup,
             };
         }
         string directory = Path.Combine(_rootPath, testDatabase);
         Directory.CreateDirectory(directory);
         foreach (var file in crash) { File.WriteAllBytes(Path.Combine(directory, file.Key), file.Value); }
-        if (storageFormat) { StorageFormatFiles.WriteVersion(Path.Combine(directory, "catalog.dat"), version: 2); }
+        if (storageFormat) { StorageFormatFiles.WriteVersion(Path.Combine(directory, "sql.dat"), version: 2); }
         var before = Snapshot();
         await using var engine = CreateEngine();
 
@@ -702,11 +647,10 @@ public sealed class SqlDataStorageFormatTests : IDisposable
 
     private void RemoveCounterGeneration()
     {
-        var strategy = new FileSystemSqlStorageStrategy(_rootPath);
-        using var storage = strategy.OpenStorage(testDatabase, catalog: true);
+        using var storage = OpenRawStorage();
         (PageId PageId, int SlotIndex)? location = null;
         long nextObjectId = 0;
-        using (var iterator = storage.GetUnitIterator())
+        using (var iterator = SqlTestCatalog.Scan(storage))
         {
             while (iterator.MoveNext())
             {
@@ -727,11 +671,13 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         counter.AppendInt32(2).AppendInt64(nextObjectId);
         using var transaction = storage.BeginTransaction();
         var persisted = location.GetValueOrDefault();
-        storage.UpdateRow(transaction, persisted.PageId, persisted.SlotIndex, counter.ToArray());
+        SqlTestCatalog.Update(storage, transaction, persisted.PageId, persisted.SlotIndex, counter.ToArray());
         transaction.Commit();
     }
 
-    /// <summary>Reads every file under the engine root, keyed by its relative path.</summary>
+    /// <summary>
+    /// Reads every file under the engine root, keyed by its relative path.
+    /// </summary>
     private Dictionary<string, byte[]> Snapshot()
         => Directory.GetFiles(_rootPath, "*", SearchOption.AllDirectories)
             .ToDictionary(path => Path.GetRelativePath(_rootPath, path), File.ReadAllBytes, StringComparer.OrdinalIgnoreCase);
@@ -750,28 +696,12 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     private static void AssertSameBytes(byte[] after, byte[] before, string what)
         => after.AsSpan().SequenceEqual(before).ShouldBeTrue($"The {what} was modified by the refused open.");
 
-    /// <summary>
-    /// A storage strategy that breaks the <see cref="SqlStorageStrategy.CreateStorage"/>
-    /// contract by reopening storage that already exists instead of refusing it.
-    /// </summary>
-    private sealed class ReopeningStorageStrategy : SqlStorageStrategy
+    private SqlStorage OpenRawStorage()
     {
-        private readonly SqlStorageStrategy _inner;
-
-        public ReopeningStorageStrategy(SqlStorageStrategy inner)
-        {
-            _inner = inner;
-        }
-
-        public override SqlStorage CreateStorage(string databaseName, bool catalog)
-            => _inner.StorageExists(databaseName, catalog) ? _inner.OpenStorage(databaseName, catalog) : _inner.CreateStorage(databaseName, catalog);
-
-        public override SqlStorage OpenStorage(string databaseName, bool catalog, CancellationToken cancellationToken = default, bool readOnly = false) => _inner.OpenStorage(databaseName, catalog, cancellationToken, readOnly);
-
-        public override void DropStorage(string databaseName) => _inner.DropStorage(databaseName);
-
-        public override bool StorageExists(string databaseName, bool catalog) => _inner.StorageExists(databaseName, catalog);
-        internal override IEnumerable<DatabaseName> GetDatabaseNames() => _inner.GetDatabaseNames();
+        string path = Path.Combine(_rootPath, testDatabase, "sql");
+        return SqlStorage.Open(StorageStream.FromFile(path + ".dat", FileMode.Open, FileShare.Read),
+            StorageStream.FromFile(path + ".log", FileMode.Open, FileShare.Read),
+            StorageStream.FromFile(path + ".bak", FileMode.Open, FileShare.Read), checkpointOnOpen: false);
     }
 
     private static async Task<int[]> IdsAsync(SqlDatabaseSession session, string sql, object parameter)

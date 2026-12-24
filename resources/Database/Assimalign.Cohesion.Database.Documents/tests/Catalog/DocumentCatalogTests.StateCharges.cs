@@ -17,6 +17,7 @@ using Xunit.Abstractions;
 using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;

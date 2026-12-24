@@ -12,6 +12,7 @@
 		<CohesionPackageReference Include="Shouldly" />
 	</ItemGroup>
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Language" Module="ParseMemoryTests" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.Language" />
 	</ItemGroup>
 </Project>

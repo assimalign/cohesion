@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph.Language;
 
@@ -177,7 +179,7 @@ public sealed partial class GqlQueryParser
                 string name = Identifier(allowKeyword: true);
                 Expect(TokenType.Colon, "':'");
                 var value = ParseExpression(0);
-                if (!entries.TryAdd(name, value)) { Error("CG00006", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserParseMapVoid, name), key); }
+                if (!entries.TryAdd(name, value)) { Error("CG00006", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserParseMapVoid, ParseMemory.Preview(name)), key); }
             } while (!Failed && Take(TokenType.Comma));
         }
         Expect(TokenType.RightBrace, "'}'");

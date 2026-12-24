@@ -25,9 +25,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Window input membership caches remain charged throughout every spilled stage (#1789)")]
     public async Task ExecuteAsync_WindowCachedInputLiveHeap_ShouldCountPendingVectors()
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_WindowCachedInputLiveHeap_ShouldCountPendingVectors);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_WindowCachedInputLiveHeap_ShouldCountPendingVectors);
             return;
         }
 
@@ -96,9 +96,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Window live heap during execution stays bounded and rejects retained partition rows and per-row boxes (#1789)")]
     public async Task ExecuteAsync_WindowLiveHeap_ShouldRejectRetentionMutants()
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_WindowLiveHeap_ShouldRejectRetentionMutants);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_WindowLiveHeap_ShouldRejectRetentionMutants);
             return;
         }
 

@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Graph.Catalog;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Indexing;
@@ -29,21 +28,19 @@ public sealed class GraphPointIndexTests
         await using var engine = GraphDatabaseEngine.Create("schema", GraphTextIndexTests.Quiet());
         var db = await engine.CreateDatabaseAsync("graph");
         await using var session = await db.CreateSessionAsync();
-        var schema = GraphSchema.Open(db, session);
         await session.ExecuteAsync("CREATE POINT INDEX FOR (n:N) ON n.p");
         (await session.ExecuteAsync("CREATE POINT INDEX IF NOT EXISTS FOR (a:N) ON (a.p) OPTIONS {cartesianMin:[-1000000,-1000000],cartesianMax:[1000000,1000000]}")).AffectedCount.ShouldBe(0);
         await session.ExecuteAsync("CREATE POINT INDEX FOR (n:N) ON n.p" + unit);
         await session.ExecuteAsync("CREATE POINT INDEX edge FOR ()-[r:R]-() ON (r.p)");
-        var definitions = await schema.GetIndexesAsync();
-        definitions.Count.ShouldBe(3);
-        definitions.ShouldAllBe(index => index.Kind == GraphIndexKind.Point);
-        definitions.Select(item => item.Name).Distinct().Count().ShouldBe(3);
         var rows = await RowsAsync(session, "SHOW INDEXES");
+        rows.Count.ShouldBe(3);
+        rows.ShouldAllBe(index => Equals(index[6], "POINT"));
+        rows.Select(item => item[3]).Distinct().Count().ShouldBe(3);
         rows.Single(row => Equals(row[3], "edge"))[6..].ShouldBe(new object?[] { "POINT", "RELATIONSHIP", null, null, null });
         rows.First(row => !Equals(row[3], "edge"))[6..].ShouldBe(new object?[] { "POINT", "NODE", null, null, null });
         await session.ExecuteAsync("DROP LABEL N");
         await session.ExecuteAsync("DROP RELATIONSHIP TYPE R");
-        (await schema.GetIndexesAsync()).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Independent Cartesian, spherical and average height distances")]
@@ -397,7 +394,7 @@ public sealed class GraphPointIndexTests
         failure.Diagnostics.ShouldContain(d => d.Code == (work ? "CG05004" : "CG05020"));
         allocated.ShouldBeFalse();
         session.LastStatementMetrics!.Memory.ActiveLeases.ShouldBe(0);
-        (await GraphSchema.Open(db, session).GetIndexesAsync()).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty();
         await session.ExecuteAsync(ddl);
         allocated.ShouldBeTrue();
     }

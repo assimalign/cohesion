@@ -8,6 +8,8 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
+
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
 public sealed class GraphCatalogComplexityTests
@@ -24,13 +26,12 @@ public sealed class GraphCatalogComplexityTests
         await using var engine = GraphDatabaseEngine.Create("schema-names", new());
         var database = await engine.CreateDatabaseAsync("graph", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
-        var schema = GraphSchema.Open(database, session);
         for (int index = 0; index < 128; index++)
         {
-            Guid id = Guid.NewGuid();
-            await schema.SaveLabelAsync(new(id, "N" + index), timeout.Token);
-            await schema.CreateConstraintAsync(new(id, "c" + index, "p"), timeout.Token);
+            await GraphStatements.RunAsync(session, $"CREATE LABEL N{index}", timeout.Token);
+            await GraphStatements.RunAsync(session, $"CREATE CONSTRAINT c{index} FOR (n:N{index}) REQUIRE n.p IS NOT NULL", timeout.Token);
         }
+        await using var transaction = await session.BeginTransactionAsync(timeout.Token);
         long reads = 0, keys = 0;
         database.Catalog.BeforeRecordRead = () => reads++;
         database.Catalog.BeforeDirectoryKeyVisit = () => keys++;
@@ -38,8 +39,8 @@ public sealed class GraphCatalogComplexityTests
         // Act
         try
         {
-            (await schema.FindConstraintAsync("c127", timeout.Token)).ShouldNotBeNull().Name.ShouldBe("c127");
-            (await schema.FindConstraintAsync("absent", timeout.Token)).ShouldBeNull();
+            database.Catalog.FindConstraint("c127", transaction.Context.Snapshot).ShouldNotBeNull().Name.ShouldBe("c127");
+            database.Catalog.FindConstraint("absent", transaction.Context.Snapshot).ShouldBeNull();
         }
         finally
         {
@@ -81,7 +82,7 @@ public sealed class GraphCatalogComplexityTests
         _output.WriteLine($"Definitions={count * 2}; CatalogReads={reads}; DirectoryKeyVisits={keys}; ElapsedMs={timer.Elapsed.TotalMilliseconds:F2}");
         reads.ShouldBeLessThanOrEqualTo(40L * count);
         keys.ShouldBeLessThanOrEqualTo(8L * count);
-        (await GraphSchema.Open(database, session).GetLabelsAsync(timeout.Token)).Count.ShouldBe(count);
-        (await GraphSchema.Open(database, session).GetRelationshipTypesAsync(timeout.Token)).Count.ShouldBe(count);
+        (await GraphStatements.RowsAsync(session, "SHOW LABELS", timeout.Token)).Count.ShouldBe(count);
+        (await GraphStatements.RowsAsync(session, "SHOW RELATIONSHIP TYPES", timeout.Token)).Count.ShouldBe(count);
     }
 }

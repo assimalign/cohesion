@@ -46,11 +46,14 @@
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Embedded" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Hosting" />
 
+        <!-- Database.Tcp exposes TlsServerOptions in the listener API for all five models. -->
+        <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Tcp" />
+        <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Connections.Security" />
+
         <!-- The SQL model family (the MVP engine): engine + wire-protocol server,
              dialect, catalog, model storage, and the typed client. -->
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Sql" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Sql.Protocol" />
-        <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Tcp" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Sql.Language" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Sql.Schema" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Sql.Schema.Migrations" />
@@ -74,10 +77,12 @@
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Documents.Protocol" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Documents.Language" />
 
-        <!-- The Graph engine, ISO GQL subset, definition catalog, and adjacency storage. -->
+        <!-- The Graph engine, GQL, wire types, C# declarations and schema migrations. -->
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Graph" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Graph.Protocol" />
         <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Graph.Language" />
+        <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Graph.Schema" />
+        <CohesionFrameworkAssembly Include="Assimalign.Cohesion.Database.Graph.Schema.Migrations" />
 
     </ItemGroup>
     <ItemGroup>
@@ -100,9 +105,10 @@
             pack but NOT listed on its Ref pack - consumers of Sdk.Database never
             see these in IntelliSense, but the host resolves them at run time.
 
-            Pairs with the Database area's private Web references: the runtime pack
-            carries the HTTP control-plane implementation without exposing it through
-            the Database reference pack.
+            Connections.Tcp supplies the listener driver at run time. Applications
+            configure it through Database.Tcp and the public Connections.Security options.
+            The runtime pack carries the HTTP control-plane implementation without
+            exposing it through the Database reference pack.
         -->
         <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.Web" />
         <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.Web.Hosting" />
@@ -117,7 +123,6 @@
         <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.Http.RequestLimits" />
         <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.Connections.Tcp" />
         <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.Connections.Quic" />
-        <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.Connections.Security" />
         <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.IdentityModel" />
         <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.IdentityModel.Token" />
         <CohesionFrameworkPrivateAssembly Include="Assimalign.Cohesion.IdentityModel.Token.JsonWebToken" />

@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Graph.Catalog;
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -91,9 +91,8 @@ public sealed class GraphLockHandoffTests
             await using var setup = await database.CreateSessionAsync(token);
             var label = new GraphLabelMetadata(Guid.NewGuid(), "Thing");
             var type = new GraphRelationshipTypeMetadata(Guid.NewGuid(), "LINK");
-            var schema = GraphSchema.Open(database, setup);
-            await schema.SaveLabelAsync(label, token);
-            await schema.SaveRelationshipTypeAsync(type, token);
+            await GraphStatements.EditCatalogAsync(setup, (catalog, context) => catalog.SaveLabelAsync(label, context, token), token);
+            await GraphStatements.EditCatalogAsync(setup, (catalog, context) => catalog.SaveRelationshipTypeAsync(type, context, token), token);
             var from = await database.CreateNodeAsync(setup, [], cancellationToken: token);
             var to = await database.CreateNodeAsync(setup, [], cancellationToken: token);
             await using var first = await database.CreateSessionAsync(token);
@@ -102,7 +101,6 @@ public sealed class GraphLockHandoffTests
             await using var stale = conflict ? await second.BeginTransactionAsync(IsolationLevel.Snapshot, token) : null;
             // Public DDL requires autocommit; stage catalog substrate mutations under the held lock.
             await database.LockWriterAsync(writer.Context, token);
-            var secondSchema = GraphSchema.Open(database, second);
             switch (path)
             {
                 case "DropLabel":
@@ -112,8 +110,8 @@ public sealed class GraphLockHandoffTests
                 case "NodeLabel": await database.Catalog.DeleteLabelAsync(label.Id, writer.Context, token); break;
                 case "RelationshipType": await database.Catalog.DeleteRelationshipTypeAsync(type.Id, writer.Context, token); break;
                 default:
-                    await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(
-                        path == "NodeProperties" ? label.Id : type.Id, "required", DatabaseType.String, true), writer.Context, token);
+                    await database.Catalog.CreateConstraintAsync(new GraphConstraintMetadata(
+                        path == "NodeProperties" ? label.Id : type.Id, "required_rule", "required"), writer.Context, token);
                     break;
             }
             var pending = MutateAsync();
@@ -132,9 +130,11 @@ public sealed class GraphLockHandoffTests
                 else
                 {
                     var error = await Should.ThrowAsync<DatabaseException>(async () => await pending.WaitAsync(token));
-                    error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-                    error.Message.ShouldNotContain("CG03003:");
-                    error.Message.ShouldContain(path.StartsWith("Drop", StringComparison.Ordinal) ? "in use" : "Existing graph data violates");
+                    bool drop = path.StartsWith("Drop", StringComparison.Ordinal);
+                    string code = drop ? "CG03003" : "CG03010";
+                    error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+                    error.Message.ShouldNotContain(code + ":");
+                    error.Message.ShouldContain(drop ? "in use" : "Existing graph data violates");
                 }
                 refused++;
             }
@@ -150,21 +150,22 @@ public sealed class GraphLockHandoffTests
             }
             if (!conflict)
             {
-                (await schema.GetLabelsAsync(token)).ShouldContain(label);
-                (await schema.GetRelationshipTypesAsync(token)).ShouldContain(type);
-                (await schema.GetPropertyKeysAsync(path == "ValidateRelationshipData" ? type.Id : label.Id, token)).ShouldBeEmpty();
+                (await GraphStatements.RowsAsync(setup, "SHOW LABELS", token)).ShouldContain(row => Equals(row[1], label.Id) && Equals(row[2], label.Name));
+                (await GraphStatements.RowsAsync(setup, "SHOW RELATIONSHIP TYPES", token)).ShouldContain(row => Equals(row[1], type.Id) && Equals(row[2], type.Name));
+                (await GraphStatements.RowsAsync(setup, "SHOW OBJECT OWNERSHIP", token)).ShouldBeEmpty();
+                (await GraphStatements.RowsAsync(setup, "SHOW PROPERTY KEYS", token)).ShouldBeEmpty();
             }
 
             async Task MutateAsync()
             {
                 switch (path)
                 {
-                    case "DropLabel": await secondSchema.DropLabelAsync("Thing", token); break;
-                    case "DropRelationshipType": await secondSchema.DropRelationshipTypeAsync("LINK", token); break;
+                    case "DropLabel": await GraphStatements.RunAsync(second, "DROP LABEL Thing", token); break;
+                    case "DropRelationshipType": await GraphStatements.RunAsync(second, "DROP RELATIONSHIP TYPE LINK", token); break;
                     case "ValidateNodeData":
                     case "ValidateRelationshipData":
-                        await secondSchema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(
-                            path == "ValidateNodeData" ? label.Id : type.Id, "required", DatabaseType.String, true), token);
+                        string target = path == "ValidateNodeData" ? "(n:Thing)" : "()-[n:LINK]-()";
+                        await GraphStatements.RunAsync(second, $"CREATE CONSTRAINT required_rule FOR {target} REQUIRE n.required IS NOT NULL", token);
                         break;
                     case "NodeLabel":
                     case "NodeProperties": await database.CreateNodeAsync(second, ["Thing"], cancellationToken: token); break;

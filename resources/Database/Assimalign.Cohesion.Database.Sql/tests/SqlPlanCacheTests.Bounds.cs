@@ -113,7 +113,7 @@ public sealed partial class SqlPlanCacheTests
         observed.ShouldBeFalse();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Function environment identity remains part of the key without DDL (#1780)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - A retired function environment cannot populate a new generation (#1780)")]
     public async Task ExecuteAsync_NewEnvironment_ShouldMiss()
     {
         // Arrange
@@ -123,14 +123,31 @@ public sealed partial class SqlPlanCacheTests
         await ExecuteAsync(session, "CREATE FUNCTION advance(p INT) RETURNS INT RETURN p+1");
         const string sql = "SELECT 1 AS n";
         await WarmAsync(session, sql);
+        await using var publisher = await database.CreateSessionAsync(CancellationToken.None);
         var before = database.Catalog.BindingGeneration;
+        bool cached = false;
+        database.PlanCache.Planned = (_, _) => cached = true;
+        SqlQueryExecutor.BeforePlan = _ =>
+        {
+            SqlQueryExecutor.BeforePlan = null;
+            ExecuteAsync(publisher, "CREATE OR REPLACE FUNCTION advance(p INT) RETURNS INT RETURN p+2")
+                .GetAwaiter().GetResult();
+        };
 
         // Act
-        database.Definitions.RefreshDefinitions(CancellationToken.None);
+        Outcome held;
+        try { held = await ReadAsync(session, sql); }
+        finally
+        {
+            SqlQueryExecutor.BeforePlan = null;
+            database.PlanCache.Planned = null;
+        }
 
         // Assert
-        database.Catalog.BindingGeneration.ShouldBe(before);
-        await CheckChangeAsync(session, sql);
+        cached.ShouldBeFalse();
+        database.Catalog.BindingGeneration.ShouldNotBe(before);
+        held.Status.ShouldBe(DatabaseResultStatus.Success);
+        held.Compare(await CheckChangeAsync(session, sql));
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Wire execution shares templates with embedded queries and binds new values (#1780)")]

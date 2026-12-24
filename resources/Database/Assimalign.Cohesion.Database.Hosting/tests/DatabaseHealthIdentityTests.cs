@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,6 +10,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Hosting.Internal;
+using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Web.Health;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
@@ -16,6 +18,45 @@ namespace Assimalign.Cohesion.Database.Hosting.Tests;
 [Collection(DatabaseProvisioningHealthCollection.Name)]
 public sealed class DatabaseHealthIdentityTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - A declared Sales and pending sales share one database identity")]
+    public async Task GetHealthAsync_DatabaseNameContract_ShouldAddressDeclaredDatabaseIgnoringCase()
+    {
+        // Arrange
+        var builder = DatabaseApplication.CreateBuilder();
+        builder.AddSqlEngine("Store", sql => sql.AddDatabase("Sales"));
+        await using var application = builder.Build();
+        var context = application.Context;
+        var engine = context.GetEngine("Store");
+        PendingReopens(context.ReopenService.ShouldNotBeNull()) =
+            [new ReopenState(engine, "sales", null, 1, new InvalidOperationException(), TimeSpan.Zero)];
+
+        // Act
+        var health = await context.GetHealthAsync("database/Store/sales", CancellationToken.None);
+
+        // Assert
+        engine.TryGetDatabase("sales", out var database).ShouldBeTrue();
+        database!.Name.ToString().ShouldBe("Sales");
+        context.HealthComponentNames.ShouldBe(["engine/Store", "database/Store/sales", "database.accepting"]);
+        health.Status.ShouldBe(DatabaseHealthStatus.Healthy);
+        (await context.GetHealthAsync("database/Store/SALES", CancellationToken.None)).Status.ShouldBe(health.Status);
+        (await context.GetHealthAsync("database/store/sales", CancellationToken.None)).Status.ShouldBe(DatabaseHealthStatus.Unhealthy);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Deferred database declarations preserve the engine refusal")]
+    public void Build_DatabaseNameContract_ShouldRefuseBeforeProvisioning()
+    {
+        // Arrange
+        var builder = DatabaseApplication.CreateBuilder();
+        builder.AddSqlEngine("Store", sql => sql.AddDatabase("nul.txt"));
+        var expected = Should.Throw<ArgumentException>(() => SqlDatabaseEngine.CreateBuilder("Store").AddDatabase("nul.txt"));
+
+        // Act
+        var failure = Should.Throw<ArgumentException>(() => builder.Build());
+
+        // Assert
+        failure.Message.ShouldBe(expected.Message);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Out of memory escapes discovery and both component evaluation forms (#1790)")]
     [InlineData(0)]
     [InlineData(1)]
@@ -99,15 +140,38 @@ public sealed class DatabaseHealthIdentityTests
         ((int)single.Status).ShouldBe((int)aggregate.Status);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - ASCII storage folding preserves distinct Kelvin and K database names (#1790)")]
-    public async Task GetHealthAsync_WithKelvinAndAsciiNames_ShouldKeepDistinctComponents()
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Escaped database names use ordinal ignore-case equality")]
+    public async Task GetHealthAsync_EscapedDatabaseName_ShouldMatchDecodedCase()
     {
         // Arrange
         await using var engine = new RecordingEngine("custom", EngineModel.Custom);
-        await using var ascii = new IdentityDatabase(engine, "K");
-        await using var kelvin = new IdentityDatabase(engine, "\u212A");
-        engine.Instances = [ascii, kelvin];
-        engine.Offline = ["k"];
+        await using var database = new IdentityDatabase(engine, "Été");
+        engine.Instances = [database];
+        var builder = DatabaseApplication.CreateBuilder();
+        builder.AddEngine(engine);
+        await using var application = builder.Build();
+
+        // Act
+        var health = await application.Context.GetHealthAsync("database/custom/%C3%A9t%C3%A9", CancellationToken.None);
+
+        // Assert
+        health.Status.ShouldBe(DatabaseHealthStatus.Healthy);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Distinct ASCII and non-ASCII database names keep separate components (#1879)")]
+    [InlineData("S", "ſ", "%C5%BF")]
+    [InlineData("I", "ı", "%C4%B1")]
+    [InlineData("K", "\u212A", "%E2%84%AA")]
+    public async Task GetHealthAsync_WithDistinctNames_ShouldKeepDistinctComponents(string letter, string other, string escaped)
+    {
+        // Arrange
+        await using var engine = new RecordingEngine("custom", EngineModel.Custom);
+        await using var ascii = new IdentityDatabase(engine, letter);
+        await using var nonAscii = new IdentityDatabase(engine, other);
+        engine.Instances = [ascii, nonAscii];
+        engine.Offline = [letter.ToLowerInvariant()];
+        string asciiName = "database/custom/" + letter.ToLowerInvariant();
+        string otherName = "database/custom/" + escaped;
         var builder = DatabaseApplication.CreateBuilder();
         builder.AddEngine(engine);
         await using var application = builder.Build();
@@ -117,11 +181,11 @@ public sealed class DatabaseHealthIdentityTests
         var observations = await application.Context.GetHealthAsync(CancellationToken.None);
 
         // Assert
-        ((DatabaseName)"K").ShouldNotBe((DatabaseName)"\u212A");
-        names.ShouldContain("database/custom/k");
-        names.ShouldContain("database/custom/%E2%84%AA");
-        observations.Single(value => value.Name == "database/custom/k").Status.ShouldBe(DatabaseHealthStatus.Unhealthy);
-        observations.Single(value => value.Name == "database/custom/%E2%84%AA").Status.ShouldBe(DatabaseHealthStatus.Healthy);
+        ((DatabaseName)letter).ShouldNotBe((DatabaseName)other);
+        names.ShouldBe(["engine/custom", otherName, asciiName, "database.accepting"]);
+        observations.Select(value => value.Name).ShouldBe(names);
+        observations.Single(value => value.Name == asciiName).Status.ShouldBe(DatabaseHealthStatus.Unhealthy);
+        observations.Single(value => value.Name == otherName).Status.ShouldBe(DatabaseHealthStatus.Healthy);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Discovery and Complete sort escaped component names identically (#1790)")]
@@ -145,37 +209,90 @@ public sealed class DatabaseHealthIdentityTests
         observations.Select(value => value.Name).ShouldBe(names);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Open, offline and pending inventories share one escaped component spelling (#1790)")]
-    public async Task GetHealthAsync_WithInventoryCaseVariants_ShouldKeepComponentIdentity()
+    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Open, offline, failed and pending inventories share one escaped component spelling (#1879)")]
+    [InlineData("Tenant 1", "TENANT 1", "tenant 1", "tenant%201")]
+    [InlineData("Été", "ÉTÉ", "été", "%C3%89t%C3%89")]
+    [InlineData("\U00010428A", "\U00010400A", "\U00010428a", "%F0%90%90%80a")]
+    public async Task GetHealthAsync_WithInventoryCaseVariants_ShouldKeepComponentIdentity(
+        string mixed, string upper, string lower, string escaped)
     {
         // Arrange
         await using var engine = new RecordingEngine("custom", EngineModel.Custom);
-        await using var database = new IdentityDatabase(engine, "Tenant 1");
+        await using var database = new IdentityDatabase(engine, mixed);
         engine.Instances = [database];
         var builder = DatabaseApplication.CreateBuilder();
         builder.AddEngine(engine);
         await using var application = builder.Build();
+        var context = application.Context;
+        string component = "database/custom/" + escaped;
 
-        // Act
-        var openNames = application.Context.HealthComponentNames;
-        var open = await application.Context.GetHealthAsync("database/custom/tenant%201", CancellationToken.None);
-        engine.Offline = ["TENANT 1"];
-        var offline = await application.Context.GetHealthAsync(CancellationToken.None);
+        // Act / Assert
+        await CheckAsync(mixed, DatabaseHealthStatus.Healthy);
+        engine.Offline = [upper];
+        await CheckAsync(upper, DatabaseHealthStatus.Unhealthy);
         engine.Instances = [];
         engine.Offline = [];
-        PendingReopens(application.Context.ReopenService.ShouldNotBeNull()) =
-            [new ReopenState(engine, "tenant 1", null, 1, new InvalidOperationException(), TimeSpan.Zero)];
-        var pendingNames = application.Context.HealthComponentNames;
-        var pending = await application.Context.GetHealthAsync("database/custom/tenant%201", CancellationToken.None);
+        var service = context.ReopenService.ShouldNotBeNull();
+        PendingReopens(service) = [new ReopenState(engine, lower, null, 1, new InvalidOperationException(), TimeSpan.Zero)];
+        await CheckAsync(lower, DatabaseHealthStatus.Unhealthy);
+        PendingReopens(service) = [];
+        await Should.ThrowAsync<NotSupportedException>(() => engine.OpenDatabaseAsync(mixed, CancellationToken.None).AsTask());
+        await CheckAsync(mixed, DatabaseHealthStatus.Unhealthy);
 
-        // Assert
-        open.Status.ShouldBe(DatabaseHealthStatus.Healthy);
-        open.Name.ShouldBe("database/custom/tenant%201");
-        offline.Single(value => value.Name == open.Name).Status.ShouldBe(DatabaseHealthStatus.Unhealthy);
-        offline.Select(value => value.Name).ShouldBe(openNames);
-        pendingNames.ShouldBe(openNames);
-        pending.Name.ShouldBe(open.Name);
-        pending.Status.ShouldBe(DatabaseHealthStatus.Unhealthy);
+        async Task CheckAsync(string reported, DatabaseHealthStatus status)
+        {
+            var names = context.HealthComponentNames;
+            var observations = await context.GetHealthAsync(CancellationToken.None);
+
+            // Assert
+            names.ShouldBe(["engine/custom", component, "database.accepting"]);
+            observations.Select(value => value.Name).ShouldBe(names);
+            var complete = observations.Single(value => value.Name == component);
+            complete.Status.ShouldBe(status);
+            complete.Data["database"].ShouldBe(reported);
+            foreach (string spelling in new[] { mixed, upper, lower })
+            {
+                var single = await context.GetHealthAsync("database/custom/" + Uri.EscapeDataString(spelling), CancellationToken.None);
+                single.Name.ShouldBe(component);
+                single.Status.ShouldBe(status);
+                single.Data["database"].ShouldBe(reported);
+            }
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Every Unicode scalar preserves database component identity (#1879)")]
+    public void DatabaseName_AllUnicodeScalars_ShouldPreserveIdentity()
+    {
+        // Arrange
+        const int limit = 0x110000;
+        const string prefix = "database/custom/";
+        var names = new HashSet<DatabaseName>(limit);
+
+        // Act / Assert
+        for (int scalar = 0; scalar < limit; scalar++)
+        {
+            if (!Rune.IsValid(scalar)) { continue; }
+            // The prefix makes a white-space scalar a valid database name too.
+            DatabaseName name = "x" + char.ConvertFromUtf32(scalar);
+            string component = DatabaseHealthObservations.DatabaseName("custom", name);
+            // If each component decodes to its own identity, distinct identities cannot share one.
+            DatabaseName decoded = Uri.UnescapeDataString(component.AsSpan(prefix.Length));
+            if (decoded != name) { decoded.ShouldBe(name, $"U+{scalar:X}"); }
+            if (names.Add(name)) { continue; }
+
+            names.TryGetValue(name, out var first);
+            CheckLookup(first, name);
+            CheckLookup(name, first);
+        }
+
+        static void CheckLookup(DatabaseName stored, DatabaseName requested)
+        {
+            string key = DatabaseHealthObservations.DatabaseName("custom", requested);
+            var observations = new DatabaseHealthObservations(key);
+            observations.WantsDatabase("custom", stored).ShouldBeTrue();
+            observations.Database("custom", stored, false, null, null);
+            observations.GetComponent(key).Status.ShouldBe(DatabaseHealthStatus.Healthy);
+        }
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_pendingReopens")]

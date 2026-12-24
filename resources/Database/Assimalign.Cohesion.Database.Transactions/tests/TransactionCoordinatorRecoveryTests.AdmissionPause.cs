@@ -73,36 +73,224 @@ public partial class TransactionCoordinatorRecoveryTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Transactions] - A pause interrupts guarded asynchronous physical acquisition (#1283)")]
-    public async Task ApplyStatementAsync_GuardedPhysicalWaitBecomesPaused_ShouldRefuseBeforeTheHolderEnds()
+    /// <summary>
+    /// A pause interrupts a queued maintenance pass while a queued statement waits for the checkpoint.
+    /// </summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Transactions] - A pause interrupts maintenance and delays a queued statement until checkpoint")]
+    public async Task ApplyStatementAsync_PhysicalWaitBecomesPaused_ShouldYieldMaintenanceAndApplyOnceAfterCheckpointAsync()
     {
         // Arrange
         using var storage = CoordinatorStorage.Create();
         await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
-        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var recorder = new EventSourceRecorder(TransactionEventSource.Log, EventLevel.Verbose);
         var context = await coordinator.BeginAsync(IsolationLevel.ReadCommitted, ceiling.Token);
         var gate = TransactionCheckpointInterlock.ForStorage(storage);
         gate.Wait(ceiling.Token, drain: true);
-        bool applied = false;
-        var applying = coordinator.ApplyStatementAsync(context, _ =>
-        { applied = true; return ValueTask.FromResult(0); }, cancellationToken: ceiling.Token, waitForAdmission: false).AsTask();
+        int applied = 0;
+        var applying = coordinator.ApplyStatementAsync<int>(context, _ => ValueTask.FromResult(++applied),
+            cancellationToken: ceiling.Token).AsTask();
+        var pruning = gate.WaitAsync(ceiling.Token, "Prune", waitForAdmission: false).AsTask();
         try
         {
             applying.IsCompleted.ShouldBeFalse();
+            pruning.IsCompleted.ShouldBeFalse();
             using (var bracket = storage.BeginTransaction()) { bracket.Commit(); }
-            storage.CheckpointJournalSize = 1; gate.JournalSizeLimit = 2;
-            // Act
+            storage.CheckpointJournalSize = 1;
+            gate.JournalSizeLimit = 2;
+
+            // Act. Maintenance backs out even before the physical holder releases.
             gate.ObserveAdmissionPause().ShouldBeTrue();
             TransactionAdmissionCanceledException? refusal = null;
-            try { await applying.WaitAsync(ceiling.Token); }
+            try { await pruning.WaitAsync(ceiling.Token); }
             catch (TransactionAdmissionCanceledException error) { refusal = error; }
-            // Assert: the pause, rather than the guard or physical release, ends acquisition.
             refusal.ShouldNotBeNull();
-            ceiling.IsCancellationRequested.ShouldBeFalse(); applied.ShouldBeFalse();
+            ceiling.IsCancellationRequested.ShouldBeFalse();
+            applying.IsCompleted.ShouldBeFalse();
+            applied.ShouldBe(0);
         }
-        finally { gate.Release(allowCheckpoint: false); gate.JournalSizeLimit = 0; }
+        finally { gate.Release(allowCheckpoint: false); }
+
+        // Assert. The waiting statement must observe the pause even after receiving the permit.
+        while (!recorder.Events.Any(e => e.EventId == 25 && Equals(e.Payload![1], "Statement")))
+        { await Task.Delay(1, ceiling.Token); }
+        applying.IsCompleted.ShouldBeFalse();
+        applied.ShouldBe(0);
         coordinator.Checkpoint(ceiling.Token);
+        (await applying.WaitAsync(ceiling.Token)).ShouldBe(1);
+        applied.ShouldBe(1);
         await coordinator.RollbackAsync(context, ceiling.Token);
+    }
+
+    /// <summary>
+    /// A caller can check admission with the physical gate busy and without reserving it.
+    /// </summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Transactions] - Checking admission with a busy gate and no pause completes without a wait event")]
+    public async Task WaitForAdmissionAsync_BusyGateWithoutPause_ShouldCompleteWithoutTakingTheGateAsync()
+    {
+        // Arrange
+        using var storage = CoordinatorStorage.Create();
+        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var recorder = new EventSourceRecorder(TransactionEventSource.Log, EventLevel.Verbose);
+        var gate = TransactionCheckpointInterlock.ForStorage(storage);
+        gate.Wait(ceiling.Token, drain: true);
+        try
+        {
+            // Act
+            await gate.WaitForAdmissionAsync("Ddl", 11, ceiling.Token).AsTask().WaitAsync(ceiling.Token);
+            // A deadline outside an admission pause belongs to the caller's normal cancellation check.
+            await gate.WaitForAdmissionAsync("Ddl", 11, new CancellationToken(canceled: true)).AsTask().WaitAsync(ceiling.Token);
+
+            // Assert
+            recorder.Events.ShouldNotContain(e => e.EventId == 25);
+        }
+        finally { gate.Release(allowCheckpoint: false); }
+    }
+
+    /// <summary>
+    /// Reaching the limit starts a pause even before a worker observes it.
+    /// </summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Transactions] - Checking admission opens a due pause and reports the operation once")]
+    public async Task WaitForAdmissionAsync_UnobservedThreshold_ShouldReportOneWaitAndResumeAfterCheckpointAsync()
+    {
+        // Arrange
+        using var storage = CoordinatorStorage.Create();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var recorder = new EventSourceRecorder(TransactionEventSource.Log, EventLevel.Verbose);
+        var gate = TransactionCheckpointInterlock.ForStorage(storage);
+        using (var bracket = storage.BeginTransaction()) { bracket.Commit(); }
+        gate.JournalSizeLimit = 2;
+        gate.IsAdmissionPaused.ShouldBeFalse();
+
+        // Act
+        var waiting = gate.WaitForAdmissionAsync("Ddl", 11, ceiling.Token).AsTask();
+        gate.IsAdmissionPaused.ShouldBeTrue();
+        waiting.IsCompleted.ShouldBeFalse();
+        coordinator.Checkpoint(ceiling.Token);
+        await waiting.WaitAsync(ceiling.Token);
+
+        // Assert. The check grants no permit. A new writer can immediately take it.
+        gate.IsAdmissionPaused.ShouldBeFalse();
+        using (gate.Enter("Next", cancellationToken: ceiling.Token)) { }
+        var wait = recorder.Events.Single(e => e.EventId == 25);
+        wait.Payload![1].ShouldBe("Ddl");
+        wait.Payload[2].ShouldBe(11L);
+    }
+
+    /// <summary>
+    /// A refused writer retries outside its guards without reporting the same wait twice.
+    /// </summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Transactions] - An unnamed wait after a refusal does not double count the wait")]
+    public async Task WaitForAdmissionAsync_AfterRefusal_ShouldReportNoSecondWaitAsync()
+    {
+        // Arrange
+        using var storage = CoordinatorStorage.Create();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var recorder = new EventSourceRecorder(TransactionEventSource.Log, EventLevel.Verbose);
+        var gate = TransactionCheckpointInterlock.ForStorage(storage);
+        using (var bracket = storage.BeginTransaction()) { bracket.Commit(); }
+        gate.JournalSizeLimit = 2;
+        Should.Throw<TransactionAdmissionCanceledException>(() =>
+        {
+            using var writer = gate.EnterIndependent("Guarded", 42, ceiling.Token, waitForAdmission: false);
+        });
+
+        // Act. Disabling the pause must wake this caller even with the gate still occupied.
+        gate.Wait(ceiling.Token, drain: true);
+        try
+        {
+            var waiting = gate.WaitForAdmissionAsync(cancellationToken: ceiling.Token).AsTask();
+            waiting.IsCompleted.ShouldBeFalse();
+            gate.JournalSizeLimit = 0;
+            await waiting.WaitAsync(ceiling.Token);
+        }
+        finally { gate.Release(allowCheckpoint: false); }
+        coordinator.Checkpoint(ceiling.Token);
+
+        // Assert
+        var wait = recorder.Events.Single(e => e.EventId == 25);
+        wait.Payload![1].ShouldBe("Guarded");
+        wait.Payload[2].ShouldBe(42L);
+    }
+
+    /// <summary>
+    /// Waiting from the holder's flow could wait on the holder's own checkpoint.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Transactions] - A holder cannot wait for admission even when no pause is open")]
+    public void WaitForAdmissionAsync_InsideWriter_ShouldRefuseRecursiveWait()
+    {
+        // Arrange
+        using var storage = CoordinatorStorage.Create();
+        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var gate = TransactionCheckpointInterlock.ForStorage(storage);
+        using var holder = gate.EnterIndependent("Writer", cancellationToken: ceiling.Token);
+
+        // Act / Assert
+        AssertRecursiveWait(() => gate.WaitForAdmissionAsync(cancellationToken: ceiling.Token).GetAwaiter().GetResult());
+    }
+
+    /// <summary>
+    /// Canceling the caller leaves the pause active for other waiters.
+    /// </summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Transactions] - A canceled admission check preserves the caller token and cause")]
+    public async Task WaitForAdmissionAsync_CallerCancels_ShouldPreserveTheCallerTokenAndCauseAsync()
+    {
+        // Arrange
+        using var storage = CoordinatorStorage.Create();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(ceiling.Token);
+        var gate = TransactionCheckpointInterlock.ForStorage(storage);
+        using (var bracket = storage.BeginTransaction()) { bracket.Commit(); }
+        gate.JournalSizeLimit = 2;
+        var waiting = gate.WaitForAdmissionAsync(cancellationToken: caller.Token).AsTask();
+        waiting.IsCompleted.ShouldBeFalse();
+
+        // Act
+        caller.Cancel();
+        TransactionAdmissionCanceledException? canceled = null;
+        try { await waiting.WaitAsync(ceiling.Token); }
+        catch (TransactionAdmissionCanceledException error) { canceled = error; }
+
+        // Assert
+        var failure = canceled.ShouldNotBeNull();
+        failure.CancellationToken.ShouldBe(caller.Token);
+        failure.InnerException.ShouldBeAssignableTo<OperationCanceledException>().ShouldNotBeNull().CancellationToken.ShouldBe(caller.Token);
+        gate.IsAdmissionPaused.ShouldBeTrue();
+        coordinator.Checkpoint(ceiling.Token);
+    }
+
+    /// <summary>
+    /// The same storage error reaches both parked waiters and new callers after the fence.
+    /// </summary>
+    /// <returns>The asynchronous test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Transactions] - Offline closes admission for waiting and arriving callers with the storage failure")]
+    public async Task WaitForAdmissionAsync_StorageOffline_ShouldWakeAndRefuseWithTheFenceAsync()
+    {
+        // Arrange
+        using var storage = CoordinatorStorage.Create();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var gate = TransactionCheckpointInterlock.ForStorage(storage);
+        using (var bracket = storage.BeginTransaction()) { bracket.Commit(); }
+        gate.JournalSizeLimit = 2;
+        var waiting = gate.WaitForAdmissionAsync(cancellationToken: ceiling.Token).AsTask();
+        waiting.IsCompleted.ShouldBeFalse();
+
+        // Act
+        storage.TakeOffline(StorageOfflineCause.CheckpointFailures, "checkpoint failure", new IOException("test failure"));
+
+        // Assert
+        (await Should.ThrowAsync<StorageOfflineException>(() => waiting.WaitAsync(ceiling.Token))).ShouldBeSameAs(storage.OfflineError);
+        (await Should.ThrowAsync<StorageOfflineException>(() =>
+            gate.WaitForAdmissionAsync(cancellationToken: ceiling.Token).AsTask())).ShouldBeSameAs(storage.OfflineError);
     }
 
     [Fact(DisplayName = "Cohesion Test [Transactions] - Reading pause state cannot create a pause (#1283)")]
@@ -234,7 +422,7 @@ public partial class TransactionCoordinatorRecoveryTests
     [InlineData(2)]
     public async Task Enter_NestedHolderCrossesThreshold_ShouldDrainEveryExit(int exit)
     {
-        // Arrange: catalog _sync precedes the gate, as it does in SQL and key/value.
+        // Arrange: model the key/value catalog's writer permit before entering the gate.
         using var storage = CoordinatorStorage.Create();
         await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
         var gate = TransactionCheckpointInterlock.ForStorage(storage);

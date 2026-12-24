@@ -14,7 +14,7 @@ Each `CohesionSharedSource` declaration selects one named subfolder of its owner
 | `Database.Sql.Language` | `Types` | SQL type resolution, cast rules, persisted expression walks, type modifiers, namespace names and temporal readers |
 | `Database.Sql.Schema` | `Defaults` | SQL default literal rendering |
 | `Database.Sql.Schema` | `MigrationLowering` | Column definitions and ALTER operations for the schema script renderer |
-| `Database.Storage` | `JournalFormat` | Journal frame codec, CRC-32C and recovery analysis, compiled into Storage and the five model engines so each can pre-scan a journal before its format gate (#1744) |
+| `Database.Storage` | `JournalFormat` | Journal frame codec, CRC-32C, recovery analysis and the header slot layout and verifier, compiled into Storage and the five model engines so each can pre-scan a journal before its format gate (#1744) |
 
 Owners use their full `Assimalign.Cohesion.` project names in declarations. The Database SDK
 selects `Types` and `Defaults` for extraction. It gets migration statements from
@@ -57,7 +57,7 @@ changes accompany the move.
 COHDBCLIENT001 rejects model and shared engine dependencies from every shipped Database client,
 first by evaluated project references (including build-order-only references), then by actual
 resolved assembly identity. Only repository-relative tests/examples/samples/fixtures path segments
-exempt harnesses. Embedded and Studio intentionally compose engines and lie outside the rule's
+exempt harnesses. Embedded intentionally composes engines and lies outside the rule's
 client-name scope. The client-only sample checks the reference closure before trim/AOT publishing.
 
 **Owner:** Chase Crawford · **Scope:** everything under `resources/Database/`, plus the `Assimalign.Cohesion.Sdk.Database` build tooling under `sdks/` and the `App.Database` framework family.
@@ -88,9 +88,10 @@ Provisioning.Detail retains full detail. Hosting event and health detail are cap
 4,096 UTF-16 code units including ellipsis, without splitting surrogate pairs.
 
 A schema supplier returns at most one script. Statements commit independently. Reopening
-with the same declaration resumes at the first uncommitted statement. Ordinary session catalog
-mutations refuse at once with CK04014; physical index-owner reservations release the catalog
-monitor, wait up to LockTimeout per refusal (zero is unlimited), and report CK04014 on expiry. `StorageOfflineCause.ProvisioningFailure` identifies a post-commit
+with the same declaration resumes at the first uncommitted statement. The checkpoint worker
+visits the registered database while the script runs.
+
+`StorageOfflineCause.ProvisioningFailure` identifies a post-commit
 in-memory publication fault; `RecoveryInterrupted` fences a canceled recovery from shutdown writes.
 Storage-safety failures still take the database offline: a journal write or flush whose
 outcome is unknown, an unconfirmed commit wait, a durable data-flush failure, and the
@@ -152,7 +153,7 @@ These are permanent commitments, not MVP scoping — features that contradict th
 - **Code-first is the prime directive.** Application code declares databases on the model engine builder. Database creation and removal belong to the engine API. Wire clients connect to an existing database and have no database-management verbs.
 - **The database is the maximal scope of a statement.** Statements and commands run only in the session's database. No model exposes server or cluster administration through its query or command surface. This boundary keeps application queries independent of reporting databases on the same server.
 - **Each language opts into its clauses.** SQL, OQL and GQL each declare a `QueryLanguageProfile`. The lexer can recognize a keyword even when the parser reports its clause as unsupported (`CK00001`). The three engines test every advertised clause against a live database.
-- **Schema ownership protects definitions.** SQL rejects direct ad-hoc changes to schema-owned definitions. Documents refuses drops and index changes on schema-owned collections. Graph protects schema-owned labels and relationship types. Blob refuses to drop schema-owned containers. KeyValuePair has one implicit key space and no schema owner.
+- **Schema ownership protects definitions.** SQL rejects direct ad-hoc changes to schema-owned definitions. Documents refuses drops and index changes on schema-owned collections. Graph protects the node types, edge types, indexes and constraints owned by a database declaration. Blob refuses to drop schema-owned containers. KeyValuePair has one implicit key space and no schema owner.
 - **Catalog discovery is database-scoped.** SQL exposes read-only [system views](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1) in `INFORMATION_SCHEMA` for standard metadata and `COHESION_SCHEMA` for engine-specific metadata such as indexes and ownership.
 - **Identity is database-scoped.** Authentication and authorization attach to the database, not the server — there are no server-level principals granted across databases. The rejected pattern is the SQL Server-style login-vs-user split: a second principal directory layered on top of the real one, managed forever in parallel. The wire startup already binds `(database, principal)` in one handshake — that is deliberate and stays. Direction for #177 and the `Database.Security` child root: principal stores and authenticator resolution are per-database.
 - **External integration happens through explicit hooks, not shared databases.** Warehouses, ETL, and reporting tools will integrate by tapping purpose-built engine seams (future direction: change-feed/CDC-style hooks on the engines) — never by pointing analytical workloads at operational databases. The hooks are the sanctioned path that keeps the separation principle real when integration pressure arrives. (Future epic; no contracts pre-built.)
@@ -219,21 +220,35 @@ govern these public types.
 | Blob | `BlobDatabase` | containers of streamed large objects (`BlobContainer`) + metadata catalog | [Container API](../../../resources/Database/Assimalign.Cohesion.Database.Blob/docs/DESIGN.md#sessions-concurrency-and-ownership) |
 | KeyValuePair | `KeyValueDatabase` | one ordered key space, point and range operations | [Typed requests and wire commands](../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#typed-execution-and-the-wire-command-grammar) |
 
-Each model project includes Catalog (schema/metadata and constraint enforcement), Storage (model-specific layouts over the shared kernel), and future model-specific authorization. Public types retain their existing Catalog/Storage namespaces in root feature folders; internal types declare the model RootNamespace plus `.Internal`, under `Internal/Catalog` and `Internal/Storage`. All Blob catalog types are internal. The code dependency direction is engine → Catalog → Storage → shared kernel. Storage must use no Catalog or engine types, and Catalog must use no engine types; every model owns a Roslyn semantic architecture test over its actual compiler inputs. Generated resource accessors and assembly metadata are common infrastructure. `.Language` (where a language exists), `.Client`, SQL `.Schema` and optional `.Tcp` stay separate projects.
+Each of the five model assemblies keeps its catalog and storage internal.
+`src/Internal/Catalog/` holds metadata and `src/Internal/Storage/` defines the
+model's record layout on the shared kernel. Both use the model namespace plus
+`.Internal`.
 
-**Layout verdict (owner-directed model consolidation, 2026-10-20):** Catalog and Storage are components inside their model assembly; the empty model Security projects and Cache Catalog/Storage placeholders are removed. Folder boundaries and semantic tests preserve the former assembly dependency direction. This is an assembly-identity API break for every formerly public satellite type, with no member, namespace, diagnostic, wire or disk-format change. `Database.Embedded` is the in-process consumption facade for the platform data layer (R10).
+KeyValuePair keeps index registrations and its entry-space
+format marker in the catalog. SQL and KeyValuePair expose `SqlCatalogException` and
+`KeyValueCatalogException` in their model namespaces. Documents exposes
+`DocumentConstraintViolationException`. Graph sessions use GQL statements to declare and inspect the schema.
+
+The dependency direction is engine → Catalog → Storage → shared kernel. Storage
+must use no catalog or engine types, and the catalog must use no engine types.
+Each model tests the resolved symbols of its actual compiler inputs with Roslyn,
+including the catalog exceptions in the catalog layer. Generated resource accessors
+and assembly metadata are common infrastructure. `.Language` (where implemented),
+`.Client`, SQL `.Schema` and optional `.Tcp` are separate projects.
+`Database.Embedded` is the in-process consumption facade for the platform data layer (R10).
 
 #### Database names and their files (#1392)
 
-`DatabaseName` compares ordinally, ignoring case, so `sales` and `SALES` name one database. Every model maps a name to its files through one function, `DatabaseFileNames`, compiled from the root's `shared/` folder into each of the five model assemblies. Until #1392 each model built the directory from the name as the caller spelled it. On a case-sensitive file system (Linux, the container target) a database created as `sales` and opened or declared as `SALES` was not found, and the engine created a second, empty database beside it. Ubuntu CI failed `KeyValueEngineDeclarationTests.BuildAsync_DeclaredDatabaseExists_ShouldOpenItWithItsData` on exactly that.
+`DatabaseName` compares ordinally, ignoring case, so `sales` and `SALES` name one database. Every model maps a name to its files through `DatabaseFileNames`. Each engine compiles the rule in `Database.Types/shared/DatabaseNames` and the storage mapping in `Database/shared/Engine`.
 
-- **One name rule, the same on every OS.** A name is 1 to 128 characters, each an ASCII letter, digit, `_`, `-` or `.`. It does not start or end with a dot or hold two dots in a row. The part before its first dot is not a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, in any case). The rule used to be `Path.GetInvalidFileNameChars`, which holds only NUL and `/` on Linux and macOS, so `a:b` was valid on Linux and refused on Windows. A fixed set makes a valid name valid everywhere and a legal directory name everywhere. The extra characters (`_`, `-`, `.`), the length and the dot placement follow RavenDB (`src/Raven.Client/Util/ResourceNameValidator.cs:12-25`, `Constants.cs:443`). The letters and digits narrow RavenDB's, which are any Unicode letter or digit (`char.IsLetterOrDigit`, `ResourceNameValidator.cs:118`), to ASCII, which is what makes lower-casing safe (next point). Every engine checks the rule in its create, open and drop cores, and every engine builder checks it when a database is declared. The refusal message starts with the rule and ends with the reason. A server handshake that names a database breaking the rule is refused as `DatabaseNotFound`, since no database can have that name, and invalid names remain refused at engine composition; the old Hosting catalog-mutation commands were retired with #1759.
+- **One name rule, the same on every OS.** A name is 1 to 128 characters, each an ASCII letter, digit, `_`, `-` or `.`. It does not start or end with a dot or hold two dots in a row. The part before its first dot is not a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, in any case). A fixed set makes a valid name valid everywhere and a legal directory name everywhere. The extra characters (`_`, `-`, `.`), the length and the dot placement follow RavenDB (`src/Raven.Client/Util/ResourceNameValidator.cs:12-25`, `Constants.cs:443`). The letters and digits narrow RavenDB's, which are any Unicode letter or digit (`char.IsLetterOrDigit`, `ResourceNameValidator.cs:118`), to ASCII, which is what makes lower-casing safe (next point). Every engine checks the rule in its create, open and drop cores, and every engine builder checks it when a database is declared. The client, IDE database tool, SQL schema library and SDK compile the same rule and messages. A startup frame negotiates its version and checks engine availability before validating the name and authenticating. An invalid name gets the rule and the specific reason in the engine refusal, the server's `DatabaseNotFound` response and the SDK's `COHDBSDK102` diagnostic. Hosting delegates declarations to engine builders. Its catalog-mutation commands were retired with #1759.
 - **The directory is the invariant lower case of the name.** `GetDirectory(root, name)` is `root/` plus `name.ToLowerInvariant()`. Because the rule admits ASCII only, lower-case equality is exactly `DatabaseName` equality: equal names share one directory on every OS, unequal names never share one, and no culture (Turkish I) or Unicode folding (`ſ`, the Kelvin sign) can merge two names. Neo4j folds database names the same way (`community/common/src/main/java/org/neo4j/kernel/database/NormalizedDatabaseName.java:27-29`, `toLowerCase(Locale.ROOT)`). The mapping is a pure function: nothing enumerates the root to find a database, and listing skips any directory that is not a lower-case valid name. A case-variant directory made outside the engine (`Sales` for `sales`) is outside the contract and behaves as its file system makes it: Linux ignores it, while on Windows and macOS the file system resolves the lower-case path to it, so an open finds it and a create refuses it.
-- **A database is its data file.** An open, and so a server handshake, finds a database only when its directory holds its data set's data file (`sql.dat`, `keyvalue.dat`, `graph.dat`, `document.dat`, `blob.dat`), and Graph, Documents and Blob, which list from disk, list only such directories. A directory without one, left by an interrupted create or drop, is not found: `DatabaseNotFoundException`, not a raw `FileNotFoundException`. A create claims the directory itself, so in every model it refuses a directory that is already there, with a message that names the leftover and the remedy, and never takes it over: in SQL and key-value a stale catalog set must not meet a new data set. A drop removes the directory, which is how such a leftover is cleared.
-- **File sets live inside the directory, named for their role.** Each set is `{set}.dat`, `{set}.log` and `{set}.bak`: the model's data set (`sql`, `keyvalue`, `graph`, `document`, `blob`) and, for SQL and key-value, the `catalog` set. No file set is named from the database name. Before #1392 the SQL and key-value catalog of `sales` was the directory `sales.catalog`, which was also the directory of a database named `sales.catalog`. In memory, `DatabaseMemoryFiles` keys each set by the database's storage name and the set's name, and a drop releases every set of that database.
+- **A database is its data file.** An open, and so a server handshake, finds a database only when its directory holds its data file (`sql.dat`, `keyvalue.dat`, `graph.dat`, `document.dat`, `blob.dat`). Each engine lists directories with its data file. A directory without that file receives a coded `DatabaseNotFoundException`. Only a declared create can start an unfinished creation over, under the [shared restart rule](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create). With nonempty sidecars alone, finish a known drop or preserve everything and restore the complete set from backup.
+- **Files live inside the database directory.** Each model uses `{set}.dat`, `{set}.log` and `{set}.bak` with one data set named `sql`, `keyvalue`, `graph`, `document` or `blob`. SQL reserves owner 0 for catalog records. KeyValuePair keeps its entry-space marker and primary registration on Data pages under owner `1UL << 63`. In both engines only a declared create can resume an unfinished bootstrap. A verified header generation above 1 proves that the creation checkpoint finished. In memory, `DatabaseMemoryFiles` keys the files by storage name and set name. Drop releases the database's files.
 - **The reported name is the spelling the database was created with.** A created database reports the name its create used. An opened one reports the spelling its data file set's storage header kept from its creation (the header's name field holds 128 bytes, which is why the rule stops at 128), so `sales` opened as `SALES` reports `sales` in every engine and after every restart. A listing reports the same spelling, not the lower-case directory it found.
 
-The rejected alternatives: a directory named from the caller's spelling, found by a case-insensitive scan of the root (Graph, Documents and Blob did this). It costs a directory scan per open, and on Linux it is ambiguous when `sales` and `Sales` both exist. A directory named by an identifier (PostgreSQL's database OID, `src/common/relpath.c:110-121`), with a name catalog beside it. That needs an engine-level catalog file set and a crash-safe rename protocol, which no model has; a rename feature may want it later. A case-preserving directory name that escapes each upper-case letter. It is unreadable on disk, and it is not needed, because the header already keeps the display spelling.
+The rejected alternatives: a directory named from the caller's spelling, found by a case-insensitive scan of the root. It costs a directory scan per open, and on Linux it is ambiguous when `sales` and `Sales` both exist. A directory named by an identifier (PostgreSQL's database OID, `src/common/relpath.c:110-121`), with a name catalog beside it. That needs an engine-level registry and a crash-safe rename protocol. A case-preserving directory name that escapes each upper-case letter. It is unreadable on disk, and it is not needed, because the header already keeps the display spelling.
 
 #### Engine root permissions (owner decisions 115 and 121)
 
@@ -251,8 +266,9 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized: those five sets' .dat/.log/.bak files,
-catalog.dat/catalog.log/catalog.bak and sql.create. The default .cohesion-temp directory is
+one holding only files of an interrupted create or drop is also recognized. Those names
+use the same five stems and the extensions .dat, .log and .bak.
+The default .cohesion-temp directory is
 recognized by name in every model. Sql also recognizes its configured temp directory and
 ancestors under the root, using Path.GetRelativePath's platform comparison; the other four
 models have no configurable temp directory.
@@ -327,8 +343,8 @@ facts it depicts are stated here in prose so the section stands without it:
   codes while leaving the session reusable. `Documents.Client` and `Graph.Client` are NuGet-only,
   outside `App.Database`.
 - **Transport selection belongs to the composition root.** All engine servers accept
-  `IDuplexConnectionListener`; `Database.Tcp` supplies the existing `Listen(Uri)` convenience
-  for consumers that choose TCP. Engine packages reference no concrete transport.
+  `IDuplexConnectionListener`. `Database.Tcp` supplies plain TCP and TLS listeners.
+  Engine packages reference no concrete transport.
 - **Wire version is 3.0** for all models. Startup and Ready require counted capability lists.
   Servers reject incompatible versions before authentication. See the
   [shared negotiation contract](../../../resources/Database/Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#statement-diagnostics).
@@ -385,11 +401,6 @@ start in registration order, followed by the optional health listener, the optio
 service and the servers. Stop reverses that order. The provider owns factory products and
 callers own registered instances.
 
-Studio consumes the five model builders through typed engine fields and uses model-specific
-session accessors (owner decision D11, 2026-10-16). Its SQL builder registers application
-functions through the same catalog the SQL engine uses. This is the standalone composition
-path exercised by P7 (decision 72, 2026-10-09).
-
 Provisioning belongs to the model (owner decisions 49 to 58 of 2026-10-09).
 `sql.AddDatabase(name, database => ...)` declares a
 database on the SQL engine builder with its default collation, scripts and provisioning
@@ -413,12 +424,22 @@ later declared scripts can change them. A table and its secondary
 indexes can have different owners. The [ownership rules](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1)
 distinguish a direct index drop from the effects of changing its table.
 
+`Database.Graph.Schema` turns a C# declaration of node types, edge types and indexes
+into GQL commands. [Database.Graph.Schema.Migrations](../../../resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
+registers one callback. At each start it compares those commands with the graph
+type, indexes and owners exposed by SHOW. The engine runs the differences in Apply
+mode or refuses pending work in Verify mode. The comparison needs no stored history.
+A named Graph script runs once in its place among the callbacks. Its name and text
+digest commit with its single statement. A script can change owned definitions and
+creates ad hoc objects. The declaration owns the objects its callback creates.
+
 The internal `DatabaseAdminEndpointService` uses private Web routes for health, readiness and
 liveness. `DatabaseApplicationContext.GetHealthAsync` reports on engines, databases and the
 host's accept gate. The process check belongs only to HTTP.
 
-Each model server requires a listener supplied by the application. Database.Tcp's `Listen(Uri)`
-configures a plain TCP listener. Multiple servers need distinct bind addresses. If two servers
+Each model server requires a listener supplied by the application. Call `server.Listen(endpoint)`
+for plain TCP or `server.Listen(endpoint, tlsOptions)` for TLS.
+Multiple servers need distinct bind addresses. If two servers
 try to bind the same address, startup fails and the host rolls back the first bind.
 
 The framework-owned `Assimalign.Cohesion.Database.Application` executable is deleted; #973
@@ -437,8 +458,10 @@ DISTINCT and joins spill after their original admission refuses. Every eligible 
 output has a spill owner: final-result spools, unordered CTAS sources, primary-key scans, nested
 SELECTs and hash-aggregation output. Window stages process one partition at a time and spool its rows when it exceeds the remaining grant.
 A window without PARTITION BY treats its entire input as one partition. Set operations and nested-loop inners spool in input order.
-INSERT SELECT and subqueries read by DML reserve the same statement grant. Their retained rows stay
-in memory, so a source that exceeds the grant can now refuse with CS05067 before the write (#1828).
+INSERT SELECT and DML subqueries share the statement grant (#1828). Subqueries of other DML keep
+their rows in memory. INSERT SELECT can spool eligible SELECT sources. Batches release their row
+charges after each write. RETURNING retains one result across batches. A retained source, write
+set or result can exhaust the grant (CS05067).
 Temporary files share engine and statement quotas; in-memory
 engines need an explicit temp directory. Delivery owns bounded readers and no database locks.
 Membership equality probes use a partitioned temp hash index. Ordered quantified comparisons reduce
@@ -474,6 +497,13 @@ checkpoint and write-back failures keep the default offline window of 100 second
 three failed passes, and two failed checkpoints past J can fence sooner. Blob refuses a failing
 database, and going offline wakes parked writers. One admitted bracket, mandatory undo and
 lifecycle records can overshoot J.
+
+SQL statements wait for the checkpoint, including catalog writes, index builds, table copies
+and startup scripts. Self-committing statements check catalog admission before taking locks.
+A pause that starts later can leave a writer holding model grants, a snapshot pin, the DDL
+metadata lease and a script's apply lease. It releases catalog locks and the publication gate
+before waiting. A statement deadline during this wait reports `CK04014` (SQLSTATE 57014).
+`LockTimeout` bounds individual lock waits only. Caller cancellation remains cancellation.
 
 **The three transaction layers.** The area deliberately has three transaction contracts, one per layer — they are not redundant names for one thing:
 
@@ -536,8 +566,9 @@ The integration architecture, in the order the work items landed:
   one database component. Records need repair and an explicit open; the reopen service does not
   retry them. The integration contributes these observations as
   `engine/<escaped engine>`, `database/<escaped engine>/<escaped database>` and
-  `database.accepting`. Database names lower-case only ASCII letters before URI-escaping, and
-  every inventory uses the same component spelling. Engine registration rejects invalid UTF-16.
+  `database.accepting`. The database segment is the invariant upper case of the name with its
+  ASCII letters lowered, and every inventory uses that spelling. Lookup ignores case as
+  `DatabaseName` does. Engine registration and `DatabaseName` reject invalid UTF-16.
   Engines follow registration order and databases follow component-name order.
   `AddHealthEndpoint(Uri)` enables the private `Web.Health` listener. `/healthz` reports all three
   checks. `/readyz` takes the minimum of `database` (all engine and database contributions) and
@@ -627,7 +658,7 @@ The KeyValuePair engine was built as the deliberate test of R3's premise — tha
 
 | Kernel piece | Composed by | Proof |
 |---|---|---|
-| Storage substrate (slotted pages, WAL v2, recovery, per-owner record chains, transactional page surface) | `KeyValueStorage` — a `Storage` subclass exposing only the entry-record surface; **zero model-specific physical layout** | restart-recovery suites over both file sets; the satellite is ~150 lines |
+| Storage substrate (slotted pages, WAL, recovery, per-owner record chains, transactional page surface) | `KeyValueStorage` shares one pool and journal across entries, statistics, catalog and tree pages | Bootstrap, restart and recovery tests check one registered primary and exact contents |
 | Transactions (MVCC manager, snapshots, per-level semantics, lock manager, one sequence namespace, statement-bracket pairing through `BTreeIndexManagerOptions.TransactionSource`) | the per-database coordinator, bound by sessions exactly as SQL binds it | snapshot/read-committed visibility, disjoint-key concurrency, first-updater-wins, deadlock-victim, and logical-rollback suites |
 | Indexing (B+Tree with MVCC stamps, latest-state uniqueness under hashed-key locks, snapshot cursors, `PurgeWritersAsync`, registration export/re-attach) | **as the primary structure** — the role the design reserved for it ("the KV primary structure follows the same seams") | ordered/prefix/bounded scans; index re-attachment proven by reads-after-restart (a get *is* an index seek); open-time scrub through the tree |
 | Types (order-preserving self-describing tuple codec, `DatabaseValueCodec`) | entry records (key/value binary components) and every wire value | raw key bytes double as `IndexKey`s — the model's ordering contract *is* the codec's |
@@ -722,7 +753,7 @@ Everything under `resources/Database/` builds with `IsAotCompatible=true` (area 
 
 | Decision | Why |
 |---|---|
-| Consolidate each model's Catalog, Storage and empty Security satellites into its engine (2026-10-20) | Supersedes the original decision to retain the scaffold matrix. The consolidation preserved public Catalog/Storage namespaces and members. Roslyn architecture tests enforce the component direction and external-assembly limits. Language, Protocol, Client, SQL Schema and optional Tcp remain separate projects. |
+| Keep Catalog and Storage in each model assembly (2026-10-20) | Roslyn architecture tests enforce component direction and external-assembly limits. Language, Protocol, Client, SQL Schema and optional Tcp are separate projects. |
 | Transactions as its own kernel project (not inside Storage or Execution) | ACID is the platform's defining requirement (R1); the MVCC/lock/snapshot machinery has consumers in every engine and a different change cadence than page I/O. |
 | One shared wire protocol, model-agnostic server | Five per-model servers would quintuple the security surface. Model semantics live in message payloads (and per-model clients), not in transport framing. |
 | Protocol project split from the server runtime | The client core must speak the protocol without referencing server internals; value-object frames are testable without sockets. |
@@ -741,7 +772,7 @@ Everything under `resources/Database/` builds with `IsAotCompatible=true` (area 
 | Key-value engine identity | `EngineModel.KeyValuePair` matches the project name. Hosting writes the enum name `KeyValuePair` in `database.json`. |
 | Engines are self-sufficient; `Database.Hosting` is composition-only | The area is the platform's data layer (R10): embedded consumers must get identical durability. If the host owned flush/checkpoint work, embedded mode would silently lose ACID. |
 | Encryption at rest sits under the buffer pool, keyed by `Security.DataProtection` | Engines/models stay encryption-unaware; key material and rotation policy stay in the one platform key-management stack instead of a second bespoke one (the #774 lesson). |
-| **A database's directory is the lower case of its name; one name rule for every OS** (#1392, 2026-10-10) | `DatabaseName` ignores case, and each model built its directory from the caller's spelling, so Linux found a second, empty database under `SALES`. One shared function (`shared/DatabaseFileNames`) now maps every spelling to the invariant lower case, under an ASCII-only rule that also makes a name valid on every OS, and names each file set for its role inside that directory, so a catalog can no longer be another database's directory. A database reports the spelling its storage header kept from its creation. Rejected: a case-insensitive scan of the root (ambiguous on Linux, a scan per open), an OID directory with a name catalog (no engine-level catalog exists), an escaped case-preserving directory (unreadable, and the header already keeps the spelling). The review added: a lookup, a server handshake and a Hosting command treat a name that breaks the rule as not found or rejected, never as a fault; and a directory without its data file is no database in any model (an open does not find it, a create refuses it naming the remedy, a drop removes it). See §3.3. |
+| **A database's directory is the lower case of its name; one name rule for every OS** (#1392, 2026-10-10) | `DatabaseFileNames` maps equal names to one directory on every OS. Each model names its files for the model, and the storage header keeps the spelling supplied at creation. See §3.3 for the rules and rejected alternatives. |
 | `Database.Embedded` elevated from post-MVP to MVP-adjacent | Platform resources (ConfigurationStore, SecretStore, Scheduler) need a data layer before the hosted service matures; embedded-first is how they get it without coupling to server operations. |
 
 ### Concrete-first owner decisions

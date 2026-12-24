@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Assimalign.Cohesion.Database.Graph.Schema.Migrations</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph" />
+    <CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.Schema" />
+  </ItemGroup>
+</Project>

@@ -10,9 +10,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -39,7 +37,7 @@ internal sealed partial class SqlPlanExecutor
         (SqlBoundExpression Predicate, SqlExpressionEvaluator Evaluator, Dictionary<object?[], bool> Rows)>> _preparedIndexRows = new();
     private static readonly ConditionalWeakTable<BTreeIndex, BTreeIndex> _nullKeyDeleteIndexes = new();
 
-    // Test seam: after the final INSERT effect, while its statement apply is still admitted.
+    // Test seam: after the last row of each INSERT batch, inside its apply bracket.
     internal static Action? AfterInsertApplied { get; set; }
     internal static Action? AfterSelfCommit { get; set; }
 
@@ -313,18 +311,27 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    // Resolve once before omitting the sort. A detached/replaced tree falls back to
+    // a heap scan with the original ordering. The statement's reclamation horizon
+    // retains a successfully resolved handle's pages even if DROP detaches it later.
+    private bool TryResolveOrderedTree(SqlSelectPlan plan, SqlOrderedIndexPath path, SqlStatementContext statement,
+        out BTreeIndex tree)
+    {
+        if (plan.Access is SqlCoveredIndexPath covered) { tree = covered.Tree; }
+        else if (!TryResolveSeekTree(plan.Table, path.Index, out tree)) { return false; }
+        statement.Metrics.AccessPath = "ordered:" + path.Index.Name + (path.Reverse ? ":backward" : ":forward");
+        return true;
+    }
+
     private DatabaseResult ExecuteOrderedSelect(SqlSelectPlan plan, SqlOrderedIndexPath path,
         SqlStatementContext statement, CancellationToken cancellationToken, SqlPlan? retentionPlan = null, SqlDatabaseSession? spillOwner = null, SqlGroupPlan? hashInput = null)
     {
-        // Resolve once before omitting the sort. A detached/replaced tree falls back to
-        // a heap scan with the original ordering. The statement's reclamation horizon
-        // retains a successfully resolved handle's pages even if DROP detaches it later.
-        BTreeIndex tree;
-        if (plan.Access is SqlCoveredIndexPath covered) { tree = covered.Tree; }
-        else if (!TryResolveSeekTree(plan.Table, path.Index, out tree))
-        { return ExecuteSelect(plan with { Access = SqlScanPath.Instance }, statement, cancellationToken, retainRows: null, retentionPlan: retentionPlan ?? plan, spillOwner: spillOwner, hashInput: hashInput); }
+        if (!TryResolveOrderedTree(plan, path, statement, out var tree))
+        {
+            return ExecuteSelect(plan with { Access = SqlScanPath.Instance }, statement, cancellationToken, retainRows: null,
+                retentionPlan: retentionPlan ?? plan, spillOwner: spillOwner, hashInput: hashInput);
+        }
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
-        statement.Metrics.AccessPath = "ordered:" + path.Index.Name + (path.Reverse ? ":backward" : ":forward");
         return MaterializeSelect(Matches(), plan.Projections, [], plan.Limit, plan.Offset,
             plan.IsDistinct, evaluator, plan.OrderByProjections, cancellationToken,
             incrementalDistinct: CanPipelineOrderedDistinct(retentionPlan ?? plan), spillOwner: spillOwner, hashInput: hashInput);
@@ -347,8 +354,6 @@ internal sealed partial class SqlPlanExecutor
     {
         if (isDistinct && incrementalDistinct)
         { return ProjectUnorderedDistinct(matches, projections, limit, offset, evaluator, cancellationToken, spillOwner); }
-        if (!isDistinct && orderBy.Count == 0 && IsInsertOutput(projections))
-        { return ReadInsertInput(matches, projections, evaluator, limit, offset, cancellationToken); }
         var projected = ProjectAndSortRows(matches, projections, orderBy, evaluator, orderByProjections, cancellationToken,
             out var spilled, isDistinct ? null : limit, isDistinct ? null : offset, retainRows, spillOwner, isDistinct, limit, offset, hashInput);
         if (spilled is not null) { return spilled; }
@@ -368,7 +373,7 @@ internal sealed partial class SqlPlanExecutor
                 projected = Deduplicate(projected, projections, evaluator, cancellationToken, projectionCollations);
             }
 
-            return FinishOutput(projections, isDistinct ? ApplyRowWindow(projected, limit, offset) : projected);
+            return MaterializeProjected(projections, isDistinct ? ApplyRowWindow(projected, limit, offset) : projected);
         }
         finally { ReleaseSelectMemory(ref retainedBytes); }
     }
@@ -511,11 +516,8 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var output = ProjectRow(source, projections, evaluator, cancellationToken, completed,
                         completed is { Count: > 0 } ? source.Length - projections.Count : 0);
-                    if (isDistinct || !IsInsertOutput(projections))
-                    {
-                        SqlWindowMemory.For(_metrics)?.Retain(output);
-                        RetainSelectRow(ref outputBytes, output);
-                    }
+                    SqlWindowMemory.For(_metrics)?.Retain(output);
+                    RetainSelectRow(ref outputBytes, output);
                     projected.Add(output);
                 }
                 return ApplyRowWindow(projected, limit, offset);
@@ -550,7 +552,6 @@ internal sealed partial class SqlPlanExecutor
                         foreach (var source in sorted)
                         {
                             var output = ProjectRow(source, projections, evaluator, cancellationToken);
-                            if (!isDistinct && IsInsertOutput(projections)) { projected.Add(output); continue; }
                             SqlWindowMemory.For(_metrics)?.Retain(output);
                             if (RetainStagedSortSource(projected, output, ref outputBytes, orderBy, spillOwner, cancellationToken, includeWindow: false)) { projected.Add(output); }
                         }
@@ -1055,7 +1056,7 @@ internal sealed partial class SqlPlanExecutor
 
                 return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, replacements.Count)
                     : MaterializeProjected(plan.Returning!, returned, replacements.Count), cancellationToken).ConfigureAwait(false);
-            }, durable: false, cancellationToken, waitForAdmission: statement.ProvisioningSchema is null).ConfigureAwait(false);
+            }, durable: false, cancellationToken).ConfigureAwait(false);
         }
         catch (IndexUniqueViolationException exception)
         {
@@ -1174,7 +1175,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, targets.Count)
                             : MaterializeProjected(plan.Returning!, returned, targets.Count), cancellationToken).ConfigureAwait(false);
-                    }, durable: false, cancellationToken, waitForAdmission: statement.ProvisioningSchema is null).ConfigureAwait(false);
+                    }, durable: false, cancellationToken).ConfigureAwait(false);
                 }
                 catch (SqlCascadeLockRetry refused)
                 {
@@ -1192,6 +1193,7 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch when (!applyStarted && !_storage.IsOffline)
         {
             // Unwritten failures release even the retained wait grants. Previous
@@ -1753,10 +1755,9 @@ internal sealed partial class SqlPlanExecutor
     /// <remarks>
     /// <para>
     /// The statement takes the table's Exclusive lock, so in-flight row writers finish
-    /// first and later ones see the new definition (a writer bound to the old one fails
-    /// with "changed while the statement was waiting"), and the constraint checks read
-    /// a stable definition. It holds no apply gate and scans nothing: the work is O(1)
-    /// in the table's size and no other table's writer waits on it.
+    /// first. A writer waiting with the old definition replans after the grant. The
+    /// constraint checks read a stable definition. The statement takes the gate only
+    /// for the catalog bracket and scans no rows, so the work is O(1) in the table's size.
     /// </para>
     /// <para>
     /// The one durable step is the catalog commit. A crash before it leaves the old
@@ -1810,7 +1811,8 @@ internal sealed partial class SqlPlanExecutor
         // The authoritative step: the catalog checks the drop again under its own lock
         // and commits it. Bind the published version before the statement completes, as
         // every DDL does, so no later write parses its definitions.
-        var updated = await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.DropColumnAsync(plan.Schema, plan.Name, plan.ColumnName, cancellationToken) : _catalog.DropColumnAsync(plan.Schema, plan.Name, plan.ColumnName, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
+        var updated = await SelfCommitAsync(statement, _catalog.DropColumnAsync(
+            plan.Schema, plan.Name, plan.ColumnName, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
         await RemoveDroppedIndexesAsync(statement, droppedIndexes, cancellationToken: CancellationToken.None).ConfigureAwait(false);
         if (prepared is not null) { _definitions.Adopt(updated, prepared, CancellationToken.None); }
         else { _definitions.Get(updated, CancellationToken.None); }
@@ -1819,19 +1821,24 @@ internal sealed partial class SqlPlanExecutor
 
     private async Task<DatabaseResult> ExecuteDropTableAsync(SqlDropTablePlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
-        if (!plan.IfExists) { SqlNamespaces.Require(_catalog, plan.Schema); }
-        if (SqlNamespaces.Find(_catalog, plan.Schema) is null || !_catalog.TryGetTable(plan.Schema, plan.Name, out var table))
+        async Task<DatabaseResult> AbsentAsync()
         {
             if (plan.IfExists)
             {
                 if (statement.ScriptReceipt is { } publication)
                 {
-                    await SelfCommitAsync(statement, _catalog.DropTableAsync(plan.Schema, plan.Name, publication, cancellationToken)).ConfigureAwait(false);
+                    await SelfCommitAsync(statement, _catalog.DropTableAsync(plan.Schema, plan.Name, cancellationToken, publication)).ConfigureAwait(false);
                 }
                 return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
             }
 
             throw new SqlCatalogException(SqlExecutionException.UndefinedTableCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.TableMissing, plan.Schema, plan.Name));
+        }
+
+        if (!plan.IfExists) { SqlNamespaces.Require(_catalog, plan.Schema); }
+        if (SqlNamespaces.Find(_catalog, plan.Schema) is null || !_catalog.TryGetTable(plan.Schema, plan.Name, out var table))
+        {
+            return await AbsentAsync().ConfigureAwait(false);
         }
 
         // The DDL-vs-writer interlock: an Exclusive table lock waits for every
@@ -1842,7 +1849,10 @@ internal sealed partial class SqlPlanExecutor
             statement.DdlLockOwner, LockResource.Object(table.ObjectId), LockMode.Exclusive, cancellationToken).ConfigureAwait(false);
 
         VerifyOwnedSequences([table], ownedGrants, statement);
-        SqlCatalogTable current = ReadCurrentTable(table);
+        if (!_catalog.TryGetTable(plan.Schema, plan.Name, out var current))
+        {
+            return await AbsentAsync().ConfigureAwait(false);
+        }
         EnsureCanChange(current.Owner, current.Name, current.OwningSchema, "DROP TABLE", statement);
         EnsureSameIdentity(table, current);
         table = current;
@@ -1859,7 +1869,7 @@ internal sealed partial class SqlPlanExecutor
         // second, all under the exclusive lock so no writer maintains a ghost.
         var droppedIndexes = _catalog.GetIndexes(table.ObjectId);
 
-        await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.DropTableAsync(plan.Schema, plan.Name, cancellationToken) : _catalog.DropTableAsync(plan.Schema, plan.Name, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.DropTableAsync(plan.Schema, plan.Name, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
 
         await RemoveDroppedIndexesAsync(statement, droppedIndexes, cancellationToken: CancellationToken.None).ConfigureAwait(false);
 
@@ -1871,7 +1881,8 @@ internal sealed partial class SqlPlanExecutor
     // Catalog unpublication is irrevocable. Caller cancellation or a failed binding/directory
     // removal must not leave other retired handles live when reclamation frees their pages.
     private async Task RemoveDroppedIndexesAsync(SqlStatementContext statement,
-        IReadOnlyList<SqlCatalogIndex> indexes, List<Exception>? failures = null, CancellationToken cancellationToken = default)
+        IReadOnlyList<SqlCatalogIndex> indexes, List<Exception>? failures = null, CancellationToken cancellationToken = default,
+        bool abandonOwner = true)
     {
         foreach (var index in indexes)
         {
@@ -1879,7 +1890,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (index.Posting is not null || _indexManager.TryGetIndex(index.TableObjectId, index.Name, out _))
                 {
-                    await _indexManager.DropIndexAsync(statement.Transaction, index.TableObjectId, index.Name, cancellationToken).ConfigureAwait(false);
+                    await _indexManager.DropIndexAsync(statement.Transaction, index.TableObjectId, index.Name, cancellationToken, abandonOwner).ConfigureAwait(false);
                 }
             }
             catch (Exception failure)
@@ -1919,8 +1930,8 @@ internal sealed partial class SqlPlanExecutor
 
     /// <summary>
     /// Builds a secondary index in bounded brackets under the table's Exclusive
-    /// lock. The data journal must cover the complete tree before the independent
-    /// catalog commit publishes the description and registration together. The
+    /// lock. The catalog commit confirms all the preceding build brackets when
+    /// it publishes the description and registration together. The
     /// build walks every stored version — visible or not — and inserts entries
     /// carrying the version's original stamps, so snapshots older than the index
     /// read exactly what the equivalent row scan shows them. Uniqueness is
@@ -1929,36 +1940,35 @@ internal sealed partial class SqlPlanExecutor
     /// </summary>
     private async Task<DatabaseResult> ExecuteCreateIndexAsync(SqlCreateIndexPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
-        if (plan.Table.Constraints.Any(constraint => constraint.Name.Equals(plan.IndexName, StringComparison.OrdinalIgnoreCase)))
+        bool IndexExists(SqlCatalogTable candidate)
         {
-            throw new SqlExecutionException(SqlExecutionException.DuplicateObjectCode, string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.ConstraintNameExists, plan.IndexName, plan.Table.Name));
-        }
-        if (_catalog.TryGetIndex(plan.Table.ObjectId, plan.IndexName, out _))
-        {
+            if (candidate.Constraints.Any(constraint => constraint.Name.Equals(plan.IndexName, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new SqlExecutionException(SqlExecutionException.DuplicateObjectCode, string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.ConstraintNameExists, plan.IndexName, candidate.Name));
+            }
+            if (!_catalog.TryGetIndex(candidate.ObjectId, plan.IndexName, out _)) { return false; }
             if (statement.ProvisioningSchema is not null)
             {
-                throw new SqlExecutionException(SqlExecutionException.DuplicateTableCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.IndexProvisioningCollision, plan.IndexName, plan.Table.Schema, plan.Table.Name));
+                throw new SqlExecutionException(SqlExecutionException.DuplicateTableCode, string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.IndexProvisioningCollision, plan.IndexName, candidate.Schema, candidate.Name));
             }
-
-            if (plan.IfNotExists)
-            {
-                return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
-            }
-
-            throw new SqlExecutionException(SqlExecutionException.DuplicateTableCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExecutionIndexExists, plan.IndexName, plan.Table.Schema, plan.Table.Name));
+            if (plan.IfNotExists) { return true; }
+            throw new SqlExecutionException(SqlExecutionException.DuplicateTableCode, string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ExecutionIndexExists, plan.IndexName, candidate.Schema, candidate.Name));
         }
+
+        var planned = plan.Table;
+        if (IndexExists(planned)) { return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0); }
 
         await statement.Coordinator.LockManager.AcquireAsync(
-            statement.DdlLockOwner, LockResource.Object(plan.Table.ObjectId), LockMode.Exclusive, cancellationToken).ConfigureAwait(false);
+            statement.DdlLockOwner, LockResource.Object(planned.ObjectId), LockMode.Exclusive, cancellationToken).ConfigureAwait(false);
 
-        var ordinals = new int[plan.ColumnNames.Count];
-        for (int i = 0; i < ordinals.Length; i++)
-        {
-            ordinals[i] = FindColumnOrdinal(plan.Table, plan.ColumnNames[i]);
-        }
+        var table = ReadCurrentTable(planned);
+        EnsureSameIdentity(planned, table);
+        if (IndexExists(table)) { return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0); }
 
-        var metadata = new SqlCatalogIndex(plan.Table.ObjectId, plan.IndexName, plan.ColumnNames, plan.IsUnique,
+        var metadata = new SqlCatalogIndex(table.ObjectId, plan.IndexName, plan.ColumnNames, plan.IsUnique,
             statement.ProvisioningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema,
             statement.ProvisioningSchema, predicate: plan.PartialIndex?.Predicate,
             predicateColumns: plan.PartialIndex?.PredicateColumns, predicateFunctionCalls: plan.PartialIndex?.PredicateFunctionCalls, keyOrders: plan.KeyOrders)
@@ -1966,10 +1976,28 @@ internal sealed partial class SqlPlanExecutor
             Posting = plan.Posting,
             IncludedColumns = plan.IncludedColumns,
         };
-        if (metadata.Predicate is not null) { _definitions.GetIndexPredicate(plan.Table, metadata, cancellationToken); }
+        if (!ReferenceEquals(planned, table))
+        {
+            // An unrelated column change may move live ordinals. Every key, payload
+            // and predicate column must still designate the same physical component.
+            foreach (string name in metadata.Dependencies)
+            {
+                if (table.FindColumn(name) is null ||
+                    planned.GetPhysicalOrdinal(FindColumnOrdinal(planned, name)) != table.GetPhysicalOrdinal(FindColumnOrdinal(table, name)))
+                {
+                    throw new SqlDefinitionChangedException(table);
+                }
+            }
+        }
+        var ordinals = new int[plan.ColumnNames.Count];
+        for (int i = 0; i < ordinals.Length; i++)
+        {
+            ordinals[i] = FindColumnOrdinal(table, plan.ColumnNames[i]);
+        }
+        if (metadata.Predicate is not null) { _definitions.GetIndexPredicate(table, metadata, cancellationToken); }
         if (statement.ScriptReceipt is { } receipt)
         {
-            SqlCatalog.CheckScriptReceipt(receipt, SqlObjectIdentity.Index(plan.Table.Schema, plan.Table.Name, metadata.Name),
+            SqlCatalog.CheckScriptReceipt(receipt, SqlObjectIdentity.Index(table.Schema, table.Name, metadata.Name),
                 generationAdvance: 1, createsObject: true);
         }
         var definition = new IndexDefinition(plan.IndexName, metadata.Kind, plan.IsUnique);
@@ -1980,18 +2008,15 @@ internal sealed partial class SqlPlanExecutor
         {
             // Table X precedes apply gate, index directory/tree latch and page pins.
             // X remains held through publication and all cleanup; session disposal releases it.
-            await BuildIndexAsync(plan.Table, definition, ordinals, statement,
+            await BuildIndexAsync(table, definition, ordinals, statement,
                 () => registered = true, cancellationToken, metadata).ConfigureAwait(false);
             // Metadata + registrations persist in ONE catalog self-commit: a crash
             // cannot leave a described index without a tree registration (or the
             // reverse). The abandonment intent covers a crash before this write.
             var registrations = PublishedRegistrations([metadata]);
             IndexBuildBoundary?.Invoke("publication-before", 0, _storage.JournalLength);
-            await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.CreateIndexAsync(
-                metadata,
-                registrations, cancellationToken) : _catalog.CreateIndexAsync(
-                metadata,
-                registrations, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
+            await SelfCommitAsync(statement, _catalog.CreateIndexAsync(
+                metadata, registrations, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
             IndexBuildBoundary?.Invoke("publication-after", 0, _storage.JournalLength);
         }
         catch
@@ -2000,7 +2025,7 @@ internal sealed partial class SqlPlanExecutor
             // Once publication committed, its enforcing tree must remain registered.
             if (registered && statement.Metrics.SelfCommits == commitsBeforePublication)
             {
-                await _indexManager.DropIndexAsync(statement.Transaction, plan.Table.ObjectId, plan.IndexName, CancellationToken.None).ConfigureAwait(false);
+                await _indexManager.DropIndexAsync(statement.Transaction, table.ObjectId, plan.IndexName, CancellationToken.None).ConfigureAwait(false);
             }
 
             throw;
@@ -2024,7 +2049,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (statement.ScriptReceipt is { } publication)
                 {
-                    await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, plan.IndexName, [], publication, cancellationToken)).ConfigureAwait(false);
+                    await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, plan.IndexName, [], cancellationToken, publication)).ConfigureAwait(false);
                 }
                 return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
             }
@@ -2043,7 +2068,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (statement.ScriptReceipt is { } publication)
                 {
-                    await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, plan.IndexName, [], publication, cancellationToken)).ConfigureAwait(false);
+                    await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, plan.IndexName, [], cancellationToken, publication)).ConfigureAwait(false);
                 }
                 return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
             }
@@ -2055,8 +2080,8 @@ internal sealed partial class SqlPlanExecutor
         EnsureCanDropIndex(currentTable, metadata);
         EnsureSameIdentity(plan.Table, currentTable);
 
-        // DROP uses the current catalog slot under its publication lock.
-        await SelfCommitAsync(statement, _catalog.DropIndexCoreAsync(plan.Table.ObjectId, metadata.Name, [],
+        // DROP uses the current catalog slot under _writer.
+        await SelfCommitAsync(statement, _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [],
             cancellationToken, statement.ScriptReceipt, sessionDrop: true)).ConfigureAwait(false);
 
         await RemoveDroppedIndexesAsync(statement, [metadata], cancellationToken: CancellationToken.None).ConfigureAwait(false);
@@ -2082,7 +2107,7 @@ internal sealed partial class SqlPlanExecutor
     {
         if (!_catalog.TryGetTable(expected.Schema, expected.Name, out SqlCatalogTable current))
         {
-            throw new SqlExecutionException(SqlExecutionException.UndefinedTableCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.TableMissing, expected.Schema, expected.Name));
+            throw new SqlDefinitionChangedException(expected);
         }
 
         return current;
@@ -2094,8 +2119,7 @@ internal sealed partial class SqlPlanExecutor
         // drop/recreate during the wait must never authorize changes to the new object.
         if (expected.ObjectId != current.ObjectId)
         {
-            throw new SqlExecutionException(SqlExecutionException.SerializationFailureCode,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.TableIdentityReplaced, expected.Schema, expected.Name));
+            throw new SqlDefinitionChangedException(expected);
         }
     }
 

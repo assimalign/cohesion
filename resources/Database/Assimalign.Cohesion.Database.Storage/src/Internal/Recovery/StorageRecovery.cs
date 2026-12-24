@@ -85,13 +85,14 @@ internal static class StorageRecovery
     /// </summary>
     /// <param name="data">The data stream to replay onto.</param>
     /// <param name="journal">The journal to replay.</param>
-    /// <param name="forceDurable">Whether the final flush must be durable.</param>
+    /// <param name="forceDurable">Whether to sync the journal before replay writes and the data file afterwards.</param>
     /// <param name="protectedPages">Pages that hold either live checkpoint anchor chain; never replayed onto.</param>
     /// <param name="cacheCapacity">The most pages the replay holds in memory at once.</param>
     /// <param name="cancellationToken">Observed between records and pages.</param>
     /// <param name="staged">Candidate pages built during this journal's initialization, if available.</param>
     /// <returns>What recovery found and did.</returns>
     /// <exception cref="StorageCorruptionException">A page's chain of records has a gap, or a record does not decode.</exception>
+    /// <exception cref="StorageOfflineException">The journal could not be made durable before replay.</exception>
     internal static StorageRecoveryResult Run(
         StorageStream data,
         StorageJournal journal,
@@ -113,6 +114,13 @@ internal static class StorageRecovery
         if (plans.Count == 0)
         {
             return new StorageRecoveryResult(maxSequence, checkpointLsn, new HashSet<long>());
+        }
+
+        // A process crash may leave verified frames only in the operating system's cache.
+        // They must survive a power failure as soon as either replay path writes a page.
+        if (forceDurable)
+        {
+            journal.Flush(forceDurable: true);
         }
 
         bool written = staged?.TryWrite(data, journal, analysis, replayToken, plans, cancellationToken) == true;

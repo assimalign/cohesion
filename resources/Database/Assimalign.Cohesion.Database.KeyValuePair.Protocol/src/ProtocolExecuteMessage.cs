@@ -54,7 +54,7 @@ public sealed record ProtocolExecuteMessage(string Statement, IReadOnlyDictionar
         string statement = ProtocolPayload.ReadString(payload, ref position);
         int count = ProtocolPayload.ReadInt32(payload, ref position);
 
-        if (count < 0)
+        if (count < 0 || count > (payload.Length - position) / 8)
         {
             throw new ProtocolException(ErrorMessages.ProtocolExecuteMessageDecodeProtocol);
         }

@@ -9,9 +9,7 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
@@ -196,15 +194,15 @@ public sealed class SqlSequenceCursorTests
     public void Open_TruncatedSequenceRecord_ShouldReportSequenceCorruption(int kind)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "truncated-sequence-review");
+        using var storage = SqlTestCatalog.CreateStorage("truncated-sequence-review");
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, new DatabaseKeyWriter().AppendInt32(kind).AppendInt64(1).ToArray());
+            SqlTestCatalog.Insert(storage, transaction, new DatabaseKeyWriter().AppendInt32(kind).AppendInt64(1).ToArray());
             transaction.Commit();
         }
 
         // Act / Assert
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06061");
         failure.InnerException.ShouldBeOfType<StorageCorruptionException>().InnerException.ShouldBeOfType<SqlCatalogException>();
     }
@@ -264,7 +262,7 @@ public sealed class SqlSequenceCursorTests
         {
             entered.Wait(timeout.Token);
 
-            // Act: completion is required while the reservation still owns the monitor.
+            // Act: completion is required while the reservation still owns _writer.
             planning = DedicatedTestTask.Run(() => Task.FromResult(new SqlPlanner(catalog, null).Plan(expression)), timeout.Token);
             var plan = await planning.WaitAsync(timeout.Token);
 

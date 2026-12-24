@@ -65,7 +65,7 @@ public sealed class GraphVectorBudgetTests
         await session.ExecuteAsync($"INSERT (:N {{k:{refusal},v:$v}})", parameters);
         var failure = await Should.ThrowAsync<DatabaseException>(Execute);
         failure.Diagnostics.ShouldContain(item => item.Code == "CG05004", failure.Message);
-        if (operation == 0) { (await GraphSchema.Open(db, session).GetIndexesAsync()).ShouldBeEmpty(); }
+        if (operation == 0) { (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty(); }
         else
         {
             var rows = await RowsAsync(session, search.Replace("501", "10"), parameters);
@@ -118,7 +118,7 @@ public sealed class GraphVectorBudgetTests
             var failure = await Should.ThrowAsync<DatabaseException>(async () => await Execute(limits));
             failure.Diagnostics.ShouldContain(item => item.Code == (workBound ? "CG05004" : "CG05020"), failure.Message);
             session.LastStatementMetrics!.Memory.ActiveLeases.ShouldBe(0);
-            if (operation == 0) { (await GraphSchema.Open(db, session).GetIndexesAsync()).ShouldBeEmpty(); }
+            if (operation == 0) { (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty(); }
             else
             {
                 if (operation == 1) { await session.ExecuteAsync("ROLLBACK"); }

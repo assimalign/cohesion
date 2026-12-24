@@ -337,7 +337,13 @@ public sealed class SqlDropColumnTests : IDisposable
         int noteTag = SqlRowCodec.StampHeaderSize + new DatabaseKeyWriter().AppendInt64((long)objectId).ToArray().Length;
         ((DatabaseType)malformed[noteTag]).ShouldBe(DatabaseType.String);
         malformed[noteTag] = 0xEE;
-        instance.DataStorage.UpdateRow(location.PageId, location.SlotIndex, malformed);
+        void WriteVersion(ReadOnlySpan<byte> bytes)
+        {
+            using var bracket = instance.DataStorage.BeginTransaction();
+            instance.DataStorage.UpdateRow(bracket, location.PageId, location.SlotIndex, bytes);
+            bracket.Commit();
+        }
+        WriteVersion(malformed);
         var before = StoredVersions(instance, objectId);
 
         // Act
@@ -351,7 +357,7 @@ public sealed class SqlDropColumnTests : IDisposable
         await Should.ThrowAsync<Exception>(async () => await RowsAsync(session, "SELECT * FROM t"));
 
         // With the version repaired, every row reads in its own columns and the index seeks it.
-        instance.DataStorage.UpdateRow(location.PageId, location.SlotIndex, intact.Bytes);
+        WriteVersion(intact.Bytes);
         var (columns, rows) = await RowsAsync(session, "SELECT * FROM t ORDER BY id");
         columns.ShouldBe(["id", "code"]);
         ShouldBeRows(rows, [[1, "c1"], [2, "c2"], [3, "c3"]]);

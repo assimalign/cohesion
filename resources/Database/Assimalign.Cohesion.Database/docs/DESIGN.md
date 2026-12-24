@@ -56,8 +56,9 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized: those five sets' .dat/.log/.bak files,
-catalog.dat/catalog.log/catalog.bak and sql.create. The default .cohesion-temp directory is
+one holding only files of an interrupted create or drop is also recognized. Those names
+use the same five stems and the extensions .dat, .log and .bak.
+The default .cohesion-temp directory is
 recognized by name in every model. Sql also recognizes its configured temp directory and
 ancestors under the root, using Path.GetRelativePath's platform comparison; the other four
 models have no configurable temp directory.
@@ -175,7 +176,7 @@ column names, types, order, nullability and SQL's measured SELECT/TableScan coun
 
 Each `CohesionSharedSource` declaration names its owner and required `Module`. Database's engine
 helpers live in `shared/Engine/`, with the model projects selecting `Module="Engine"`. Other
-Database owners expose `Diagnostics`, `Parameters`, `Encoding`, `Types`, `Defaults` and Storage's `JournalFormat` modules. JournalFormat owns the only journal frame codec and analysis; its conservative pre-scan stops at the first in-file full image before delegating to a recovered probe.
+Database owners expose `Diagnostics`, `Parameters`, `Encoding`, `Types`, `Defaults` and Storage's `JournalFormat` modules. `JournalFormat` owns the journal frame codec and analysis as well as the header slot layout and verifier. Its conservative pre-scan stops at the first in-file full image before delegating to a recovered probe.
 The move preserves helper contents and their internal, assembly-local type identities. Test-only
 linked support remains ordinary Compile items. Every project ItemGroup contains one item type,
 preserving declaration metadata and evaluation order when groups split during integration.
@@ -183,8 +184,9 @@ preserving declaration metadata and evaluation order when groups split during in
 ## Engine failure diagnostics (#1247, #1364)
 
 An engine error code always appears in `Diagnostics`. Embedded and wire messages both carry plain explanatory text.
-Classification searches inner exceptions and every aggregate branch. A wrapped `IOException`
-is still I/O. Corruption takes precedence over I/O, and existing coded failures are retained.
+Classification searches inner exceptions and every aggregate branch. Both `IOException` and
+`UnauthorizedAccessException` count as I/O, even when access denial has no inner exception.
+Corruption takes precedence over I/O, and existing coded failures are retained.
 `DatabaseCorruptionException.Create` also accepts the genuine index-corruption variant:
 it retains the `IndexCorruptionException` and page, leads with `CK06003`, and carries
 `CK06102` plus the engine's model code as additional diagnostics. This owning-root operation
@@ -200,6 +202,37 @@ The abort remains a base because the shipped deadlock exception derives from it.
 Under statement atomicity a hard deadlock refuses the statement; the explicit victim
 transaction stays active with earlier work and locks until its caller rolls it back.
 
+### Create and open failures
+
+The same rules apply to direct calls, databases declared on the builder and opens during
+enumeration. Each model calls the shared `DatabaseFailure` translator after releasing its
+registry lock and cleaning up the failed attempt. The model supplies the diagnostic codes
+and the mapping for catalog failures that do not carry a database diagnostic themselves.
+
+| Cause | `CreateDatabaseAsync` | `OpenDatabaseAsync` |
+|---|---|---|
+| Invalid argument, cancellation, disposed engine, occupied or absent name | Keep the operation's own exception | Keep the operation's own exception |
+| Coded refusal, including unfinished creation, busy files, unsafe directory, unsupported format or malformed catalog | Keep the refusal | Keep the refusal |
+| Damaged page, record or index | `DatabaseCorruptionException` with `CK06003` | `DatabaseCorruptionException` with `CK06003` |
+| Other I/O, `StorageException` or `IndexException`, direct or wrapped | `DatabaseException` with the model's storage code and advice to create again | `DatabaseException` with the model's storage code and advice to retry `OpenDatabaseAsync` |
+| Storage went offline, with or without a written commit record | Same storage failure as above | `DatabaseOfflineException` with the model's offline code |
+| Any other failure, including a programming error or memory exhaustion | Propagate unchanged | Propagate unchanged |
+
+An I/O failure inside a catalog or index-registration wrapper keeps the storage code.
+The storage diagnostic names the database and the failed operation. Its exception retains
+the cause. Once the condition is resolved, a fresh create can report an unfinished creation
+with its own remedy. Reopening lets recovery decide which commits survived. The distinction
+between a refused statement and an unconfirmed commit applies to work on a published database.
+
+At login, a missing database gets `DatabaseNotFound`. For any other `DatabaseException` on
+open, or an offline refusal when creating the session, the server sends `Unavailable` and
+the engine's diagnostics only after authentication succeeds. A failed authentication reveals
+no reason for the refusal. The server removes the text of each `IOException` and
+`UnauthorizedAccessException` from the client's message and diagnostics because the runtime
+can include a server path. The in-process exception and the `DatabaseOperationFailed` event
+keep the full open failure. `HandshakeRefused` records the server's message with file details,
+subject to its 1024-character limit.
+
 ## Storage corruption (#1160)
 
 Storage corruption is `CK06003` (#1160). The engine translates a
@@ -214,7 +247,7 @@ reserves zero headers for entirely zero pages and identifies reclaimed pages sep
 Corruption translation searches coded inner exceptions and every aggregate branch with
 `StorageCorruptionException.Find`; an existing `DatabaseCorruptionException` is retained.
 This applies to read/statement and transaction failures as well as synchronous and deferred
-create/open failures. A refused open retains any existing model diagnostics in addition to the
+create/open failures. A failed create or open retains existing model diagnostics in addition to the
 outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
 (`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
 the inner cause, preserving its page context. Graph sends the cause diagnostics after
@@ -261,7 +294,7 @@ surface. Child roots never reference the root.
 
 The approved [hosting composition](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md) supersedes the historical builder/worker descriptions below. `IDatabaseApplicationBuilder` exposes exactly borrowed `AddEngine(DatabaseEngine)`, owned and named `AddEngine(string name, Func<IDatabaseApplicationContext, DatabaseEngine>)`, and one-shot `Build()`. The owned overload names the engine as its first argument, so the hosting layer reserves the name, and refuses a duplicate, when a model verb registers the engine, before any factory runs (owner decision 52 of 2026-10-09): a model's factory can open and provision databases, which a duplicate engine must never reach. The nameless factory overload is deleted. There is no builder engine enumeration, application-level AddServer, or Use stage. `IDatabaseApplication` inherits `IAsyncDisposable`; its context observes every engine (`IReadOnlyList<DatabaseEngine> Engines`), nested servers (`IReadOnlyList<DatabaseServer> Servers`), and ordinal `GetEngine(name)` lookup, which returns the root base; the static extension `GetEngine<TEngine>(name) where TEngine : DatabaseEngine` (`Extensions/DatabaseApplicationContextExtensions.cs`) returns a model's engine typed, refusing an engine of another type with `InvalidOperationException`. These three application interfaces and the Database.Testing factory are the area's four public interfaces. All four named engine operations use the existing `DatabaseName` value object; its implicit string conversions preserve straightforward callers while implementations use the typed contract.
 
-Each model ships a sealed engine builder (`SqlDatabaseEngineBuilder` and its siblings) with typed `AddWorker(Func<TEngine, DatabaseEngineWorker>)` and `AddServer(Func<TEngine, DatabaseServer>)`. Shared construction/rollback source is owned in this project's `shared/Engine/` (`DatabaseEngineBuilderState<TEngine>`) and compiled by each model through `CohesionSharedSource`. Since B3 of the engine extensibility design the state also holds the databases a non-SQL builder declares (`AddDatabase(name)`), hands them to the built engine and opens or creates each before the build returns, disposing the engine on a failure; `shared/Engine/DatabaseDeclarations.cs` words the duplicate-declaration and drop refusals for all five models (the SQL builder keeps its richer declarations), `shared/Engine/DatabaseEngineOptionChecks.cs` makes each model's option checks name the engine (`{Model} engine '{name}': {Option} …`), and `shared/Engine/DatabaseFileNames.cs` is the one name rule every model applies to a database it stores and the one mapping from a name to its directory and file sets (the rule is checked in each engine's create, open and drop cores and by each builder's `AddDatabase`; see "A database's name maps to its files", below). No model options type carries an engine name: the name is the builder's, or `Create(name, options)`'s. No separate generic application composition algorithm consumes arbitrary model options. The 2026-10-02 ruling that omitted typed worker/server factory overloads is superseded (D5): since step P4.0 the shared build state is typed over each model's engine, and since phase 4 each model's sealed builder offers typed `AddWorker` and `AddServer` ("Root bases", below).
+Each model ships a sealed engine builder (`SqlDatabaseEngineBuilder` and its siblings) with typed `AddWorker(Func<TEngine, DatabaseEngineWorker>)` and `AddServer(Func<TEngine, DatabaseServer>)`. Shared construction/rollback source is owned in this project's `shared/Engine/` (`DatabaseEngineBuilderState<TEngine>`) and compiled by each model through `CohesionSharedSource`. Since B3 of the engine extensibility design the state also holds the databases a non-SQL builder declares (`AddDatabase(name)`), hands them to the built engine and opens or creates each before the build returns, disposing the engine on a failure; `shared/Engine/DatabaseDeclarations.cs` words the duplicate-declaration and drop refusals for all five models (the SQL builder keeps its richer declarations), `shared/Engine/DatabaseEngineOptionChecks.cs` makes each model's option checks name the engine (`{Model} engine '{name}': {Option} …`), and `shared/Engine/DatabaseFileNames.cs` maps validated names to directories and file sets. The rule itself lives in `Database.Types/shared/DatabaseNames` (see "A database's name maps to its files", below). No model options type carries an engine name: the name is the builder's, or `Create(name, options)`'s. No separate generic application composition algorithm consumes arbitrary model options. The 2026-10-02 ruling that omitted typed worker/server factory overloads is superseded (D5): since step P4.0 the shared build state is typed over each model's engine, and since phase 4 each model's sealed builder offers typed `AddWorker` and `AddServer` ("Root bases", below).
 
 Workers remain scheduled and quiesced by their engine. Every worker derives from `DatabaseEngineWorker`, whose non-virtual `Run(CancellationToken)` is the pump the engine runs on the thread it owns. `DatabaseEngine.Servers` enables hosting to discover nested servers. Engines own factory-produced workers and servers; hosting snapshots servers for lifecycle only. Application-created engines are disposed by the application; instance-registered engines remain caller-owned.
 
@@ -441,7 +474,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     the close in flight, and the engines' drop and offline reopen call `Dispose` under the leaf's
     lock, so every await from a leaf's `DisposeAsyncCore` down to the storage streams uses
     `ConfigureAwait(false)` (`Storage.DisposeAsync` and `StorageStream.DisposeAsync` included).
-    One continuation posted to a UI context (Studio is MAUI) would deadlock a drop made on that
+    One continuation posted to a desktop program's UI context would deadlock a drop made on that
     thread while a holder's close runs.
   - **A stalled close stalls the engine's registry.** A drop and an offline reopen wait for a
     holder's close while holding the leaf's lock, as the drop's own close always did. A close that
@@ -460,42 +493,70 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   an open copies the closed streams' bytes into new streams outside its lock, each allocated once
   at its final size (a `MemoryStream` keeps its buffer after it closes), and runs the same
   recovery a file reopen runs; it refuses a file set whose storage still has a stream open.
-  Format preflight (#1744) instead borrows the closed buffers through non-writable streams,
-  without replacing the stored set or copying database/journal bytes; accepted opens then use
-  the existing writable copy and recovery path. The
+  SQL and KeyValuePair run format preflight on a read-only view of those same streams
+  when required (#1744). The other models borrow the closed buffers for preflight and
+  open writable copies only on acceptance. The
   root suite pins the base's part with a test leaf (`TestEngine`) whose close a gate holds: an
   open, a canceled open, a drop and the engine's disposal during a holder's close, the refusal
   of a leaf that never forgets, and a second disposal that waits.
 - **A database's name maps to its files through one shared function** (#1392):
   `shared/Engine/DatabaseFileNames`, compiled into each model assembly beside `DatabaseMemoryFiles`.
   `DatabaseName` compares ordinally ignoring case, so the mapping has to give every spelling the
-  same files on a case-sensitive file system too. Each model used to build the directory from the
-  caller's spelling, and on Linux an open or declaration of `SALES` after a create of `sales` made
-  a second, empty database. The function holds four things:
+  same files on a case-sensitive file system too.
+  `DatabaseName` rejects null, empty or white-space names and names with invalid UTF-16.
   - **The rule.** 1 to 128 ASCII letters, digits, `_`, `-` and `.`; no leading, trailing or
     doubled dot; no Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`,
     `LPT0`–`LPT9`) before the first dot. It is a fixed set, not `Path.GetInvalidFileNameChars`,
     which holds only NUL and `/` on Linux, so a name valid on one OS is valid on every one.
-    `GetRefusal` returns the reason; `ThrowIfInvalid` throws an `ArgumentException` whose message
-    starts with `Rule`. Every engine's create, open and drop core and every builder's
-    `AddDatabase` call it.
+    The engines compile the storage mapping alongside the internal rule and messages in
+    `Database.Types/shared/DatabaseNames`. The SDK, IDE database tool, SQL schema library and client link only
+    the rule module. `GetRefusalMessage` joins the rule and the specific reason for a refusal.
+    Create, open, drop, builder declarations, typed schemas and client settings all report
+    that sentence. The SDK reports it under `COHDBSDK102`. Servers send it in the existing
+    `DatabaseNotFound` startup error before authentication. After version negotiation,
+    engine-wide unavailability takes precedence over this check. A default or empty name
+    gets the shared empty-name sentence on instance construction and all engine entry
+    points. A `TryGetDatabase` lookup returns false for other invalid names.
   - **The directory.** `GetStorageName` is the invariant lower case of the name, and
     `GetDirectory(root, name)` is that under the engine's root. The rule admits ASCII only, so
     lower-case equality is `DatabaseName` equality, with no culture or Unicode folding in play.
     Nothing scans the root to find a database; `IsStorageName` is what a listing accepts as one.
-  - **The file sets.** `GetFiles(directory, set)` gives `{set}.dat`, `{set}.log` and `{set}.bak`
-    inside the directory: the model's data set and, for SQL and key-value, `CatalogFileSet`. A
-    file set is never named from a database name, so a catalog is never another database's
-    directory (before #1392 the catalog of `sales` was the directory `sales.catalog`).
-    `DatabaseMemoryFiles` keys its in-memory sets the same way, by storage name and set.
+  - **The file set.** `GetFiles(directory, set)` gives `{set}.dat`, `{set}.log` and `{set}.bak`
+    inside the directory, named for the model. SQL stores its catalog, rows and indexes
+    in `sql.dat`. KeyValuePair stores entries, statistics, catalog and index in `keyvalue.dat`.
+    `DatabaseMemoryFiles` keys in-memory files by storage name and set.
   - **The reported name.** `GetOpenedName` returns the spelling the data set's storage header
     kept from the create, whatever spelling opened the database, so the name a database reports
     never depends on its caller. The header holds 128 bytes of name, which every valid name fits.
-  - **A leftover directory.** A directory without its data set's data file, which an interrupted
-    create or drop leaves, is no database: an open does not find it. A create claims the
-    directory, so every model refuses that one with `GetLeftoverRefusal`, which names the remedy,
-    and a drop deletes it. A lookup (`TryGetDatabase`) and a server handshake treat a name that
-    breaks the rule as not found (`GetRefusal`), since no such database can exist.
+  - <a id="interrupted-create"></a>**An interrupted create.** A declared build can
+    start over only when the directory contains nothing except a subset of the
+    database's three regular files. The journal and backup must be empty or absent.
+    The primary must be absent or at most two pages long, with every existing byte
+    after the header of page 1 zero. A verified slot in a shortened file rules out
+    restart. With both pages present, the highest generation a restart allows
+    depends on the model.
+
+    - Blob, Documents and Graph allow no verified slot (generation limit 0).
+      Generation 1 completes creation and open checkpoints before a session can commit.
+    - SQL and KeyValuePair allow generation 1. The header can verify even if the
+      second creation sync failed. Starting over writes both pages under a new
+      storage id before the model commits anything.
+
+    An ordinary open or create names both remedies, declaration and explicit
+    `DropDatabaseAsync` followed by `CreateDatabaseAsync`. For a declaration, open
+    signals absence to the builder and create rechecks the directory. A restart
+    removes the sidecars first and the primary last. Every subset it leaves after
+    an interruption still meets the rule. With surviving journal or backup bytes
+    and no data file, finish a known drop with `DropDatabaseAsync`, otherwise
+    preserve everything and restore the complete set from backup.
+
+    SQL and KeyValuePair resume a valid creation prefix in place only on a
+    declaration. Journal bytes or a third page establish that both creation
+    syncs succeeded under durable policies. `DatabaseCreation` checks both slots
+    and counts creation commits. The model checks its own records. A generation
+    above one proves that the creation checkpoint finished and rules out resumption.
+    The [file ownership rules](#file-ownership) govern
+    whether a restart may remove files.
 
   A case-variant directory made outside the engine (`Sales` for `sales`) is outside the contract:
   Linux ignores it, while Windows and macOS resolve the lower-case path to it, so an open finds it
@@ -536,6 +597,45 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     Documents and Blob named them `{engine}/{kind}`.
 
   Each model's PR runs its #1188, #1225 and #1226 suites in process and over the wire.
+
+### File ownership
+
+An engine holds the data file, journal and backup until the database closes or the process exits.
+An open by another engine or process fails immediately with `CK06008`, even during a declared build.
+Two engines can open different databases under one root. An explicit create of a complete database gives `CK03001`.
+Read-only opens for recovery checks can coexist. They exclude writers and writers exclude them.
+
+On Windows the engine uses `FileShare.Read`. Others can read the files if they share write access.
+On Unix the engine requests an exclusive `flock` with `FileShare.None`. A .NET reader of even one file
+counts as a user of the database, including `File.Copy`. The tools `cp` and `tar` take no such lock.
+There is no protection on Unix if the file system lacks `flock` or .NET file locking is disabled.
+A network file server can retain a lost machine's lock until its lease expires.
+
+Only `FileNotFoundException` and `DirectoryNotFoundException` indicate absence. On Windows an open must
+confirm a missing path because an attribute lookup can give the same answer behind a looping link.
+Create, open and drop refuse a failed lookup, a non-directory at the database path or an unresolved link
+with `CK06004`. Listing looks for a data file under each valid storage name. It skips entries without one,
+including files, links to files and dangling links. A failed lookup gives `CK06004`. All four operations leave
+the files in place for a retry on inspection failure. Drop closes the database first, so a refusal leaves it closed.
+
+A complete database can coexist with unrelated entries and open through a linked directory, journal or backup.
+A linked data file gives `CK06004`. A link has both `ReparsePoint` and a non-null `LinkTarget`.
+For a regular primary of at most two pages with empty or absent sidecars, the first look reads page 0 and,
+if needed, the body of page 1. It shares reading, writing and deletion. A conflict gives `CK06008`.
+Other read errors give no grounds for restart. An ordinary open needs only the directory listing to refuse
+an established database with a missing sidecar.
+
+Inspection of an incomplete set, restart and drop refuse linked directories, links inside them and non-file entries.
+On Windows the inspection lease reads with `FileShare.Read | FileShare.Delete`. On Unix it takes an exclusive
+lock and tests each file with the engine's own writer access and sharing. If the probe cannot prove exclusion,
+the engine releases the handles and classifies a fresh listing. Only automatic removal requires that proof.
+Without it, restart keeps all files and reports `CK06004`. After ruling out other users, the caller can use
+`DropDatabaseAsync` and then `CreateDatabaseAsync`. Resuming a creation relies on file locks.
+
+The engine rechecks the directory, lengths and [restart conditions](#interrupted-create) under the lease.
+If another creator finished, the complete database opens. Restart deletes the primary last. Explicit drop
+deletes it first and can proceed without locks. Directory removal is nonrecursive so a new entry survives.
+Failure to inspect or clear the directory safely gives `CK06004`.
 
 ## Why-this-not-that decisions
 
@@ -705,12 +805,11 @@ ordinary storage transaction contention is retried as busy.
   The opt-in internal record describes visits, after lane cleanup and before the root's
   `SettlePass` failure settlement. `PassThrew` means non-cancellation pass work threw; a database
   failure is recorded on its visit. Typed visit reasons distinguish interruption from cancellation. Due evidence retains
-  the closed flag and the storage due flags used by the model predicate, plus journal lengths
-  and size thresholds sampled there (lengths can change concurrently). SQL and KeyValuePair
-  short-circuit the catalog due check when data is due. An attempted due visit and a collected
+  the closed and due flags used by the model predicate, plus the sampled journal
+  length and threshold. An attempted due visit and a collected
   lane outcome are explicit; a statement's checkpoint header write is not worker progress.
   When a pass collects a detached checkpoint and finds no further work due, the visit keeps
-  the collected reason (`Completed` or `Deferred`). The due flags describe the recheck.
+  the collected reason (`Completed` or `Deferred`). The due flag describes the recheck.
   An idle visit with nothing to collect reports `NotDue`.
   Give-up requests and the database's sampled offline state are separate, because taking a
   database offline is queued. `_giveUpFaultPass` and its settlement policy are unchanged.
@@ -788,8 +887,8 @@ ordinary storage transaction contention is retried as busy.
   database and through the #1243 offline machinery instead of a process-wide panic:
   - *The failure window (owner decision 42 of 2026-10-07).* A database's failures are a streak
     in the worker base's failure record, from the first failed pass to the pass that finishes
-    its work; the record counts the streak's failed passes (several reports in one pass, one
-    per file set, count once) and times it from its first failed pass on the owning engine's
+    its work; the record counts the streak's failed passes (several reports in one
+    pass count once) and times it from its first failed pass on the owning engine's
     clock. When a checkpoint, page write-back, write-ahead flush or version-purge worker's
     streak on one database has lasted the engine's `WorkerFailureWindow` and spans at least its
     `WorkerFailureMinimumPasses` failed passes (engine options; `DatabaseEngine.DefaultWorkerFailureWindow`
@@ -797,10 +896,9 @@ ordinary storage transaction contention is retried as busy.
     `DefaultWorkerFailureMinimumPasses` = 3, at least one), the base asks the owning engine to
     give up on it (internal `DatabaseEngine.GiveUpOnDatabase`, then the leaf's
     `protected abstract TakeDatabaseOfflineCore`). The leaf finds the database in its
-    lock-free published snapshot, never waiting for its registry lock, and takes its data
+    lock-free published snapshot, never waiting for its registry lock, and takes its
     storage offline with `Storage.TakeOffline(StorageOfflineCause, string, Exception)`;
-    the storage's `OnOffline` hook takes a second file set offline and ends the database's
-    lock waits, exactly as after a failed fsync. The cause names the worker:
+    the storage's `OnOffline` hook ends the database's lock waits. The cause names the worker:
     `CheckpointFailures`, `PageWriteBackFailures`, `WriteAheadFlushFailures` or
     `VersionPurgeFailures`, and the storage's message names the worker instance, the passes and
     how long they lasted ("… on 3 passes in a row over 100 s, at least the engine's window of
@@ -863,19 +961,24 @@ ordinary storage transaction contention is retried as busy.
     server refuses only the failing database meanwhile ("A failing worker refuses its database
     alone", below).
   - *Journal admission (#1283).* The limit still defaults to 4x CheckpointJournalSize
-    (1 GiB at the default trigger, or with the trigger off). Each model attaches every data
-    and catalog interlock through ConfigureJournalAdmission after open-time provisioning and before publishing DatabaseInstance.
-    IsJournalAdmissionPaused folds pure live-state reads for health. Reaching half the limit
-    requests a checkpoint even with the size trigger off; while it is pending, new physical brackets wait for a successful checkpoint. Undo
-    and nested scopes drain; readers retain ordinary snapshot and locking rules. The root disables
+    (1 GiB at the default trigger, or with the trigger off). Before publishing a database,
+    each model calls `ConfigureJournalAdmission(database, journalSizeLimit, storage)`.
+    The database and the engine's weak-key registry share the storage's checkpoint interlock.
+    `IsJournalAdmissionPaused` reads its live pause state without starting a pause.
+    Reaching half the limit
+    requests a checkpoint even with the size trigger off. SQL statements wait for it before
+    starting a write bracket. They may keep model grants, a snapshot pin, the DDL metadata lease
+    and a script's apply lease. They release catalog locks and any publication gate before
+    waiting. Only the statement deadline reports CK04014 for this wait. LockTimeout bounds
+    individual lock waits. Undo and nested scopes drain. Readers retain ordinary snapshot
+    and locking rules. The root disables
     the backstop before server disposal or worker joins, then before individual database cleanup.
     Engine entry points reject new work while model operations and unpublished
     intent discard drain before storage disposal.
-    Its weak-key admission registry cannot retain failed unpublished instances and removes
-    closed databases rather than retaining their storages;
-    late registration during engine close has pausing disabled immediately. It also composes each
-    storage offline hook to wake paused
-    callers before forwarding its safety fence; undo can drain. Checkpoint
+    Closing a database removes its entry. Weak keys let the engine release unpublished
+    instances after a construction failure. Registration during engine close disables
+    pausing immediately. When admission is enabled, the interlock wraps the storage's
+    offline hook to wake paused callers before the model ends lock waits. Undo can drain. Checkpoint
     failures and page write-back failures count toward the existing offline window while paused too.
     Persistent failures take the database offline at the window; the two-failure journal-cap path
     remains for a single admitted bracket that crosses J. The offline transition wakes all parked
@@ -1161,10 +1264,10 @@ consumers deserve to catch that kind precisely rather than parse messages; on
 the wire both remain `ExecutionFailure` with a precise message).
 `DatabaseTransactionCommitUnconfirmedException` is the non-retryable outcome of a
 commit whose record was written but whose fsync failed: the work may have committed,
-so retrying it could apply it twice. `DatabaseOfflineException` (#1243) is what every
-operation gets after such a failure, or after any failed fsync of a database's journal
-or data files: the storage stopped writing (the storage's `StorageOfflineException`,
-`CK06002`, is its inner exception), and the database refuses everything until
+so retrying it could apply it twice. On a published database, `DatabaseOfflineException`
+(#1243) is what every later operation gets after such a failure, or after any failed
+fsync of the journal or data file. The storage stops writing. Its `StorageOfflineException`
+(`CK06002`) is the inner exception. The database refuses further operations until
 `DatabaseEngine.OpenDatabaseAsync` reopens it and recovery decides the unconfirmed
 commit — PostgreSQL's `PANIC` on a failed WAL fsync, scoped to one database instead of
 the process. Its diagnostic carries the model code in `Diagnostics[0].Code`, one of `CS04004`,
@@ -1176,11 +1279,11 @@ message names what failed from the storage's typed `StorageOfflineException.Caus
 `JournalSizeLimit` when the engine gave up on the database, owner decision 25: "its
 checkpoints kept failing and its engine gave up on it (…)"; the root words each cause itself,
 so callers tell the causes apart by the enum, never by the text). An
-operation that committed by itself (a self-committing statement such as SQL DDL that committed a
-durable bracket of its own, or any storage bracket whose commit record was written before the
-flush failed, `StorageOfflineException.CommitRecordWritten`) is never reported as refused,
-because its work can survive the reopen; one that committed nothing is refused (#1272: SQL
-records each durable self-commit per statement, so the classification is exact).
+operation on a published database that committed by itself (a self-committing statement such as
+SQL DDL that committed a durable bracket of its own, or a storage bracket whose commit record
+was written before the flush failed, `StorageOfflineException.CommitRecordWritten`) is
+reported as unconfirmed because its work can survive the reopen. An operation that committed
+nothing is refused. SQL records each durable self-commit per statement (#1272).
 `DatabaseTransactionCommitUnconfirmedException` has two factories, and every unconfirmed commit
 in every model goes through one of them, so its Diagnostics always carry the model's code
 (owner decision 24 of 2026-10-06, #1272): `Create(code, database, StorageOfflineException)` for
@@ -1252,9 +1355,8 @@ index stubs dispatch only through their internal test hook until a real maintena
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
-share one critical section. Provisional and published SQL/Key-Value data file sets keep the same
-lane identity; a published database waits for an outstanding provisional catalog flush before
-flushing that catalog itself. The provisional collection path also rechecks later registrations.
+share one critical section. Provisional and published storage share a flush lane in SQL and
+KeyValuePair. The provisional collection path rechecks later registrations.
 
 Disposal continues joining every lane before storage closes. Root event 36 names each database
 and worker kind still running, once per second while disposal waits. **Open owner question:
@@ -1327,7 +1429,7 @@ forwards, so keywords scope out-of-process tools only.
 | 9 | `DatabaseCreated` | Informational | — | `engineName`, `model`, `database`, `durationMilliseconds` | `CreateDatabaseAsync`, including SQL's collation overload through this same NVI; event 13 follows the same path, with no model-side duplicate writer |
 | 10 | `DatabaseOpened` | Informational | — | `engineName`, `model`, `database`, `waitedForClose`, `durationMilliseconds` | `OpenDatabaseAsync`, once per instance an open made: an open that returns the instance the leaf already held writes nothing, and concurrent first opens of a closed database, which share one instance, write it once |
 | 11 | `DatabaseDropped` | Informational | — | `engineName`, `model`, `database` | `DropDatabaseAsync` |
-| 12 | `DatabaseClosed` | Informational | — | `engineName`, `model`, `database` | `ForgetClosedDatabase`, which every first close reaches: a holder's, a drop's, a reopen's after the database went offline, the engine's disposal |
+| 12 | `DatabaseClosed` | Informational | — | `engineName`, `model`, `database` | `ForgetClosedDatabase`, which every first close reaches: a holder's, a drop's, a reopen's after the database went offline, the engine's disposal, or cleanup when the engine fails to publish the instance |
 | 13 | `DatabaseOperationFailed` | Error | — | `engineName`, `model`, `database`, `operation` (`Create`, `Open`, `Drop`), `exceptionType`, `exceptionMessage` | the three members above; never for a cancellation, nor for `DatabaseNotFoundException` on open, which a server's database resolution expects |
 | 14 | `WorkerPassStart` | Verbose | `Workers` | `workerName`, `workerKind`, `pass` | `DatabaseEngineWorker`, every pass |
 | 15 | `WorkerPassStop` | Verbose | `Workers` | `workerName`, `workerKind`, `pass`, `status` (`Success`; `Error` for a pass that threw, reported a failure or escaped; `Cancelled` for a pass the engine's stop cancelled, whether it threw the cancellation or saw the stop and returned, which `SettlePass` reads the same way), `durationMilliseconds` | the same pass, on every path, from a `finally` |
@@ -1354,7 +1456,7 @@ forwards, so keywords scope out-of-process tools only.
 | 36 | `WorkerLaneDisposalWaiting` | Warning | — | `workerName`, `workerKind`, `database`, `elapsedSeconds` | Once per second for each running lane while disposal joins it |
 
 `consecutiveFailures` counts failed passes of that database since owner decision 25: a pass that
-reports several failures of one database (one per file set) counts once, and the count is what
+reports several failures of one database counts once, and the count is what
 the engine's `WorkerFailureMinimumPasses` is compared with (owner decision 42; the window is
 timed, not counted, and is in the give-up's reason).
 
@@ -1561,25 +1663,31 @@ B-tree manager. Indexing DESIGN owns the physical rollback decision #1393 and pr
 ## Explicit server listeners
 
 Server creation snapshots the options, validates the timer and session limits, and refuses a
-missing listener with `CK08001`. To configure plain TCP, call Database.Tcp's `Listen(Uri)`.
-For TLS or another transport, supply a listener configured for it. The server owns the bind, drain,
-and terminal disposal of the listener. Multiple servers on the same host need distinct bind
+missing listener with `CK08001`. Call `server.Listen(endpoint)` for plain TCP or
+`server.Listen(endpoint, tlsOptions)` for TLS. For another transport, supply a compatible
+listener. The server binds, drains and disposes the listener. Multiple servers need distinct bind
 addresses. A duplicate bind reports `AddressAlreadyInUse`, and host startup rolls back the bind
 that succeeded.
 
-All five constructors call `DatabaseServerOptions.ValidateCommon` on the snapshot
-before resolving a null authenticator to `DatabaseAuthenticator.AllowAll`. A duplex
-listener exposes its configured address before binding, including through a connection
-layer. When that address is an `IPEndPoint`, `IPAddress.IsLoopback` determines whether
-the default is allowed. A wildcard or any other non-loopback IP without an explicit
-authenticator raises `DatabaseException` with [CK07103](ERROR-CODES.md#kernel).
-Non-IP endpoints retain the default. The snapshot keeps the original listener,
-so each server revalidates it immediately before binding in case the address changed.
+All five servers call `DatabaseServerOptions.ValidateCommon` at creation, immediately
+before binding and immediately after binding. The options snapshot retains the listener,
+whose address can change before bind. An inherited socket reveals its address only when
+the listener adopts it. The TLS layer forwards that address.
 
-`DatabaseServer.EndPoint` is null until the listener binds. Each model calls the protected,
-non-virtual `SetEndPoint` once after `BindAsync` succeeds and before accepting connections.
-Hosting can then read the actual address, including the port the OS assigned to a TCP listener
-configured with port zero. The setter rejects null and a second assignment. The address remains
+An unset authenticator selects `DatabaseAuthenticator.AllowAll` on IP loopback
+(`IPAddress.IsLoopback`) and on listeners without a network address (in-memory, named
+pipe, Unix domain socket). A non-loopback `IPEndPoint` or any `DnsEndPoint` requires
+an explicit authenticator. Otherwise the server refuses it with
+[CK07103](ERROR-CODES.md#kernel). A DNS name alone cannot establish loopback.
+
+After binding, `DatabaseServer.SetEndPoint` refuses a remaining `FileHandleEndPoint`
+with [CK07105](ERROR-CODES.md#kernel), even with an authenticator. Hand over a listening
+TCP or Unix domain socket. If an address check fails during startup, the server disposes
+the listener and stays stopped with a null `EndPoint`.
+
+The server records the bound address once, before accepting connections. Hosting can
+read `DatabaseServer.EndPoint` to find the port assigned to a TCP listener configured
+with port zero. The setter rejects null and a second assignment. The address remains
 available after the server stops.
 
 ## Shared server options and TCP composition (#1391, D7 B)
@@ -1591,19 +1699,9 @@ for shutdown. TerminalDrainLinger remains on the model leaves, default two secon
 still snapshots every value before validation and owns the transferred listener through stop.
 No public Database interface is added; the count remains five.
 
-Database.Tcp replaces Database.Sql.Tcp. Its root-namespace extension
-Listen<TOptions>(this TOptions options, Uri endpoint) where TOptions : DatabaseServerOptions
-returns that same concrete options instance. AddServer(configure) and AddServer(factory) retain
-their existing ownership rules. Engines still reference generic Connections, never the TCP
-integration. App.Database publicly carries Database.Tcp; Connections.Tcp stays runtime-private.
-Consumer source migrates its package reference and imports Assimalign.Cohesion.Database.
-
-Binding preserves the previous SQL helper: Uri.IdnHost, literal IPv4/IPv6, localhost -> IPv4
-loopback, wildcard -> Any; DNS names are refused synchronously with CK07101. Endpoint URIs
-must be absolute, have a host and explicit positive port, and have no user information, query or
-fragment. Port zero remains invalid for a resolved endpoint URI; transport-level ephemeral binds
-remain available through the generic listener option. The old Sql.Tcp design's port-zero claim
-was inconsistent with Uri.ThrowIfNotEndpoint and is not carried forward.
+Both [Database.Tcp listener methods](../../Assimalign.Cohesion.Database.Tcp/docs/DESIGN.md#listener-composition)
+return the same concrete options instance. The application selects plain TCP or TLS.
+The engine uses the generic connection contracts.
 
 Missing Listener, invalid MaxSessions and invalid timers report model, engine and the exact
 option as ParamName, with kernel resx codes CK08001, CK08002 and CK08003. Existing timer
@@ -1659,10 +1757,11 @@ failure's diagnostics and retains the failure as the cause. Shared Engine extens
 internal to each model assembly.
 
 All models attach CK03001 to duplicate logical database/storage creation and CK03002 to ordinary
-logical absence. SQL and KeyValuePair attach CK06004 to orphan-directory creation refusal and
-CK06005 to a missing physical data/catalog set. Existing coded interrupted-creation paths in
-Documents, Graph and Blob remain model-specific. Messages and pre-I/O/file-preservation behavior
-are unchanged. Code identities belong to the carrier, never a second message prefix. Protocol
+logical absence. Without a data file, SQL and KeyValuePair report CS03401 and CV06106
+respectively for an empty directory or only empty sidecars, CK06004 for sidecar
+bytes or foreign entries and CK06005 for a direct open of absent physical storage. Interrupted-creation paths in
+Documents, Graph and Blob remain model-specific. See [file ownership](#file-ownership)
+for CK06008 and the cleanup uses of CK06004. Code identities belong to the carrier, never a second message prefix. Protocol
 message kinds and layouts, SQLSTATEs, public interface count and on-disk formats do not change.
 Existing statement writers may now deliver these previously missing codes through their existing
 structured diagnostic and single-prefix paths; absence handshakes retain their existing mapping.
@@ -1688,9 +1787,8 @@ The shared abstract DatabaseServerOptions carries the concrete-first deviation m
 represents the five sealed model options. The release inventory, Database CI project matrix and
 solution entries name Database.Tcp. SDK smoke watches its source, and the Linux NativeAOT job
 publishes and runs its five-model handshake/Ping guard with compiler and trimming warnings refused.
-The installed-SDK acceptance fixture compiles without explicit model or transport references and
-serves KeyValuePair, Graph and Blob through the framework-public Listen(Uri) extension. Public
-signatures, option defaults, coded refusals, protocol layouts and storage formats remain unchanged.
+The SDK fixture uses only framework references. It serves KeyValuePair, Graph and Blob
+over plain TCP and Documents over TLS.
 
 ## Savepoint conformance assertions (#1726)
 

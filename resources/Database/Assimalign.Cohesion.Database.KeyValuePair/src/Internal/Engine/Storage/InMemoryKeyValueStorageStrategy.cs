@@ -1,13 +1,12 @@
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database;
-using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 
 /// <summary>
-/// In-memory storage strategy: each file set's data, journal and backup files are memory streams
+/// In-memory storage strategy: each database's data, journal and backup files are memory streams
 /// the strategy keeps for the engine's lifetime, so a closed database reopens with its data.
 /// Useful for unit testing and embedded scenarios.
 /// </summary>
@@ -29,25 +28,31 @@ internal sealed class InMemoryKeyValueStorageStrategy : KeyValueStorageStrategy
         _durability = durability;
     }
 
-    internal override bool RequiresRecovery(string databaseName, bool catalog)
-        => DatabaseRecoveryPreflight.Required(null, _files, databaseName, GetFileSet(catalog));
-
     /// <inheritdoc />
-    public override KeyValueStorage CreateStorage(string databaseName, bool catalog)
+    public override KeyValueStorage CreateStorage(string databaseName)
     {
-        // The data set comes first and claims the database, as a directory on disk does: any file
-        // set of the name, in any spelling, means the database exists.
-        if (!catalog && (_files.Exists(databaseName, DataFileSet) || _files.Exists(databaseName, DatabaseFileNames.CatalogFileSet)))
+        if (_files.Exists(databaseName, DataFileSet))
         {
             throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageStrategyCreateStorageDatabase, databaseName));
         }
 
-        if (!_files.TryCreate(databaseName, GetFileSet(catalog), out var data, out var journal, out var backup))
+        if (!_files.TryCreate(databaseName, DataFileSet, out var data, out var journal, out var backup))
         {
-            throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageStrategyCreateStorageDatabase2, GetLabel(databaseName, catalog)));
+            throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageStrategyCreateStorageDatabase2, databaseName));
         }
 
-        return KeyValueStorage.Create(data, journal, backup, GetLabel(databaseName, catalog), _durability);
+        try
+        {
+            return KeyValueStorage.Create(data, journal, backup, databaseName, _durability);
+        }
+        catch
+        {
+            _files.Drop(databaseName);
+            backup.Dispose();
+            journal.Dispose();
+            data.Dispose();
+            throw;
+        }
     }
 
     /// <inheritdoc />
@@ -55,16 +60,16 @@ internal sealed class InMemoryKeyValueStorageStrategy : KeyValueStorageStrategy
     /// The open-time checkpoint is deferred, as the file-based strategy defers it: the engine runs
     /// transaction-recovery analysis over the recovered journal first.
     /// </remarks>
-    public override KeyValueStorage OpenStorage(string databaseName, bool catalog, bool readOnly = false)
+    public override KeyValueStorage OpenStorage(string databaseName, bool resume = false)
     {
-        if (!_files.TryOpen(databaseName, GetFileSet(catalog), out var data, out var journal, out var backup, readOnly))
+        if (!_files.TryOpen(databaseName, DataFileSet, out var data, out var journal, out var backup))
         {
-            throw DatabaseException.CreateEngineFailure("CK06005", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageStrategyOpenStorageDatabase2, GetLabel(databaseName, catalog)));
+            throw DatabaseException.CreateEngineFailure("CK06005", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageStrategyOpenStorageDatabase2, databaseName));
         }
 
         try
         {
-            return KeyValueStorage.Open(data, journal, backup, checkpointOnOpen: false, readOnly ? null : _durability);
+            return OpenExisting(databaseName, data, journal, backup, _durability, resume);
         }
         catch
         {
@@ -79,7 +84,7 @@ internal sealed class InMemoryKeyValueStorageStrategy : KeyValueStorageStrategy
     public override void DropStorage(string databaseName) => _files.Drop(databaseName);
 
     /// <inheritdoc />
-    public override bool StorageExists(string databaseName, bool catalog) => _files.Exists(databaseName, GetFileSet(catalog));
+    public override bool StorageExists(string databaseName) => _files.Exists(databaseName, DataFileSet);
 
     internal override IEnumerable<DatabaseName> GetDatabaseNames()
     {

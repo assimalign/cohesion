@@ -6,8 +6,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Graph.Catalog;
 using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -30,7 +30,6 @@ public sealed class GraphParameterTests
         var property = await Should.ThrowAsync<DatabaseException>(async () =>
             await database.CreateNodeAsync(session, ["N"], parameters));
         property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-        Should.Throw<DatabaseException>(() => GraphPropertyType.Create("v", DatabaseType.Array)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
         Should.Throw<DatabaseException>(() => GraphFunctionType.Of<int?[]>()).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
 
         await session.ExecuteAsync("INSERT (:N {p:$v[0]})", parameters);
@@ -73,7 +72,8 @@ public sealed class GraphParameterTests
         (await RowsAsync(session, "RETURN $v", parameters)).Single()[0].ShouldBe(vector);
         var node = await database.CreateNodeAsync(session, ["Item"], parameters);
         node.Properties["v"].ShouldBe(vector);
-        GraphPropertyType.Create("v", DatabaseType.Vector).Type.ShouldBe(DatabaseType.Vector);
+        await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(:Item => {v :: VECTOR})}");
+        (await GraphStatements.CurrentAsync(session))!.Nodes.ShouldHaveSingleItem().Properties.ShouldHaveSingleItem().Type.ToString().ShouldBe("Vector");
         GraphFunctionType.Of<DatabaseVector>().ScalarType.ShouldBe(DatabaseType.Vector);
         (await RowsAsync(session, "MATCH (n:Item) RETURN n.v")).Single()[0].ShouldBe(vector);
         (await session.ExecuteAsync("INSERT (:After)")).AffectedCount.ShouldBe(1);
@@ -284,7 +284,7 @@ public sealed class GraphParameterTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Person {name: 'Ada'})", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Person", "by_name", "name", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)", CancellationToken.None);
         var parameters = new Dictionary<string, object?> { ["p"] = value };
 
         // Act / Assert
@@ -318,7 +318,7 @@ public sealed class GraphParameterTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Person {name: 'Ada'}), (:Person {name: 'Bob'})", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Person", "by_name", "name", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)", CancellationToken.None);
         var statement = GraphQueryRequest.FromGql(source).Statement;
 
         // Act / Assert
@@ -344,10 +344,8 @@ public sealed class GraphParameterTests
         await using var engine = GraphDatabaseEngine.Create("parameters", new());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        var schema = GraphSchema.Open(database, session);
-        var label = new GraphLabelMetadata(Guid.NewGuid(), "Typed");
-        await schema.SaveLabelAsync(label, CancellationToken.None);
-        await schema.SavePropertyKeyAsync(new(label.Id, "k", DatabaseType.Int32, true), CancellationToken.None);
+        await session.ExecuteAsync("CREATE CONSTRAINT property_type FOR (n:Typed) REQUIRE n.k IS :: INT32");
+        await session.ExecuteAsync("CREATE CONSTRAINT property_required FOR (n:Typed) REQUIRE n.k IS NOT NULL");
 
         // Act
         await session.ExecuteAsync("INSERT (:Typed {k: $int}), (:N {k: $decimal}), (:N {k: 42})",

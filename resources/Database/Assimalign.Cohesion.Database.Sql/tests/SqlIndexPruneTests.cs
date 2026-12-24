@@ -20,6 +20,58 @@ public sealed class SqlIndexPruneTests
     private readonly ITestOutputHelper _output;
     public SqlIndexPruneTests(ITestOutputHelper output) { _output = output; }
 
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Index prune: the coordinator pass prunes the published tree through the current manager (#1195)")]
+    public async Task RunVersionPurgePass_PublishedTree_ShouldPruneCurrentIndexManager()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("prune", QuietOptions());
+        var database = await engine.CreateDatabaseAsync("db");
+        var coordinator = database.Coordinator;
+        await using (var session = await database.CreateSessionAsync())
+        {
+            await session.ExecuteAsync("CREATE TABLE prune_probe(v BIGINT)");
+            await session.ExecuteAsync("CREATE INDEX prune_probe ON prune_probe(v)");
+        }
+        // Attach a probe handle to the published tree. The owning SQL directory
+        // must prune these same pages through its callback.
+        var registrations = database.Catalog.GetIndexRegistrations();
+        var indexes = BTreeIndexManager.Create(new BTreeIndexManagerOptions
+        {
+            Storage = database.DataStorage,
+            ExistingIndexes = registrations,
+            TransactionSource = _ => throw new InvalidOperationException("The probe uses explicit storage brackets."),
+        });
+        indexes.TryGetIndex(registrations.Single().ObjectId, "prune_probe", out var index).ShouldBeTrue();
+        var creator = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        await coordinator.CommitAsync(creator);
+        var deleter = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        await coordinator.CommitAsync(deleter);
+        using (var bracket = database.DataStorage.BeginTransaction())
+        {
+            await index.InsertVersionAsync(bracket, IndexKey.FromInt64(1), 42, creator.Sequence, deleter.Sequence);
+            bracket.Commit();
+        }
+        (await ExaminedAsync(coordinator, index)).ShouldBe(1);
+
+        // Act
+        coordinator.RunVersionPurgePass(CancellationToken.None).ShouldBeGreaterThanOrEqualTo(1);
+
+        // Assert
+        (await ExaminedAsync(coordinator, index)).ShouldBe(0);
+    }
+
+    private static async Task<long> ExaminedAsync(TransactionCoordinator coordinator, BTreeIndex index)
+    {
+        var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        try
+        {
+            await using var cursor = index.OpenCursor(reader, IndexKeyRange.All);
+            (await cursor.MoveNextAsync()).ShouldBeFalse();
+            return EntriesExamined(cursor);
+        }
+        finally { await coordinator.RollbackAsync(reader); }
+    }
+
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Index prune: the purge pass preserves an old snapshot then removes its dead index versions (#1195)")]
     [InlineData(false)]
     [InlineData(true)]

@@ -8,6 +8,8 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
+using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Graph.Storage.Tests;
@@ -61,12 +63,13 @@ public sealed partial class GraphStoreTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph.Storage] - Adjacency: direction and catalog identity preserve versions, rollback, delete and restart (#1532)")]
-    [InlineData(GraphIncidentDirection.Outgoing)]
-    [InlineData(GraphIncidentDirection.Incoming)]
-    [InlineData(GraphIncidentDirection.Both)]
-    public async Task GetIncidentAsync_MvccChanges_ShouldPreserveFilteredRangesAsync(GraphIncidentDirection direction)
+    [InlineData((int)GraphIncidentDirection.Outgoing)]
+    [InlineData((int)GraphIncidentDirection.Incoming)]
+    [InlineData((int)GraphIncidentDirection.Both)]
+    public async Task GetIncidentAsync_MvccChanges_ShouldPreserveFilteredRangesAsync(int directionValue)
     {
         // Arrange
+        var direction = (GraphIncidentDirection)directionValue;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var fixture = new Fixture();
         var seed = await fixture.Begin();

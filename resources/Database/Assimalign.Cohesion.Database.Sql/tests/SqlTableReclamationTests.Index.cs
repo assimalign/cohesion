@@ -65,7 +65,6 @@ public sealed partial class SqlTableReclamationTests
             treePages = database.DataStorage.GetOwnerIndexPages(owner).ToArray();
             treePages.Length.ShouldBeGreaterThan(32);
             database.Coordinator.Checkpoint(token);
-            database.CatalogStorage.Checkpoint();
             storage = storage.CaptureDurableImages();
         }
 
@@ -90,9 +89,15 @@ public sealed partial class SqlTableReclamationTests
             database.DataStorage.GetOwnerIndexPages(owner).ShouldBe(treePages);
             // Force uncommitted frees to the data file so recovery must also undo stolen pages.
             database.TableReclamation.BeforeBatchCommit = (_, _) => database.DataStorage.WriteBackDirtyPages(int.MaxValue);
-            database.TableReclamation.AfterBatch = (id, count) => commits.Add((recorder.Count - 1, id, count));
+            database.TableReclamation.AfterBatch = (id, count) =>
+            {
+                // Give each release its own durable image, including the short last batch.
+                database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
+                commits.Add((recorder.Count - 1, id, count));
+            };
             release.Set();
             await ReclamationWait.WaitDoneAsync(database, [owner], token);
+            database.DataStorage.EnsureCommitDurable(database.DataStorage.WriteAheadJournal.LastLsn);
             recorder.Dispose();
             engine.Workers.OfType<SqlVersionPurgeWorker>().Single().FailureCount.ShouldBe(0);
         }

@@ -128,9 +128,10 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
 
         try
         {
-            // The snapshot retains the listener, whose IP address can change before bind.
+            // The address can change before bind. An inherited socket reveals its address only after bind.
             _options.ValidateFor(_engine.Name);
             await _listener.BindAsync(cancellationToken).ConfigureAwait(false);
+            _options.ValidateFor(_engine.Name);
             SetEndPoint(_listener.EndPoint);
         }
         catch (Exception)

@@ -25,7 +25,7 @@ public sealed class KeyValueDatabaseEngineOptions
 
     /// <summary>
     /// Gets or sets how commits reach stable storage across every database this
-    /// engine opens. When unset, each storage file set selects
+    /// engine opens. When unset, each database selects
     /// <see cref="StorageCommitDurability.Synchronous"/> if its backing supports
     /// durable flushes, or <see cref="StorageCommitDurability.None"/> otherwise.
     /// Explicit synchronous or grouped durability requires durable backing and is
@@ -42,16 +42,15 @@ public sealed class KeyValueDatabaseEngineOptions
     public TimeSpan GroupCommitWindow { get; set; } = TimeSpan.FromMilliseconds(5);
 
     /// <summary>
-    /// Gets or sets the checkpoint time backstop: the longest a file set (data or catalog) whose
-    /// journal received records waits for a checkpoint, which durably flushes its pages and
-    /// truncates its journal. Defaults to 5 minutes, PostgreSQL's <c>checkpoint_timeout</c>;
-    /// under load <see cref="CheckpointJournalSize"/> triggers checkpoints first. An idle file set
-    /// is not checkpointed by time.
+    /// Gets or sets the longest a database with new journal records waits for a checkpoint.
+    /// A checkpoint flushes the database's pages and truncates its journal. The default is
+    /// 5 minutes. Under load <see cref="CheckpointJournalSize"/> can trigger a checkpoint
+    /// sooner. An idle database is not checkpointed by time.
     /// </summary>
     public TimeSpan CheckpointInterval { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// Gets or sets the journal size, in bytes, that triggers a checkpoint of a file set:
+    /// Gets or sets the journal size, in bytes, that triggers a database checkpoint,
     /// 256 MiB by default, zero to rely on <see cref="CheckpointInterval"/> alone. It bounds the
     /// journal's disk use and the work a recovery replays. Must not be negative.
     /// </summary>
@@ -113,13 +112,13 @@ public sealed class KeyValueDatabaseEngineOptions
     public long JournalSizeLimit { get; set; }
 
     /// <summary>
-    /// Gets or sets the buffer pool capacity of each database's data file set, in bytes: a whole
-    /// number of 8 KiB pages, at least 1 MiB. Defaults to 32 MiB (4,096 pages). The catalog file
-    /// set keeps a fixed 1 MiB pool.
+    /// Gets or sets each database's buffer pool capacity in bytes. The pool holds entries,
+    /// index pages and catalog records. Use a whole number of 8 KiB pages, at least 1 MiB.
+    /// Defaults to 32 MiB (4,096 pages).
     /// </summary>
     /// <remarks>
     /// The pool allocates its page buffers as pages are first loaded, so a database costs up to
-    /// this much memory, plus the 1 MiB catalog pool and about 160 bytes of bookkeeping per
+    /// this much memory plus about 160 bytes of bookkeeping per
     /// resident page (0.6 MiB at 4,096 pages), once it touched that many pages (#1254).
     /// </remarks>
     public long BufferPoolCapacity { get; set; } = 32L * 1024 * 1024;
@@ -132,7 +131,7 @@ public sealed class KeyValueDatabaseEngineOptions
 
     /// <summary>
     /// Gets or sets the maximum number of dirty pages the page write-back worker
-    /// writes per pass, per storage file set.
+    /// writes per pass for each database.
     /// </summary>
     public int PageWriteBackBatchSize { get; set; } = 16;
 
@@ -173,6 +172,8 @@ public sealed class KeyValueDatabaseEngineOptions
     /// When <see cref="StorageStrategy"/> is null and <see cref="RootPath"/> is provided,
     /// a file-based strategy is used automatically. When both are null, an in-memory
     /// strategy is used.
+    /// While this engine has a database open on disk, another engine or process that tries
+    /// to open it gets CK06008. The claim ends when the database closes or the process exits.
     /// </remarks>
     public FileSystemPath? RootPath { get; set; }
 

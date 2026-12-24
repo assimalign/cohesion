@@ -89,7 +89,7 @@ internal sealed partial class SqlPlanExecutor
     private bool CanPipelineSelectRetention(SqlPlan? input = null)
         => !_definitions.ForceSelectRetentionBasePath // Differential tests use the unchanged collectors.
             && RecursiveState is null // Recursive scratch retains its existing ownership and charges.
-            && CanPipelineSource // Only proven INSERT sources use the SELECT pipeline.
+            && CanPipelineSource
             && SqlWindowMemory.For(_metrics) is null // A window's owner keeps its existing charges.
             // A JSON_TABLE cursor already owns a grant across each yield. Its
             // consumer can charge the same ledger as other streaming functions.
@@ -455,7 +455,7 @@ internal sealed partial class SqlPlanExecutor
                             try
                             {
                                 RetainSelectRow(ref seenBytes, output, overhead: 64);
-                                if (!IsInsertOutput(projections)) { RetainSelectRow(ref retainedBytes, output); }
+                                RetainSelectRow(ref retainedBytes, output);
                                 seen.Add(output); rows.Add(output);
                             }
                             catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode && spillOwner?.Database.Engine.TempSpace is not null)
@@ -486,7 +486,7 @@ internal sealed partial class SqlPlanExecutor
                 return spill.FinishDistinct(projections, limit, offset, cancellationToken);
             }
             _definitions.ObserveSelectRetention?.Invoke("distinct", true, rows.Count);
-            return FinishOutput(projections, ApplyRowWindow(rows, limit, offset));
+            return MaterializeProjected(projections, ApplyRowWindow(rows, limit, offset));
         }
         catch (Exception failure) { spillFailure = failure; throw; }
         finally { ReleaseSelectMemory(ref retainedBytes); ReleaseSelectMemory(ref seenBytes); spill?.Dispose(spillFailure); }
@@ -495,7 +495,7 @@ internal sealed partial class SqlPlanExecutor
     // As in grouped consumption, stack-guard failures wait for the base input drain.
     // Cancellation, OOM and statement memory refusal still abort immediately.
     private static bool CanDeferRetentionFailure(Exception failure)
-        => failure is not (OperationCanceledException or OutOfMemoryException)
+        => failure is not (OperationCanceledException or OutOfMemoryException or SqlDefinitionChangedException)
             && (failure is not SqlExecutionException sql || sql.Diagnostics[0].Code != SqlExecutionException.StatementMemoryBudgetCode);
 
     private IAsyncEnumerable<object?[]> EnumerateRetentionJoinRowsAsync(SqlJoinPlan plan, SqlStatementContext statement,
@@ -548,7 +548,7 @@ internal sealed partial class SqlPlanExecutor
             ExceptionDispatchInfo? distinctFailure = null;
             _definitions.ObserveSelectRetention?.Invoke("join-matches", true, 0);
             if (seen is not null) { _definitions.ObserveSelectRetention?.Invoke("distinct", true, 0); }
-            if (remaining == 0 && HasStreamingFunction(plan)) { return FinishOutput(plan.Projections, []); }
+            if (remaining == 0 && HasStreamingFunction(plan)) { return MaterializeProjected(plan.Projections, []); }
             await foreach (var source in EnumerateRetentionJoinRowsAsync(plan, statement, sharedColumns, derived,
                 evaluator, cancellationToken, spillOwner).ConfigureAwait(false))
             {
@@ -572,7 +572,7 @@ internal sealed partial class SqlPlanExecutor
                                     if (!seen.Contains(output))
                                     {
                                         RetainSelectRow(ref seenBytes, output, overhead: 64);
-                                        if (!IsInsertOutput(plan.Projections)) { RetainSelectRow(ref retainedBytes, output); }
+                                        RetainSelectRow(ref retainedBytes, output);
                                         seen.Add(output); rows.Add(output);
                                     }
                                 }
@@ -586,8 +586,7 @@ internal sealed partial class SqlPlanExecutor
                         {
                             if (hashInput is null)
                             {
-                                if (IsInsertOutput(plan.Projections)) { rows.Add(output); }
-                                else if (collection is SqlOutputSpool outputSpool) { outputSpool.Append(output, cancellationToken); }
+                                if (collection is SqlOutputSpool outputSpool) { outputSpool.Append(output, cancellationToken); }
                                 else
                                 {
                                     try { RetainSelectRow(ref retainedBytes, output); rows.Add(output); }
@@ -651,7 +650,7 @@ internal sealed partial class SqlPlanExecutor
                 var input = new HashGroupInput(((DatabaseResultSet)MaterializeProjected(plan.Projections, [])).Columns, spooled);
                 retainedBytes.Spool = null; return input;
             }
-            return FinishOutput(plan.Projections, rows);
+            return MaterializeProjected(plan.Projections, rows);
         }
         catch (Exception failure) { SqlOutputSpool.Release(ref retainedBytes, failure); if (hashInput is not null) { SqlStagedSortSource.Release(ref retainedBytes, failure); } throw; }
         finally

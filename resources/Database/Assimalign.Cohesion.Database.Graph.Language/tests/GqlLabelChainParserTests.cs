@@ -7,6 +7,8 @@ using System.Threading;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Language;
+
 namespace Assimalign.Cohesion.Database.Graph.Language.Tests;
 
 /// <summary>
@@ -184,7 +186,8 @@ public sealed class GqlLabelChainParserTests
         string nested = string.Concat(Enumerable.Repeat(open, depth)) + (template.Contains("WHERE {0}", StringComparison.Ordinal) ? "n.x = 1" : "A") +
             string.Concat(Enumerable.Repeat(close, depth));
         string gql = string.Format(System.Globalization.CultureInfo.InvariantCulture, template, nested);
-        var parser = new GqlQueryParser();
+        // Admit all 100,000 levels to exercise the small thread's stack guard.
+        var parser = new GqlQueryParser(new QueryParserOptions { ParseMemoryLimit = 256L * 1024 * 1024 });
 
         // Act
         var (deep, next) = OnThread(512 * 1024, () => (

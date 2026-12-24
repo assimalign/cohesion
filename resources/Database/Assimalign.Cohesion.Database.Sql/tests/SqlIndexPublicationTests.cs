@@ -9,7 +9,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
@@ -89,7 +88,7 @@ public sealed class SqlIndexPublicationTests
         await VerifyRegistrationCrashPointsAsync("DROP TABLE a", 2);
         await VerifyRegistrationCrashPointsAsync("rewrite", 4);
 
-        // Arrange: both trees publish before checkpointing their file sets.
+        // Arrange: both trees publish before checkpointing the database.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var storage = new CrashCaptureSqlStorageStrategy();
         await using var engine = await Builder(storage).BuildAsync(timeout.Token);
@@ -103,7 +102,6 @@ public sealed class SqlIndexPublicationTests
 
         // Act: checkpointing cannot republish the in-memory index directory.
         database.Coordinator.Checkpoint();
-        database.CatalogStorage.Checkpoint();
         var crash = storage.CaptureDurableImages();
 
         // Assert
@@ -183,9 +181,10 @@ public sealed class SqlIndexPublicationTests
             database.TableReclamation.RunBatch(timeout.Token);
             database.DataStorage.GetOwnerIndexPageCount(retiredOwner).ShouldBeGreaterThan(0);
             var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, timeout.Token);
+            ulong owner = await database.Catalog.ReserveIndexTreeOwnerAsync(table.ObjectId, timeout.Token);
             await database.Coordinator.ApplyStatementAsync(transaction, async bracket =>
             {
-                var tree = await database.IndexManager.CreateIndexAsync(transaction, table.ObjectId,
+                var tree = await database.IndexManager.CreateIndexAsync(transaction, table.ObjectId, owner,
                     new IndexDefinition("W", IndexKind.BTree, IsUnique: true), timeout.Token);
                 using var rows = database.DataStorage.GetUnitIterator(table.ObjectId);
                 rows.MoveNext().ShouldBeTrue();
@@ -262,7 +261,6 @@ public sealed class SqlIndexPublicationTests
         database.TableReclamation.RunBatch(cancellationToken);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.Coordinator.Checkpoint();
-        database.CatalogStorage.Checkpoint();
     }
 
     private static async Task VerifyRegistrationCrashPointsAsync(string operation, int expectedCount)
@@ -280,7 +278,6 @@ public sealed class SqlIndexPublicationTests
             await session.ExecuteAsync($"INSERT INTO {table} VALUES (1, 2)", cancellationToken: token);
         }
         database.Coordinator.Checkpoint(token);
-        database.CatalogStorage.Checkpoint();
         var before = database.Catalog.GetIndexRegistrations();
         before.Count.ShouldBe(4);
         database.Catalog.TryGetTable("dbo", "a", out var original).ShouldBeTrue();
@@ -349,7 +346,7 @@ public sealed class SqlIndexPublicationTests
     private static Dictionary<long, (PageId Page, int Slot)> RegistrationRecords(SqlDatabase database)
     {
         var records = new Dictionary<long, (PageId, int)>();
-        using var iterator = database.CatalogStorage.GetUnitIterator();
+        using var iterator = SqlTestCatalog.Scan(database);
         while (iterator.MoveNext())
         {
             var unit = iterator.Current;
@@ -384,8 +381,9 @@ public sealed class SqlIndexPublicationTests
     private static async Task BuildTreeAsync(SqlDatabase database, SqlCatalogIndex index, CancellationToken cancellationToken)
     {
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        ulong owner = await database.Catalog.ReserveIndexTreeOwnerAsync(index.TableObjectId, cancellationToken);
         await database.Coordinator.ApplyStatementAsync(transaction, async _ =>
-            await database.IndexManager.CreateIndexAsync(transaction, index.TableObjectId,
+            await database.IndexManager.CreateIndexAsync(transaction, index.TableObjectId, owner,
                 new IndexDefinition(index.Name, IndexKind.BTree, index.IsUnique), cancellationToken),
             durable: true, cancellationToken);
         await database.Coordinator.CommitAsync(transaction, cancellationToken);

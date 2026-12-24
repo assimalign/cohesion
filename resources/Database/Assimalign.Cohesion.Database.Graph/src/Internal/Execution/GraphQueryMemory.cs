@@ -19,6 +19,8 @@ internal sealed class GraphQueryMemory
     private Dictionary<object, (int References, ContainerShape Shape, long Bytes)>? _values;
     private Stack<object?>? _pending;
     private List<object>? _journal;
+    private HashSet<object>? _parameterSnapshots;
+
     internal GraphQueryMemory(long limit, GraphQueryMemoryPool? pool = null)
     {
         Limit = limit;
@@ -83,6 +85,8 @@ internal sealed class GraphQueryMemory
         }
     }
 
+    internal void Bind(GraphParameters? parameters) => _parameterSnapshots = parameters?.Snapshots;
+
     internal void RetainValue(object? value, CancellationToken token)
     {
         var buffers = _buffers ??= _pool?.RentBuffers() ?? new();
@@ -124,8 +128,12 @@ internal sealed class GraphQueryMemory
                 // owner-map bookkeeping; containers keep the conservative combined grant.
                 long bytes = (current is ValueType && !ReferenceEquals(current, value) ? 48 : 96) + GraphValueMemory.Shallow(current);
                 Add(bytes);
-                values.Add(current, (1, ContainerShape.Unknown, bytes));
+                // The first operator to keep a parameter also acquires a statement reference.
+                // Journal both increments so cancellation partway through the children undoes both.
+                bool parameter = _parameterSnapshots?.Contains(current) == true;
+                values.Add(current, (parameter ? 2 : 1, ContainerShape.Unknown, bytes));
                 journal.Add(current);
+                if (parameter) { journal.Add(current); }
                 GraphValueMemory.PushChildren(current, pending, token, visit);
             }
         }
@@ -149,17 +157,22 @@ internal sealed class GraphQueryMemory
     {
         var values = _values!;
         var pending = _pending!;
+        var visit = CallContainerTestHook;
         pending.Push(value);
         while (pending.TryPop(out var current))
         {
             if (current is null) { continue; }
             if (!GraphValueMemory.IsTracked(current))
-            { Release(GraphValueMemory.Shallow(current)); GraphValueMemory.PushChildren(current, pending); continue; }
+            {
+                Release(GraphValueMemory.Shallow(current));
+                GraphValueMemory.PushChildren(current, pending, visit: visit, action: "release");
+                continue;
+            }
             var retained = values[current];
             if (retained.References > 1) { values[current] = (retained.References - 1, retained.Shape, retained.Bytes); continue; }
             values.Remove(current);
             Release(retained.Bytes);
-            GraphValueMemory.PushChildren(current, pending);
+            GraphValueMemory.PushChildren(current, pending, visit: visit, action: "release");
         }
     }
 
@@ -192,7 +205,16 @@ internal sealed class GraphQueryMemory
     {
         Release(bytes);
         ActiveLeases--;
-        if (ActiveLeases == 0 && RetainedBytes == 0)
+        if (ActiveLeases != 0) { return; }
+        if (_parameterSnapshots is { } snapshots)
+        {
+            _parameterSnapshots = null;
+            foreach (var parameter in snapshots)
+            {
+                if (_values?.ContainsKey(parameter) == true) { ReleaseValue(parameter); }
+            }
+        }
+        if (RetainedBytes == 0)
         {
             // LastStatementMetrics preserves totals, never the workspaces those totals describe.
             _values = null; _pending = null; _journal = null;

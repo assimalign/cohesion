@@ -318,10 +318,8 @@ public sealed partial class SqlSortSpillConformanceTests
         Statements(engine.TempSpace!).ShouldBeEmpty();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Removing a session preserves provisioning identity (#1789)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task WithoutSession_JoinFix2Provisioning_ShouldKeepNames(bool checkpoint)
+    [Fact(DisplayName = "Cohesion Test [Sql] - Removing a session preserves provisioning identity (#1789)")]
+    public async Task WithoutSession_JoinFix2Provisioning_ShouldKeepNames()
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("context", new());
@@ -331,15 +329,14 @@ public sealed partial class SqlSortSpillConformanceTests
         try
         {
             var context = new SqlStatementContext(transaction, database.Coordinator, "schema", "db",
-                metadataLockTimeout: TimeSpan.FromSeconds(17), checkpointCopy: checkpoint);
+                metadataLockTimeout: TimeSpan.FromSeconds(17));
             var attached = context.WithSession(session);
             // Act
             var stripped = attached.WithoutSession();
             // Assert
             stripped.Session.ShouldBeNull(); attached.Session.ShouldBeSameAs(session);
             stripped.ProvisioningSchema.ShouldBe("schema"); stripped.DatabaseName.ShouldBe("db");
-            stripped.MetadataLockTimeout.ShouldBe(TimeSpan.FromSeconds(17)); stripped.CheckpointCopy.ShouldBe(checkpoint);
-            if (checkpoint) { stripped.CopyCheckpointBytes.ShouldBe(context.CopyCheckpointBytes); }
+            stripped.MetadataLockTimeout.ShouldBe(TimeSpan.FromSeconds(17));
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }

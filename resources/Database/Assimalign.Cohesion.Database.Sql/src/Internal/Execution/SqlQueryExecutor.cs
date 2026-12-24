@@ -10,9 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Types.Internal;
@@ -97,14 +95,14 @@ internal sealed partial class SqlQueryExecutor
             if (copy.Query is null) { return ExecuteCopyAsync(copy, statement, destination, cancellationToken); }
         }
         var definitions = session?.CurrentTransaction?.ReplacementDefinitions ?? _definitions;
-        if (request.Statement.SqlExpression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression or SqlCopyToExpression)
+        if (request.Statement.SqlExpression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression or SqlCopyToExpression or SqlCreateTableAsExpression)
         { definitions = definitions.ForStatement(); }
         var functions = definitions.CaptureFunctions(out var valueSpillMode);
         BeforePlan?.Invoke(request);
         SqlPlanCache.Key key = default;
         SqlPlanCache.Binding? binding = null;
         if (cache is not null && request.Statement.SqlExpression is SqlSelectExpression select &&
-            cache.TryKey(select, parameters, _catalog, functions, statement, out key))
+            cache.TryKey(select, parameters, _catalog, functions, statement, out key) && definitions.RetiredImage is null)
         {
             if (cache.Find(key, _catalog) is { } entry && _catalog.BindingGeneration == key.Generation)
             {
@@ -176,14 +174,14 @@ internal sealed partial class SqlQueryExecutor
             if (!hit) { cache.Publish(key, _catalog, (SqlSelectExpression)expression, bound, plan); }
             cache.Planned?.Invoke(plan, hit);
         }
-        return sequenceUsage is not null ? ExecuteSequencesAsync(executor, plan, statement, session, cancellationToken, sequenceUsage, expression.CommandType is not (SqlQueryCommandType.Create or SqlQueryCommandType.Alter or SqlQueryCommandType.Drop or SqlQueryCommandType.Truncate), expression.Location)
+        return sequenceUsage is not null ? ExecuteSequencesAsync(executor, plan, statement, session, cancellationToken, sequenceUsage, expression.Location)
             : executor.ExecuteRootAsync(plan, statement, cancellationToken, session, expression.Location);
     }
 
     internal async Task<DatabaseResult> ExecuteSequencesAsync(SqlPlanExecutor executor, SqlPlan plan, SqlStatementContext statement,
-        SqlDatabaseSession? session, CancellationToken cancellationToken, SqlSequenceUsage? usage = null, bool waitForAdmission = true, Location? rootLocation = null)
+        SqlDatabaseSession? session, CancellationToken cancellationToken, SqlSequenceUsage? usage = null, Location? rootLocation = null)
     {
-        using var sequences = await SqlSequenceExecution.OpenAsync(_catalog, statement, session?.SequenceState ?? new SqlSequenceSessionState(), cancellationToken, usage ?? plan.SequenceUsage, waitForAdmission && statement.ProvisioningSchema is null).ConfigureAwait(false);
+        using var sequences = await SqlSequenceExecution.OpenAsync(_catalog, statement, session?.SequenceState ?? new SqlSequenceSessionState(), cancellationToken, usage ?? plan.SequenceUsage).ConfigureAwait(false);
         sequences.Enter();
         return await executor.ExecuteRootAsync(plan, statement, cancellationToken, session, rootLocation).ConfigureAwait(false);
     }

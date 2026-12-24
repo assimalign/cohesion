@@ -14,9 +14,9 @@ EngineRootPermissionsTightened, reports the absolute path and old/new octal mode
 
 Engine data includes lower-case storage-name directories holding any model's data file:
 sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-name directory or
-one holding only interrupted file sets is also recognized: those five sets' .dat/.log/.bak files,
-catalog.dat/catalog.log/catalog.bak and sql.create. The default .cohesion-temp directory is
-recognized by name; this model has no configurable temp directory.
+one holding only interrupted file sets is also recognized. For this model those files are
+keyvalue.dat, keyvalue.log and keyvalue.bak. The shared engine design lists all recognized names.
+The default .cohesion-temp directory is recognized by name. This model has no configurable temp directory.
 .DS_Store files are recognized. Other root entries, including reparse points, are foreign.
 
 A foreign entry refuses construction with DatabaseException and structured CK06007. The message
@@ -75,40 +75,44 @@ waits with the switch on and the peak stays at or below J; without the switch th
 Writers' wait counts and total pause duration per episode are diagnostics; no duration decides
 a test. Transactions DESIGN records the lock order, events and exact counters. No format change.
 
-Both catalog mutators refuse a pause immediately while retaining _sync, preserving their
-validated metadata. The checkpointer performs no catalog metadata read or registration re-export. Bootstrap durably
-persists the sole primary registration before database publication; BTreeIndex root IDs stay
-fixed through splits (Indexing/src/BTreeIndex.cs:132 and BTreeIndexManager.cs:27). The existing
-disposal-time registration backstop remains.
+Catalog writers wait for admission without holding the catalog monitor. Bootstrap runs before
+the size trigger is armed. Closing the coordinator ends the pause before the database saves any
+changed registration. The checkpointer never reads the catalog or exports registrations. The
+B-tree keeps its root page id through splits, so a normal close finds the bootstrap registration
+intact and skips the write.
 
 ## Refused opens preserve every file (#1744)
 
-The catalog preflight checks the entry-space marker before opening even a read-only data view,
-then validates every primary-index registration against its recovered root. When preflight is
-needed, both sets pass their storage header and journal-frame gates before either opens for writing.
-A refusal preserves data, journals, backups, catalog files and sidecars byte for byte, including
-committed and uncommitted crash records. Acceptance discards the probe, opens the original files
-and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
-its journal before the gate reads it. No format version or diagnostic identity changes.
-The journal-only pre-scan stops at the first full image of an existing page above zero and delegates to the recovered probe; only the no-image path runs full analysis. When that analysis finds no applicable page records (in both sets), the engine skips the full recovered
-probe. The writable open defers checkpointing, physical recovery has no writes, and all format
-gates precede logical scrub/checkpoint. Otherwise the recovered probe remains read-only, is
-asserted read-only at the strategy boundary, and is disposed before writable handles open.
-The probe reports no Storage lifecycle events, page-read counts or gauge changes. A corrupt page still emits PageChecksumFailed (Error): the probe refuses the open, so no writable replay can double-count that corruption. Its frame codec and analysis come from Storage's JournalFormat shared-source module. The Storage DESIGN records the
-source-shared journal analysis, common replay rules, retained-byte bound and gate inventory.
+The engine returns a cached online instance without touching its files. After the
+creation check the strategy [opens the three files](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership) once.
+When replay may change pages, a header may describe
+a creation in progress, or a declaration requests completion, the strategy first borrows the
+streams through read-only wrappers. Storage builds a recovered view on those wrappers.
+`KeyValueCreation.Validate` checks the catalog marker, bootstrap state, statistics, primary
+registration and tree format against that view. Disposing the view leaves the three handles with the strategy.
+An established database that needs neither replay nor creation checks skips this extra pass.
+
+The writable open defers checkpointing. It loads the reserved catalog chain and runs these
+checks before attaching the primary tree. A format refusal preserves the data, journal and
+backup byte for byte, including committed and uncommitted crash records. The probe reports no
+Storage lifecycle events, page-read counts or gauge changes. A corrupt page still emits
+`PageChecksumFailed`. Storage's design describes journal analysis and read-only replay.
 
 ## Checkpoint bracket attribution (#1283, EN-C1)
 
-Catalog writes now enter their file set's TransactionCheckpointInterlock, shared with the catalog
-checkpointer. The catalog monitor precedes that independent gate and storage/page latches;
-checkpoint bodies never acquire the data apply gate. Deferred catalog checkpoints run at the
-writer's lease disposal under the catalog monitor, so readers wait for its flush and fsync.
-Releases pull the size-only due predicate too, so the catalog services the existing deferral
-before the next admission without waiting for the checkpoint worker's first attempt. Statements retain
-the data coordinator's interlock. The four-writer load asserts the exact journal high-water mark
-and complete deferral attribution, with rates used only as diagnostics. Forced append barriers
-cover both the format-record and index-registration writes: each attributes KeyValuePairCatalog,
-services the request on scope exit, and leaves the independent data checkpoint available.
+Catalog writers take the `_writer` semaphore, then the database's
+`TransactionCheckpointInterlock` (the statement apply gate), then storage and page latches.
+`KeyValueCatalog.CommitRecord` appends the raw `KeyValuePairCatalog` bracket's commit
+and samples the journal LSN while holding the gate. The writer releases the lease, which
+can run a deferred checkpoint, then calls `EnsureCommitDurable` outside the gate.
+Synchronous writes wait for the flush. Grouped writes wait for the flusher and can flush
+inline if the group window expires. None requires no durable flush. A failure after
+append fences the storage so another writer cannot reuse an uncertain record location.
+
+Only then does the writer take `_sync` to publish the value and its location together. It
+releases the monitor before returning the writer permit. Readers take only `_sync` and see
+the published snapshot throughout the wait. Statements and checkpoints never take the writer
+permit. No gate acquisition, checkpoint or durability wait holds the catalog monitor.
 
 ## Named savepoint integration (#1726, XT-4)
 
@@ -149,8 +153,8 @@ cross-model matrix and the existing reader, lock, cancellation and lifecycle sui
 The existing record-space and BTreeRecordVersionIndex adapters already cover every
 transactional key/value effect. Their stable latch equality composes with marker lookup.
 Replacement tombstones, newly created primary postings and uniqueness key locks undo through
-the same shared reverse ledger, leaving pre-marker mappings and CAS stamps intact. Key-space
-catalog DDL retains its existing independent transaction posture; no syntax is added here.
+the same shared reverse ledger, leaving pre-marker mappings and CAS stamps intact.
+Catalog writes commit independently of entry transactions.
 
 Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
 format changes. Named controls and language/session admission are provided by XT-4. The engine tests
@@ -181,9 +185,8 @@ index stubs dispatch only through their internal test hook until a real maintena
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
-share one critical section. Provisional and published SQL/Key-Value data file sets keep the same
-lane identity; a published database waits for an outstanding provisional catalog flush before
-flushing that catalog itself. The provisional collection path also rechecks later registrations.
+share one critical section. Provisional and published storage use the same flush lane.
+The provisional collection path also rechecks later registrations.
 
 Disposal continues joining every lane before storage closes. Root event 36 names each database
 and worker kind still running, once per second while disposal waits. **Open owner question:
@@ -240,17 +243,29 @@ Key-value command and materialized row results return a non-null Diagnostics col
 empty when there is nothing to report (#1264). Supplied command diagnostics remain intact.
 `KeyValueCatalogException` is a sealed public exception leaf (#1264).
 
+## Create and open failures
+
+Under the [shared failure rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#create-and-open-failures),
+a failed file, storage or index operation raises `DatabaseException` with `CV06105`. The message
+names the operation to retry once the condition is resolved. If storage goes offline, create
+reports the same storage failure and open raises `DatabaseOfflineException` with `CV06102`.
+This holds whether or not a commit record was written.
+
+A coded catalog refusal keeps its diagnostic, including `CV06105` for malformed metadata.
+
+Any failure during recovery takes the storage offline before disposal. This preserves the
+journal for the next open. If the engine cannot take the storage offline, it leaves it open.
+
 ## Wrapped child failures and abort evidence (#1364)
 
 Otherwise unclassified `StorageException` subclasses and ordinary I/O, including wrapped
 and aggregate causes, use `CV06105`. Offline and format refusals retain their specific codes.
 Attached-index damage leads with `CK06003` and retains `CK06102` and `CV06105`;
 other index failures use `CV06105`. Begin, command, commit and rollback share classification.
-Create and open also code child failures before publication. Known format refusals retain their
-authored messages, source diagnostics and inner causes. A failed command aborts an explicit
-transaction after releasing admission. If that abort also fails, the exact coded exception
-remains primary, including its corruption type; the model EventSource records the cleanup
-failure as `TransactionCleanupFailed`. Transaction refusals retain their own code. Real
+A failed command aborts an explicit transaction after releasing admission. If that abort
+also fails, the exact coded exception remains primary, including its corruption type.
+The model EventSource records the cleanup failure as `TransactionCleanupFailed`.
+Transaction refusals retain their own code. Real
 device-read regressions cover slot, journal and storage-transaction failures through both
 wrapper shapes. A failed deferred-undo notification proves an abort cannot replace the read
 diagnosis or its exception type.
@@ -263,11 +278,22 @@ diagnosis or its exception type.
 
 ## Model component boundaries
 
-Catalog, Storage and the empty Security satellite projects are consolidated into Assimalign.Cohesion.Database.KeyValuePair. Public Catalog and Storage types keep their existing namespaces and live under src/Catalog and src/Storage; their assembly identity is now Assimalign.Cohesion.Database.KeyValuePair. Internal component types live under src/Internal/Catalog and src/Internal/Storage and declare Assimalign.Cohesion.Database.KeyValuePair.Internal.
+Catalog and Storage are components of `Assimalign.Cohesion.Database.KeyValuePair`.
+The catalog exposes only `KeyValueCatalogException`, in `src/Exceptions/` under the
+model namespace. The engine keeps its catalog in `src/Internal/Catalog/` and
+its storage in `src/Internal/Storage/`. Both are internal and use
+`Assimalign.Cohesion.Database.KeyValuePair.Internal`.
 
-Engine-owned storage strategies, row/entry codecs and catalog-aware persistence glue live in src/Internal/Engine/Storage; the architecture test enforces strategy placement there. TransactionRecordSpace implementations and physical location-packing helpers belong to the Storage layer (src/Internal/Storage, or nested within a public Storage type); adapter placement is also enforced. This refines the original fold folder map without changing namespaces, members or behavior.
+Engine-owned storage strategies, entry codecs and bootstrap validation live in
+`src/Internal/Engine/Storage`. The Storage layer owns `TransactionRecordSpace` implementations
+and physical location helpers in `src/Internal/Storage/`. The architecture test enforces strategy and adapter placement.
 
-The dependency direction remains engine → Catalog → Storage → shared kernel. Storage-folder types must reference neither Catalog-folder nor engine types; Catalog-folder types must reference no engine types. The build exports the actual compiler inputs, and this model's architecture test recompiles them with Roslyn and checks resolved type/member symbols by their declaring source folders, including partial and generated types. Referenced types also pass a per-layer containing-assembly allowlist seeded from the retired satellite csprojs at a64426436: Storage permits shared Storage, Transactions, Indexing and the actual BCL reference pack; Catalog additionally permits the area root and Types. Engine code is unrestricted. See the area README for the common placement and assembly rules. Build-generated resource accessors and assembly metadata are shared infrastructure, outside the three layers. No new shipped-assembly visibility grant, wire or disk format, diagnostic code, or behavior is introduced.
+The dependency direction is engine → catalog → storage → shared kernel. Storage cannot
+reference the catalog or the engine. The catalog cannot reference the engine. The architecture
+test uses Roslyn to resolve references against the compiler inputs, including partial and
+generated types. It checks source folders and the assembly rules in the
+[area README](../../README.md). Generated resource accessors and assembly metadata are
+shared infrastructure.
 
 
 The key-value engine (area architecture:
@@ -299,7 +325,7 @@ Compose kernel pieces, never re-implement them — and compose them in a
 | Catalog | schemas/tables/columns/indexes | registrations + format marker only |
 
 Both engines share, unchanged: the storage substrate (slotted pages, per-owner
-chains, WAL v2, recovery), the MVCC discipline (16-byte writer/deleter stamp
+chains, WAL, recovery), the MVCC discipline (16-byte writer/deleter stamp
 prefix, snapshot visibility, first-updater-wins latest-state checks, logical
 rollback via the version-store ledger, open-time recovery scrub), the B+Tree
 (MVCC-stamped entries, latest-state uniqueness under hashed-key locks), the
@@ -342,28 +368,14 @@ and explicit-transaction cases are regression guards, not proof of that session 
   binary component). Entries live in the key space's per-object page chain
   (owner id 1), so a full scan of the database touches only entry pages. The
   key is stored in the record (not only in the index) so recovery scrubs and
-  integrity checks are self-describing. The entry-space format version is
-  catalog-persisted and gated at open (below); there is no upgrade machinery.
-- **Entry-space format 5.** The catalog marker covers entry records, the
-  primary index and the [statistics record](#database-statistics).
-  The engine writes the marker before registering the primary tree and checks
-  it before opening the data set for writes. Only a new catalog with no marker
-  and no registered primary tree may be initialized. A different version or a
-  missing marker on a registered tree reports `CV06107`.
-  **Behind the marker, the index manager checks the tree itself.** It reads
-  the root page's B-tree page format when the instance attaches the
-  registration, and a tree the marker does not describe is refused with
-  `DatabaseException` "Database 'x' cannot be opened. CK06101: Index … uses
-  B-tree page format 2, but this engine supports only format 3 …", the index
-  manager's `IndexFormatException` as its inner exception. Clean and crashed
-  databases are left byte-identical by either refusal: catalog and tree checks precede all writes,
-  using Storage's recovered read-only views when replay is needed (#1744). There is no upgrade path (owner decision of 2026-10-02; #1152).
-  **Below both, each file set has its own storage format (#1251):** the storage refuses
-  a data or catalog file set in another storage format with `StorageFormatException`
-  (`CK06001`) before its journal is read, and the engine names the database and the
-  file set: `DatabaseException` "Database 'x' cannot be opened: its catalog file set
-  'x/catalog' was refused. CK06001: …" (or its data file set 'x'), the files left
-  byte-identical (`KeyValueEngineLifecycleTests`).
+  integrity checks are self-describing.
+- **Entry-space format 5.** The catalog marker covers entries, the primary tree
+  and the [statistics record](#database-statistics). Bootstrap writes the marker before
+  registering the tree. An unsupported version or an absent marker on a registered tree
+  reports `CV06107`. Indexing checks the root's B-tree page format and reports `CK06101`
+  on mismatch. Storage checks the file header before reading the journal and reports
+  `CK06001` for a storage format mismatch. The engine names the database in each refusal.
+  The [open checks](#refused-opens-preserve-every-file-1744) precede recovery writes.
   With entries ordered by location, a PUT's tombstone of the key's previous
   version descends to it instead of walking the key's dead versions; the unique
   insert prunes safely dead entries during its single cached descent (#1195, #1239).
@@ -574,6 +586,16 @@ gauge but contributes no begin, commit or rollback rate and emits no Verbose ker
 events, including during disposal. Read-only pins append no lifecycle records (#1280).
 Statement-snapshot registration without kernel contexts remains a follow-up.
 
+## Parse memory limit
+
+Before splitting the command, the parser counts the same white-space-delimited words as
+`String.Split`. Each word costs two strings for the word and a temporary parameter name,
+plus two references for the split array and bound arguments. A one-character word costs
+64 bytes. Longer words cost less per character, so the scan can be skipped when even
+64 bytes per character fits. Exceeding 64 MiB gives `CV05005`. Argument count has no separate
+limit. The decoder checks that the frame has room for both lengths of every parameter
+before reserving its dictionary.
+
 ## Typed execution and the wire command grammar
 
 Keys and values are binary. Scalar functions accept `byte[]` and compatible
@@ -626,12 +648,9 @@ transaction: catalog publications are self-committing, separate from entry MVCC.
 An already returned result retains its capture. The executor receives only its
 session's database catalog and name; no selector can address another database.
 
-The catalog snapshot belongs to the catalog package. The executor obtains a
-`KeyValueCatalogSnapshot` from the sealed catalog's instance method
-`KeyValueCatalog.CaptureSnapshot()` (until phase 4 of the concrete-types plan, a
-`public static` bridge over the catalog interface). The snapshot is a sealed class
-with an internal constructor; it owns no storage handle and requires no disposal.
-The command executor returns the ordinary wire result shape:
+The executor obtains an internal `KeyValueCatalogSnapshot` from
+`KeyValueCatalog.CaptureSnapshot()`. The snapshot owns no storage handle and
+requires no disposal. The executor returns the ordinary wire result shape.
 
 ```mermaid
 flowchart LR
@@ -639,7 +658,7 @@ flowchart LR
     Entry --> Parser["KeyValueCommandParser"]
     Parser --> Session["KeyValueDatabaseSession.ExecuteAsync: typed public NVI"]
     Session --> Executor["KeyValueOperationExecutor"]
-    Executor --> Snapshot["KeyValuePair.Catalog snapshot"]
+    Executor --> Snapshot["KeyValueCatalogSnapshot"]
 ```
 
 `KEYSPACES` is read-only. Both supported mutation verbs reject the reserved
@@ -675,7 +694,7 @@ under Snapshot isolation. Like key-space discovery, this observation refreshes
 each time. Ordinary entry reads retain their transaction isolation. All totals
 are per database.
 
-**On disk.** The first data page of the data file set belongs to owner zero.
+**On disk.** The first Data page belongs to owner zero.
 Bootstrap places a single fixed 32-byte record at page 1, slot 0 in the primary
 root's durable bracket. The first 16 bytes are zero writer and deleter stamps.
 They keep the record permanently outside version reclamation. The two remaining
@@ -730,8 +749,7 @@ no lock is held across callbacks or transport I/O. Soft stop permits the gracefu
 retains that notice after authentication, even before the ready loop begins.
 Capacity refusals follow the same rule without creating a session. They enter the rejection
 registry before I/O, and Stop joins them after joining the accept loop. Every resource release is
-attempted even when an earlier disposal fails. This Database-side close rule unblocks #1087;
-Connections.Tcp's transport disposal contract remains #1086.
+attempted even when an earlier disposal fails.
 
 TerminalDrainLinger defaults to two seconds and begins after output completion, including for
 capacity refusals. It bounds only the peer-close wait; ShutdownDrainTimeout remains the outer
@@ -820,11 +838,8 @@ while opening.
 
 The same five-worker inventory as the SQL engine, spawned at creation on
 engine-owned threads, quiesced on dispose (engines are data machines; R10):
-group-commit WAL flusher (signal-driven), paced page write-back, checkpointer
-(both file sets; data set through the coordinator so truncating checkpoint
-records carry in-flight sequences; re-exports index registrations when they
-changed — a backstop, since the B+Tree keeps its root page fixed through splits,
-#1159),
+group-commit WAL flusher (signal-driven), paced page write-back, coordinated checkpointer
+(so truncating checkpoints carry in-flight sequences),
 **version purge — live** (the KV MVCC binding is real from the first cut, so the
 purge duty is real: aborted-undo retries + reclamation below the minimum
 snapshot floor, followed by bounded B-tree dead-entry pruning under the apply
@@ -841,8 +856,8 @@ to `MaintenanceInterval`, records a failure for its database with no backoff of 
 coordinator paces the retries, so one database's failing undo delays no other's), clears it once
 a pass leaves that database no undo deferred, and keeps running. Both skip an offline database.
 
-**A worker failure never ends a worker (#1268).** Every worker catches per database and per
-file set: a failed checkpoint, page write-back or group flush of one database is reported
+**A worker failure never ends a worker (#1268).** Every worker catches per database.
+A failed checkpoint, page write-back or group flush of one database is reported
 (`DatabaseEngineWorker.ReportFailure`, the worker's `Fault`), the pass goes on to the next
 database, and later passes skip that database for `DatabaseEngineWorker.FailureBackoff` (one
 second, PostgreSQL's error sleep, `src/backend/postmaster/checkpointer.c:286-346`,
@@ -880,15 +895,13 @@ ten-second checkpoint check, `CheckPointThreshold.java:40`, measured on the engi
 the first failed pass, so every worker gives up about that long after its first failure: about
 100 s for a failing checkpoint, page write-back or write-ahead flush, about 101 s for a version purge's
 full pass and about 102 s for a deferred undo, where the count took about 100 and 92 minutes;
-the root `DESIGN.md`, "Why time, not a count";
-a pass that fails both file sets counts once), the root worker base asks the engine to give up on
-it, and `KeyValueDatabaseEngine.TakeDatabaseOfflineCore` takes the data file set offline with the
+the root `DESIGN.md`, "Why time, not a count"), the root worker base asks the engine to give
+up on it, and `KeyValueDatabaseEngine.TakeDatabaseOfflineCore` takes the storage offline with the
 `StorageOfflineCause` that names the worker (`CheckpointFailures` and its siblings). A second checkpoint in a row
-that fails while one of the database's journals holds `JournalSizeLimit` bytes (an engine option; zero, the
-default, means four times `CheckpointJournalSize`, 1 GiB at its default) takes it offline with
+that fails while the database's journal holds `JournalSizeLimit` bytes (an engine option, zero by
+default, meaning four times `CheckpointJournalSize`, 1 GiB at its default) takes it offline with
 `JournalSizeLimit`; one failure of a journal that reached the cap with no failure at all (#1283)
-is retried like any other. Either way the database goes offline through the #1243 machinery:
-the catalog file set follows through the data set's hook, every operation is refused with
+is retried like any other. Once offline, every operation is refused with
 `CV06102`, its lock waits end, nothing more is written to it, and the engine lists it in
 `OfflineDatabases` until `OpenDatabaseAsync` reopens it (a hosted engine's application reopens it
 with backoff, owner decision 22). The engine takes it offline on a thread-pool thread, never the worker's,
@@ -921,12 +934,10 @@ OpenDatabases retains offline open instances and excludes closing ones.
 instance) stays registered only until its close ends. The close then tells the engine
 (`KeyValueDatabaseEngine.ForgetClosedDatabaseCore`, through the root's shared
 `DatabaseRegistry.Forget`), which stops tracking it, so a later `OpenDatabaseAsync` opens it again
-from its file sets: a new instance with every committed entry. An in-memory database reopens with
-its entries too: `InMemoryKeyValueStorageStrategy` keeps both file sets' streams until the
-engine's disposal releases them (`DatabaseMemoryFiles`, `InMemoryKeyValueStorageStrategy.Release`),
-and the open copies the closed streams' bytes and runs the same
-recovery over them without the open's checkpoint (#1272); before #1272 an in-memory reopen got
-empty storage. While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
+from its files as a new instance with every committed entry. In memory,
+`InMemoryKeyValueStorageStrategy` retains the three streams in `DatabaseMemoryFiles`
+until engine disposal. Reopening copies the closed streams and runs recovery over the copies.
+While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
 and `GetDatabasesAsync` wait for the close and reopen the database. A create of its name is refused
 as existing, and a drop or the engine's disposal waits for the close, so nothing reuses the files
 under it. Before decision 33 `OpenDatabaseAsync`,
@@ -945,10 +956,9 @@ other registry operations until it ends, and a drop's token is not observed mean
 For the window between the close and the forget the workers skip the database:
 `KeyValueDatabase.IsClosed` reads the base's disposed flag, `KeyValueDatabaseEngine.IsOpen` is
 false for it, and the version-purge worker skips it in its pass and in its trigger wait, as do
-the flush and write-back workers, which visit databases here (both file sets each). The
-checkpointer skips it through the model's `IsCheckpointDue`, which is false for a closed
+the flush and write-back workers. The checkpointer skips it through the model's `IsCheckpointDue`, which is false for a closed
 database (the pass is the engines' shared one, and its `IsOpen` check covers only a checkpoint
-that raced the close). A close that was not idle leaves the data journal untruncated: when its
+that raced the close). A close that was not idle leaves the journal untruncated: when its
 retry of a deferred undo still fails, the close keeps that writer in flight (#1226), so the closed
 data set stays due for a checkpoint it refuses. Before the skips, the version-purge worker failed
 on the closed database's disposed coordinator every pass (24 failed passes in half a second at
@@ -980,13 +990,9 @@ checkpointer's failure ends and the engine runs again (before the checkpointer's
 
 ## Storage operations (#1243, #1254, #1226)
 
-**A failed fsync takes the database offline (#1243).** When a durable flush of either file
-set fails, the storage goes offline (`Database.Storage` DESIGN.md, "A failed durable flush
-takes the storage offline") and the other file set goes offline in the same moment: each
-storage's `OnOffline` hook calls the other's `TakeOffline` before the failing call returns (until
-the #1243 review it followed only when something next read the database's offline state, and
-the workers could write the other set in between), so no file of the database changes after the
-failure — PostgreSQL's `PANIC` on a failed WAL fsync
+**A failed fsync takes the database offline (#1243).** A failure to flush the journal or
+data durably takes the storage offline. The `OnOffline` callback abandons lock waits.
+The database accepts no further writes, following PostgreSQL's `PANIC` on a failed WAL fsync
 (`issue_xlog_fsync`, `src/backend/access/transam/xlog.c:9877-9937`; the commit critical
 section in `RecordTransactionCommit`, `src/backend/access/transam/xact.c:1470-1583`; and
 `data_sync_retry` off, `src/backend/storage/file/fd.c:3966-3987`), without stopping the process.
@@ -997,34 +1003,25 @@ is refused with `DatabaseOfflineException`, code
 `CV06102`, carrying the storage's `StorageOfflineException`. `KeyValueDatabaseServer` answers a
 command on an existing session, and a handshake for the database, with `Unavailable` and the
 coded message. The workers skip the database, and closing its sessions writes nothing. A
-storage bracket whose commit record was written before its flush failed is reported as
-unconfirmed, never refused (`StorageOfflineException.CommitRecordWritten`). The engine stays
+command whose storage bracket wrote a commit record before its flush failed is reported as
+unconfirmed (`StorageOfflineException.CommitRecordWritten`). The engine stays
 `Running`; `KeyValueDatabaseEngine.OfflineDatabases` names the database, and `Database.Hosting`
 reports the application unhealthy while it is listed. A header slot write that fails takes the
 database offline the same way (#1268): no header write may run again in that process, so no
 checkpoint could truncate the journal, and a database that kept accepting commits would grow it
 without bound; the refusal's message names "a write of the file header".
 `KeyValueDatabaseEngine.OpenDatabaseAsync(name)` disposes the offline instance without writing
-and reopens the file sets; recovery keeps the unconfirmed commit if its record's bytes reached
-the media, and aborts every transaction that was open. `KeyValueStorageOperationsTests` covers
-it with a fault-injecting strategy over durable in-memory handles, running every worker's pass
-before any session operation and reopening with and without the unconfirmed record's bytes; the
-test strategy can now reopen a database it created, which the old one could not. Two more tests
-fail one file set's journal fsync — the data set's on a commit, the catalog set's at its
-checkpoint — and check, with no engine call in between, that the other set is already offline
-and that a pass of every worker leaves its files unchanged.
+and reopens the database. Recovery keeps the unconfirmed commit if its record reached the
+media and aborts every transaction still open. `KeyValueStorageOperationsTests` exercises
+the worker passes and reopens with and without the unconfirmed record's bytes.
 
-**Buffer pool and checkpoint options (#1254).** `BufferPoolCapacity` (32 MiB per data file set;
-whole 8 KiB pages, at least 1 MiB), `CheckpointJournalSize` (256 MiB; zero for time only; not
-negative) and `CheckpointInterval` (5 minutes, was 30 seconds); `Create` validates all three and
-`KeyValueDatabaseEngineBuilder` carries them. The catalog file set keeps a 128-page (1 MiB) pool
-(`KeyValueDatabaseEngine.CatalogBufferPoolPages`), so an open database costs up to about 34 MiB of
-pool memory once it has touched that many pages, plus, in memory, its data and its journal (up to
-the checkpoint size, briefly twice that while the buffer doubles past it). The reasoning is in
-`Database.Storage` DESIGN.md ("Capacity", "Checkpoint triggers"). The checkpoint worker never
-waits for a statement: one holding a database's apply gate runs that database's checkpoint as it
-ends (`TransactionCoordinator.TryCheckpoint`), so a long command in one database cannot stop the
-other databases' checkpoints.
+**Buffer pool and checkpoint options (#1254).** Each database has one pool.
+`BufferPoolCapacity` defaults to 32 MiB in whole 8 KiB pages, with a 1 MiB minimum.
+`CheckpointJournalSize` defaults to 256 MiB and `CheckpointInterval` to five minutes.
+A zero size disables the ordinary size trigger. `PageWriteBackBatchSize` limits each
+paced visit to 16 pages by default. These settings cover entries, statistics, catalog and
+tree pages together. The checkpoint worker defers a checkpoint to the holder of a busy
+apply gate, so a long statement in one database cannot stall checkpoints in others.
 
 Persistent storage refusals (#1277) are reported once through the worker's per-database
 failure path after at least three refused attempts spanning FailureBackoff on the engine clock
@@ -1057,111 +1054,104 @@ database's own retry, a `FailureBackoff` after the failure, not the next `Mainte
 (owner decision 46), so a full pass that keeps failing gives up at about 101 s, like the other
 workers.
 
-## Two file sets per database
+## One storage per database
 
-The data set (entries + primary index pages — index pages ride the data storage's
-transactional page surface, no separate index file) and the catalog set
-(registrations + format marker), both via the internal `KeyValueStorageStrategy`
-base — file-backed under `RootPath`, in-memory otherwise, the SQL strategy pattern.
-The strategy is `internal abstract` since the concrete-types plan's phase 4 (D9):
-no shipped code outside this assembly supplied one, so the public interface and the
-public option property went, and this assembly's durability and fault-injecting
-test strategies derive through its test-only grant.
+`KeyValueStorage` owns the database's data file, write-ahead journal and backup.
+Every page shares one buffer pool, checkpoint and recovery boundary. The internal
+`KeyValueStorageStrategy` supplies file-backed or in-memory streams.
 
 ### Names and files (#1392)
 
-Every strategy maps a database's name through the area's one shared function,
-`DatabaseFileNames` (root design, "A database's name maps to its files through one
-shared function"). On disk a database is one directory under `RootPath`, named for
-the invariant lower case of its name:
+`DatabaseFileNames` maps all spellings of a name to one invariant lower-case directory
+under `RootPath`. For example, creating `Sales` gives this file tree.
 
 ```
 <RootPath>/
-└── sales/             database created as "Sales", "sales" or "SALES"
-    ├── keyvalue.dat   data file set
+└── sales/
+    ├── keyvalue.dat
     ├── keyvalue.log
-    ├── keyvalue.bak
-    ├── catalog.dat    catalog file set
-    ├── catalog.log
-    └── catalog.bak
+    └── keyvalue.bak
 ```
 
-- **Every spelling is one database.** Before #1392 `FileSystemKeyValueStorageStrategy`
-  built `<RootPath>/<name>/<name>.dat` from the spelling it was given, so on Linux the
-  declaration of `SALES` did not find a database an earlier build created as `sales`
-  and created a second, empty one: Ubuntu CI failed
-  `KeyValueEngineDeclarationTests.BuildAsync_DeclaredDatabaseExists_ShouldOpenItWithItsData`
-  exactly so. Create, open, drop, declarations and existence checks now all reach the
-  same directory, and a create of `SALES` after `sales` is refused as existing whether
-  `sales` is open or not.
-- **The catalog is a file set, not a name.** A strategy member takes the database
-  name and a `catalog` flag. The catalog used to be the storage named
-  `<name>.catalog`, so a database named `sales.catalog` was the catalog of `sales`;
-  now it is `catalog.*` inside the database's own directory, and a drop deletes the
-  directory, both sets at once. An open whose data set exists without a catalog set
-  is refused with `CV06106` before either set is opened (#1238). Following Documents,
-  file-system data of at most one page means creation stopped before both initial
-  pages were flushed: the remedy is `DropDatabaseAsync`, then `CreateDatabaseAsync`.
-  Longer data with no catalog requires preserving storage and restoring the complete
-  backup. Messages name the data set and catalog without file-system-specific names,
-  including for in-memory storage. Surviving files remain byte-identical and no
-  replacement catalog is created. An existing catalog is decoded once, validated
-  before data recovery, and passed into the internal database constructor.
-  Create still creates both sets. A directory without the data set, which an
-  interrupted create or drop leaves, is no database: an open does not find it, a
-  create refuses it with a message that names the remedy (a stale catalog set must
-  never meet a new data set), and a drop deletes it.
-- **The reported name.** A created database reports the name its create used; an
-  opened one reports the spelling its data set's storage header kept from the create
-  (`DatabaseFileNames.GetOpenedName`), whatever spelling opened or declared it. The
-  catalog set's header is labeled `<name>/catalog`.
-- **In memory** the engine's `DatabaseMemoryFiles` keys each set by the database's
-  storage name and the set, with the same rules.
+Create, open, drop, declarations and existence checks use that same mapping.
+`DatabaseFileNames.GetOpenedName` reports the spelling preserved in the storage header.
+In memory, `DatabaseMemoryFiles` retains one stream triple under the storage name.
+`KeyValueDatabaseNameTests` checks the exact directory and file names on disk.
 
-`KeyValueDatabaseNameTests` pins each case in memory and on disk, asserting the exact
-directory and file names it leaves with ordinal comparison, so the tests prove the
-mapping on Windows, whose file system folds case, as on Linux.
-The primary index bootstraps at database creation inside a durably-committed
-bracket (the self-committing DDL posture), then persists the format marker and
-then its registration as catalog self-commits — in that order, so a registered
-primary index always carries the marker of the engine that built it; a crash
-between tree build and registration leaves only an orphaned root page (safe
-leak), repaired by re-bootstrapping on the next open.
+### Page ownership
+
+| Owner | Pages | Allocation |
+|---|---|---|
+| 0 | Data page 1, slot 0 only | Fixed statistics record with two zero stamps and two 64-bit totals |
+| 1 | Data pages for key/value versions | Fixed implicit key space |
+| `1UL << 63` | Data pages for the format marker and registrations | Reserved outside the signed storage sequence range |
+| Positive signed sequence above 1 | Index pages | `ReserveTransactionSequence` at primary build |
+
+### Bootstrap and publication
+
+The following pipeline shows the steps before the database admits a session.
+Synchronous and Grouped make each commit durable before the next step. None drains
+writes without promising survival of a power loss.
+
+```mermaid
+flowchart TD
+    Start["Empty page 1"] --> Header["Generation 1 header"]
+    Header --> Tree["Statistics and primary tree in one durable apply"]
+    Tree --> End["Logical commit"]
+    End --> Marker["Entry-space marker commit"]
+    Marker --> Registration["Primary registration commit"]
+    Registration --> Checkpoint["Coordinated checkpoint"]
+    Checkpoint --> Ready["Publish the database"]
+```
+
+Storage writes the empty page of owner 0 before the generation 1 header. The engine
+makes the storage visible to the group flusher before the first durable apply. A statement
+initializes statistics and creates the unique primary tree. Its durable apply and
+logical commit precede two self-committing catalog writes, first the format marker
+and then the registration. The coordinator checkpoints only after the tree, marker,
+registration and statistics are present. A valid later header generation proves
+completion. If one slot read fails, the failure reaches the caller unless the other
+slot proves completion. Storage flushes the pages and header before truncating the journal. A stop
+between that header and the checkpoint frame leaves a completed database. After the
+checkpoint, the engine arms the size triggers and makes the database visible to
+sessions and maintenance workers.
+
+Until the first record reaches the journal, the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create)
+applies: an ordinary open or an undeclared create reports `CV06106`, and a declaration
+starts over with a new storage id. Once the journal has bytes or the data file a third
+page, an ordinary open still refuses, and a declaration revalidates the recovered
+generation-one image before continuing.
+Resuming, like opening, relies on the file system enforcing file locks even where the
+engine cannot prove they work, and only automatic deletion requires proof of exclusive access.
+The first slot must still describe the initial two pages with zero sequence and LSN
+floors. The journal must carry no checkpoint. A statistics record requires a commit,
+the marker at least three commits and the registration at least four. A partially
+written second slot also requires the registration. Page 1 may be empty before any
+other page is allocated. Once statistics exist their totals must be zero. The only
+other allocated pages allowed are index pages with a valid tree owner and catalog
+pages. Entry pages rule out resumption.
+
+Recovery frees unregistered trees before building a missing primary. It reuses a valid
+registration, so retry cannot create a second live tree. For a completed header,
+open refuses a missing registration or a page count beyond the physical data file with `CV06104`.
 
 ## Error model
 
-Storage I/O failures (StorageIOException or IOException) are DatabaseException with an Error
-diagnostic CV06105 (#1364); corruption keeps DatabaseCorruptionException / CK06003.
+Storage I/O failures, including denied access, raise `DatabaseException` with `CV06105`.
+Corruption raises `DatabaseCorruptionException` with `CK06003`.
 Aborted-transaction refusals keep their own structured diagnostic and the original coded cause.
 The documented SQLSTATE mappings are 58030 for I/O and XX001 for corruption; no new carrier
 member is introduced. These failures abort an explicit transaction, retain the coded cause,
 and require rollback before further statements. In autocommit the next statement can run.
 The wire returns ExecutionFailure and preserves the session. Offline/unconfirmed commit
-classification retains its existing precedence and outcome. Open failures in either the data
-or catalog file set carry the I/O code, release opened resources and permit a later retry.
+classification retains its existing precedence and outcome.
 
 This follows PostgreSQL's ERROR corruption report in src/backend/storage/buffer/bufmgr.c:8866-8868,
 and its report/transaction-abort/session-loop path in src/backend/tcop/postgres.c:4612,4629.
 The implementation uses static type checks and the existing transaction abort mechanism.
 
-
-Storage corruption is `CK06003` (#1160). The engine translates a
-`StorageCorruptionException` into `DatabaseCorruptionException`, retaining the storage
-cause and page id, naming the database and page, and advising restoration from a verified
-backup. Its structured diagnostic crosses the existing wire execution-failure path; a
-failed read never becomes an absent row, document, node, key or blob. Legitimate slot
-reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 5
-reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
-
-Corruption translation searches coded inner exceptions and every aggregate branch with
-`StorageCorruptionException.Find`; an existing `DatabaseCorruptionException` is retained.
-This applies to read/statement and transaction failures as well as synchronous and deferred
-create/open failures. A refused open retains any existing model diagnostics in addition to the
-outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
-(`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph sends the cause diagnostics after
-the transaction diagnostic. Source offsets belong only to the original failed statement.
+The [root corruption rules](../../Assimalign.Cohesion.Database/docs/DESIGN.md#storage-corruption-1160)
+preserve the original cause and page context. A reclaimed slot reads as absent.
 
 `DatabaseException` (area root) for misuse and model errors;
 `DatabaseNotFoundException` for an open request whose storage does not exist;
@@ -1219,11 +1209,17 @@ is the contract for subsequent models. The instance's thin
 for a missing statement bracket; Indexing's `BTreeRecordVersionIndex` binds the
 primary index to the shared undo ledger without a reverse dependency.
 
-Recovery ordering is unchanged: re-attach the primary index, analyze and scrub
-records, scrub the index with the same classification, then complete the
-deferred checkpoint before ensuring the primary index exists. The coordinator
-retains the same journal append/checkpoint gate, statement apply gate, and
-snapshot-based safe prune bound as the extracted copies.
+Open attaches the primary tree, analyzes the journal and scrubs records. If the aborted
+set is nonempty, the attached tree purges the same writers. An earlier checkpoint could
+discard evidence needed to classify those writers.
+
+On an established database, the registration, root and statistics have already passed
+validation. `CompleteRecovery` can checkpoint once both purges succeed. Open then enables
+the size trigger and reclaims abandoned trees. A long sweep honors pending, size and
+interval checkpoint requests between batches. During a declared bootstrap retry the
+sweep must leave the initial header intact until the primary and both catalog records
+are complete. In either case, journal admission, worker checkpoints and write-back
+start only after the database is ready.
 
 ## Non-goals (current cut)
 
@@ -1437,6 +1433,23 @@ The engine, database, session and transaction are sealed leaves of the root base
 
 ## Diagnostics
 
+A refusal while loading the catalog, configuring the coordinator or attaching the
+primary index leaves an opened storage unwritten. It emits neither `StorageOffline`
+nor `ShutdownFlushSkipped`. A newly created storage must go offline even at this
+stage because closing it online would checkpoint an unfinished database.
+
+The constructor prepares the reason immediately before recovery or bootstrap. On
+failure it takes the storage offline with cause `RecoveryInterrupted`. The reason
+distinguishes an unfinished creation, including a resume, from a failure opening an
+established database during recovery or the checks that follow. An existing storage
+failure retains its own cause. If the first attempt to take storage offline fails
+before the error is recorded, the engine uses the prepared reason to try again
+before releasing the coordinator and storage. Once construction succeeds, a failure
+configuring checkpoints or journal admission, or building the worker snapshots,
+closes the completed database normally without publishing it. The engine builds both
+snapshots before publishing either and can withdraw the provisional storage without
+allocating another array.
+
 The create core accepts the root's explicit `object? creationState` parameter (#1349 review).
 This model's public create uses null/defaults; the root continues to own validation and
 create telemetry, with no per-call options allocation or additional model event.
@@ -1460,7 +1473,7 @@ bounded peer-sent names) are in the area's
 | 15 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -1489,9 +1502,9 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 `ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
 the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` an offline database
-(#1243). `SessionFaulted` is the catch-all that used to leave only an internal-error frame; the
-handshake timeout and the session-close failure were silent before.
+`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database that cannot
+open or is offline (#1243). `SessionFaulted` is the catch-all that used to leave only an
+internal-error frame; the handshake timeout and the session-close failure were silent before.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`
@@ -1558,24 +1571,31 @@ available on every connection.
 
 ## Interrupted drop and missing sidecars (#1158)
 
-Drop explicitly deletes keyvalue.dat, then the remaining *.dat files, before recursively
-removing the directory. Open requires each existing file set's original journal and backup;
-missing sidecars receive structured CV06104 and no replacement files are created. Preserve
-all files and restore the complete backup, since a lost journal may hold acknowledged commits.
-An entirely missing catalog receives `CV06106` at the engine's earlier existence gate (#1238).
-Before either storage opens, file-system data of at most one page also receives `CV06106`,
-with `DropDatabaseAsync` then `CreateDatabaseAsync` as the interrupted-creation remedy
-(Documents' `DocumentDatabaseEngine` creation check). Longer data with a missing catalog
-retains the restore-from-backup remedy; a missing journal or backup on longer data retains
-`CV06104`. The messages are storage-neutral, including on in-memory engines.
+An ordinary open never restarts or finishes creation. An unfinished creation
+reports `CV06106`. Other leftovers without a primary report `CK06004`. Missing
+sidecars beside potentially durable data, unexpected records in a bootstrap image
+or a verified header in a file cut short require preservation (`CV06104`).
+Restore a complete backup when data may be lost. For a known interrupted drop,
+finish dropping the undeclared database before creating it again.
+
+See [file ownership](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership)
+for open conflicts, unrelated entries and the behavior when exclusive locks are unavailable.
+
+
+After startup version negotiation, a disposed engine or engine-wide failure gets
+`Unavailable` first. The server then checks the shared `DatabaseFileNames` rule before
+authentication. An invalid name gets `DatabaseNotFound` with the same reason as
+`AddDatabase` and the SDK.
+
 As with PostgreSQL's refusal of a missing database directory
 (`src/backend/utils/init/postinit.c:1198-1212`), open reports the missing durable identity
-instead of creating it. The model-specific two-file-set gate follows SQL's catalog-first open.
+instead of creating it.
 
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.KeyValuePair`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+`KeyValueCatalog` and `KeyValueCatalogSnapshot` live in `src/Internal/Catalog/`.
+The [model component boundaries](DESIGN.md#model-component-boundaries) govern their dependencies.
 
 ### Catalog: KeyValuePair catalog design
 
@@ -1588,38 +1608,29 @@ table or column descriptions.
 
 #### Catalog: Primary-tree identity (#1808)
 
-Entry-space format 3 separated the primary tree's physical owner from entry/key-space owner 1.
-The tree gets a reserved monotonic storage sequence and the catalog persists that identity in
-its registration. Key-space introspection continues to expose logical key-space id 1. Earlier
-entry-space markers are refused through the recovered read-only gate before any write. There
-is no upgrade reader. Before admitting sessions, open reclaims unregistered index owners in
-64-page durable batches, yielding to size-due checkpoints and admission; a crash repeats owner
-discovery. A registered tree is excluded. KeyValuePair has one empty-tree bootstrap and no DROP
-INDEX or populated backfill surface. Build start/stop (13/14) and pages reclaimed (15) use this
-model's EventSource with database, physical objectId and succeeded/pages as appropriate.
-No wire or diagnostic identity changes. The bootstrap boundaries remain root commit, logical
-commit, format-marker commit and registration commit; orphan cleanup adds page-batch commits.
-Crash images at each orphan-batch commit flush, including a tree spanning multiple batches,
-converge on two reopens to the exact registered primary owner and its readable entries.
+The catalog persists the primary tree's physical owner in its registration. Key-space
+introspection reports logical id 1. Before admitting sessions the database validates
+the registered root and enumerates index owners from Storage. An index owner outside
+the tree allocation range signals corruption. Reclamation skips the registered owner
+and frees unregistered trees in durable batches of up to 64 pages. A crash repeats
+discovery. Build events 13 and 14 identify the physical tree and event 15 counts
+reclaimed pages.
 
-#### Catalog: Why-this-not-that
+#### Catalog: Record encoding
 
-- **A dedicated catalog file set, not records mixed into the data file.** The SQL
-  family precedent (a data set and a `catalog` set in the database's directory) holds: catalog writes are
-  self-committing storage transactions with no MVCC layer above them, and mixing
-  self-committing records into a data file whose journal carries logical
-  transaction lifecycles would entangle recovery classification with metadata
-  writes. Symmetry also keeps the engine's storage strategy identical to SQL's.
-- **The `SqlCatalog` persistence pattern, reduced** (the former `DefaultSqlCatalog`,
-  collapsed into `SqlCatalog` at phase 4 of the concrete-types plan). One tuple-codec record
-  per concern (kind 1 = registrations, kind 2 = format version), rewritten in
-  place when it fits and relocated when it grows. The registration codec remains model-owned; SQL format 40 also persists an explicit index-to-table/owner map; a
-  shared registration-codec helper is deliberately not extracted yet (two
-  instances, both trivial — the extraction threshold is the third model).
-- **Entry-space version.** `EntrySpaceFormatVersion` identifies the entry records,
-  primary tree with a dedicated page owner and owner-zero statistics record.
-  The catalog tracks the presence of the marker separately from its numeric value.
-  Indexing verifies the tree's page format when the engine attaches the registration.
+`KeyValueStorage.WriteCatalogRecord` owns every catalog mutation. It prepends the
+16-byte version header with writer and deleter both zero to the tuple payload.
+The payload limit is 8,076 bytes, `SlottedPage.MaxRecordSize` minus that 16-byte header.
+Kind 1 stores registrations and kind 2 stores the format marker. Each raw bracket
+commits independently and never adopts a logical sequence. Recovery sees neither
+a writer to undo nor a tombstone to prune, even when it scrubs other owners on the
+same pass. The adapter checks the owner before updating a saved location. If the
+record no longer fits, it physically deletes and reinserts it in the same bracket.
+
+`KeyValueCatalog.Load` reads only the reserved owner. It checks and strips the zero
+prefix before decoding. A missing or nonzero stamp, duplicate or unknown kind, or
+trailing bytes signal corruption. Presence of the marker is tracked separately
+from its value, so a registered primary always requires an explicit marker.
 
 #### Catalog: Query-time introspection captures (C2)
 
@@ -1629,29 +1640,15 @@ this catalog. `KeyValueCatalog.CaptureSnapshot()` returns a
 registrations copied together under the existing metadata lock. The engine alone
 projects those values into client rows; the catalog stores no virtual objects or
 materialized discovery records. An existing capture is unaffected by later
-metadata publications. `KeyValueCatalogSnapshot` is public because it is that
-method's return type; it is a sealed class with an internal constructor, not a
-record, so no caller can build or clone one. The capture owns no storage and
-requires no disposal, and registrations are exposed through a read-only collection,
-matching their existing catalog vocabulary rather than adding command-result types
-here.
+metadata publications. The internal sealed snapshot exposes a read-only
+registration collection and owns no storage.
 
 #### Catalog: One sealed type (concrete-types plan, phase 4, #1260)
 
-`KeyValueCatalog` is one `public sealed` class. Until phase 4 the catalog was a
-public `IKeyValueCatalog` interface, an internal `DefaultKeyValueCatalog` and a
-`public static class KeyValueCatalog` whose `Open` returned the interface and whose
-static `CaptureSnapshot(IKeyValueCatalog)` downcast to the internal type; the capture
-was kept off the interface so a second catalog implementation would not owe it.
-There is no second implementation: a key-value database has exactly one catalog,
-over its own file set. So the three collapsed into the sealed class
-(`.claude/rules/database-area.md`, rule 1), `Open` is its static factory over a
-private constructor, and `CaptureSnapshot` is an instance method. The SQL catalog
-gets the same shape in the SQL model's phase-4 PR.
-
-The capture contains one database's metadata because this catalog is opened on
-that database's dedicated file set. The engine omits physical index page ids and
-exposes the command as read-only. Its two mutation verbs reject the `KEYSPACES`
+`KeyValueCatalog` is an internal sealed class. Its `Open` factory
+loads the catalog for one database. `CaptureSnapshot` returns that database's
+metadata. The engine omits physical index page ids and exposes `KEYSPACES`
+as read-only. Its two mutation verbs reject the `KEYSPACES`
 target with `DatabaseParseException` and the stable message
 `The KEYSPACES catalog surface is read-only.` Catalog mutation APIs continue to
 serve internal persistence; they are not command operations. The model has no
@@ -1659,8 +1656,11 @@ schema ownership or named key-space records, so introspection invents neither.
 
 #### Catalog: Error model
 
-`KeyValueCatalogException : DatabaseException` — a malformed persisted record or
-invalid metadata write. Catalog failures are database failures to callers.
+Malformed catalog records raise `KeyValueCatalogException` with `CV06105` and a
+storage corruption cause identifying the page and slot. An attempt to register
+an owner outside the tree allocator's range throws `ArgumentException` before
+the write. An appended commit whose confirmation failed is unconfirmed
+(`CV06102`). Reopen resolves it from the journal.
 
 #### Catalog: Non-goals
 
@@ -1677,70 +1677,42 @@ Tuple-codec encode/decode only; no reflection, no serialization frameworks.
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.KeyValuePair`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: KeyValuePair storage design
 
 #### Storage: Design intent
 
-A thin model-storage component: it types a storage file set as
-`StorageModel.KeyValue` and exposes the kernel's protected record surface under
-entry-flavored names (`InsertEntry`/`ReadEntry`/`UpdateEntry`/`DeleteEntry`). The
-key-value model deliberately brings **no model-specific physical layout** — the
-generality bet of the second model is that the shared substrate (slotted pages,
-per-owner record chains, WAL v2, recovery) serves an ordered key-value store
-as-is, and this component is where that bet is visibly small.
+`KeyValueStorage` binds `StorageModel.KeyValue` to the shared kernel. It uses
+the kernel's slotted pages, owner chains, journal and recovery. The engine
+uses `InsertEntry`, `ReadEntry`, `UpdateEntry` and `DeleteEntry` to work with
+the kernel's protected record operations.
 
-#### Storage: Why-this-not-that
-
-- **A `Storage` subclass, not a wrapper.** `SqlStorage` set the family shape: the
-  kernel's record operations are `protected`, and the model component is the
-  sanctioned way to expose the subset a model composes. A wrapper would duplicate
-  the surface; a public kernel record API would invite models to bypass their
-  engines.
-- **No entry codec here.** The record byte layout (16-byte version-stamp header +
-  key/value tuple) is engine policy, tied to the engine's MVCC composition — it
-  lives with the version store and executor in `Database.KeyValuePair`, exactly
-  where `SqlRowCodec` lives in `Database.Sql`. This component stays byte-agnostic.
-- **Owner-chain inserts are the primary insert path.** The engine keys every entry
-  record by its key-space object id so the key space owns its pages (the #911
-  per-object chain design). The shared-space overload exists for the catalog file
-  set, whose records are few and unowned.
+- **Record boundaries.** The executor and version store own entry encoding.
+  Storage checks the reserved catalog owner on entry insert, update and delete.
+  Only the catalog adapter writes that chain. Statistics use the owner-zero insert
+  overload. Key-space inserts always specify the entry owner.
 
 #### Storage: Lifecycle
 
-Instances are created/opened by the engine's storage strategy and disposed by the
-engine's database instance. `Open(..., checkpointOnOpen: false)` is the reopen
-contract: the engine runs `TransactionRecovery.Analyze` over the recovered journal
-before any truncation (classification reads lifecycle records a checkpoint would
-destroy) and checkpoints through its coordinator once analysis completes.
+The strategy opens storage with `checkpointOnOpen: false`. A scrub batch can commit
+while the primary still contains an unproven writer's entries. On a recovery failure
+the database takes storage offline before disposal. Cleanup preserves the original
+exception and cannot checkpoint away journal evidence needed to finish either purge.
 
-`WriteAheadJournal` publicly returns the storage's `StorageJournal` so a
-transaction coordinator can share the storage's actual WAL. This is the same
-composition seam exposed by Documents, Graph, and Blob storage and replaces the
-shipped-to-shipped friend grant. Storage retains ownership of the journal; callers
-coordinate writes and checkpoints through the transaction coordinator and do not
-dispose the journal separately.
+On close the coordinator first aborts active logical transactions. After successful
+coordinator disposal, an online database saves changed registrations through the
+same interlock, then disposes storage. A failed undo leaves its writer in flight,
+preventing a truncating close checkpoint. Offline disposal writes nothing.
 
-#### Storage: Non-goals
-
-- Model-specific page layouts (adjacency pages, blob streams) — the key-value
-  model needs none.
-- Public access to the kernel's full record surface — only what the engine
-  composes is exposed, including the journal contract required for transaction
-  coordination. Paging, buffer management, and WAL implementation remain private.
+The coordinator uses `WriteAheadJournal` to share the storage's journal.
+The storage owns the journal and disposes it. Paging, buffer management
+and journal implementation belong to the shared kernel.
 
 #### Storage: AOT posture
 
 No reflection, no codegen — inherited span-based record operations only.
-
-
-## Public assembly identity changes
-
-The following public types move from their Catalog or Storage assembly into Assimalign.Cohesion.Database.KeyValuePair. Their namespaces, members, diagnostic codes and serialized representations are unchanged. Public members whose signatures expose these types also reference their new assembly identity. Consumers must replace satellite project/package/assembly references with the model reference and recompile; assembly-qualified type names change. No type forwarding or compatibility assembly is supplied. Empty Security (and Cache Catalog/Storage) projects had no public types.
-
-- From `Assimalign.Cohesion.Database.KeyValuePair.Catalog`: `Assimalign.Cohesion.Database.KeyValuePair.Catalog.KeyValueCatalog`, `Assimalign.Cohesion.Database.KeyValuePair.Catalog.KeyValueCatalogException`, `Assimalign.Cohesion.Database.KeyValuePair.Catalog.KeyValueCatalogSnapshot`.
-- From `Assimalign.Cohesion.Database.KeyValuePair.Storage`: `Assimalign.Cohesion.Database.KeyValuePair.Storage.KeyValueStorage`.
 
 ## Checkpoint progress observations (#1284)
 
@@ -1816,19 +1788,9 @@ still snapshots every value before validation and owns the transferred listener 
 Server creation validates timer and session limits before checking for a configured listener.
 No public Database interface is added; the count remains five.
 
-Database.Tcp replaces Database.Sql.Tcp. Its root-namespace extension
-Listen<TOptions>(this TOptions options, Uri endpoint) where TOptions : DatabaseServerOptions
-returns that same concrete options instance. AddServer(configure) and AddServer(factory) retain
-their existing ownership rules. Engines still reference generic Connections, never the TCP
-integration. App.Database publicly carries Database.Tcp; Connections.Tcp stays runtime-private.
-Consumer source migrates its package reference and imports Assimalign.Cohesion.Database.
-
-Binding preserves the previous SQL helper: Uri.IdnHost, literal IPv4/IPv6, localhost -> IPv4
-loopback, wildcard -> Any; DNS names are refused synchronously with CK07101. Endpoint URIs
-must be absolute, have a host and explicit positive port, and have no user information, query or
-fragment. Port zero remains invalid for a resolved endpoint URI; transport-level ephemeral binds
-remain available through the generic listener option. The old Sql.Tcp design's port-zero claim
-was inconsistent with Uri.ThrowIfNotEndpoint and is not carried forward.
+Both [Database.Tcp listener methods](../../Assimalign.Cohesion.Database.Tcp/docs/DESIGN.md#listener-composition)
+return the same concrete options instance. The application selects plain TCP or TLS.
+The engine uses the generic connection contracts.
 
 Missing Listener, invalid MaxSessions and invalid timers report model, engine and the exact
 option as ParamName, with kernel resx codes CK08001, CK08002 and CK08003. Existing timer
@@ -1893,10 +1855,10 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-An orphan directory without its data file refuses creation with CK06004 and the unchanged remedy.
-A directly opened missing physical data/catalog set carries CK06005. In-memory and file-backed
-strategies share the same condition identities. The orphan-directory format text is resourced
-through this assembly's existing Engine binding; no new public helper or reference is required.
+Without a data file, an explicit create reports CV06106 for an empty directory or
+only empty sidecars and CK06004 for journal or backup bytes or foreign entries.
+A direct storage open reports CK06005 if the data file is absent. In-memory and file-backed
+strategies share the same condition identities.
 
 ## Engine failure diagnostics
 
@@ -1907,6 +1869,8 @@ retains the original abort cause.
 
 | Code | Failure |
 | --- | --- |
+| `CV06102` | Storage went offline during open or while the database was in use |
+| `CV06105` | Storage or index failure, including access denial and storage going offline during creation, or malformed catalog data |
 | `CV06107` | Unsupported entry-space format; opening refuses it with the existing recreate/restore remedy |
 | `CV07001` | Session belongs to a different database |
 | `CV05001` | A completed put returned no outcome row |
@@ -1990,12 +1954,21 @@ a derived implementation can observe its borrowed context.
 Interleaved same-process Release comparisons preserve GET/EXISTS allocations. CALL admission
 uses session state so ordinary reads avoid taking a session operation hold.
 
-Every open validates primary registration shape and root ownership before attaching the primary tree or reclaiming any orphan, including clean opens that need no recovery probe. A mismatched catalog refuses with PrimaryIndexRegistrationInvalid and leaves both file sets unchanged. Orphan owners come from Storage.GetIndexOwners in bounded batches; no second allocated-page scan runs through the buffer pool. Open-time cleanup checks cancellation and size/interval checkpoint admission between batches and refuses corruption if allocated pages remain without reclamation progress.
+Every open checks registration shape and root ownership before attaching the primary
+or reclaiming any orphan. A mismatch reports `PrimaryIndexRegistrationInvalid`
+without changing files. `Storage.GetIndexOwners` avoids a second allocated-page
+scan. Cleanup checks cancellation between batches and reports corruption if a batch
+cannot free any of the remaining pages. On an established database,
+`KeyValueDatabaseEventSourceTests` holds the checkpoint worker and verifies that the
+sweep itself services elapsed intervals and pending requests. Reopening the image
+from each commit twice must preserve the registered tree and free all orphan pages.
 For a file with at least 1 GiB of valid allocated pages under an unrelated owner, the minimum of three Release opens on the same ARM64 host was 4.778 s at d33f62363 and 2.672 s with bounded owner-directory discovery. This measures removal of the second page scan, rather than a document/node/value workload.
 
 IndexBuildBegan and IndexBuildEnded report build lifetimes without EventSource Start/Stop activity semantics. Every begun build emits one end event on success, failure or abandonment; end includes succeeded. PagesReclaimed reports only nonempty committed batches.
 
-Constructor orphan cleanup observes cancellation only after an unknown owner supplies reclamation work. Cancellation after both new file sets exist therefore completes primary bootstrap, leaving a reopenable database. Cleanup disposal preserves an original constructor failure if disposal also fails.
+Constructor orphan cleanup observes cancellation only after an unknown owner supplies
+reclamation work. A fresh create finishes bootstrap after initializing the storage.
+Cleanup preserves an original constructor failure if disposal also fails.
 
 ## Service registration verb (2026-11-23)
 

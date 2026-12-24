@@ -11,7 +11,6 @@ using Xunit;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
@@ -23,7 +22,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_gate")]
     private static extern ref SemaphoreSlim AdmissionSemaphore(TransactionCheckpointInterlock interlock);
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Reclamation durability waits outside statement admission (#1283)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - A full reclamation batch waits outside statement admission (#1283)")]
     public async Task RunBatch_DurabilityFlush_ShouldLeaveStatementAdmissionFree()
     {
         // Arrange: inspect the real semaphore during the journal's synchronous fsync.
@@ -35,16 +34,18 @@ public sealed partial class SqlPhysicalMaintenanceTests
         await using var engine = await builder.BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
         await using var session = await database.CreateSessionAsync(guard.Token);
-        await session.ExecuteAsync("CREATE TABLE retired(v INT)", cancellationToken: guard.Token);
-        await session.ExecuteAsync("INSERT INTO retired VALUES(1)", cancellationToken: guard.Token);
+        // Only a full batch waits. Each row occupies its own page.
+        await session.ExecuteAsync("CREATE TABLE items(v VARCHAR(5000))", cancellationToken: guard.Token);
+        SeedRaw(database, [new string('x', 4200)], SqlTableReclamation.BatchSize);
+        database.DataStorage.GetOwnerPages(Table(database).ObjectId).Count.ShouldBe(SqlTableReclamation.BatchSize);
         await WithPausedMaintenanceAsync(engine, guard.Token, async () =>
         {
             int batchThread = 0, observations = 0, admissions = 0;
             database.TableReclamation.BeforeBatchCommit = (_, _) => batchThread = Environment.CurrentManagedThreadId;
             database.TableReclamation.AfterBatch = (_, _) => batchThread = 0;
-            storage.DurableStorageChanged = catalog =>
+            storage.DurableChanged = () =>
             {
-                if (catalog || batchThread != Environment.CurrentManagedThreadId) { return; }
+                if (batchThread != Environment.CurrentManagedThreadId) { return; }
                 Interlocked.Increment(ref observations);
                 if (AdmissionSemaphore(TransactionCheckpointInterlock.ForStorage(database.DataStorage)).CurrentCount == 1)
                 { Interlocked.Increment(ref admissions); }
@@ -52,7 +53,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             try
             {
                 // Act
-                await session.ExecuteAsync("DROP TABLE retired", cancellationToken: guard.Token);
+                await session.ExecuteAsync("DROP TABLE items", cancellationToken: guard.Token);
                 database.TableReclamation.RunBatch(guard.Token);
                 // Assert: every data durability observation between commit and AfterBatch
                 // sees a free admission permit; no duration decides the result.
@@ -61,7 +62,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             }
             finally
             {
-                storage.DurableStorageChanged = null;
+                storage.DurableChanged = null;
                 database.TableReclamation.BeforeBatchCommit = null;
                 database.TableReclamation.AfterBatch = null;
             }

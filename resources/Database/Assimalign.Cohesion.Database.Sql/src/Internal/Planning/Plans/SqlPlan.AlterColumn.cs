@@ -1,5 +1,3 @@
-using Assimalign.Cohesion.Database.Sql.Catalog;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 [global::System.Diagnostics.DebuggerDisplay("SqlAlterColumnPlan")]
@@ -15,8 +13,8 @@ internal sealed record SqlAlterColumnPlan(SqlCatalogTable Table, SqlCatalogColum
             _target = value;
         }
 
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogTable Table => _target.Table;
-        public global::Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalogColumn Column => _target.Column;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogTable Table => _target.Table;
+        public global::Assimalign.Cohesion.Database.Sql.Internal.SqlCatalogColumn Column => _target.Column;
         public bool AllowDefaultChange => _target.AllowDefaultChange;
     }
 }

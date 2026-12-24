@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -74,7 +73,7 @@ internal sealed partial class SqlPlanExecutor
             if (expected[i] is null && ifExists) { continue; }
             var sequence = _catalog.FindSequence(names[i].SchemaName ?? SqlPlanner.DefaultSchema, names[i].TableName);
             if (sequence is null && ifExists) { continue; }
-            if (sequence?.ObjectId != expected[i]?.ObjectId) { throw new SqlPlanningException("CS04067", ErrorMessages.SequenceChanged); }
+            if (sequence?.ObjectId != expected[i]?.ObjectId) { throw new SqlDefinitionChangedException(ErrorMessages.SequenceChanged, "CS04067"); }
             if (sequence is not null) { resolved.Add(sequence); }
         }
         if (plan.Expression is SqlAlterSequenceExpression alteration && resolved.Count > 0)

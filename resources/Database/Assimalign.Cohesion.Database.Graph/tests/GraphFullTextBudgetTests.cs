@@ -29,7 +29,7 @@ public sealed class GraphFullTextBudgetTests
         const string ddl = "CREATE FULLTEXT INDEX ix FOR ()-[r:R]-() ON EACH [r.p]";
         const string search = "MATCH ()-[r]->() SEARCH r IN (FULLTEXT INDEX ix FOR 'red') SCORE AS s RETURN r.k,s";
         await Fail(ddl, 80, 65536);
-        (await GraphSchema.Open(db, session).GetIndexesAsync()).ShouldBeEmpty();
+        (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty();
         await session.ExecuteAsync(ddl);
         await Fail("MATCH ()-[r:R]->() SET r.p='blue'", 2200, 32768);
         await Fail("MATCH (n:N) DETACH DELETE n", 2200, 32768);
@@ -71,7 +71,7 @@ public sealed class GraphFullTextBudgetTests
         await session.ExecuteAsync($"INSERT (:N {{k:{refusal},p:$p}})", parameters);
         var error = await Should.ThrowAsync<DatabaseException>(Execute);
         error.Diagnostics.ShouldContain(item => item.Code == "CG05004", error.Message);
-        if (operation == 0) { (await GraphSchema.Open(db, session).GetIndexesAsync()).ShouldBeEmpty(); }
+        if (operation == 0) { (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty(); }
         else
         {
             parameters["q"] = "red";
@@ -138,7 +138,7 @@ public sealed class GraphFullTextBudgetTests
             failure.Diagnostics.ShouldContain(item => item.Code == (work ? "CG05004" : "CG05020"), failure.Message);
             if (operation == 0)
             {
-                (await GraphSchema.Open(db, session).GetIndexesAsync()).ShouldBeEmpty();
+                (await GraphStatements.RowsAsync(session, "SHOW INDEXES")).ShouldBeEmpty();
                 await session.ExecuteAsync(ddl);
             }
             (await RowsAsync(session, search)).Count.ShouldBe(size);

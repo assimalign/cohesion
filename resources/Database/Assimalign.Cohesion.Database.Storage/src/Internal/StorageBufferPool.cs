@@ -248,12 +248,18 @@ internal sealed unsafe class StorageBufferPool : IDisposable
         Monitor.PulseAll(_syncRoot);
     }
 
-    public bool TryGet(PageId pageId, out StoragePageHandle? handle)
+    // The caller releases the returned frame with Unpin or transfers the pin to a handle.
+    internal BufferEntry? PinIfResident(PageId pageId)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
-        if (TryPin((long)pageId, out var entry))
+        return TryPin((long)pageId, out var entry) ? entry : null;
+    }
+
+    public bool TryGet(PageId pageId, out StoragePageHandle? handle)
+    {
+        if (PinIfResident(pageId) is { } entry)
         {
-            handle = new StoragePageHandle(pageId, entry!, this);
+            handle = new StoragePageHandle(pageId, entry, this);
             return true;
         }
         handle = null;

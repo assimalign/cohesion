@@ -50,7 +50,6 @@ public sealed partial class SqlStoredGenerationTests
             {
                 if (stage != "Copied") { return; }
                 database.Coordinator.Checkpoint(CancellationToken.None);
-                database.CatalogStorage.Checkpoint();
                 checkpoints++;
             };
             try

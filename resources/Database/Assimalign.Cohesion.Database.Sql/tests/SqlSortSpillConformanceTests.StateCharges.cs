@@ -88,9 +88,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [MemberData(nameof(GroupFunctions))]
     public async Task GroupStateBytes_BuiltinFamilies_ShouldBoundRetainedStates(string function)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, GroupStateBytes_BuiltinFamilies_ShouldBoundRetainedStates, function);
+            await HeapProcess.RunAsync(_output, GroupStateBytes_BuiltinFamilies_ShouldBoundRetainedStates, function);
             return;
         }
 
@@ -108,9 +108,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("STRING_AGG(CAST(id AS TEXT), ',')")]
     public async Task GroupStateBytes_PopulatedBuffers_ShouldFit(string calls)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, GroupStateBytes_PopulatedBuffers_ShouldFit, calls);
+            await HeapProcess.RunAsync(_output, GroupStateBytes_PopulatedBuffers_ShouldFit, calls);
             return;
         }
         string type = calls.StartsWith("STRING_AGG", StringComparison.Ordinal) ? "TEXT" : "INT";

@@ -1,37 +1,87 @@
 # Database TCP composition
 
-Reference Assimalign.Cohesion.Database.Tcp and import Assimalign.Cohesion.Database to call
-options.Listen(endpoint) on SQL, Documents, Graph, Blob or KeyValue server options. The generic
-extension returns the concrete options type. App.Database includes this package publicly;
-Connections.Tcp remains an implementation dependency. Configure each server with `Listen(Uri)`
-or supply a compatible listener directly.
+Import `Assimalign.Cohesion.Database` to call `server.Listen(endpoint)` for plain TCP or
+`server.Listen(endpoint, tlsOptions)` for TLS. Both methods return the same concrete server
+options on SQL, Documents, Graph, Blob and KeyValuePair. The Database SDK supplies
+`Database.Tcp` and `Connections.Security`.
 
-Two servers need distinct bind addresses. A duplicate bind fails startup with
-`AddressAlreadyInUse` and the host rolls back the first bind.
+Use an absolute URI with an explicit positive port. Both methods accept `localhost`
+and IP literals, including `0.0.0.0` and `[::]`. They reject DNS names and port zero.
+Outside loopback, set `server.Authenticator` before server creation or it fails with `CK07103`.
+The server owns the listener and disposes it on stop. Give each listener its own address.
+A duplicate bind fails startup with `AddressAlreadyInUse` and the host rolls back the first bind.
 
-Use an absolute endpoint URI with an explicit positive port. `Listen` accepts IP literals,
-`localhost` and wildcards. It rejects DNS names and port zero. A wildcard or other
-non-loopback address requires an explicit `Authenticator` by the time the server is
-created, or creation fails with `CK07103`. The server owns the listener after
-successful composition. Stop disposes it terminally. See DESIGN.md for validation and ownership.
+## Serve an inherited socket
 
-Listener extension containers are partial and compiler/AOT defaults are inherited from the shared build. The generic Listen signature, returned concrete option type, URI checks and listener lifecycle are unchanged.
+Reference `Assimalign.Cohesion.Connections.Tcp` and import its namespace and `System.Net`.
+Pass the `ulong` handle of a listening TCP or Unix domain socket to the listener.
+The listener takes ownership at bind. A non-loopback IP address, including `0.0.0.0`
+or `[::]`, requires an explicit authenticator. The server checks the adopted address
+before it accepts a connection.
 
+```csharp
+server.Authenticator = authenticator;
+server.Listener = TcpConnectionListener.Create(tcp =>
+    tcp.EndPoint = new FileHandleEndPoint(handle, FileHandleType.Tcp));
+```
 
-Framework validation combines the public and runtime-private membership groups before checking dependencies and compiler visibility. Database.Tcp remains framework-public, while Connections.Tcp remains runtime-private. Separate item groups do not change that contract.
+## Listen over TLS
 
+Import `Assimalign.Cohesion.Connections.Security` for the TLS options. Give the server a
+certificate with its private key and keep it available for the lifetime of the listener.
+Here `sql` is the engine builder and `serverCertificate` is an `X509Certificate2`.
+
+```csharp
+var endpoint = new Uri("cohesion-db://127.0.0.1:5740");
+var tlsOptions = new TlsServerOptions
+{
+    AuthenticationOptions = { ServerCertificate = serverCertificate },
+};
+sql.AddServer(server => server.Listen(endpoint, tlsOptions));
+```
+
+Use TLS on the client too. Reference `Assimalign.Cohesion.Connections.Tcp` for
+`TcpConnectionFactory`. Set `TargetHost` to the DNS name on the certificate, even when
+dialing an IP address. For a private issuer, give the client the issuer's public certificate.
+For a self-signed server, use its public certificate as `trustedRoot`. Omit
+`CertificateChainPolicy` to use the system trust store.
+
+A chain policy checks revocation online by default. The client then refuses a certificate
+whose issuer publishes no revocation list. Set `RevocationMode` to `NoCheck` for such an
+issuer and leave it out for any other.
+
+```csharp
+var clientOptions = new TlsClientOptions
+{
+    AuthenticationOptions =
+    {
+        TargetHost = "db.example.com",
+        CertificateChainPolicy = new X509ChainPolicy
+        {
+            TrustMode = X509ChainTrustMode.CustomRootTrust,
+            CustomTrustStore = { trustedRoot },
+            RevocationMode = X509RevocationMode.NoCheck,
+        },
+    },
+};
+var factory = new TcpConnectionFactory().UseTls(clientOptions);
+var options = new DatabaseClientOptions
+{
+    Settings = DatabaseConnectionSettings.For(endpoint, "app"),
+    ConnectionFactory = factory,
+    Family = SqlProtocol.Family,
+};
+await using var client = DatabaseClient.Create(options);
+```
+
+See [listener composition](DESIGN.md#listener-composition) for certificate selection,
+handshake limits and the distinction between TLS and database authentication.
 
 ## Delivery and acceptance (#1391)
 
-The standalone release package, Database CI matrix and repository solutions use Database.Tcp;
-the deleted Database.Sql.Tcp is no longer a delivery entry. SDK smoke watches this package. The
-Linux NativeAOT job publishes and runs the five-model guard and requires its completed handshake/
-Ping result without compiler or trimming warnings. Database.Testing also builds an SDK-only
-consumer against installed framework packs: KeyValuePair, Graph and Blob compose Listen(Uri),
-authenticate and answer Ping. Its evaluated compiler references include Database.Tcp and exclude
-Connections.Tcp, while the latter remains present in the runtime closure. No SQL grammar, wire
-message, storage format, public API or error-code change is needed for this delivery completion.
-
+The Linux NativeAOT sample authenticates and checks Ping on all five models over plain TCP
+and TLS. The [SDK fixture](../../Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.TcpSdkHost/README.md)
+exercises both methods with only the SDK's compiler references.
 
 ## Native function dispatch canary
 

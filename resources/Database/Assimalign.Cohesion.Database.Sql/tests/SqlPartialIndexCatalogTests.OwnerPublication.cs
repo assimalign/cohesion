@@ -7,7 +7,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -32,7 +32,7 @@ public sealed partial class SqlPartialIndexCatalogTests
         var registrations = database.Catalog.GetIndexRegistrations();
         var pin = await database.Coordinator.BeginSnapshotPinAsync(guard.Token);
         await database.Catalog.DropIndexAsync(table.ObjectId, "ix", [], guard.Token);
-        long journal = database.CatalogStorage.JournalLength;
+        long journal = SqlTestCatalog.Storage(database).JournalLength;
 
         // Act.
         var error = await Should.ThrowAsync<SqlCatalogException>(async () =>
@@ -40,7 +40,7 @@ public sealed partial class SqlPartialIndexCatalogTests
 
         // Assert: a refused publication writes nothing and preserves the surviving index.
         error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS05060");
-        database.CatalogStorage.JournalLength.ShouldBe(journal);
+        SqlTestCatalog.Storage(database).JournalLength.ShouldBe(journal);
         database.Catalog.GetIndexes(table.ObjectId).ShouldHaveSingleItem();
         (await SqlPartialIndexTests.Rows(writer, "SELECT k FROM t ORDER BY k")).Select(row => row[0]).ShouldBe([1, 2]);
         (await SqlPartialIndexTests.Rows(writer, "SELECT k FROM t WHERE k=1")).Single()[0].ShouldBe(1);

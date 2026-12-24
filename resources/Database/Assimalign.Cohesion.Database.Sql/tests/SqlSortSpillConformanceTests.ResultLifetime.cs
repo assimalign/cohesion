@@ -25,10 +25,9 @@ public sealed partial class SqlSortSpillConformanceTests
     private static int _outputPrefixAlive;
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Nested spill permission preserves timestamp, schema, database and metadata timeout (#1789)")]
-    [InlineData(null, false)]
-    [InlineData("app", false)]
-    [InlineData("app", true)]
-    public async Task WithSession_ExcludedOwner_ShouldPreserveStatementIdentity(string? schema, bool checkpoint)
+    [InlineData(null)]
+    [InlineData("app")]
+    public async Task WithSession_ExcludedOwner_ShouldPreserveStatementIdentity(string? schema)
     {
         // Arrange
         await using var engine = await Create("output-permission", 262144);
@@ -38,7 +37,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var timestamp = new DateTimeOffset(2026, 11, 2, 12, 30, 0, TimeSpan.FromHours(-5));
         var timeout = schema is null ? TimeSpan.Zero : TimeSpan.FromSeconds(7);
         var original = new SqlStatementContext(transaction, database.Coordinator, schema, "db",
-            transactionStart: timestamp, metadataLockTimeout: timeout, checkpointCopy: checkpoint);
+            transactionStart: timestamp, metadataLockTimeout: timeout);
         try
         {
             // Act
@@ -53,7 +52,7 @@ public sealed partial class SqlSortSpillConformanceTests
             {
                 context.TransactionStart.ShouldBe(timestamp.ToUniversalTime());
                 context.ProvisioningSchema.ShouldBe(schema); context.DatabaseName.ShouldBe("db");
-                context.MetadataLockTimeout.ShouldBe(timeout); context.CheckpointCopy.ShouldBe(checkpoint);
+                context.MetadataLockTimeout.ShouldBe(timeout);
                 context.Metrics.ShouldBeSameAs(original.Metrics);
             }
         }
@@ -192,9 +191,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true)]
     public async Task Add_OutputLiveHeap_ShouldRejectKeptPrefixAndPerRowRetention(bool mutant)
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, Add_OutputLiveHeap_ShouldRejectKeptPrefixAndPerRowRetention, mutant);
+            await HeapProcess.RunAsync(_output, Add_OutputLiveHeap_ShouldRejectKeptPrefixAndPerRowRetention, mutant);
             return;
         }
 

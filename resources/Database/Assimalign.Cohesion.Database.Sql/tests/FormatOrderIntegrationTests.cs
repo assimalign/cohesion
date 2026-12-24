@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -26,7 +27,7 @@ public sealed class FormatOrderIntegrationTests
         string root = Path.Combine(Path.GetTempPath(), "cohesion-Sql-format-order-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("Sql", root, legacy: true,
+            await SqlFormatProbe.SeedAsync(root,
                 (clean ? "clean-" : "") + (format == 33 ? "legacy-index2" : $"format{format}-index2"));
             if (!clean) { FormatProbeCrash.AssertUncommittedImages(root); }
             var before = FormatProbeCrash.Snapshot(root);

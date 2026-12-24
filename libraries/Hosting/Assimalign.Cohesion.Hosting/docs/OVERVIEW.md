@@ -31,17 +31,17 @@ to publish Local startup information for IDE tools. A plain host writes no devel
 
 ## The complete run
 
-`RunAsync` starts the host, waits until shutdown is requested, and drains it within
-`ShutdownTimeout`. Re-entering the host while a run is active is rejected.
+`RunAsync` starts the host or joins a host that `StartAsync` is starting or has started.
+It starts no service twice. A second active run is refused.
 
-While the run is active, the process's shutdown signals (SIGINT, SIGQUIT and SIGTERM) request a
-graceful shutdown instead of ending the process, exactly as cancelling the run's token does: before
-the host has started, a signal cancels the start; afterward it drains the host. A host started with
-`StartAsync`, such as one nested through `AsService()`, registers no signals.
+`StartAsync` alone registers no process signals. While `RunAsync` is active, cancelling its
+token or sending SIGINT, SIGQUIT or SIGTERM requests shutdown. That request cancels startup
+or drains a running host within `ShutdownTimeout`. This also works when `StartAsync` finished
+before the run began.
 
-When `StopAsync` begins outside the parked run, it wakes `RunAsync` and both callers join the same
-stop-completion signal. The run cannot launch a second stop, and it rethrows the same stop failure.
-The stop-begun marker belongs to the run, so a later run starts with fresh semantics.
+If another caller starts the stop, the run waits for it and observes the same failure.
+See [Concurrent lifecycle calls](DESIGN.md#concurrent-lifecycle-calls) for the rules during
+startup, shutdown and disposal.
 
 ## Key types
 

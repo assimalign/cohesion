@@ -87,17 +87,15 @@ refuses them with CS04064. Foreign keys validate the composed final action state
 `Assimalign.Cohesion.Database.Sql.Protocol` owns this model's wire messages, codecs, family singleton and transferred value shapes (5 public types). Both engine and remote client reference that one assembly. Its public namespace and RootNamespace equal its project name. Engine requests, planning, catalog, storage and server lifecycle stay in `Assimalign.Cohesion.Database.Sql`. This extraction preserves wire bytes and validation; moved public types intentionally change namespace and assembly identity with no forwarders.
 
 
-The SQL model engine of the Cohesion Data Platform: `SqlDatabaseEngine` manages
-database lifecycles; sessions execute real SQL through the planner
-(`Internal/Planning/SqlPlanner`) and plan executor (`Internal/Execution/SqlPlanExecutor`) against
-shared storage, with DDL flowing through this assembly's relational Catalog component
-(`src/Catalog/`, namespace `Database.Sql.Catalog`) and transactions riding the storage write-ahead log.
+`SqlDatabaseEngine` manages database lifecycles. Sessions execute SQL through
+`SqlPlanner` and `SqlPlanExecutor`. DDL reaches the [internal catalog](#catalog-component),
+which shares the database's write-ahead log with row changes.
 
 ## Scope
 
-- **Engine lifecycle** — create/open/drop/enumerate databases over a storage
-  strategy (file-backed or in-memory); each database owns a data file set and a
-  dedicated catalog file set.
+- **Engine lifecycle** — create, open, drop and enumerate databases on disk or
+  in memory. A database has one data file set (`sql.dat`, `sql.log`, `sql.bak`).
+  The catalog occupies owner 0. Tables and indexes have distinct positive owners.
 - **Sessions and transactions** — explicit transactions map to storage
   transactions (durable commit, page-image rollback); statements outside a
   transaction auto-commit. The session and transaction are sealed leaves of the root
@@ -198,17 +196,16 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
   Returning the same name and body resumes after the committed prefix. Verify invokes suppliers
   and checks completed receipts without running scripts. Only static declarations use the
   constant-time script-set marker. See [Supplying scripts during the engine build](DESIGN.md#supplying-scripts-during-the-engine-build).
-- **Typed rows** — rows encode with the shared self-describing tuple codec,
-  prefixed by the owning table's object id (tables share one record space and
-  scans filter by it).
+- **Typed rows** — rows use the shared self-describing tuple codec. Table scans
+  follow the chain of pages owned by the table's object id.
 - **The wire-protocol server** — `SqlDatabaseServer` (+ `SqlDatabaseServerOptions`)
   fronts one engine on a configured `Connections` listener that it binds at
   start and releases at stop; the session state
   machine, guardrails, and two-phase drain are implemented inside this package
   (servers are per-model and each model carries its own copy of the machinery —
   owner decision 2026-07-14; see DESIGN.md).
-- **Storage operations** — a failed journal or data fsync takes the database offline, both
-  file sets at once: every later operation, in process and over the server, is refused with
+- **Storage operations** — a failed journal or data fsync takes the database offline.
+  Every later operation, in process and over the server, is refused with
   `DatabaseOfflineException` (`CS04004`) until `OpenDatabaseAsync` reopens it and
   recovery decides the unconfirmed commit (#1243); a DDL statement that had committed part of
   itself at the failure is reported unconfirmed and one that had committed nothing is refused
@@ -286,12 +283,13 @@ See [DESIGN.md](DESIGN.md) for the execution model and its decisions.
 SqlDatabase.RewriteTableAsync(schemaName, tableName, cancellationToken) compacts dropped
 physical ordinals,
 copies live rows and rebuilds indexes on the provisioning worker. Names are decoded SQL
-identifiers, without delimiters. Writers bound to a retired owner wait for the exclusive table
-lock and then abort retryably with CS04006. Transactions begun before publication also abort
-when writing or reading retired tables inside DML; retry the entire transaction. Read-only
-snapshots retain the original layout until they end. Publication is recoverable as one complete owner
-replacement. Cancellation before publication keeps the original table; retry interrupted work
-explicitly. The maintenance operation preserves schema ownership and logical definitions.
+identifiers, without delimiters. If the table changes while the operation waits, it looks up
+the name again. Writers also replan after a wait. A fixed snapshot can still require a retired
+table for DML. In that case CS04006 asks you to run the statement in a new transaction.
+Read-only snapshots retain the original layout until they end. Publication is recoverable as one
+complete owner replacement. Cancellation before publication keeps the original table; retry
+interrupted work explicitly. The maintenance operation preserves schema ownership and logical
+definitions.
 The source lock is acquired before queueing, leaving the worker available to other databases.
 A nonzero engine LockTimeout reports CS04044 on contention; otherwise supply cancellation.
 
@@ -303,16 +301,17 @@ and text execution; a foreign-model request fails compilation. `SqlQueryRequest`
 use the model-neutral `DatabaseResult` family. Lifecycle and explicit transactions remain
 on `DatabaseSession`.
 
-An interrupted create is adopted only with its durable sql.create claim and initial empty
-data storage. Pre-header files can be restarted through CreateDatabaseAsync or declared
-application Build when no other persisted state conflicts. All catalog sizes are probed read-only
-before a format refusal. The claim changes no record layout and needed no format bump.
-Missing sidecars and ambiguous lost catalogs are preserved and refused.
+A declared create can resume or restart an interrupted creation. Ordinary open
+preserves unfinished files and reports the remedy. The creation checkpoint's
+header generation proves completion. See [SQL creation](DESIGN.md#sql-creation).
 
 
 ## Catalog component
 
-The Catalog component is part of `Assimalign.Cohesion.Database.Sql`, with public types in `src/Catalog/` and helpers in `src/Internal/Catalog/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The catalog is internal to `Assimalign.Cohesion.Database.Sql` and lives in
+`src/Internal/Catalog/`. Its only public type is `SqlCatalogException` in
+the model namespace, under `src/Exceptions/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Catalog: Sql catalog overview
 
@@ -335,20 +334,19 @@ physical index registrations exported by `Database.Indexing`.
 - **Metadata model** — table descriptions with stable `ObjectId`s, ordered columns
   typed by the shared type system (`DatabaseTypeInfo`), nullability, default
   literals, and primary-key constraints.
-- **Transactional DDL** — create/drop table, add/drop column; each operation is a
-  self-committing storage transaction (durable when the call returns).
-  DROP atomically records the retired identity for the SQL worker to reclaim afterwards.
+- **Transactional DDL** — CREATE TABLE reserves an identity before publishing the table.
+  Each table or column change is durable when the statement returns. DROP atomically
+  records the retired identity for the SQL worker to reclaim afterwards.
 - **Physical column layout** — each table records which physical ordinals its
   dropped columns kept (`DroppedColumnOrdinals`, `PhysicalColumnCount`,
   `GetPhysicalOrdinal`): drop marks a column's ordinal dropped and never renumbers
   the others, and add appends a new ordinal, so stored rows are never rewritten
   (#1241).
-- **Atomic index publication** — `CreateIndexAsync` and `PublishTableAsync` require
-  each new index description and its matching physical registration together.
-  `GetIndexRegistrations` returns the committed logical directory. Physical tree owners live
-  in root headers; these registrations alone cannot re-attach trees safely. SQL reads those owners
-  before attaching trees on reopen;
-  checkpoint and shutdown cannot replace it with an independently captured snapshot.
+- **Atomic index publication** — the catalog publishes each new index description
+  and its matching physical registration together.
+  `GetIndexRegistrations` returns the committed logical directory. SQL verifies
+  the physical tree owners against the root headers before attaching the trees.
+  Checkpoint and shutdown leave the directory unchanged.
 - **Record admission** — format 51 stores a script receipt in a header and ordered
   continuations. Unknown kinds and broken chains report CS06059. DDL generation advances in the transaction that publishes the catalog change.
 
@@ -358,7 +356,7 @@ physical index registrations exported by `Database.Indexing`.
 
 #### Catalog: Dependencies
 
-`Database` (root), `Database.Storage`, the local `src/Storage/` record facade
+`Database` (root), `Database.Storage`, the local `src/Internal/Storage/` record facade
 its records persist through, `Database.Types` (type identities + the record
 codec), `Database.Indexing` (registration types). Deliberately language-free:
 translating parsed DDL (`SqlCreateTableExpression`) into catalog calls is the
@@ -366,18 +364,9 @@ planner's job.
 
 #### Catalog: Usage
 
-```csharp
-var catalogStorage = SqlStorage.Create(dataStream, journalStream, backupStream, "mydb/catalog");
-var catalog = SqlCatalog.Open(catalogStorage);
-
-var users = await catalog.CreateTableAsync("dbo", "users", new[]
-{
-    new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int64), isNullable: false),
-    new SqlCatalogColumn("name", new DatabaseTypeInfo(DatabaseType.String, maxLength: 100)),
-}, primaryKeyColumns: new[] { "id" });
-```
-
-See [DESIGN.md](DESIGN.md) for the persistence model and decisions.
+The engine opens the catalog internally. Use a [SQL session](#usage) to execute
+definitions. See [Catalog publication](DESIGN.md#catalog-publication) for when the
+results become visible.
 
 
 Standalone sequences have internal catalog objects and share the identity allocator (#1717,
@@ -391,19 +380,20 @@ caches. See DESIGN for option defaults, incarnation checks and the lock order.
 
 ## Storage component
 
-The Storage component is part of `Assimalign.Cohesion.Database.Sql`, with public types in `src/Storage/` and helpers in `src/Internal/Storage/`. Its namespaces are unchanged; it is not a separate project or assembly. The [model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
+The engine keeps storage internal in `src/Internal/Storage/`. The
+[model component boundaries](DESIGN.md#model-component-boundaries) govern its dependencies.
 
 ### Storage: Sql storage overview
 
-The SQL model's storage facade: `SqlStorage` is the concrete `Storage` implementation
-(model `StorageModel.Sql`) the SQL engine composes per database file set. It exposes
-row-grain operations — insert/read/update/delete by `(PageId, SlotIndex)` — over the
-shared page/WAL substrate from `Assimalign.Cohesion.Database.Storage`, plus the
-factory methods (`Create`/`Open`) the engine's storage strategies call.
+The engine binds each database to a `SqlStorage` instance. It stores rows under
+nonzero table owners and catalog records under owner zero.
+An insert takes a table id and returns a `(PageId, SlotIndex)` location for reads,
+updates and deletes. Each row mutation takes a storage transaction. The engine's
+strategies use the `Create` and `Open` factories.
 
-- **Consumed by:** the engine and Catalog components in `Assimalign.Cohesion.Database.Sql`:
-  one data file set for rows and one catalog file set for metadata records.
-- **Depends on:** `Assimalign.Cohesion.Database.Storage` only.
+- **Consumed by** the engine and catalog components in `Assimalign.Cohesion.Database.Sql`.
+- **Depends on:** the Storage kernel for pages and journaling and the Transactions
+  kernel for record stamps.
 - **Docs:** design record in [DESIGN.md](DESIGN.md); the substrate's invariants
   (WAL ordering, recovery, buffer pool, per-owner record chains) are documented in
   the Storage project's `docs/DESIGN.md`.
@@ -431,8 +421,9 @@ change. The callback follows the current manager after catalog/store reattachmen
 ## Confirmed decode failures (#1372)
 
 Storage's D1 seqlock confirms private record copies before models decode them. Malformed
-copies report the existing corruption code with page and slot. Direct catalog APIs retain
-their model exception type and cause; engine boundaries use the common corruption exception. The shared version store rejects records shorter than its
+copies report the existing corruption code with page and slot. The catalog retains
+the cause in `SqlCatalogException`. Engine boundaries use the common corruption
+exception. The shared version store rejects records shorter than its
 16-byte stamp header and retains failed undo/prune work for retry. StorageCorruptionException
 adds a record-scoped constructor and nullable SlotIndex. Formats and wire frames are unchanged.
 
@@ -483,9 +474,10 @@ format change or new wire message is added.
 
 Pool return now rolls back unfinished SQL/Graph transactions using server status before reusing a session; uncertified sessions are discarded (#1540).
 
-All five server-options leaves inherit DatabaseServerOptions. Database.Tcp provides generic
-Listen(Uri), retaining the concrete options type, and is public in App.Database (#1391, D7 B).
-The SQL-specific TCP integration is removed; import Assimalign.Cohesion.Database for the helper.
+The server options for all five models derive from `DatabaseServerOptions`.
+Import `Assimalign.Cohesion.Database` for
+[plain TCP and TLS listeners](../../Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md).
+Both `Listen` overloads return the concrete options type.
 
 ## Error and construction conventions (#1470)
 
@@ -585,10 +577,10 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-An orphan directory without its data file refuses creation with CK06004 and the unchanged remedy.
-A directly opened missing physical data/catalog set carries CK06005. In-memory and file-backed
-strategies share the same condition identities. The orphan-directory format text is resourced
-through this assembly's existing Engine binding; no new public helper or reference is required.
+Without a data file, an explicit create reports CS03401 for an empty directory or
+only empty sidecars and CK06004 for journal or backup bytes or foreign entries.
+Opening a missing physical file set directly carries CK06005. In-memory and file-backed
+strategies share the same condition identities.
 
 Identical SQL error text shares one canonical resource entry; internal accessor aliases are deduplicated without changing the text or culture.
 
@@ -603,7 +595,7 @@ a type whose base supplies both debugger attributes inherits that view.
 Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
 or materialize lazy results. The additions are debugger metadata and nested helper types; existing
 instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK and Studio source are outside this rule's scope.
+not change. SDK source is outside this rule's scope.
 
 The function argument view snapshots only Count; the function context view snapshots only
 TransactionTimestamp. Neither view retains a ref struct, span, context, or cancellation token.

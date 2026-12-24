@@ -5,7 +5,9 @@ namespace Assimalign.Cohesion.Database.Storage.Internal;
 
 using Assimalign.Cohesion.FileSystem;
 
-/// <summary>Opens storage assets without coupling durability to a stream type.</summary>
+/// <summary>
+/// Opens storage assets without coupling durability to a stream type.
+/// </summary>
 internal static class StorageFileSystem
 {
     internal static IFileSystemFileHandle OpenHandle(string path, IFileSystem? fileSystem, FileShare share,
@@ -16,6 +18,15 @@ internal static class StorageFileSystem
         {
             throw new ArgumentOutOfRangeException(nameof(mode), mode, ErrorMessages.StorageFileSystemOpenHandleFailure);
         }
+        try { return OpenFile(path, fileSystem, share, mode); }
+        catch (FileSystemException failure)
+        {
+            throw new IOException(failure.Message, failure);
+        }
+    }
+
+    private static IFileSystemFileHandle OpenFile(string path, IFileSystem? fileSystem, FileShare share, FileMode mode)
+    {
         if (fileSystem is null)
         {
             string fullPath = Path.GetFullPath(path);
@@ -28,7 +39,7 @@ internal static class StorageFileSystem
             }
             // Resolve host paths before handing a provider-relative name to the physical file system.
             using var physical = new PhysicalFileSystem(directory);
-            return OpenHandle(Path.GetFileName(fullPath), physical, share, mode);
+            return OpenFile(Path.GetFileName(fullPath), physical, share, mode);
         }
 
         IFileSystemFile file;

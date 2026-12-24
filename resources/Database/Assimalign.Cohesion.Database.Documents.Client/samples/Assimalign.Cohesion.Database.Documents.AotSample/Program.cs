@@ -12,11 +12,9 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Documents.Client;
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Documents.Language;
-using Assimalign.Cohesion.Database.Documents.Storage;
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
@@ -47,48 +45,55 @@ internal static class Program
 
     private static async Task RunArrayCatalogAsync(CancellationToken cancellationToken = default)
     {
-        using var storage = DocumentStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "array-aot");
-        await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
-        var catalog = DocumentCatalog.Open(storage, coordinator);
-        var collection = new DocumentCollectionMetadata(Guid.NewGuid(), "items");
-        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, cancellationToken);
-        await catalog.SaveCollectionAsync(collection, writer, cancellationToken);
-        var content = await storage.WriteContentAsync(coordinator, writer,
-            "{\"items\":[{\"price\":20,\"stock\":5},{\"price\":20.0,\"stock\":8},{\"price\":1,\"stock\":0}]}"u8.ToArray(), cancellationToken);
-        await catalog.SaveDocumentAsync(new DocumentCatalogEntry(collection.Id, "a", 1, content.Head, content.Length, content.Checksum), writer, cancellationToken);
-        var when = DocumentIndexPredicate.And(
-            DocumentIndexPredicate.Compare("stock", DocumentIndexComparison.GreaterThan, 0),
-            DocumentIndexPredicate.Not(DocumentIndexPredicate.IsNull("price")));
-        var definition = await catalog.CreateIndexAsync(collection.Id, "prices", [DocumentIndexKey.DistinctArray("items", "price", when)],
-            false, false, writer, cancellationToken);
-        await coordinator.CommitAsync(writer, cancellationToken);
-        var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot, cancellationToken);
+        string root = Directory.CreateTempSubdirectory("array-aot-").FullName;
+        const string filter = "v.stock > 0 AND NOT (v.price IS NULL)";
+        const string query = $"SELECT META().id AS id FROM items WHERE ANY v IN variants SATISFIES v.price > 10 AND {filter} END";
         try
         {
-            var matches = await catalog.SearchIndexAsync(collection.Id, "prices", 10m, false, null, false, reader.Snapshot, cancellationToken);
-            Check(matches.Count == 1 && matches[0].Id == "a", "catalog DISTINCT array candidate");
-            var reopened = DocumentCatalog.Open(storage, coordinator);
-            Check(reopened.GetIndexes(collection.Id, reader.Snapshot).Single() == definition, "catalog v3 descriptor round trip");
-            writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, cancellationToken);
-            await catalog.DeleteDocumentAsync(collection.Id, "a", writer, cancellationToken);
-            await coordinator.RollbackAsync(writer, cancellationToken);
-            async Task<bool> HasPostingAsync()
+            await using (var engine = DocumentDatabaseEngine.Create("array-aot", new() { RootPath = root }))
             {
-                var afterEnd = await coordinator.BeginAsync(IsolationLevel.Snapshot, cancellationToken);
-                try
-                {
-                    return (await catalog.SearchIndexAsync(collection.Id, "prices", 20m, true, 20m, true, afterEnd.Snapshot, cancellationToken)).Count == 1;
-                }
-                finally { await coordinator.RollbackAsync(afterEnd, CancellationToken.None); }
+                var database = await engine.CreateDatabaseAsync("arrays", cancellationToken);
+                await using var session = await database.CreateSessionAsync(cancellationToken);
+                await session.ExecuteAsync("CREATE COLLECTION items", cancellationToken: cancellationToken);
+                await session.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('a', {variants:[{price:20,stock:5},{price:20.0,stock:8},{price:1,stock:0}]})", cancellationToken: cancellationToken);
+                await session.ExecuteAsync($"CREATE INDEX prices ON items (DISTINCT ARRAY v.price FOR v IN variants WHEN {filter} END)", cancellationToken: cancellationToken);
+                Check(await FindsDocumentAsync(session), "DISTINCT array candidate");
             }
-            Check(await HasPostingAsync(),
-                "catalog array delete rollback");
-            writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, cancellationToken);
-            await catalog.DeleteDocumentAsync(collection.Id, "a", writer, cancellationToken);
-            await coordinator.CommitAsync(writer, cancellationToken);
-            Check(!await HasPostingAsync(), "catalog array committed-delete negative control");
+
+            await using var reopened = DocumentDatabaseEngine.Create("array-aot", new() { RootPath = root });
+            var opened = await reopened.OpenDatabaseAsync("arrays", cancellationToken);
+            await using var reader = await opened.CreateSessionAsync(cancellationToken);
+            Check(await FindsDocumentAsync(reader), "array index after reopen");
+            await reader.ExecuteAsync("BEGIN", cancellationToken: cancellationToken);
+            await reader.ExecuteAsync("DELETE FROM items WHERE META().id = 'a'", cancellationToken: cancellationToken);
+            await reader.ExecuteAsync("ROLLBACK", cancellationToken: cancellationToken);
+            Check(await FindsDocumentAsync(reader), "array delete rollback");
+            await reader.ExecuteAsync("BEGIN", cancellationToken: cancellationToken);
+            await reader.ExecuteAsync("DELETE FROM items WHERE META().id = 'a'", cancellationToken: cancellationToken);
+            await reader.ExecuteAsync("COMMIT", cancellationToken: cancellationToken);
+            Check(!await FindsDocumentAsync(reader), "array committed delete");
         }
-        finally { await coordinator.RollbackAsync(reader, CancellationToken.None); }
+        finally { Directory.Delete(root, recursive: true); }
+
+        async Task<bool> FindsDocumentAsync(DocumentDatabaseSession session)
+        {
+            // A scan can return the same document without exercising the array index.
+            await using var plan = (DatabasePlanDescription)await session.ExecuteAsync("EXPLAIN " + query, cancellationToken: cancellationToken);
+            bool seek = false;
+            await foreach (var row in plan.GetRowsAsync(cancellationToken))
+            {
+                if (row.GetString(2) == "IndexSeek" && Equals(row.GetValue(4), "prices")) { seek = true; }
+            }
+            Check(seek, "array index seek");
+            await using var result = (DatabaseResultSet)await session.ExecuteAsync(query, cancellationToken: cancellationToken);
+            bool found = false;
+            await foreach (var row in result.GetRowsAsync(cancellationToken))
+            {
+                Check(!found && row.GetString(0) == "a", "one matching document");
+                found = true;
+            }
+            return found;
+        }
     }
 
     private static async Task RunSetOperationsAsync(DocumentConnection connection, CancellationToken cancellationToken = default)

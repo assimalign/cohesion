@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
@@ -281,7 +282,7 @@ public sealed class GqlOptionalMatchTests
         var database = await engine.CreateDatabaseAsync("optional", cancellation.Token);
         await using var session = await database.CreateSessionAsync(cancellation.Token);
         await session.ExecuteAsync("INSERT " + string.Join(",", Enumerable.Repeat("(:N {k:1})", 1001)), cancellationToken: cancellation.Token);
-        await GraphSchema.Open(database, session).CreateIndexAsync("N", "by_k", "k", cancellation.Token);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_k FOR (n:N) ON (n.k)", cancellation.Token);
         string source = "MATCH (a:N) " + clause + " " + pattern + " RETURN a, b";
         var plan = await PlanAsync(database, session, source);
         // Act
@@ -306,7 +307,7 @@ public sealed class GqlOptionalMatchTests
         var database = await engine.CreateDatabaseAsync("optional", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync(seed, cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Person", "by_name", "name", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)", CancellationToken.None);
         string source = "MATCH (a:Person) OPTIONAL MATCH " + pattern + " WHERE a.name = 'Alice' RETURN a.name, b.name";
         // Act
         var plan = await PlanAsync(database, session, source);
@@ -337,7 +338,7 @@ public sealed class GqlOptionalMatchTests
         await session.ExecuteAsync(seed, cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("MATCH (a:Person {name:'Alice'}) INSERT (:Person {name:'Before'})-[:LINK]->(a)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT (s:Person {name:'Self'})-[:LOOP]->(s)", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(database, session).CreateIndexAsync("Person", "by_name", "name", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:Person) ON (n.name)", CancellationToken.None);
         string source = "MATCH ()-[r:" + type + "]->() " + later + " RETURN x.name, y.name";
         // Act
         var plan = await PlanAsync(database, session, source);

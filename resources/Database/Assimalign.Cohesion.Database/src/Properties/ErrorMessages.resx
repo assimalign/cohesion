@@ -14,6 +14,7 @@
   <data name="TransactionCommitUnconfirmed" xml:space="preserve"><value>Database '{0}' went offline while a transaction was committing: {1} after the transaction's commit record was written. The transaction may or may not have committed; do not retry it. Reopen the database (OpenDatabaseAsync): its recovery keeps the commit if its record reached stable storage and discards it if not, and reading the data back then tells which.</value></data>
   <data name="ServerListenerRequired" xml:space="preserve"><value>CK08001: {0} server for engine '{1}': Listener is required.</value></data>
   <data name="ServerAuthenticatorRequired" xml:space="preserve"><value>The {0} server for engine '{1}' cannot listen on {2} without an authenticator. Listen on loopback or set an authenticator in the server options. To accept every caller explicitly, set Authenticator to DatabaseAuthenticator.AllowAll.</value></data>
+  <data name="ServerSocketAddressUnknown" xml:space="preserve"><value>The {0} server for engine '{1}' cannot determine the address of the inherited socket. Hand over a listening TCP or Unix domain socket.</value></data>
   <data name="ServerEndPointAlreadySet" xml:space="preserve"><value>The server's bound address was already recorded.</value></data>
   <data name="ServerSessionLimitInvalid" xml:space="preserve"><value>CK08002: {0} server for engine '{1}': MaxSessions must be positive.</value></data>
   <data name="ServerTimeoutInvalid" xml:space="preserve"><value>CK08003: {0} server for engine '{1}': {2} must be {3}.</value></data>
@@ -28,7 +29,6 @@
   <data name="DatabaseEnginePumpFailure" xml:space="preserve"><value>Worker '{0}' returned from Run before its engine stopped it; the engine runs it again.</value></data>
   <data name="EngineOpenUnclosedAsyncFailure" xml:space="preserve"><value>Engine '{0}' still tracks database '{1}' after its close ended; the engine did not forget it.</value></data>
   <data name="DatabaseEngineThrowIfComposedFailure" xml:space="preserve"><value>Engine composition is frozen; workers and servers attach only before it completes.</value></data>
-  <data name="DatabaseEngineThrowIfEmptyArgument" xml:space="preserve"><value>A database name is required.</value></data>
   <data name="WorkerTakeDatabaseOfflineFailure" xml:space="preserve"><value>A worker gives up on a database only with a cause an engine owns: a worker whose work kept failing, or the journal size limit.</value></data>
   <data name="WorkerThrowIfNoPassLockedFailure" xml:space="preserve"><value>A worker reports on a database only from within a pass (RunIterationCore).</value></data>
   <data name="SessionSetNegotiatedVersionFailure" xml:space="preserve"><value>The session's protocol version was already negotiated.</value></data>
@@ -51,7 +51,6 @@
   <data name="TransactionCreateRefusalDatabase" xml:space="preserve"><value>The session's transaction is being committed or rolled back; start the operation after it ends.</value></data>
   <data name="TransactionCreateRefusalDatabase2" xml:space="preserve"><value>The session's transaction ended before the operation started; nothing was written.</value></data>
   <data name="GetEngineFailure" xml:space="preserve"><value>Database engine '{0}' is a {1}, not a {2}.</value></data>
-  <data name="DatabaseNameArgument" xml:space="preserve"><value>Database name cannot be null or empty.</value></data>
 <data name="DatabaseDeclarationsRefuseDropFailure" xml:space="preserve"><value>{0} engine '{1}' declares database '{2}' ({3}.AddDatabase), so DROP DATABASE is refused. Remove the declaration from the engine builder and rebuild the engine before dropping it.</value></data>
 <data name="BuilderStateEnsureMutableFailure" xml:space="preserve"><value>{0} engine '{1}': composition is frozen after a build attempt.</value></data>
 <data name="EngineBuilderStateCompleteFailure" xml:space="preserve"><value>The compose method returned before it attached every product.</value></data>

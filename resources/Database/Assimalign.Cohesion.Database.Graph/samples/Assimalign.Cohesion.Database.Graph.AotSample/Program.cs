@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph;
+using Assimalign.Cohesion.Database.Graph.AotSample;
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Indexing;
@@ -15,12 +17,21 @@ var builder = GraphDatabaseEngine.CreateBuilder("graph-aot");
 builder.Functions.Add(GraphScalarFunction.Create<long, long>("developer_twice", value => checked(value * 2)));
 builder.Functions.Add(GraphAggregateFunction.Create<long, long, long>("developer_sum", () => 0L,
     (state, value) => checked(state + value), state => state, _ => 8));
+builder.AddDatabase("app", declaration => declaration.Script((_, _) =>
+    ValueTask.FromResult<IReadOnlyList<string>>(["CREATE INDEX declared_price FOR (n:DeclaredItem) ON (n.price)"])));
 await using var engine = await builder.BuildAsync();
-var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
+var database = await engine.OpenDatabaseAsync("app", CancellationToken.None);
 await using var session = await database.CreateSessionAsync(CancellationToken.None);
 var parameters = new Dictionary<string, object?> { ["xs"] = Enumerable.Range(0, 317).ToArray() };
 int checks = 0;
 
+await SchemaSmoke.RunAsync();
+checks += 3;
+
+var declared = (await RowsAsync("SHOW OBJECT OWNERSHIP")).Single();
+if (!Equals(declared[5], "declared_price") || !Equals(declared[6], "Schema") || !Equals(declared[7], "app"))
+{ throw new InvalidOperationException("The declared index must belong to app."); }
+checks++;
 await CheckVectorSubstrate();
 var embedding = DatabaseVector.Create(Enumerable.Range(0, 2000).Select(i => (float)i).ToArray());
 var location = GraphPoint.Create(4979, 12, 34, 56);
@@ -207,9 +218,7 @@ foreach (var (expression, code) in new[]
         checks++;
     }
 }
-var schema = GraphSchema.Open(database, session);
-await schema.SetGraphTypeAsync(GraphType.Create([GraphNodeType.Create("TypedSmoke", ["SmokeEntity"],
-    [GraphPropertyType.Create("name", DatabaseType.String, true)])]), CancellationToken.None);
+await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(:TypedSmoke => :SmokeEntity {name :: STRING NOT NULL})}", cancellationToken: CancellationToken.None);
 await Check("INSERT (:TypedSmoke:SmokeEntity {name:'ok',extra:1}) RETURN 1", [[1L]]);
 try
 {
@@ -217,15 +226,14 @@ try
     throw new InvalidOperationException("Graph type enforcement smoke mismatch.");
 }
 catch (DatabaseException error) when (error.Diagnostics.Any(item => item.Code == "CG03012")) { checks++; }
-await schema.AddGraphTypeAsync(GraphType.Create([GraphNodeType.Create("ExtraSmoke")],
-    [GraphEdgeType.Create("SmokeEdge", "TypedSmoke", "ExtraSmoke")]), CancellationToken.None);
-await schema.AlterGraphTypeAsync(GraphType.Create([GraphNodeType.Create("ExtraSmoke", properties:
-    [GraphPropertyType.Create("value", DatabaseType.Int64)])]), CancellationToken.None);
-if ((await schema.GetGraphTypeAsync(CancellationToken.None))!.EdgeTypes.Count != 1)
+await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE ADD {(:ExtraSmoke =>), (:TypedSmoke)-[:SmokeEdge =>]->(:ExtraSmoke)}", cancellationToken: CancellationToken.None);
+await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE ALTER {(:ExtraSmoke => {value :: INT64})}", cancellationToken: CancellationToken.None);
+var definition = (string)(await RowsAsync("SHOW CURRENT GRAPH TYPE")).Single()[2]!;
+var statement = (GqlQueryStatement)new GqlQueryParser().Parse(definition);
+if (statement.GqlExpression.SchemaCommand!.GraphType!.Edges.Single().Type != "SmokeEdge")
 { throw new InvalidOperationException("Graph type read smoke mismatch."); }
 checks++;
-await schema.DropGraphTypeAsync(["ExtraSmoke"], ["SmokeEdge"], CancellationToken.None);
-await schema.DropGraphTypeAsync(CancellationToken.None);
+await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE DROP {(:ExtraSmoke =>), ()-[:SmokeEdge =>]->()}", cancellationToken: CancellationToken.None);
 checks++;
 await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(:SmokeA =>),(:SmokeB =>),(:SmokeA)-[:TypedEdge => {p :: INT64 NOT NULL}]->(:SmokeB)}", cancellationToken: CancellationToken.None);
 await using (var shown = (DatabaseResultSet)await session.ExecuteAsync("SHOW CURRENT GRAPH TYPE", cancellationToken: CancellationToken.None))
@@ -280,11 +288,11 @@ await using (var modeSession = await modeDatabase.CreateSessionAsync(Cancellatio
     { throw new InvalidOperationException("Reopened graph type write mismatch."); }
     checks++;
 }
-Guid schemaLabel = Guid.NewGuid();
-await schema.SaveLabelAsync(new(schemaLabel, "SchemaSmoke"), CancellationToken.None);
-await schema.CreateConstraintAsync(new(schemaLabel, "schema_type", "p", Assimalign.Cohesion.Database.Types.DatabaseType.Int64), CancellationToken.None);
-await schema.CreateConstraintAsync(new(schemaLabel, "schema_exists", "p"), CancellationToken.None);
-await schema.CreateIndexAsync("SchemaSmoke", "schema_index", "p", CancellationToken.None);
+await session.ExecuteAsync("CREATE LABEL SchemaSmoke", cancellationToken: CancellationToken.None);
+var schemaLabel = (await RowsAsync("SHOW LABELS")).Single(row => Equals(row[2], "SchemaSmoke"))[1];
+await session.ExecuteAsync("CREATE CONSTRAINT schema_type FOR (n:SchemaSmoke) REQUIRE n.p IS :: INT64", cancellationToken: CancellationToken.None);
+await session.ExecuteAsync("CREATE CONSTRAINT schema_exists FOR (n:SchemaSmoke) REQUIRE n.p IS NOT NULL", cancellationToken: CancellationToken.None);
+await session.ExecuteAsync("CREATE INDEX schema_index FOR (n:SchemaSmoke) ON (n.p)", cancellationToken: CancellationToken.None);
 await Check("INSERT (n:SchemaSmoke {p:1}) RETURN n.p", [[1L]]);
 foreach (string query in new[] { "INSERT (:SchemaSmoke)", "MATCH (n:SchemaSmoke) SET n.p='bad'", "MATCH (n:SchemaSmoke) REMOVE n.p" })
 {
@@ -294,14 +302,14 @@ foreach (string query in new[] { "INSERT (:SchemaSmoke)", "MATCH (n:SchemaSmoke)
     if (!refused) { throw new InvalidOperationException("Named constraint AOT enforcement failed."); }
     checks++;
 }
-if ((await schema.GetConstraintsAsync(CancellationToken.None)).Count != 2 ||
-    (await schema.FindIndexAsync("schema_index", CancellationToken.None))?.DefinitionIds[0] != schemaLabel)
+if ((await RowsAsync("SHOW CONSTRAINTS")).Count != 2 ||
+    !Equals((await RowsAsync("SHOW INDEXES")).Single(row => Equals(row[3], "schema_index"))[1], schemaLabel))
 { throw new InvalidOperationException("Named schema AOT discovery failed."); }
 checks++;
-await schema.DropConstraintAsync("schema_exists", CancellationToken.None);
+await session.ExecuteAsync("DROP CONSTRAINT schema_exists", cancellationToken: CancellationToken.None);
 await session.ExecuteAsync("MATCH (n:SchemaSmoke) REMOVE n.p", cancellationToken: CancellationToken.None);
-await schema.DropConstraintAsync("schema_type", CancellationToken.None);
-await schema.DropIndexAsync("schema_index", CancellationToken.None);
+await session.ExecuteAsync("DROP CONSTRAINT schema_type", cancellationToken: CancellationToken.None);
+await session.ExecuteAsync("DROP INDEX schema_index", cancellationToken: CancellationToken.None);
 await session.ExecuteAsync("CREATE INDEX ddl_index FOR (n:FreshDdl) ON (n.p)", cancellationToken: CancellationToken.None);
 await session.ExecuteAsync("CREATE CONSTRAINT ddl_required FOR (n:FreshDdl) REQUIRE n.p IS NOT NULL", cancellationToken: CancellationToken.None);
 await using (var shown = (DatabaseResultSet)await session.ExecuteAsync("SHOW CONSTRAINTS", cancellationToken: CancellationToken.None))
@@ -320,8 +328,8 @@ await session.ExecuteAsync("DROP CONSTRAINT ddl_required", cancellationToken: Ca
 await session.ExecuteAsync("DROP INDEX ddl_index", cancellationToken: CancellationToken.None);
 await session.ExecuteAsync("DROP LABEL FreshDdl", cancellationToken: CancellationToken.None);
 
-if ((await schema.GetConstraintsAsync(CancellationToken.None)).Count != 0 ||
-    await schema.FindIndexAsync("schema_index", CancellationToken.None) is not null)
+if ((await RowsAsync("SHOW CONSTRAINTS")).Count != 0 ||
+    (await RowsAsync("SHOW INDEXES")).Any(row => Equals(row[3], "schema_index")))
 { throw new InvalidOperationException("Named schema AOT drop failed."); }
 checks++;
 await using (var warned = (DatabaseResultSet)await session.ExecuteAsync(
@@ -348,6 +356,17 @@ await Check("FOR k IN [3,3] CALL (k) { MERGE (n:CallSmoke {k:k}) ON CREATE SET n
 await Check("FOR k IN [1,2] CALL (k) { INSERT (:UnitSmoke {k:k}) } RETURN k", [[1L],[2L]]);
 await Check("MATCH (n:UnitSmoke) RETURN n.k ORDER BY n.k", [[1L],[2L]]);
 Console.WriteLine($"Graph NativeAOT: {checks}/{checks} checks passed.");
+
+async Task<List<object?[]>> RowsAsync(string text)
+{
+    await using var result = (DatabaseResultSet)await session.ExecuteAsync(text, cancellationToken: CancellationToken.None);
+    var rows = new List<object?[]>();
+    await foreach (var row in result.GetRowsAsync(CancellationToken.None))
+    {
+        rows.Add(Enumerable.Range(0, row.FieldCount).Select(row.GetValue).ToArray());
+    }
+    return rows;
+}
 
 async Task CheckVectorSubstrate()
 {

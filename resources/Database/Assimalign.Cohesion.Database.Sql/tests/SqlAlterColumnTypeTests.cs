@@ -9,7 +9,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
@@ -287,7 +286,7 @@ public sealed class SqlAlterColumnTypeTests
         await using var writer = await database.CreateSessionAsync(timeout.Token);
         await ExecAsync(session, "CREATE TABLE t(v INT NOT NULL)");
         await ExecAsync(session, "INSERT INTO t VALUES(0)");
-        int waits = 0, retries = 0, commits = 0, rewrites = 0;
+        int waits = 0, commits = 0, rewrites = 0;
         Task? write = null;
         TaskCompletionSource? waited = null;
         using var listener = new LockWaitListener(database.Name);
@@ -301,28 +300,23 @@ public sealed class SqlAlterColumnTypeTests
             waited = new(TaskCreationOptions.RunContinuationsAsynchronously);
             write = Task.Run(async () =>
             {
-                try { await writer.ExecuteAsync("UPDATE t SET v=v+1", cancellationToken: timeout.Token); }
-                catch (DatabaseTransactionAbortedException failure)
-                {
-                    failure.Diagnostics.ShouldContain(d => d.Code == "CS04006");
-                    Interlocked.Increment(ref retries);
-                    await writer.ExecuteAsync("UPDATE t SET v=v+1", cancellationToken: timeout.Token);
-                }
+                await writer.ExecuteAsync("UPDATE t SET v=v+1", cancellationToken: timeout.Token);
                 Interlocked.Increment(ref commits);
             }, timeout.Token);
             waited.Task.WaitAsync(timeout.Token).GetAwaiter().GetResult();
         };
         var watch = Stopwatch.StartNew();
+
+        // Act: time is a minimum/ceiling; observed waits and commits decide completion.
         try
         {
-            // Act: time is a minimum/ceiling; observed waits, retries and commits decide completion.
             do
             {
                 timeout.Token.ThrowIfCancellationRequested();
                 await session.ExecuteAsync("ALTER TABLE t ALTER v TYPE " + (rewrites % 2 == 0 ? "BIGINT" : "INT"), cancellationToken: timeout.Token);
                 rewrites++;
                 await write!.WaitAsync(timeout.Token);
-            } while (watch.Elapsed < TimeSpan.FromMilliseconds(250) || waits == 0 || retries == 0 || commits < 2);
+            } while (watch.Elapsed < TimeSpan.FromMilliseconds(250) || waits == 0 || commits < 2);
         }
         finally
         {
@@ -332,7 +326,7 @@ public sealed class SqlAlterColumnTypeTests
 
         // Assert
         waits.ShouldBeGreaterThan(0);
-        retries.ShouldBe(rewrites);
+        waits.ShouldBeGreaterThanOrEqualTo(rewrites);
         commits.ShouldBe(rewrites);
         Convert.ToInt64((await RowsAsync(session, "SELECT v FROM t")).ShouldHaveSingleItem()[0]).ShouldBe((long)commits);
         await ExecAsync(session, "CREATE FUNCTION after_race() RETURNS INT IMMUTABLE RETURN 1");

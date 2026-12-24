@@ -7,7 +7,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
@@ -63,7 +63,7 @@ public sealed class SqlCatalogPublicationTests
         foreach (ulong id in retired)
         {
             database.DataStorage.GetOwnerPages(id).ShouldBeEmpty();
-            database.CatalogStorage.GetOwnerPages(id).ShouldBeEmpty();
+            SqlTestCatalog.IntentCount(database, id).ShouldBe(0);
         }
         database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(0);
         foreach (var index in indexes) { database.IndexManager.TryGetIndex(index.TableObjectId, index.Name, out _).ShouldBeFalse(); }
@@ -119,7 +119,7 @@ public sealed class SqlCatalogPublicationTests
             [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true, "7")], [],
             [new SqlCatalogConstraint("fk", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"]),
              new SqlCatalogConstraint("ck", SqlCatalogConstraintKind.Check, [], checkExpression: "id > 0")],
-            DatabaseObjectOwner.Adhoc, null, timeout.Token);
+            null, timeout.Token);
         await database.Catalog.PublishTableAsync(child, [], database.Catalog.GetIndexRegistrations(), cancellationToken: timeout.Token);
         database.Definitions.IsBound(child).ShouldBeFalse();
 
@@ -156,7 +156,7 @@ public sealed class SqlCatalogPublicationTests
             var child = await database.Catalog.ReserveTableAsync("dbo", name, [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], [],
                 [new SqlCatalogConstraint("fk", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"]),
                  new SqlCatalogConstraint("bad_check", SqlCatalogConstraintKind.Check, [], checkExpression: "id >")],
-                DatabaseObjectOwner.Adhoc, null, timeout.Token);
+                null, timeout.Token);
             await database.Catalog.PublishTableAsync(child, [], database.Catalog.GetIndexRegistrations(), cancellationToken: timeout.Token);
         }
         await session.ExecuteAsync("CREATE TABLE good(id INT DEFAULT 7, CONSTRAINT ck CHECK (id > 0), CONSTRAINT fk FOREIGN KEY(id) REFERENCES sales.parent(id))", cancellationToken: timeout.Token);
@@ -191,10 +191,10 @@ public sealed class SqlCatalogPublicationTests
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         int cancelled = 0;
-        storage.StorageWriteStarting = catalog =>
+        storage.WriteStarting = () =>
         {
             // Grouped durability may publish the write on its dedicated flush thread.
-            if (catalog && Interlocked.Exchange(ref cancelled, 1) == 0) { cancellation.Cancel(); }
+            if (Interlocked.Exchange(ref cancelled, 1) == 0) { cancellation.Cancel(); }
         };
         try
         {
@@ -204,7 +204,7 @@ public sealed class SqlCatalogPublicationTests
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         finally
         {
-            storage.StorageWriteStarting = null;
+            storage.WriteStarting = null;
         }
         cancelled.ShouldBe(1);
     }

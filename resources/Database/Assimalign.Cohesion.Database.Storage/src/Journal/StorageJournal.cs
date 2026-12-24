@@ -165,6 +165,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private long _lastLsn;
     private long _writtenLsn;
     private long _durableLsn;
+    private long _durableLength;
     private bool _initialized;
     private bool _disposed;
 
@@ -180,10 +181,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     // FileStream) may still hold them. Guarded by _syncRoot.
     private bool _unflushed;
 
-    // Set once, by the first failed drain or durable flush (or by the owning storage when a
-    // durable flush of its data file or its header slot write failed, or another file set of the
-    // database went offline); never cleared. It is the owning storage's latch too: its
-    // OfflineError reads this one, so the first error is the storage's whichever path set it.
+    // Set once by the first failed drain or durable flush, or by the owning storage.
+    // The storage reads this latch through OfflineError, so both keep the first error.
     // Guarded by _syncRoot for writes.
     private StorageOfflineException? _offline;
 
@@ -426,6 +425,25 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
+    /// Gets the bytes beyond the last durable flush, including buffered frames.
+    /// </summary>
+    internal long PendingBytes
+    {
+        get
+        {
+            // A checkpoint resets both positions. Retry if the confirmed position
+            // changed while sampling the length, without taking the append lock.
+            long durable, length;
+            do
+            {
+                durable = Volatile.Read(ref _durableLength);
+                length = Length;
+            } while (durable != Volatile.Read(ref _durableLength));
+            return Math.Max(0, length - durable);
+        }
+    }
+
+    /// <summary>
     /// Gets the number of bytes in the append buffer that the medium does not hold yet
     /// (diagnostics and tests).
     /// </summary>
@@ -485,11 +503,9 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     public bool IsOffline => OfflineError is not null;
 
     /// <summary>
-    /// Takes the journal offline on behalf of its owner, when a durable flush of the owner's
-    /// data file failed (#1243), its header slot write failed (#1268), or another file set of
-    /// the database went offline: from now on the journal refuses every append, flush and
-    /// checkpoint, and the records still in the append buffer are never written. The first error
-    /// to take the journal offline is kept.
+    /// Takes the journal offline on behalf of its owner. The journal keeps the first error,
+    /// refuses every subsequent append, flush and checkpoint, and leaves any records still
+    /// in the append buffer unwritten.
     /// </summary>
     /// <param name="error">The error that took the owner offline.</param>
     internal void TakeOffline(StorageOfflineException error)
@@ -520,7 +536,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// Invoked exactly once, with the error that took the journal offline, after the call that
     /// took it offline released the journal's lock and before that call returns or throws: so a
     /// caller that sees the failure sees it after the owner was told. The owning storage uses it
-    /// to raise <see cref="Storage.OnOffline"/>; the handler may take other journals' locks.
+    /// to raise <see cref="Storage.OnOffline"/>.
     /// </summary>
     internal Action<StorageOfflineException>? Offline;
 
@@ -745,6 +761,13 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         => Append(transactionSequence, JournalRecordType.CommitTransaction, default, ReadOnlySpan<byte>.Empty);
 
     /// <summary>
+    /// Records the commit LSN on the bracket as soon as the frame enters the buffer,
+    /// before an offline or checkpoint notification can throw.
+    /// </summary>
+    internal long AppendCommit(StorageTransaction transaction)
+        => Append(transaction.Sequence, JournalRecordType.CommitTransaction, default, ReadOnlySpan<byte>.Empty, out _, out _, transaction);
+
+    /// <summary>
     /// Appends a transaction-rollback record.
     /// </summary>
     /// <param name="transactionSequence">The storage-level transaction sequence.</param>
@@ -794,6 +817,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                     lock (_syncRoot)
                     {
                         Volatile.Write(ref _length, 0);
+                        Volatile.Write(ref _durableLength, 0);
                         _checkpointSignaled = false;
                         lsn = direct
                             ? PrepareDirectFrameLocked(0, JournalRecordType.Checkpoint, default, ReadOnlySpan<byte>.Empty, activeTransactions, out _, out _)
@@ -1206,7 +1230,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private long Append(long transactionSequence, JournalRecordType type, PageId pageId, ReadOnlySpan<byte> payload)
         => Append(transactionSequence, type, pageId, payload, out _, out _);
 
-    private long Append(long transactionSequence, JournalRecordType type, PageId pageId, ReadOnlySpan<byte> payload, out long offset, out int frameLength)
+    private long Append(long transactionSequence, JournalRecordType type, PageId pageId, ReadOnlySpan<byte> payload,
+        out long offset, out int frameLength, StorageTransaction? commit = null)
     {
         if (_readOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
         ThrowIfDisposed();
@@ -1233,7 +1258,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                     }
                     if (_appendPauses == 0 && size <= _maximumBufferSize && _buffered <= _maximumBufferSize - size)
                     {
-                        lsn = BufferFrameLocked(transactionSequence, type, pageId, payload, ReadOnlySpan<long>.Empty, out offset, out frameLength);
+                        lsn = BufferFrameLocked(transactionSequence, type, pageId, payload, ReadOnlySpan<long>.Empty, out offset, out frameLength, commit);
                         break;
                     }
                 }
@@ -1248,7 +1273,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                         ThrowIfOfflineLocked();
                         if (_appendPauses == 0 && size <= _maximumBufferSize && _buffered <= _maximumBufferSize - size)
                         {
-                            lsn = BufferFrameLocked(transactionSequence, type, pageId, payload, ReadOnlySpan<long>.Empty, out offset, out frameLength);
+                            lsn = BufferFrameLocked(transactionSequence, type, pageId, payload, ReadOnlySpan<long>.Empty, out offset, out frameLength, commit);
                             break;
                         }
                     }
@@ -1348,6 +1373,9 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     {
         WriteOutMedium(disposing);
         long target = _writtenLsn;
+        // Only the medium owner advances this offset. Appenders can already
+        // be extending _length in the replacement buffer during the flush.
+        long written = _appendOffset;
         try
         {
             FlushCore(durable);
@@ -1366,6 +1394,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
             if (durable)
             {
                 Volatile.Write(ref _durableLsn, target);
+                Volatile.Write(ref _durableLength, written);
             }
         }
     }
@@ -1488,7 +1517,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// </summary>
     private long BufferFrameLocked(
         long transactionSequence, JournalRecordType type, PageId pageId,
-        ReadOnlySpan<byte> payload, ReadOnlySpan<long> words, out long offset, out int frameLength)
+        ReadOnlySpan<byte> payload, ReadOnlySpan<long> words, out long offset, out int frameLength, StorageTransaction? commit = null)
     {
         if (_readOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
         long lsn = _lastLsn + 1;
@@ -1507,6 +1536,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         }
         EncodeFrame(_buffer.AsSpan(_buffered, frameLength), lsn, transactionSequence, type, pageId, payload, words);
         _buffered += frameLength;
+        // A commit has no payload and always fits the minimum append buffer.
+        if (commit is not null) { commit.CommitRecordLsn = lsn; }
         Volatile.Write(ref _lastLsn, lsn);
         InvalidateRecovery();
         Volatile.Write(ref _length, _length + frameLength);

@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Graph.Catalog;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
@@ -71,7 +71,6 @@ public sealed class GraphTransactionFailureTests
         var database = await engine.CreateDatabaseAsync("graph");
         await using var session = await database.CreateSessionAsync();
         var seed = await database.CreateNodeAsync(session, ["Keep"]);
-        var schema = GraphSchema.Open(database, session);
         var transaction = await session.BeginTransactionAsync();
         await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MATCH (n) RETURN m.name"));
 
@@ -89,8 +88,8 @@ public sealed class GraphTransactionFailureTests
             {
                 await foreach (var _ in database.TraverseAsync(session, new GraphTraversal(seed.Id))) { }
             }),
-            await Should.ThrowAsync<DatabaseException>(async () => await schema.GetLabelsAsync()),
-            await Should.ThrowAsync<DatabaseException>(async () => await schema.SaveLabelAsync(new GraphLabelMetadata(Guid.NewGuid(), "Late"))),
+            await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RowsAsync(session, "SHOW LABELS")),
+            await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, "CREATE LABEL Late")),
             await Should.ThrowAsync<DatabaseException>(async () => await session.BeginTransactionAsync()),
         };
         transaction.State.ShouldBe(TransactionState.Faulted);
@@ -99,7 +98,7 @@ public sealed class GraphTransactionFailureTests
         // Assert
         refusals.Select(error => ((DatabaseException)error).Diagnostics[0].Code).ShouldAllBe(code => code == "CG04007");
         (await database.GetNodeAsync(session, seed.Id)).ShouldNotBeNull();
-        (await schema.GetLabelsAsync()).Select(label => label.Name).ShouldBe(["Keep"]);
+        (await GraphStatements.RowsAsync(session, "SHOW LABELS")).Select(label => (string)label[2]!).ShouldBe(["Keep"]);
         await using (var next = await session.BeginTransactionAsync())
         {
             await session.ExecuteAsync("INSERT (:Next)");
@@ -166,10 +165,8 @@ public sealed class GraphTransactionFailureTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("graph");
         await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
-        var required = new GraphLabelMetadata(Guid.NewGuid(), "Required");
-        await schema.SaveLabelAsync(required);
-        await schema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(required.Id, "age", DatabaseType.Int64, true));
+        await session.ExecuteAsync("CREATE CONSTRAINT property_type FOR (n:Required) REQUIRE n.age IS :: INT64");
+        await session.ExecuteAsync("CREATE CONSTRAINT property_required FOR (n:Required) REQUIRE n.age IS NOT NULL");
         var transaction = await session.BeginTransactionAsync();
         await session.ExecuteAsync("INSERT (:Earlier)");
 
@@ -621,9 +618,8 @@ public sealed class GraphTransactionFailureTests
     }
 
     /// <summary>
-    /// A closed session refuses BEGIN, both execute seams, the typed operations and the schema
-    /// surface with the root base's message (concrete-types plan §6.4), for the model's former
-    /// "The graph session is closed.".
+    /// A closed session gives the same refusal for BEGIN, both execute paths,
+    /// typed data operations and schema statements.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Session: a closed session refuses every operation with one message")]
     public async Task ExecuteAsync_OnClosedSession_ShouldRefuseWithOneMessage()
@@ -632,7 +628,6 @@ public sealed class GraphTransactionFailureTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("graph");
         var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
         await session.DisposeAsync();
 
         // Act
@@ -642,8 +637,7 @@ public sealed class GraphTransactionFailureTests
             await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MATCH (n) RETURN n.name")),
             await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(GraphQueryRequest.FromGql("MATCH (n) RETURN n.name"))),
             await Should.ThrowAsync<DatabaseException>(async () => await database.CreateNodeAsync(session, ["Late"])),
-            await Should.ThrowAsync<DatabaseException>(async () => await schema.GetLabelsAsync()),
-            Should.Throw<DatabaseException>(() => GraphSchema.Open(database, session)),
+            await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RowsAsync(session, "SHOW LABELS")),
         };
 
         // Assert
@@ -695,11 +689,8 @@ public sealed class GraphTransactionFailureTests
     }
 
     /// <summary>
-    /// A closed session is refused as closed before its database's disposal is checked, by BEGIN
-    /// and both execute seams, which run the root base's checks first (concrete-types plan §6.4):
-    /// the model checked the disposed database first and reported <see cref="ObjectDisposedException"/>.
-    /// The typed operations and the schema surface, which check the database before the session,
-    /// still report the disposed database.
+    /// BEGIN and statements check the session first. A typed data operation checks its
+    /// database first, so it observes disposal.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Session: a closed session of a dropped database is refused as closed by BEGIN and the execute seams")]
     public async Task ExecuteAsync_ClosedSessionOfDroppedDatabase_ShouldRefuseAsClosedBeforeTheDisposedDatabase()
@@ -708,7 +699,6 @@ public sealed class GraphTransactionFailureTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("graph");
         var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
         await session.DisposeAsync();
         await engine.DropDatabaseAsync("graph");
 
@@ -718,16 +708,13 @@ public sealed class GraphTransactionFailureTests
             await Should.ThrowAsync<DatabaseException>(async () => await session.BeginTransactionAsync()),
             await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MATCH (n) RETURN n.name")),
             await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(GraphQueryRequest.FromGql("MATCH (n) RETURN n.name"))),
+            await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("SHOW LABELS")),
         };
         var typed = await Should.ThrowAsync<ObjectDisposedException>(async () => await database.CreateNodeAsync(session, ["Late"]));
-        var schemaRead = await Should.ThrowAsync<ObjectDisposedException>(async () => await schema.GetLabelsAsync());
-        var schemaOpen = Should.Throw<ObjectDisposedException>(() => GraphSchema.Open(database, session));
 
         // Assert
         refusals.ShouldAllBe(refusal => refusal.Message == "The session is closed.");
         typed.ShouldNotBeNull();
-        schemaRead.ShouldNotBeNull();
-        schemaOpen.ShouldNotBeNull();
     }
 
     /// <summary>
@@ -746,7 +733,6 @@ public sealed class GraphTransactionFailureTests
         var database = await engine.CreateDatabaseAsync("graph");
         await using var blocker = await database.CreateSessionAsync();
         await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
         var blocking = await blocker.BeginTransactionAsync();
         await blocker.ExecuteAsync("INSERT (:Blocker)");
         var pending = session.ExecuteAsync("INSERT (:Waiting)").AsTask();
@@ -756,7 +742,7 @@ public sealed class GraphTransactionFailureTests
         var statement = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("MATCH (n) RETURN n.name"));
         var request = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(GraphQueryRequest.FromGql("MATCH (n) RETURN n.name")));
         var typed = await Should.ThrowAsync<DatabaseException>(async () => await database.CreateNodeAsync(session, ["X"]));
-        var schemaRead = await Should.ThrowAsync<DatabaseException>(async () => await schema.GetLabelsAsync());
+        var schemaRead = await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RowsAsync(session, "SHOW LABELS"));
         var begin = await Should.ThrowAsync<DatabaseException>(async () => await session.BeginTransactionAsync());
         bool stillWaiting = !pending.IsCompleted;
         await blocking.CommitAsync();

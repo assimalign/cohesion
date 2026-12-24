@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -54,13 +53,13 @@ internal sealed class SqlFunctionReplacement : RecordVersionIndex
         }, cancellationToken);
     }
 
-    private ValueTask ValidateAsync(CancellationToken cancellationToken)
+    private async ValueTask ValidateAsync(CancellationToken cancellationToken)
     {
         // DatabaseTransaction invokes this once before CommitCoreAsync. The
         // read-only coordinator end runs no validation callbacks of its own.
         cancellationToken.ThrowIfCancellationRequested();
+        await _database.Catalog.WaitForAdmissionAsync(cancellationToken).ConfigureAwait(false);
         CheckGeneration();
-        return default;
     }
 
     private void CheckGeneration()
@@ -73,6 +72,7 @@ internal sealed class SqlFunctionReplacement : RecordVersionIndex
     {
         // Re-enter publication admission only for COMMIT. Keep any shared
         // partial-index grants through the one durable catalog publication.
+        // Publication waits out any later checkpoint without the caller's token.
         // As with auto-commit DDL, the read-only kernel end then releases them.
         try
         {

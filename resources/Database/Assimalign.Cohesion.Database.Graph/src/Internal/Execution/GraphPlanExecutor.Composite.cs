@@ -44,6 +44,7 @@ internal static partial class GraphPlanExecutor
                 composite.Operands.Any(plan => plan.Projections[i].MayBeComposite)).ToArray();
         var budget = operation.QueryBudget ??= new ExpansionBudget();
         using var retained = new GraphMemoryOwner(budget.Memory);
+        budget.Memory.Bind(composite.Operands[0].Parameters);
         retained.Add(128L + 64L * columnCount);
         var rows = new List<object?[]>();
         var source = incoming is null

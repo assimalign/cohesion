@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -30,11 +29,11 @@ internal sealed partial class SqlPlanExecutor
             }
             return await CompleteAsync(0).ConfigureAwait(false);
         }
-        if (plan.Source is null) { throw new SqlCatalogException("CS04064", ErrorMessages.TableAsTargetChanged); }
+        if (plan.Source is null) { throw new SqlDefinitionChangedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementTableChanged, plan.Schema, plan.Name)); }
 
         // Lock/latch order: session DDL admission -> metadata lease -> reserved owner X
-        // -> coordinator apply gate -> data page latches. Catalog monitor/brackets are
-        // innermost and never overlap the apply gate or a data latch. Source SELECT uses
+        // -> coordinator apply gate -> data page latches. Take the catalog writer for
+        // reservation and publication outside data applies and latches. Source SELECT uses
         // the statement's pinned MVCC snapshot; joins retain source IS locks. The epoch
         // spans reservation, source disposal and every failure/rollback path, so a worker
         // discovering the abandonment intent cannot reclaim pages while we build them.
@@ -141,6 +140,7 @@ internal sealed partial class SqlPlanExecutor
                                 }
                                 return ValueTask.FromResult(true);
                             }, false, cancellationToken).ConfigureAwait(false);
+                            _storage.ConfirmPendingCommits();
                             batch.Clear();
                             statement.Metrics.ReleaseHashMemory(batchBytes);
                             batchBytes = 0;

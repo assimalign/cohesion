@@ -63,7 +63,7 @@ public sealed class GqlWritingCallTests
             foreach (var session in new[] { actual, oracle })
             {
                 await session.ExecuteAsync($"FOR k IN [{initial}] INSERT (:P {{k:k,v:k,t:'ccc'}})", cancellationToken: token);
-                await GraphSchema.Open(session.Database, session).CreateIndexAsync("P", "by_key", "k", token);
+                await GraphStatements.RunAsync(session, "CREATE INDEX by_key FOR (n:P) ON (n.k)", token);
                 await session.ExecuteAsync("CREATE TEXT INDEX by_text FOR (n:P) ON (n.t)", cancellationToken: token);
             }
             int[] keys = [3, random.Next(3), 3, random.Next(3)];

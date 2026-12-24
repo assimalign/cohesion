@@ -1,0 +1,796 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
+
+namespace Assimalign.Cohesion.Database.Graph.Internal;
+
+/// <summary>
+/// The durable, snapshot-visible definitions of one logical graph database.
+/// </summary>
+/// <remarks>
+/// Mutations join the supplied transaction without committing it. The caller holds the
+/// database's definition lock and handles any graph data affected by a definition change.
+/// Only provisioning can change schema-owned definitions. Each definition and each named
+/// script record must fit in one slotted-page record.
+/// </remarks>
+[global::System.Diagnostics.DebuggerDisplay("GraphCatalog")]
+[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphCatalog.DebugView))]
+internal sealed partial class GraphCatalog
+{
+    private readonly GraphStorage _storage;
+    private readonly string _databaseName;
+    private readonly TransactionCoordinator _coordinator;
+    private readonly object _sync = new();
+    private readonly Dictionary<(byte Kind, Guid Parent, string Name), List<Reference>> _versions = new();
+    private readonly Dictionary<Guid, HashSet<(byte Kind, string Name)>> _definitions = new();
+    private readonly Dictionary<(byte Kind, Guid Parent), SortedSet<string>> _children = new();
+    private readonly Dictionary<string, HashSet<(byte Kind, Guid Parent)>> _schemaNames = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<Reference>> _propertyNames = new(StringComparer.Ordinal);
+
+    // Multi-owner records have a single version chain under their first owner.
+    // Secondary owners route by name and always recheck the visible generation.
+    private readonly Dictionary<Guid, Dictionary<string, int>> _secondaryIndexes = new();
+    private readonly Dictionary<Reference, IReadOnlyList<Guid>> _multiOwnerVersions = new();
+
+    // Per-instance fault/record-visit seam, reached only by this model's tests.
+    internal Action? AfterScriptSaved { get; set; }
+    internal Action? BeforeRecordRead { get; set; }
+    internal Action? BeforePropertyCheck { get; set; }
+    internal Action<string>? BeforePropertyKeyLookup { get; set; }
+    internal Action? BeforeDirectoryKeyVisit { get; set; }
+
+    private GraphCatalog(GraphStorage storage, TransactionCoordinator coordinator, string databaseName)
+        => (_storage, _coordinator, _databaseName) = (storage, coordinator, databaseName);
+
+    /// <summary>
+    /// Attach the catalog after recovery has scrubbed abandoned writers.
+    /// </summary>
+    public static GraphCatalog Open(GraphStorage storage, TransactionCoordinator coordinator, string? databaseName = null)
+    {
+        ArgumentNullException.ThrowIfNull(storage);
+        ArgumentNullException.ThrowIfNull(coordinator);
+        var catalog = new GraphCatalog(storage, coordinator, databaseName ?? storage.Name.ToString());
+        List<GraphConstraintMetadata>? properties = null;
+        using var iterator = storage.GetUnitIterator(0);
+        while (iterator.MoveNext())
+        {
+            var unit = iterator.Current;
+            var record = GraphCatalogCodec.Decode(unit.Data.Span, unit.PageId, unit.SlotIndex);
+            var (writer, deleter) = RecordVersionStamp.ReadStamps(unit.Data.Span);
+            if (deleter == TransactionSequence.None)
+            {
+                if (record.GraphType?.IsClosed == true) { catalog._closedEndpoints = new(); }
+                if (record.NodeType is { } node) { catalog._numbers = catalog._numbers.Change(false, record.Name, node.Properties, true); }
+                if (record.EdgeType is { } edge) { catalog._numbers = catalog._numbers.Change(true, record.Name, edge.Properties, true); }
+                if (record.Constraint is { } key && GraphNumberRules.Numeric(key.Type)) { (properties ??= []).Add(key); }
+            }
+            catalog.Add(record, new Reference(unit.PageId, unit.SlotIndex, writer, record.Id));
+        }
+        // A constraint can precede its owner's record in page order.
+        if (properties is not null)
+        {
+            foreach (var key in properties) { catalog._numbers = catalog.ChangePropertyRule(catalog._numbers, key, true); }
+        }
+        if (catalog._closedEndpoints is { } endpoints)
+        {
+            var recovered = new TransactionSnapshot(TransactionSequence.None, TransactionSequence.None, new TransactionSequence(ulong.MaxValue), []);
+            foreach (var edge in catalog.List(8, GraphTypeId, recovered))
+            { catalog.AddClosedEndpoint(endpoints, edge.Record.EdgeType!, recovered); }
+        }
+        storage.CatalogVersionDeleted = catalog.VersionDeleted;
+        return catalog;
+    }
+
+    private void VersionDeleted(PageId page, int slot, ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Length < 18 || bytes.Span[17] != GraphCatalogCodec.FormatVersion) { return; }
+        var record = GraphCatalogCodec.Decode(bytes.Span, page, slot);
+        var key = (record.Kind, record.Parent, record.Name);
+        lock (_sync)
+        {
+            if (!_versions.TryGetValue(key, out var versions)) { return; }
+            for (int i = versions.Count - 1; i >= 0; i--)
+            {
+                if (versions[i].PageId == page && versions[i].SlotIndex == slot) { RemoveStaleReference(key, versions, i); }
+            }
+        }
+    }
+
+    // Run before logical recovery can scrub any catalog record, including abandoned v1 records.
+    internal static void EnsureFormat(GraphStorage storage)
+    {
+        using var iterator = storage.GetUnitIterator(0);
+        while (iterator.MoveNext())
+        {
+            var unit = iterator.Current;
+            GraphCatalogCodec.Decode(unit.Data.Span, unit.PageId, unit.SlotIndex);
+        }
+    }
+
+    public GraphLabelMetadata? FindLabel(string name, TransactionSnapshot snapshot)
+        => Find(1, Guid.Empty, name, snapshot)?.Record.Label;
+
+    public GraphLabelMetadata? FindLabel(Guid id, TransactionSnapshot snapshot)
+        => FindDefinition(id, snapshot, 1)?.Record.Label;
+
+    /// <summary>
+    /// Lists visible label definitions in ordinal name order.
+    /// </summary>
+    public IReadOnlyList<GraphLabelMetadata> GetLabels(TransactionSnapshot snapshot)
+        => List(1, null, snapshot).Select(item => item.Record.Label!.Value).ToArray();
+
+    public GraphRelationshipTypeMetadata? FindRelationshipType(string name, TransactionSnapshot snapshot)
+        => Find(2, Guid.Empty, name, snapshot)?.Record.RelationshipType;
+
+    public GraphRelationshipTypeMetadata? FindRelationshipType(Guid id, TransactionSnapshot snapshot)
+        => FindDefinition(id, snapshot, 2)?.Record.RelationshipType;
+
+    /// <summary>
+    /// Lists visible relationship type definitions in ordinal name order.
+    /// </summary>
+    public IReadOnlyList<GraphRelationshipTypeMetadata> GetRelationshipTypes(TransactionSnapshot snapshot)
+        => List(2, null, snapshot).Select(item => item.Record.RelationshipType!.Value).ToArray();
+
+    public ValueTask SaveLabelAsync(GraphLabelMetadata label, TransactionContext context, CancellationToken cancellationToken = default)
+        => SaveDefinitionAsync(new CatalogRecord(label: label), context, cancellationToken);
+
+    public ValueTask SaveRelationshipTypeAsync(GraphRelationshipTypeMetadata relationshipType, TransactionContext context, CancellationToken cancellationToken = default)
+        => SaveDefinitionAsync(new CatalogRecord(relationshipType: relationshipType), context, cancellationToken);
+
+    /// <summary>
+    /// The drop includes child properties and indexes. A full-text index spanning another
+    /// definition blocks it (CG03003).
+    /// </summary>
+    public ValueTask DeleteLabelAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default,
+        GraphSchemaActor actor = GraphSchemaActor.Session)
+        => DeleteDefinitionAsync(1, id, context, cancellationToken, actor);
+
+    /// <summary>
+    /// The drop includes child properties and indexes. A full-text index spanning another
+    /// definition blocks it (CG03003).
+    /// </summary>
+    public ValueTask DeleteRelationshipTypeAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default,
+        GraphSchemaActor actor = GraphSchemaActor.Session)
+        => DeleteDefinitionAsync(2, id, context, cancellationToken, actor);
+
+    internal IReadOnlyList<GraphPropertyKeyMetadata> GetPropertyKeys(Guid definitionId, TransactionSnapshot snapshot)
+        => List(3, definitionId, snapshot).Select(item => item.Record.Property!.Value).ToArray();
+
+    internal bool HasPropertyKey(Guid definitionId, string name, TransactionSnapshot snapshot)
+        => Find(3, definitionId, name, snapshot) is not null;
+
+    // Tokens describe names a definition has had, independently of a particular entity's
+    // current values. Consult the writer stamps already loaded by Add, without decoding
+    // metadata or scanning definitions on the read path. Undone and purged versions leave this directory.
+    internal bool HasPropertyKey(string name, TransactionSnapshot snapshot)
+    {
+        BeforePropertyKeyLookup?.Invoke(name);
+        lock (_sync)
+        {
+            if (!_propertyNames.TryGetValue(name, out var versions)) { return false; }
+            foreach (var version in versions)
+            {
+                if (snapshot.IsVisible(version.Writer)) { return true; }
+            }
+            return false;
+        }
+    }
+
+    // Entity records persist string keys, rather than separate property-token identities.
+    // Reuse kind-3 catalog records for discoveries without a mutable definition. A fresh
+    // private identity keeps them outside every definition's metadata and avoids reserving
+    // a public GUID or adding a second registry/record format. Add and undo maintain the
+    // same database-wide name directory as declared keys.
+    internal ValueTask DiscoverPropertyKeyAsync(string name, TransactionContext context, CancellationToken token, Action<long>? reserve = null)
+    {
+        if (HasPropertyKey(name, context.Snapshot)) { return default; }
+        reserve?.Invoke(1024);
+        return SaveAsync(new CatalogRecord(property: new GraphPropertyKeyMetadata(Guid.NewGuid(), name)),
+            null, context, token);
+    }
+
+    public ValueTask SavePropertyKeyAsync(GraphPropertyKeyMetadata property, TransactionContext context, CancellationToken cancellationToken = default)
+    {
+        EnsureActive(context);
+        var record = new CatalogRecord(property: property);
+        GraphCatalogCodec.Validate(record);
+        EnsureParentUnchanged(property.DefinitionId, context);
+        return SaveAsync(record, EnsureUnchanged(3, property.DefinitionId, property.Name, context), context, cancellationToken);
+    }
+
+    /// <summary>
+    /// Lists index definitions belonging to a label or relationship type in ordinal name order.
+    /// </summary>
+    public IReadOnlyList<GraphIndexMetadata> GetIndexes(Guid labelId, TransactionSnapshot snapshot)
+        => IndexesFor(labelId, snapshot).Select(item => item.Record.Index!.Value).ToArray();
+
+    // A multi-token index has one stored record, under its first definition.
+    internal IEnumerable<CatalogRecord> GetOwnership(Guid id, string name, bool relationship, TransactionSnapshot snapshot)
+    {
+        if (Find(relationship ? (byte)8 : (byte)7, GraphTypeId, name, snapshot) is { } member) { yield return member.Record; }
+        foreach (var item in List(5, id, snapshot)) { yield return item.Record; }
+        foreach (var item in List(4, id, snapshot)) { yield return item.Record; }
+    }
+
+    internal IReadOnlyList<GraphIndexMetadata> GetIndexesForDrop(Guid id, TransactionSnapshot snapshot)
+        => CascadeIndexes(id, snapshot).Select(item => item.Record.Index!.Value).ToArray();
+
+    private IReadOnlyList<Found> CascadeIndexes(Guid id, TransactionSnapshot snapshot)
+    {
+        var indexes = IndexesFor(id, snapshot);
+        foreach (var item in indexes)
+        {
+            var index = item.Record.Index!.Value;
+            if (index.Kind == GraphIndexKind.FullText && index.DefinitionIds.Count > 1)
+            {
+                throw new GraphCatalogException("CG03003", string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.DropSharedFullTextIndex, index.Name)) { IsCallerError = true };
+            }
+        }
+        return indexes;
+    }
+
+    private IReadOnlyList<Found> IndexesFor(Guid id, TransactionSnapshot snapshot)
+    {
+        lock (_sync)
+        {
+            var direct = List(4, id, snapshot);
+            if (!_secondaryIndexes.TryGetValue(id, out var names)) { return direct; }
+            var result = new List<Found>(direct);
+            // A stale lookup can remove its last secondary route.
+            foreach (string name in names.Keys.ToArray())
+            {
+                if (FindSchemaRule(name, snapshot) is { } found && found.Record.Index is { } index &&
+                    index.DefinitionIds[0] != id && index.DefinitionIds.Contains(id)) { result.Add(found); }
+            }
+            result.Sort(static (left, right) => string.CompareOrdinal(left.Record.Name, right.Record.Name));
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// A constraint sharing the requested name yields no index.
+    /// </summary>
+    public GraphIndexMetadata? FindIndex(string name, TransactionSnapshot snapshot)
+        => FindSchemaRule(name, snapshot)?.Record.Index;
+
+    /// <summary>
+    /// An index sharing the requested name yields no constraint.
+    /// </summary>
+    public GraphConstraintMetadata? FindConstraint(string name, TransactionSnapshot snapshot)
+        => FindSchemaRule(name, snapshot)?.Record.Constraint;
+
+    /// <summary>
+    /// Lists constraints belonging to one definition in ordinal name order.
+    /// </summary>
+    public IReadOnlyList<GraphConstraintMetadata> GetConstraints(Guid definitionId, TransactionSnapshot snapshot)
+    {
+        lock (_sync)
+        {
+            if (!_children.ContainsKey((5, definitionId))) { return []; }
+        }
+        return List(5, definitionId, snapshot).Select(item => item.Record.Constraint!.Value).ToArray();
+    }
+
+    /// <summary>
+    /// A named type or existence constraint shares its namespace with indexes.
+    /// Check the owning definition and competing rules against the writer's snapshot.
+    /// </summary>
+    internal async ValueTask CreateConstraintAsync(GraphConstraintMetadata constraint, TransactionContext context, CancellationToken cancellationToken,
+        Action? consume, Action<long>? reserve, GraphSchemaActor actor = GraphSchemaActor.Session)
+    {
+        EnsureActive(context);
+        if (constraint.Type is Types.DatabaseType.Geography or Types.DatabaseType.Array) { throw new GraphCatalogException("CG03003", ErrorMessages.PropertyKindUnsupported) { IsCallerError = true }; }
+        var record = new CatalogRecord(constraint: constraint, owner: NewOwner(actor));
+        GraphCatalogCodec.Validate(record);
+        var definition = EnsureParentUnchanged(constraint.DefinitionId, context);
+        if (actor == GraphSchemaActor.Session && HasGraphTypeMarker())
+        {
+            RefuseOwnedElement(definition, context.Snapshot, consume, reserve);
+            RefuseOwnedElement(definition, Latest(context), consume, reserve);
+        }
+        EnsureSchemaNameAvailable(record, context, allowExisting: false);
+        var latest = Latest(context);
+        if (GetConstraints(constraint.DefinitionId, latest).Any(item => item.PropertyKey == constraint.PropertyKey &&
+            (item.Type is null) == (constraint.Type is null)))
+        {
+            throw ConstraintConflict(constraint.PropertyKey);
+        }
+        if (constraint.Type is { } scalar)
+        { EnsureGraphPropertyCompatible(constraint.DefinitionId, constraint.PropertyKey, scalar, latest, consume, reserve); }
+        EnsureUnchanged(5, constraint.DefinitionId, constraint.Name, context);
+        // A constraint introduces a known property key, independently of the rule's lifetime.
+        if (Find(3, constraint.DefinitionId, constraint.PropertyKey, context.Snapshot) is null)
+        {
+            await SavePropertyKeyAsync(new GraphPropertyKeyMetadata(constraint.DefinitionId, constraint.PropertyKey),
+                context, cancellationToken).ConfigureAwait(false);
+        }
+        await SaveAsync(record, null, context, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Tombstones a named constraint without changing other constraints or property metadata.
+    /// </summary>
+    public ValueTask DeleteConstraintAsync(string name, TransactionContext context, CancellationToken cancellationToken = default,
+        GraphSchemaActor actor = GraphSchemaActor.Session)
+    {
+        EnsureActive(context);
+        var prior = FindSchemaRule(name, context.Snapshot);
+        var latest = FindSchemaRule(name, Latest(context));
+        if (latest?.Record.Constraint is not null) { RequireAuthority(latest.Value.Record, actor, "DROP CONSTRAINT"); }
+        if (prior?.Reference != latest?.Reference) { throw Conflict(); }
+        if (prior?.Record.Constraint is not { } constraint) { return ValueTask.CompletedTask; }
+        EnsureParentUnchanged(constraint.DefinitionId, context);
+        return DeleteAsync([prior], context, cancellationToken);
+    }
+
+    private static GraphCatalogException ConstraintConflict(string property)
+        => new("CG03009", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConstraintConflict, property)) { IsCallerError = true };
+
+    /// <summary>
+    /// Publishes named index metadata alongside the physical graph-store index.
+    /// </summary>
+    public ValueTask SaveIndexAsync(GraphIndexMetadata index, TransactionContext context, CancellationToken cancellationToken = default,
+        GraphSchemaActor actor = GraphSchemaActor.Session)
+    {
+        EnsureActive(context);
+        ArgumentException.ThrowIfNullOrWhiteSpace(index.Name);
+        var record = new CatalogRecord(index: index, owner: NewOwner(actor));
+        GraphCatalogCodec.Validate(record);
+        foreach (Guid id in index.DefinitionIds)
+        {
+            EnsureParentUnchanged(id, context, labelOnly: index.ElementKind == GraphIndexElementKind.Node);
+        }
+        var prior = EnsureUnchanged(4, index.DefinitionIds[0], index.Name, context);
+        if (prior?.Record.Index is { } previous && previous != index)
+        {
+            throw new GraphCatalogException("CG03003", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogIndexPropertyMismatch,
+                index.Name, previous.Properties[0])) { IsCallerError = true };
+        }
+        EnsureSchemaNameAvailable(record, context, allowExisting: true);
+        return SaveAsync(prior?.Record ?? record, prior, context, cancellationToken);
+    }
+
+    /// <summary>
+    /// Tombstones named index metadata alongside the physical graph-store index.
+    /// </summary>
+    public ValueTask DeleteIndexAsync(Guid labelId, string name, TransactionContext context, CancellationToken cancellationToken = default,
+        GraphSchemaActor actor = GraphSchemaActor.Session)
+    {
+        EnsureActive(context);
+        var found = Find(4, labelId, name, context.Snapshot);
+        var latest = Find(4, labelId, name, Latest(context));
+        if (latest is { } index) { RequireAuthority(index.Record, actor, "DROP INDEX"); }
+        if (found?.Reference != latest?.Reference) { throw Conflict(); }
+        foreach (var id in found?.Record.Index?.DefinitionIds ?? [labelId])
+        {
+            EnsureParentUnchanged(id, context);
+        }
+        return DeleteAsync([found], context, cancellationToken);
+    }
+
+    private ValueTask SaveDefinitionAsync(CatalogRecord record, TransactionContext context, CancellationToken cancellationToken)
+    {
+        EnsureActive(context);
+        GraphCatalogCodec.Validate(record);
+        var previous = EnsureUnchanged(record.Kind, Guid.Empty, record.Name, context);
+        if (previous is { } found)
+        {
+            if (found.Record.Id != record.Id)
+            {
+                throw new GraphCatalogException("CG03003", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogIdentityMismatch,
+                    record.Name)) { IsCallerError = true };
+            }
+        }
+        var latestSnapshot = Latest(context);
+        // Confirm/prune the candidate before enforcing immutable identity routing. An invisible
+        // tombstoned version may still be needed by an older snapshot, so its id cannot rename.
+        FindDefinition(record.Id, latestSnapshot);
+        lock (_sync)
+        {
+            if (_definitions.TryGetValue(record.Id, out var keys) && keys.Any(key => key != (record.Kind, record.Name)))
+            {
+                throw new GraphCatalogException("CG03003", ErrorMessages.CatalogIdentityReused) { IsCallerError = true };
+            }
+        }
+        return SaveAsync(record, previous, context, cancellationToken);
+    }
+
+    private ValueTask DeleteDefinitionAsync(byte kind, Guid id, TransactionContext context, CancellationToken cancellationToken, GraphSchemaActor actor)
+    {
+        EnsureActive(context);
+        var previous = FindDefinition(id, context.Snapshot, kind) ?? default;
+        var latestSnapshot = Latest(context);
+        var latest = FindDefinition(id, latestSnapshot, kind) ?? default;
+        if (previous.Record?.Id != latest.Record?.Id || previous.Reference != latest.Reference)
+        {
+            throw Conflict();
+        }
+        if (previous.Record is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.CompletedTask;
+        }
+        var records = new List<Found?> { previous };
+        foreach (byte childKind in new byte[] { 3, 4, 5 })
+        {
+            var children = childKind == 4 ? CascadeIndexes(id, context.Snapshot) : List(childKind, id, context.Snapshot);
+            var latestChildren = childKind == 4 ? IndexesFor(id, latestSnapshot) : List(childKind, id, latestSnapshot);
+            foreach (var child in latestChildren)
+            {
+                RequireAuthority(child.Record, actor, kind == 1 ? "DROP LABEL" : "DROP RELATIONSHIP TYPE");
+            }
+            if (!children.Select(item => item.Reference).SequenceEqual(latestChildren.Select(item => item.Reference)))
+            {
+                throw Conflict();
+            }
+            records.AddRange(children.Select(item => (Found?)item));
+        }
+        return DeleteAsync(records, context, cancellationToken);
+    }
+
+    private TransactionSnapshot Latest(TransactionContext context)
+        => new(context.Sequence, TransactionSequence.None, new TransactionSequence(ulong.MaxValue),
+            _coordinator.GetOpenContexts().Where(item => item.State == TransactionState.Active).Select(item => item.Sequence));
+
+    internal Found? FindSchemaRule(string name, TransactionSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        lock (_sync)
+        {
+            if (!_schemaNames.TryGetValue(name, out var routes)) { return null; }
+            foreach (var route in routes.ToArray())
+            {
+                if (Find(route.Kind, route.Parent, name, snapshot) is { } found) { return found; }
+            }
+            return null;
+        }
+    }
+
+    private void EnsureSchemaNameAvailable(CatalogRecord record, TransactionContext context, bool allowExisting)
+    {
+        var previous = FindSchemaRule(record.Name, context.Snapshot);
+        var latest = FindSchemaRule(record.Name, Latest(context));
+        if (previous?.Reference != latest?.Reference) { throw Conflict(); }
+        if (latest is { } found && (!allowExisting || found.Record.Kind != record.Kind || found.Record.Parent != record.Parent))
+        {
+            throw new GraphCatalogException("CG03008", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.SchemaNameDuplicate, record.Name)) { IsCallerError = true };
+        }
+    }
+
+    private Found? EnsureUnchanged(byte kind, Guid parent, string name, TransactionContext context)
+    {
+        var previous = Find(kind, parent, name, context.Snapshot);
+        var latest = Find(kind, parent, name, Latest(context));
+        if (previous?.Reference != latest?.Reference)
+        {
+            throw Conflict();
+        }
+        return previous;
+    }
+
+    private CatalogRecord EnsureParentUnchanged(Guid id, TransactionContext context, bool labelOnly = false)
+    {
+        var previous = FindDefinition(id, context.Snapshot, labelOnly ? (byte)1 : null);
+        if (previous is null)
+        {
+            throw new GraphCatalogException("CG03003", ErrorMessages.CatalogOwnerMissing) { IsCallerError = true };
+        }
+        if (previous.Value.Reference != FindDefinition(id, Latest(context))?.Reference) { throw Conflict(); }
+        return previous.Value.Record;
+    }
+
+    internal static GraphCatalogException Conflict()
+        => new("CG04007", ErrorMessages.GraphCatalogConflictGraphCatalog) { IsConflict = true };
+
+    private static DatabaseObjectOwner NewOwner(GraphSchemaActor actor)
+        => actor == GraphSchemaActor.Declaration ? DatabaseObjectOwner.Schema : DatabaseObjectOwner.Adhoc;
+
+    private void RequireAuthority(CatalogRecord record, GraphSchemaActor actor, string operation)
+    {
+        if (actor == GraphSchemaActor.Session && record.Owner == DatabaseObjectOwner.Schema)
+        {
+            throw new DatabaseObjectLockedException(record.Name, _databaseName, operation);
+        }
+    }
+
+    internal GraphScriptRecord? FindScript(string name, TransactionSnapshot snapshot)
+        => Find(9, GraphTypeId, name, snapshot)?.Record.Script;
+
+    internal async ValueTask SaveScriptAsync(GraphScriptRecord script, TransactionContext context, CancellationToken token)
+    {
+        await SaveAsync(new CatalogRecord(script: script), null, context, token).ConfigureAwait(false);
+        AfterScriptSaved?.Invoke();
+    }
+
+    private async ValueTask SaveAsync(CatalogRecord record, Found? previous, TransactionContext context, CancellationToken cancellationToken)
+    {
+        byte[] bytes = GraphCatalogCodec.Encode(record, context.Sequence);
+        var location = await _coordinator.ApplyStatementAsync(context, bracket =>
+        {
+            if (previous is { } old)
+            {
+                Tombstone(bracket, old.Reference, context.Sequence);
+            }
+            var inserted = _storage.InsertEntry(bracket, bytes);
+            _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
+            return ValueTask.FromResult(inserted);
+        }, durable: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+        lock (_sync)
+        {
+            Add(record, new Reference(location.PageId, location.SlotIndex, context.Sequence, record.Id));
+            if (previous is { } prior) { TrackPropertyRule(context, prior.Record, false); }
+            TrackPropertyRule(context, record, true);
+        }
+    }
+
+    private async ValueTask DeleteAsync(IReadOnlyList<Found?> records, TransactionContext context, CancellationToken cancellationToken)
+    {
+        for (int i = 0; i < records.Count; i++)
+        {
+            if (records[i] is { } found) { TrackPropertyRule(context, found.Record, false); }
+        }
+        await _coordinator.ApplyStatementAsync(context, bracket =>
+        {
+            foreach (var record in records)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (record is { } found)
+                {
+                    Tombstone(bracket, found.Reference, context.Sequence);
+                }
+            }
+            return ValueTask.FromResult(true);
+        }, durable: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    private void Tombstone(StorageTransaction bracket, Reference reference, TransactionSequence writer)
+    {
+        var bytes = _storage.ReadEntry(reference.PageId, reference.SlotIndex);
+        _storage.UpdateEntry(bracket, reference.PageId, reference.SlotIndex, RecordVersionStamp.WithDeleter(bytes.Span, writer));
+        _coordinator.VersionStore.RecordTombstoned(writer, reference.PageId, reference.SlotIndex);
+    }
+
+    private void Add(CatalogRecord record, Reference reference)
+    {
+        var key = (record.Kind, record.Parent, record.Name);
+        if (!_versions.TryGetValue(key, out var versions))
+        {
+            _versions[key] = versions = [];
+        }
+        for (int index = versions.Count - 1; index >= 0; index--)
+        {
+            if (versions[index].PageId == reference.PageId && versions[index].SlotIndex == reference.SlotIndex)
+            {
+                RemoveStaleReference(key, versions, index);
+            }
+        }
+        _versions[key] = versions;
+        versions.Add(reference);
+        if (record.Kind == 3)
+        {
+            if (!_propertyNames.TryGetValue(record.Name, out var properties)) { _propertyNames[record.Name] = properties = []; }
+            properties.Add(reference);
+        }
+        if (record.Kind is 4 or 5)
+        {
+            if (!_schemaNames.TryGetValue(record.Name, out var routes)) { _schemaNames[record.Name] = routes = []; }
+            routes.Add((record.Kind, record.Parent));
+        }
+        if (record.Kind <= 2)
+        {
+            if (!_definitions.TryGetValue(record.Id, out var keys))
+            {
+                _definitions[record.Id] = keys = [];
+            }
+            keys.Add((record.Kind, record.Name));
+        }
+        else
+        {
+            if (record.Index is { DefinitionIds.Count: > 1 } index)
+            {
+                _multiOwnerVersions.Add(reference, index.DefinitionIds);
+                foreach (var owner in index.DefinitionIds.Skip(1))
+                {
+                    if (!_secondaryIndexes.TryGetValue(owner, out var indexes))
+                    { _secondaryIndexes.Add(owner, indexes = new(StringComparer.Ordinal)); }
+                    indexes[index.Name] = indexes.GetValueOrDefault(index.Name) + 1;
+                }
+            }
+            var parent = (record.Kind, record.Parent);
+            if (!_children.TryGetValue(parent, out var names))
+            {
+                _children[parent] = names = new SortedSet<string>(StringComparer.Ordinal);
+            }
+            names.Add(record.Name);
+        }
+    }
+
+    private Found? FindDefinition(Guid id, TransactionSnapshot snapshot, byte? kind = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        lock (_sync)
+        {
+            if (!_definitions.TryGetValue(id, out var keys))
+            {
+                return null;
+            }
+            // A dropped name may be recreated with another identity. The directory is only a
+            // candidate selector: the visible record must still have the requested identity.
+            Found? result = null;
+            foreach (var key in keys.ToArray())
+            {
+                if (kind is { } expected && key.Kind != expected) { continue; }
+                var found = Find(key.Kind, Guid.Empty, key.Name, snapshot);
+                if (found?.Record.Id == id && (result is null || found.Value.Reference.Writer > result.Value.Reference.Writer))
+                {
+                    result = found;
+                }
+            }
+            return result;
+        }
+    }
+
+    private void RemoveStaleReference((byte Kind, Guid Parent, string Name) key, List<Reference> versions, int index)
+    {
+        var removed = versions[index];
+        versions.RemoveAt(index);
+        if (key.Kind == 4 && _multiOwnerVersions.Remove(removed, out var owners))
+        {
+            for (int i = 1; i < owners.Count; i++)
+            {
+                var names = _secondaryIndexes[owners[i]];
+                if (--names[key.Name] == 0) { names.Remove(key.Name); }
+                if (names.Count == 0) { _secondaryIndexes.Remove(owners[i]); }
+            }
+        }
+        if (key.Kind == 3 && _propertyNames.TryGetValue(key.Name, out var properties))
+        {
+            properties.Remove(removed);
+            if (properties.Count == 0) { _propertyNames.Remove(key.Name); }
+        }
+        if (key.Kind <= 2 && !versions.Any(item => item.Id == removed.Id) &&
+            _definitions.TryGetValue(removed.Id, out var keys))
+        {
+            keys.Remove((key.Kind, key.Name));
+            if (keys.Count == 0) { _definitions.Remove(removed.Id); }
+        }
+        if (versions.Count == 0)
+        {
+            _versions.Remove(key);
+            if (key.Kind is 4 or 5 && _schemaNames.TryGetValue(key.Name, out var routes))
+            {
+                routes.Remove((key.Kind, key.Parent));
+                if (routes.Count == 0) { _schemaNames.Remove(key.Name); }
+            }
+            var parent = (key.Kind, key.Parent);
+            if (_children.TryGetValue(parent, out var names))
+            {
+                names.Remove(key.Name);
+                if (names.Count == 0) { _children.Remove(parent); }
+            }
+        }
+    }
+
+    private Found? Find(byte kind, Guid parent, string name, TransactionSnapshot snapshot, Action<long>? reserve = null)
+        => Find(kind, parent, name, snapshot, null, out _, reserve);
+
+    private Found? Find(byte kind, Guid parent, string name, TransactionSnapshot snapshot,
+        TransactionSnapshot? comparison, out Found? compared, Action<long>? reserve = null)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        compared = null;
+        lock (_sync)
+        {
+            var key = (kind, parent, name);
+            if (!_versions.TryGetValue(key, out var versions))
+            {
+                return null;
+            }
+            Found? result = null;
+            for (int index = versions.Count - 1; index >= 0; index--)
+            {
+                var reference = versions[index];
+                BeforeRecordRead?.Invoke();
+                // A reclaimed location (a deleted or reverted slot, a freed page, a page
+                // reused by another owner or as a non-data page) is a stale reference;
+                // CRC and I/O errors propagate (#1342).
+                if (!_storage.TryReadRecord(reference.PageId, reference.SlotIndex, 0, out var bytes))
+                {
+                    RemoveStaleReference(key, versions, index);
+                    continue;
+                }
+                if (bytes.Length < RecordVersionStamp.HeaderSize + 2)
+                {
+                    GraphCatalogCodec.Decode(bytes.Span, reference.PageId, reference.SlotIndex);
+                }
+                var (writer, deleter) = RecordVersionStamp.ReadStamps(bytes.Span);
+                if (writer != reference.Writer)
+                {
+                    RemoveStaleReference(key, versions, index);
+                    continue;
+                }
+                // The graph-type schema path reserves before decoding strings, property objects,
+                // sorting/deduplication buffers and immutable collections. Repeated versions are
+                // conservatively charged separately, including invisible candidates.
+                reserve?.Invoke(512L + bytes.Length * 32L);
+                var record = GraphCatalogCodec.Decode(bytes.Span, reference.PageId, reference.SlotIndex);
+                if ((record.Kind, record.Parent, record.Name) != key || record.Id != reference.Id)
+                {
+                    RemoveStaleReference(key, versions, index);
+                    continue;
+                }
+                if (snapshot.IsVisible(writer) && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter))
+                    && (result is null || writer > result.Value.Reference.Writer))
+                {
+                    result = new Found(reference, record);
+                }
+                if (comparison is not null && comparison.IsVisible(writer) &&
+                    (deleter == TransactionSequence.None || !comparison.IsVisible(deleter)) &&
+                    (compared is null || writer > compared.Value.Reference.Writer))
+                {
+                    compared = new Found(reference, record);
+                }
+            }
+            return result;
+        }
+    }
+
+    private IReadOnlyList<Found> List(byte kind, Guid? parent, TransactionSnapshot snapshot, Action<long>? reserve = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        lock (_sync)
+        {
+            // Reserve directory and result capacity before copying candidate keys.
+            if (reserve is not null)
+            {
+                int count = parent is { } ownerId && _children.TryGetValue((kind, ownerId), out var children) ? children.Count : 0;
+                reserve(checked(count * 128L));
+            }
+            var result = new List<Found>();
+            var keys = parent is { } owner
+                ? _children.TryGetValue((kind, owner), out var names)
+                    ? names.Select(name => (Kind: kind, Parent: owner, Name: name)).ToArray() : []
+                : _versions.Keys.Where(key => key.Kind == kind).OrderBy(key => key.Name, StringComparer.Ordinal).ToArray();
+            foreach (var key in keys)
+            {
+                BeforeDirectoryKeyVisit?.Invoke();
+                if (Find(key.Kind, key.Parent, key.Name, snapshot, reserve) is { } found)
+                {
+                    result.Add(found);
+                }
+            }
+            return result;
+        }
+    }
+
+    private static void EnsureActive(TransactionContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (context.State != TransactionState.Active)
+        {
+            throw new InvalidOperationException(ErrorMessages.GraphCatalogEnsureActiveFailure);
+        }
+    }
+
+    internal readonly record struct Reference(PageId PageId, int SlotIndex, TransactionSequence Writer, Guid Id);
+
+    internal readonly record struct Found(Reference Reference, CatalogRecord Record);
+
+    private sealed class DebugView
+    {
+        public DebugView(global::Assimalign.Cohesion.Database.Graph.Internal.GraphCatalog value)
+        {
+            _ = value;
+        }
+    }
+}

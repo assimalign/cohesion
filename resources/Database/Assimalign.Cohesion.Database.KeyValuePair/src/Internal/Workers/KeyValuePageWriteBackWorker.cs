@@ -1,15 +1,11 @@
-using System;
-using System.Collections.Generic;
 using System.Threading;
-
-using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 
 /// <summary>
 /// The engine-owned dirty-page writer: paced write-back of buffered pages between
 /// checkpoints so a checkpoint's flush does not spike. Each pass writes a bounded
-/// batch per open storage file set; the buffer pool's write-ahead gate guarantees
+/// batch per open database. The buffer pool's write-ahead gate guarantees
 /// the journal is durable past a page's LSN before the page reaches the data file.
 /// </summary>
 /// <remarks>
@@ -20,8 +16,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 /// failed dirty for a later write (<c>AbortBufferIO</c>,
 /// <c>src/backend/storage/buffer/bufmgr.c:7469-7502</c>), and its background writer sleeps a
 /// second after the error before it writes again (<c>src/backend/postmaster/bgwriter.c:154-205</c>).
-/// An offline database is skipped, and so is a database its holder closed, whose close flushes
-/// both file sets.
+/// The worker skips offline and closed databases.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("KeyValuePageWriteBackWorker {Name,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.KeyValuePair.Internal.KeyValuePageWriteBackWorker.DebugView))]
@@ -42,7 +37,7 @@ internal sealed class KeyValuePageWriteBackWorker : DatabaseWriteWorker<KeyValue
     protected override string GetName(KeyValueDatabase database) => database.Name;
     protected override bool IsClosed(KeyValueDatabase database) => database.IsClosed;
     protected override bool IsOffline(KeyValueDatabase database) => database.IsOffline;
-    protected override bool IsDue(KeyValueDatabase database) => database.DataStorage.DirtyPageCount > 0 || database.CatalogStorage.DirtyPageCount > 0;
+    protected override bool IsDue(KeyValueDatabase database) => database.DataStorage.DirtyPageCount > 0;
     protected override bool IsOpen(KeyValueDatabase database) => _engine.IsOpen(database);
 
     protected override DatabaseWriteResult RunDatabase(KeyValueDatabase database, CancellationToken cancellationToken)
@@ -50,7 +45,6 @@ internal sealed class KeyValuePageWriteBackWorker : DatabaseWriteWorker<KeyValue
         DatabaseWriteResult failures = default;
         int batch = _engine.EngineOptions.PageWriteBackBatchSize;
         TryWrite(() => database.DataStorage.WriteBackDirtyPages(batch), ref failures);
-        TryWrite(() => database.CatalogStorage.WriteBackDirtyPages(batch), ref failures);
         return failures;
     }
 

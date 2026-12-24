@@ -11,9 +11,7 @@ using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Internal;
-using Assimalign.Cohesion.Database.KeyValuePair.Catalog;
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
-using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -33,8 +31,7 @@ using Assimalign.Cohesion.Database.Transactions;
 /// <see cref="DatabaseTransactionDeadlockException"/>).
 /// </para>
 /// <para>
-/// A database composes the data storage, the dedicated catalog storage, the catalog opened over
-/// it, the transaction coordinator (the per-database MVCC composition of transaction manager,
+/// A database composes one storage, its catalog, the transaction coordinator (the per-database MVCC composition of transaction manager,
 /// lock manager and version store every session binds to) and the <b>primary key index</b>: the
 /// unique B+Tree over the key space that is the model's primary structure (key → packed entry
 /// location; the index-primary composition).
@@ -62,45 +59,38 @@ public sealed class KeyValueDatabase : DatabaseInstance
 
     private readonly KeyValueDatabaseEngine _engine;
     private readonly KeyValueStorage _storage;
-    private readonly KeyValueStorage _catalogStorage;
     private readonly KeyValueCatalog _catalog;
     private readonly TransactionCoordinator _coordinator;
     private readonly BTreeIndexManager _indexManager;
     private readonly BTreeIndex _primaryIndex;
 
-    internal KeyValueDatabase(DatabaseName name, KeyValueDatabaseEngine engine, KeyValueStorage storage, KeyValueStorage catalogStorage, bool recover = false, KeyValueCatalog? catalog = null, CancellationToken cancellationToken = default)
+    // PublishDatabase owns cleanup until the constructor returns. Keep the coordinator
+    // reachable even when index attachment or the first attempt to go offline throws.
+    internal ref struct ConstructionState
+    {
+        public TransactionCoordinator? Coordinator;
+        public string? InterruptionReason;
+    }
+
+    internal KeyValueDatabase(DatabaseName name, KeyValueDatabaseEngine engine, KeyValueStorage storage,
+        bool recover, bool resume, ref ConstructionState construction, CancellationToken cancellationToken)
         : base(name, engine)
     {
         _engine = engine;
         _storage = storage;
-        _catalogStorage = catalogStorage;
+        _catalog = KeyValueCatalog.Open(storage);
+        ThrowIfFormatIsNotCurrent(name, _catalog);
+        if (recover) { KeyValueCreation.CheckState(name, storage, storage.Data, _catalog, resume); }
+        EnsureIndexFormats(name, storage, _catalog);
 
-        // The two file sets go offline together, the moment either does (#1243): a worker that
-        // writes back the other set's pages or flushes its journal would otherwise change a
-        // file of the database after the failure, until something next read the offline state.
-        _storage.OnOffline = _catalogStorage.TakeOffline;
-        _catalogStorage.OnOffline = _storage.TakeOffline;
-        if ((_storage.OfflineError ?? _catalogStorage.OfflineError) is { } alreadyOffline)
-        {
-            _storage.TakeOffline(alreadyOffline);
-            _catalogStorage.TakeOffline(alreadyOffline);
-        }
-
-        _catalog = catalog ?? KeyValueCatalog.Open(catalogStorage);
         var records = new KeyValueTransactionRecordSpace(storage, (bracket, page, slot, record, direction) =>
             KeyValueStatisticsRecord.Adjust(storage, bracket, page, slot, record, direction));
         _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, records,
             PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit);
+        construction.Coordinator = _coordinator;
 
-        // A wait for a lock of the database ends when it goes offline (#1268 review): an offline
-        // database undoes nothing, so a writer that holds a lock keeps it until the reopen, and a
-        // writer queued behind it would otherwise wait that long. The catalog file set's hook takes
-        // the data set offline, whose hook ends the waits, so both paths end them.
-        _storage.OnOffline = error =>
-        {
-            _catalogStorage.TakeOffline(error);
-            _coordinator.AbandonLockWaits(error);
-        };
+        // Wake queued lock requests even if an offline transaction cannot undo.
+        _storage.OnOffline = error => _coordinator.AbandonLockWaits(error);
         if (OfflineError is { } offlineAtOpen)
         {
             _coordinator.AbandonLockWaits(offlineAtOpen);
@@ -112,27 +102,8 @@ public sealed class KeyValueDatabase : DatabaseInstance
         _coordinator.DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay;
         _coordinator.OnUndoDeferred = engine.UndoDeferredSignal.Set;
 
-        // The format gate reads the catalog alone, before the primary index is
-        // attached or recovery writes anything.
-        try
-        {
-            ThrowIfFormatIsNotCurrent(name, _catalog);
-            EnsureIndexFormats(name, storage, _catalog);
-        }
-        catch
-        {
-            DisposeFailedCoordinator();
-            throw;
-        }
-
-        // Re-attach the persisted primary index before recovery: the open-time
-        // scrub must be able to purge unproven writers' entries out of the tree.
-        // Index pages live in the SAME data file set as entry records (the
-        // transactional page surface), so storage recovery has already replayed
-        // them by the time the manager attaches. The manager checks the tree's
-        // page format as it attaches it (Indexing owns that format, #1194): a
-        // primary index written in another B-tree page format refuses the open
-        // here, before recovery writes anything.
+        // Attach the replayed primary tree before the scrub purges unproven
+        // writers. The manager validates the tree format before recovery writes.
         try
         {
             _indexManager = BTreeIndexManager.Create(new BTreeIndexManagerOptions
@@ -146,51 +117,53 @@ public sealed class KeyValueDatabase : DatabaseInstance
         }
         catch (IndexFormatException exception)
         {
-            DisposeFailedCoordinator();
             string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.KeyValueDatabaseDatabase, name, exception.Message);
             throw new DatabaseException(message, [new Types.Diagnostic
             { Code = IndexFormatException.ErrorCode, Message = message, Severity = Types.DiagnosticSeverity.Error }], exception);
         }
 
-        if (recover)
-        {
-            // Reopened storage: classify the recovered journal, purge unproven
-            // writers from the record space AND the primary index, then
-            // checkpoint (the open-time checkpoint the storage strategy
-            // deferred — it must come last, because truncation destroys the
-            // lifecycle records classification reads).
-            var plan = _coordinator.AnalyzeAndScrub();
-
-            if (plan.Aborted.Count > 0)
-            {
-                using var scrub = _storage.BeginTransaction();
-                _indexManager.PurgeWritersAsync(scrub, plan.Aborted)
-                    .AsTask().GetAwaiter().GetResult();
-                scrub.Commit();
-            }
-
-            _coordinator.CompleteRecovery();
-        }
-
+        // Publishing the prepared reason marks entry into the part that can write.
+        // A failure preparing it still leaves an opened storage unwritten.
+        construction.InterruptionReason = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+            recover && !resume ? ErrorMessages.RecoveryInterrupted : ErrorMessages.CreationInterrupted, name);
         try
         {
-            ReclaimAbandonedIndexes(cancellationToken);
+            if (recover)
+            {
+                var plan = _coordinator.AnalyzeAndScrub(cancellationToken);
+                if (plan.Aborted.Count > 0)
+                {
+                    using var scrub = _storage.BeginTransaction();
+                    _indexManager.PurgeWritersAsync(scrub, plan.Aborted)
+                        .AsTask().GetAwaiter().GetResult();
+                    scrub.Commit();
+                }
+                if (!resume)
+                {
+                    // The registered tree and statistics were validated before scrub.
+                    // Once writer recovery is complete, a long orphan sweep can
+                    // safely checkpoint between batches on this established database.
+                    _coordinator.CompleteRecovery(cancellationToken);
+                    _storage.CheckpointJournalSize = engine.EngineOptions.CheckpointJournalSize;
+                }
+                ReclaimAbandonedIndexes(canCheckpoint: !resume, cancellationToken);
+            }
+
+            // No worker can checkpoint this storage yet. The first checkpoint
+            // publishes the completed bootstrap only after both catalog commits.
             _primaryIndex = EnsurePrimaryIndex();
             Statistics = new KeyValueStatistics(KeyValueStatisticsRecord.Read(_storage));
+            if (!recover || resume) { _coordinator.Checkpoint(cancellationToken); }
         }
-        catch
+        // Fence every failure, including OutOfMemoryException, so disposal cannot checkpoint partial recovery or creation.
+        catch (Exception failure)
         {
-            DisposeFailedCoordinator();
+            _storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, construction.InterruptionReason, failure);
             throw;
         }
     }
 
-    private void DisposeFailedCoordinator()
-    {
-        try { _coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
-        catch { /* Cleanup must preserve the constructor's original failure. */ }
-    }
-    private void ReclaimAbandonedIndexes(CancellationToken cancellationToken)
+    private void ReclaimAbandonedIndexes(bool canCheckpoint, CancellationToken cancellationToken)
     {
         // Open only, after recovery, before any session can hold a detached handle.
         var live = new HashSet<ulong>();
@@ -200,16 +173,23 @@ public sealed class KeyValueDatabase : DatabaseInstance
         {
             var owners = _storage.GetIndexOwners(afterOwner);
             if (owners.Count == 0) { break; }
-            foreach (var (owner, _) in owners)
+            foreach (var (owner, page) in owners)
             {
                 afterOwner = owner;
-                if (owner <= KeyValueOperationExecutor.KeySpaceObjectId || live.Contains(owner)) { continue; }
-                while ((_storage.GetOwnerIndexPageCount(owner) != 0))
+                if (owner <= KeyValueOperationExecutor.KeySpaceObjectId || owner > long.MaxValue)
+                {
+                    throw new StorageCorruptionException(page, ErrorMessages.PrimaryIndexRegistrationInvalid);
+                }
+                if (live.Contains(owner)) { continue; }
+                while (_storage.GetOwnerIndexPageCount(owner) != 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (IndexRetirement.MustYield(_storage) || _engine.CheckpointNeededSignal.IsSet ||
-                        _storage.IsCheckpointDue(_engine.EngineOptions.CheckpointInterval))
-                    { _coordinator.Checkpoint(cancellationToken); }
+                    if (canCheckpoint && (IndexRetirement.MustYield(_storage) || _engine.CheckpointNeededSignal.IsSet ||
+                        _storage.IsCheckpointDue(_engine.EngineOptions.CheckpointInterval) ||
+                        _engine.JournalSizeLimit > 0 && _storage.JournalBytesSinceCheckpoint >= _engine.JournalSizeLimit / 2))
+                    {
+                        _coordinator.Checkpoint(cancellationToken);
+                    }
                     using var admission = TransactionCheckpointInterlock.ForStorage(_storage).Enter("IndexReclamation", unchecked((long)owner), cancellationToken);
                     if (!IndexRetirement.TryFreePages(_storage, owner, IndexRetirement.PageBudget, cancellationToken, out int freed)) { continue; }
                     KeyValueDatabaseEventSource.Log.PagesReclaimed(_storage, owner, freed);
@@ -233,9 +213,13 @@ public sealed class KeyValueDatabase : DatabaseInstance
     private BTreeIndex EnsurePrimaryIndex()
     {
         var registration = _catalog.GetIndexRegistrations();
-        if (registration.Count != 0 && _indexManager.TryGetIndex(registration[0].ObjectId, KeyValueOperationExecutor.PrimaryIndexName, out var existing))
+        if (registration.Count != 0)
         {
-            return existing;
+            if (_indexManager.TryGetIndex(registration[0].ObjectId, KeyValueOperationExecutor.PrimaryIndexName, out var existing))
+            {
+                return existing;
+            }
+            throw _catalog.InvalidRegistration();
         }
 
         // Synchronous over the ValueTask by design: the in-process
@@ -244,14 +228,20 @@ public sealed class KeyValueDatabase : DatabaseInstance
         var context = _coordinator.BeginAsync(IsolationLevel.Snapshot)
             .AsTask().GetAwaiter().GetResult();
 
-        ulong owner = (ulong)_storage.ReserveTransactionSequence();
-        KeyValueDatabaseEventSource.Log.IndexBuildBegan(_storage, owner);
+        ulong owner = 0;
         bool built = false;
         BTreeIndex index;
         try
         {
             try
             {
+                // BeginAsync reserves the transaction's sequence first, so even the first tree owner exceeds 1.
+                owner = checked((ulong)_storage.ReserveTransactionSequence());
+                if (owner <= KeyValueOperationExecutor.KeySpaceObjectId)
+                {
+                    throw new StorageCorruptionException(ErrorMessages.PrimaryIndexRegistrationInvalid);
+                }
+                KeyValueDatabaseEventSource.Log.IndexBuildBegan(_storage, owner);
                 index = _coordinator.ApplyStatementAsync(
                     context,
                     bracket =>
@@ -274,10 +264,10 @@ public sealed class KeyValueDatabase : DatabaseInstance
                 throw;
             }
 
-            // The marker first: a catalog that registers a primary index then always
+            // The marker first: a catalog that registers a primary index always
             // carries the format of the engine that built it, which is what the format
             // gate relies on (a crash between the two leaves a marker and no
-            // registration, and the next open bootstraps again).
+            // registration, and a declared create resumes bootstrap).
             _catalog.SetEntrySpaceFormatVersionAsync(KeyValueRecordCodec.EntrySpaceFormatVersion)
                 .AsTask().GetAwaiter().GetResult();
             _catalog.SaveIndexRegistrationsAsync(_indexManager.ExportRegistrations())
@@ -286,7 +276,13 @@ public sealed class KeyValueDatabase : DatabaseInstance
             built = true;
             return index;
         }
-        finally { KeyValueDatabaseEventSource.Log.IndexBuildEnded(_storage, owner, built); }
+        finally
+        {
+            if (owner > KeyValueOperationExecutor.KeySpaceObjectId)
+            {
+                KeyValueDatabaseEventSource.Log.IndexBuildEnded(_storage, owner, built);
+            }
+        }
     }
 
     internal static void EnsureIndexFormats(string name, KeyValueStorage storage, KeyValueCatalog catalog)
@@ -295,11 +291,11 @@ public sealed class KeyValueDatabase : DatabaseInstance
         {
             var registrations = catalog.GetIndexRegistrations();
             BTreeIndexManager.EnsureFormat(storage, registrations);
-            if (registrations.Count > 1) { throw new StorageCorruptionException(ErrorMessages.PrimaryIndexRegistrationInvalid); }
+            if (registrations.Count > 1) { throw catalog.InvalidRegistration(); }
             foreach (var registration in registrations)
             {
                 using var root = storage.PageManager.GetPage((PageId)registration.RootPageId);
-                if (registration.ObjectId <= KeyValueOperationExecutor.KeySpaceObjectId ||
+                if (registration.ObjectId <= KeyValueOperationExecutor.KeySpaceObjectId || registration.ObjectId > long.MaxValue ||
                     root.Page.OwnerId != registration.ObjectId || !registration.Definition.IsUnique ||
                     registration.Definition.Name != KeyValueOperationExecutor.PrimaryIndexName)
                 { throw new StorageCorruptionException(root.Id, ErrorMessages.PrimaryIndexRegistrationInvalid); }
@@ -349,11 +345,6 @@ public sealed class KeyValueDatabase : DatabaseInstance
     internal KeyValueStorage DataStorage => _storage;
 
     /// <summary>
-    /// Gets the dedicated catalog storage file set, for the engine's background workers.
-    /// </summary>
-    internal KeyValueStorage CatalogStorage => _catalogStorage;
-
-    /// <summary>
     /// Gets the database's catalog, for the engine's background workers and tests.
     /// </summary>
     internal KeyValueCatalog Catalog => _catalog;
@@ -389,8 +380,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
             return;
         }
 
-        // Synchronous over the ValueTask by design: catalog writes complete
-        // synchronously (worker passes and disposal are synchronous paths).
+        // Close is quiescent and waits for confirmation before disposing storage.
         _catalog.SaveIndexRegistrationsAsync(current).AsTask().GetAwaiter().GetResult();
 
         static bool RegistrationsEqual(
@@ -430,8 +420,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
     /// <summary>
     /// Checkpoints the data storage through the coordinator, so the truncating
     /// checkpoint record carries the sequences of in-flight logical transactions
-    /// (recovery classification stays sound). The catalog storage has no logical
-    /// transactions above it and checkpoints directly.
+    /// (recovery classification stays sound).
     /// </summary>
     /// <param name="cancellationToken">Cancels the wait for the coordinator's apply gate.</param>
     internal void CheckpointDataStorage(CancellationToken cancellationToken = default) => _coordinator.Checkpoint(cancellationToken);
@@ -453,7 +442,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
     internal const string OfflineCode = "CV06102";
 
     /// <summary>
-    /// Gets whether a failed durable flush of either file set took the database offline.
+    /// Gets whether a failed durable flush took the database offline.
     /// </summary>
     internal bool IsOffline => OfflineError is not null;
 
@@ -466,25 +455,9 @@ public sealed class KeyValueDatabase : DatabaseInstance
     internal bool IsClosed => IsDisposed;
 
     /// <summary>
-    /// Gets the storage error that took the database offline, or null while it is online. Each
-    /// file set's <see cref="Assimalign.Cohesion.Database.Storage.Storage.OnOffline"/> takes the other offline the moment it goes
-    /// offline; reading the state takes both offline too, a backstop that costs nothing once
-    /// they are.
+    /// Gets the storage error that took the database offline, or null while it is online.
     /// </summary>
-    internal StorageOfflineException? OfflineError
-    {
-        get
-        {
-            var error = _storage.OfflineError ?? _catalogStorage.OfflineError;
-            if (error is not null)
-            {
-                _storage.TakeOffline(error);
-                _catalogStorage.TakeOffline(error);
-            }
-
-            return error;
-        }
-    }
+    internal StorageOfflineException? OfflineError => _storage.OfflineError;
 
     /// <summary>
     /// Refuses an operation on an offline database with <see cref="DatabaseOfflineException"/>
@@ -762,17 +735,15 @@ public sealed class KeyValueDatabase : DatabaseInstance
     /// <inheritdoc />
     protected override void DisposeCore()
     {
-        // An offline database closes without writing anything (#1243): both file sets are
-        // taken offline, so the coordinator's aborts undo nothing, no registration is saved,
-        // and neither storage flushes at its close.
+        // Offline disposal performs no undo, registration save or checkpoint.
         bool offline = OfflineError is not null;
 
         // The coordinator first: the manager aborts every still-active logical
         // transaction (undoing its stamps through the version store's ledger)
         // while the storage is still open. Synchronous over the ValueTask by
         // design — the in-process implementations complete synchronously.
-        // Registrations re-export after the aborts and before the storages close.
-        // The storages close even when the coordinator reports a writer whose undo
+        // Registrations re-export after the aborts and before storage closes.
+        // Storage closes even when the coordinator reports a writer whose undo
         // still failed: it kept that writer in flight in the data storage, so the
         // close does not truncate the journal recovery classifies the writer from
         // (#1226).
@@ -786,14 +757,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
         }
         finally
         {
-            try
-            {
-                _storage.Dispose();
-            }
-            finally
-            {
-                _catalogStorage.Dispose();
-            }
+            _storage.Dispose();
         }
     }
 
@@ -812,14 +776,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
         }
         finally
         {
-            try
-            {
-                await _storage.DisposeAsync().ConfigureAwait(false);
-            }
-            finally
-            {
-                await _catalogStorage.DisposeAsync().ConfigureAwait(false);
-            }
+            await _storage.DisposeAsync().ConfigureAwait(false);
         }
     }
 

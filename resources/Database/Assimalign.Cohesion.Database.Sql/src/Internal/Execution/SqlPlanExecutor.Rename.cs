@@ -8,8 +8,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Language;
-using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -107,11 +105,8 @@ internal sealed partial class SqlPlanExecutor
             var predicate = SqlPersistedExpression.Load(checks[constraint.Name], $"CHECK '{constraint.Name}'");
             BindPersistedCheck(predicate, provisional, _catalog.DefaultCollation, _definitions.Functions, constraint.CheckFunctionCalls, cancellationToken);
         }
-        ulong? generation = plan.Table.HasVirtualColumns ? _catalog.DdlGeneration : null;
-        var dependents = generation.HasValue ? RenameDependents(plan, provisional, statement, cancellationToken) : default;
-        var updated = await SelfCommitAsync(statement, _catalog.RenameCoreAsync(plan.Table, plan.ColumnName, plan.NewName,
-            checks, statement.ScriptReceipt, cancellationToken, columns, generation, dependents.Views, dependents.Functions)).ConfigureAwait(false);
-        if (dependents.Functions is { Length: > 0 }) { _definitions.RefreshDefinitions(CancellationToken.None); }
+        var (updated, refresh) = await SelfCommitAsync(statement, PublishAsync(cancellationToken)).ConfigureAwait(false);
+        if (refresh) { _definitions.RefreshDefinitions(CancellationToken.None); }
         List<Exception>? failures = null;
         foreach (var table in children.Prepend(updated))
         {
@@ -129,6 +124,25 @@ internal sealed partial class SqlPlanExecutor
         }
         if (failures is not null) { throw new AggregateException(failures); }
         return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
+
+        async ValueTask<(SqlCatalogTable Table, bool Refresh)> PublishAsync(CancellationToken token)
+        {
+            // Rebinding can run application code. Prepare outside both catalog monitors.
+            // Another rename publishes its functions before refreshing the shared cache,
+            // so on retry read the generation first and refresh against at least that image.
+            bool retry = false;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                ulong? generation = plan.Table.HasVirtualColumns ? _catalog.DdlGeneration : null;
+                if (retry) { _definitions.RefreshDefinitions(token); }
+                var dependents = generation.HasValue ? RenameDependents(plan, provisional, statement, token) : default;
+                var renamed = await _catalog.TryRenameAsync(plan.Table, plan.ColumnName, plan.NewName,
+                    checks, token, columns, generation, dependents.Views, dependents.Functions, statement.ScriptReceipt).ConfigureAwait(false);
+                if (renamed is not null) { return (renamed, dependents.Functions is { Length: > 0 }); }
+                retry = true;
+            }
+        }
     }
 
     private (SqlCatalogView[] Views, SqlCatalogFunction[] Functions) RenameDependents(

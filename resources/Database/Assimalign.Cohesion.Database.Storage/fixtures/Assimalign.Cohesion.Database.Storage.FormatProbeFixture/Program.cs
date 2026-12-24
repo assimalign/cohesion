@@ -8,18 +8,10 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Blob;
-using Assimalign.Cohesion.Database.Blob.Storage;
 using Assimalign.Cohesion.Database.Documents;
-using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph;
-using Assimalign.Cohesion.Database.Graph.Storage;
-using Assimalign.Cohesion.Database.KeyValuePair;
-using Assimalign.Cohesion.Database.KeyValuePair.Catalog;
-using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Sql;
-using Assimalign.Cohesion.Database.Sql.Catalog;
-using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
@@ -28,6 +20,47 @@ namespace Assimalign.Cohesion.Database.Storage.FormatProbeFixture;
 
 internal static class Program
 {
+    private const string graphStorageType = "Assimalign.Cohesion.Database.Graph.Internal.GraphStorage, Assimalign.Cohesion.Database.Graph";
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
+    [return: UnsafeAccessorType(graphStorageType)]
+    private static extern object OpenGraph([UnsafeAccessorType(graphStorageType)] object? type,
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability);
+
+    private const string documentStorageType = "Assimalign.Cohesion.Database.Documents.Internal.DocumentStorage, Assimalign.Cohesion.Database.Documents";
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
+    [return: UnsafeAccessorType(documentStorageType)]
+    private static extern object OpenDocument([UnsafeAccessorType(documentStorageType)] object? type,
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability);
+
+    private const string blobStorageType = "Assimalign.Cohesion.Database.Blob.Internal.BlobStorage, Assimalign.Cohesion.Database.Blob";
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
+    [return: UnsafeAccessorType(blobStorageType)]
+    private static extern object OpenBlob([UnsafeAccessorType(blobStorageType)] object? type,
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability);
+
+    private const string sqlStorageType = "Assimalign.Cohesion.Database.Sql.Internal.SqlStorage, Assimalign.Cohesion.Database.Sql";
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
+    [return: UnsafeAccessorType(sqlStorageType)]
+    private static extern object OpenSql([UnsafeAccessorType(sqlStorageType)] object? type,
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability, CancellationToken cancellationToken);
+
+    private const string keyValueStorageType = "Assimalign.Cohesion.Database.KeyValuePair.Internal.KeyValueStorage, Assimalign.Cohesion.Database.KeyValuePair";
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
+    [return: UnsafeAccessorType(keyValueStorageType)]
+    private static extern object OpenKeyValue([UnsafeAccessorType(keyValueStorageType)] object? type,
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "InsertRecord")]
+    private static extern (PageId PageId, int SlotIndex) InsertRecord(Storage storage, StorageTransaction transaction, ReadOnlySpan<byte> data);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "UpdateRecord")]
+    private static extern void UpdateRecord(Storage storage, StorageTransaction transaction, PageId pageId, int slotIndex, ReadOnlySpan<byte> data);
+
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_TempSpace")]
     private static extern StorageTempSpace? TempSpace(SqlDatabaseEngine engine);
 
@@ -241,6 +274,8 @@ internal static class Program
         if (args[0] == "sql-join-owner-stop") { await SqlJoinOwnerStopAsync(args[1], args[2]); return; }
         if (args[0] == "sql-ctas-sort-stop" || args[0] == "sql-ctas-copy-stop")
         { await SqlTableAsStopAsync(args[1], args[0] == "sql-ctas-copy-stop"); return; }
+        if (args[0] == "database-lease-probe") { await DatabaseLeaseProbe.RunAsync(args[1], args[2]); return; }
+        if (args[0] == "database-open-probe") { await DatabaseLeaseProbe.OpenAsync(args[1], args[2], args[3] == "declare"); return; }
         if (args[0] == "temp-lease-probe") { await TempLeaseProbeAsync(args[1]); return; }
         // This process deliberately exits with live physical brackets. Never dispose them before Exit.
         string model = args[0];
@@ -249,6 +284,7 @@ internal static class Program
         string mode = clean ? args[2][6..] : args[2];
         bool legacy = mode is "legacy" or "legacy-index2";
         string directory = Path.Combine(root, "probe");
+        long? preparedRoot = null;
         switch (model)
         {
             case "Graph":
@@ -256,7 +292,7 @@ internal static class Program
                 { var database = await engine.CreateDatabaseAsync("probe", CancellationToken.None);
                   await using var session = await database.CreateSessionAsync(CancellationToken.None);
                   await session.ExecuteAsync("INSERT (:Seed {value:7})", cancellationToken: CancellationToken.None);
-                  await GraphSchema.Open(database, session).CreateIndexAsync("Seed", "by_value", "value", cancellationToken: CancellationToken.None); }
+                  await session.ExecuteAsync("CREATE INDEX by_value FOR (n:Seed) ON (n.value)", cancellationToken: CancellationToken.None); }
                 break;
             case "Documents":
                 await using (var engine = DocumentDatabaseEngine.Create("seed", new() { RootPath = root }))
@@ -270,115 +306,85 @@ internal static class Program
                 { await engine.CreateDatabaseAsync("probe", CancellationToken.None); }
                 break;
             case "Sql":
-                await using (var engine = SqlDatabaseEngine.Create("seed", new() { RootPath = root }))
-                { var database = await engine.CreateDatabaseAsync("probe", CancellationToken.None);
-                  await using var session = await database.CreateSessionAsync(CancellationToken.None);
-                  await session.ExecuteAsync("CREATE TABLE items(id INT PRIMARY KEY, value INT)", cancellationToken: CancellationToken.None);
-                  await session.ExecuteAsync("INSERT INTO items VALUES (1, 7)", cancellationToken: CancellationToken.None); }
-                break;
             case "KeyValuePair":
-                await using (var engine = KeyValueDatabaseEngine.Create("seed", new() { RootPath = root }))
-                { await engine.CreateDatabaseAsync("probe", CancellationToken.None); }
+                // The model tests supply a checkpointed sentinel, marker and registered root.
+                preparedRoot = long.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture);
                 break;
             default: throw new ArgumentOutOfRangeException(nameof(model));
         }
 
         StorageStream Open(string set, string extension) => StorageStream.FromFile(Path.Combine(directory, set + extension), FileMode.Open, FileShare.Read);
-        // A sentinel page is checkpointed before any crash workload. Its next first
-        // touch must journal an uncommitted full image, independently of later allocations.
-        foreach (string set in model is "Sql" or "KeyValuePair" ? new[] { "catalog", model == "Sql" ? "sql" : "keyvalue" }
-            : new[] { model == "Documents" ? "document" : model.ToLowerInvariant() })
+        string dataSet = model switch
         {
-            using var prepared = OpenSet(set);
-            var transaction = prepared.BeginTransaction();
-            using (var page = prepared.AllocatePageForWrite(transaction, PageType.Data, ulong.MaxValue))
-            {
-                new SlottedPage(page.Page).Initialize();
-                page.Page.AsSpan()[512] = 0x43;
-                page.MarkDirty();
-                File.WriteAllText(Path.Combine(directory, set + ".page"), ((long)page.Id).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            }
-            transaction.Commit();
-            prepared.Checkpoint();
+            "Documents" => "document",
+            "KeyValuePair" => "keyvalue",
+            _ => model.ToLowerInvariant(),
+        };
+        if (preparedRoot is null)
+        {
+            using var prepared = OpenSet(dataSet);
+            FormatProbeSentinel.Prepare(prepared, Path.Combine(directory, dataSet + ".page"));
         }
 
-        Assimalign.Cohesion.Database.Storage.Storage OpenSet(string set) => model switch
+        Storage OpenSet(string set)
         {
-            "Graph" => GraphStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
-            "Documents" => DocumentStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
-            "Blob" => BlobStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
-            "Sql" => SqlStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
-            "KeyValuePair" => KeyValueStorage.Open(Open(set, ".dat"), Open(set, ".log"), Open(set, ".bak"), checkpointOnOpen: false),
-            _ => throw new ArgumentOutOfRangeException(nameof(model)),
-        };
+            var data = Open(set, ".dat");
+            var journal = Open(set, ".log");
+            var backup = Open(set, ".bak");
+            return (Storage)(model switch
+            {
+                "Graph" => OpenGraph(null, data, journal, backup, false, null),
+                "Documents" => OpenDocument(null, data, journal, backup, false, null),
+                "Blob" => OpenBlob(null, data, journal, backup, false, null),
+                "Sql" => OpenSql(null, data, journal, backup, false, null, CancellationToken.None),
+                "KeyValuePair" => OpenKeyValue(null, data, journal, backup, false, null),
+                _ => throw new ArgumentOutOfRangeException(nameof(model)),
+            });
+        }
 
-        Assimalign.Cohesion.Database.Storage.Storage storage;
-        string dataSet;
+        Storage storage = OpenSet(dataSet);
         if (model == "Sql")
         {
-            var catalog = SqlStorage.Open(Open("catalog", ".dat"), Open("catalog", ".log"), Open("catalog", ".bak"), checkpointOnOpen: false);
-            if (legacy || mode is "format34-owner" or "format35" or "format36" or "format37-index2" or "format38-index2")
-            { await SqlCatalog.Open(catalog).SetRecordSpaceFormatVersionAsync(mode == "format34-owner" ? 34 : mode == "format35" ? 35 : mode == "format36" ? 36 : mode == "format37-index2" ? 37 : mode == "format38-index2" ? 38 : 33, CancellationToken.None); }
-            LeaveUncommitted(catalog, "catalog");
-            dataSet = "sql";
-            storage = SqlStorage.Open(Open(dataSet, ".dat"), Open(dataSet, ".log"), Open(dataSet, ".bak"), checkpointOnOpen: false);
             if (mode == "format34-owner")
             {
-                var registration = SqlCatalog.Open(catalog).GetIndexRegistrations()[0];
                 using var bracket = storage.BeginTransaction();
-                using (var page = storage.OpenPageForWrite(bracket, (PageId)registration.RootPageId))
+                using (var page = storage.OpenPageForWrite(bracket, (PageId)preparedRoot!.Value))
                 { var rootPage = page.Page; rootPage.OwnerId = ulong.MaxValue - 1; page.MarkDirty(); }
                 bracket.Commit();
             }
         }
-        else if (model == "KeyValuePair")
+        else if (model != "KeyValuePair")
         {
-            var catalog = KeyValueStorage.Open(Open("catalog", ".dat"), Open("catalog", ".log"), Open("catalog", ".bak"), checkpointOnOpen: false);
-            if (legacy || mode == "entry2-index2") { await KeyValueCatalog.Open(catalog).SetEntrySpaceFormatVersionAsync(legacy ? 1 : 2, CancellationToken.None); }
-            LeaveUncommitted(catalog, "catalog");
-            dataSet = "keyvalue";
-            storage = KeyValueStorage.Open(Open(dataSet, ".dat"), Open(dataSet, ".log"), Open(dataSet, ".bak"), checkpointOnOpen: false);
-        }
-        else
-        {
-            dataSet = model == "Documents" ? "document" : model.ToLowerInvariant();
-            byte current = model == "Graph" ? (byte)9 : (byte)2;
+            byte current = model == "Graph" ? (byte)12 : (byte)2;
             byte[] record = Metadata(legacy ? (model == "Graph" ? (byte)3 : (byte)0) : current);
-            if (model == "Graph")
-            {
-                var typed = GraphStorage.Open(Open(dataSet, ".dat"), Open(dataSet, ".log"), Open(dataSet, ".bak"), checkpointOnOpen: false);
-                var bracket = typed.BeginTransaction(); typed.InsertEntry(bracket, record); bracket.Commit(); storage = typed;
-            }
-            else if (model == "Documents")
-            {
-                var typed = DocumentStorage.Open(Open(dataSet, ".dat"), Open(dataSet, ".log"), Open(dataSet, ".bak"), checkpointOnOpen: false);
-                var bracket = typed.BeginTransaction(); typed.InsertEntry(bracket, record); bracket.Commit(); storage = typed;
-            }
-            else
-            {
-                var typed = BlobStorage.Open(Open(dataSet, ".dat"), Open(dataSet, ".log"), Open(dataSet, ".bak"), checkpointOnOpen: false);
-                var bracket = typed.BeginTransaction(); typed.InsertEntry(bracket, record); bracket.Commit(); storage = typed;
-            }
+            using var bracket = storage.BeginTransaction();
+            InsertRecord(storage, bracket, record);
+            bracket.Commit();
         }
-        if (storage is GraphStorage graph && mode is "entity" or "registration")
+        if (storage.Model == StorageModel.Graph && mode is "entity" or "registration")
         {
-            using var records = graph.GetUnitIterator(mode == "entity" ? 2UL : 1UL);
+            using var records = storage.GetUnitIterator(mode == "entity" ? 2UL : 1UL);
             if (!records.MoveNext()) { throw new InvalidOperationException("Graph seed has no format-gated record."); }
             var unit = records.Current;
             byte[] bytes = unit.Data.ToArray();
             bytes[17] = 4;
-            var bracket = graph.BeginTransaction();
-            graph.UpdateEntry(bracket, unit.PageId, unit.SlotIndex, bytes);
+            var bracket = storage.BeginTransaction();
+            UpdateRecord(storage, bracket, unit.PageId, unit.SlotIndex, bytes);
             bracket.Commit();
         }
         { // Journal each current root too, so a torn format stamp remains recoverable.
             var bracket = storage.BeginTransaction();
-            for (long id = 1; id < storage.Data.Length / Page.Size; id++)
+            long end = preparedRoot + 1 ?? storage.Data.Length / Page.Size;
+            for (long id = preparedRoot ?? 1; id < end; id++)
             {
                 using var read = storage.PageManager.GetPage((PageId)id);
-                if (read.Page.Type != PageType.Index) { continue; }
+                if (read.Page.Type != PageType.Index)
+                {
+                    if (preparedRoot.HasValue) { throw new InvalidDataException(); }
+                    continue;
+                }
                 using var write = storage.OpenPageForWrite(bracket, (PageId)id);
-                if (mode is "index" or "index2" or "legacy-index2" or "format37-index2" or "format38-index2" or "index3-index2" or "entry2-index2") { write.Page.AsBodySpan()[2] = mode == "index" ? (byte)1 : (byte)2; }
+                if (mode is "index" or "index2" or "legacy-index2" or "format37-index2" or "format38-index2" or "index3-index2") { write.Page.AsBodySpan()[2] = mode == "index" ? (byte)1 : (byte)2; }
                 write.MarkDirty();
             }
             bracket.Commit();
@@ -423,7 +429,7 @@ internal static class Program
             writer.Write(0UL); writer.Write(0UL); writer.Write((byte)1); writer.Write(version);
             writer.Write(Guid.NewGuid().ToByteArray());
             writer.Write(9); writer.Write("committed"u8);
-            writer.Write((byte)0); writer.Write(-1);
+            if (model != "Graph") { writer.Write((byte)0); writer.Write(-1); }
             return stream.ToArray();
         }
     }

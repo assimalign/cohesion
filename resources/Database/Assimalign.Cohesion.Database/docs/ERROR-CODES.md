@@ -46,12 +46,9 @@ Language stack backstops use SQL `CS05004`, Graph `CG05008` and Documents `CD050
 Each refuses the statement while keeping the session usable, including over TCP; none ends
 the process. The per-model rows below describe the guarded stages.
 
-Process-crash test reopening (#1713) changes no error identity or engine behavior. An underlying
-sharing/lock violation (Windows HRESULT 0x80070020/0x80070021, or EWOULDBLOCK/EAGAIN errno
-11 on Linux and 35 on macOS) still fails open with Blob CB06005,
-Documents CD06104 or Graph CG06006, retaining the I/O cause. Only the test harness retries those
-causes; unrelated errors propagate immediately. Its 30-second timeout names the file and last
-error and has no production diagnostic code.
+A sharing or lock conflict during open gives `CK06008` with the I/O error as its cause.
+Only the process-crash test harness retries these conflicts (#1713). Other failures propagate
+immediately. The 30-second test timeout names the file and last error.
 
 ## Kernel
 
@@ -71,6 +68,7 @@ error and has no production diagnostic code.
 | CK06003 | Record or page corruption |
 | CK06006 | Write admission paused for a pending journal checkpoint (Degraded health) |
 | CK06007 | Unix root grants group write or access to others; a named foreign entry, failed directory inspection or failed mode change prevents automatic tightening |
+| CK06008 | Another engine or process is using or creating the database. Close it there and retry. |
 | CK06101 | A registered index root has an unsupported physical format |
 | CK06102 | An attached index reaches damaged metadata or node data |
 | CK06103 | Full-text prefix expansion exceeded its term or dictionary visit limit |
@@ -83,7 +81,9 @@ error and has no production diagnostic code.
 | CK07002 | Transaction status refusal |
 | CK07101 | TCP listener host/address refusal |
 | CK07102 | HTTP health listener bind failure; structured diagnostic retains the socket cause |
-| CK07103 | A model server has a non-loopback TCP endpoint and no explicit authenticator |
+| CK07103 | A listener reports a non-loopback IP address or a DNS name without an explicit authenticator |
+| CK07104 | A TCP listener requires TLS but its options supply no server certificate |
+| CK07105 | The bound listener still reports a file handle. Hand over a listening TCP or Unix domain socket |
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |
@@ -125,9 +125,10 @@ two-byte statement Ready (I/T/E plus 0/1 retained state). Host timeout reset val
 clean Ready certification avoids a reset exchange. No new diagnostic identity is allocated.
 
 Identity integration corrections (#1717) preserve CS02002 for allocator exhaustion, including
-column-context wrapping, and CS04067 for an identity incarnation removed during planning.
-CS06061 remains a persisted sequence metadata failure; live/retired owner collisions retain
-their existing catalog refusal, and admission is read-only even on malformed images. OVERRIDING
+column-context wrapping. A changed identity grant triggers replanning. An allocation against a
+dropped sequence incarnation reports CS04067.
+CS06061 reports malformed persisted sequence metadata. Catalog admission checks for live and
+retired owner collisions before writing even on malformed images. OVERRIDING
 USER performs binding and assignment checks before discarding an input, retaining their existing
 diagnostics. Unknown literals under CAST retain CS02022 (22P02) for invalid text; existing
 constant-fold failures also propagate before discard. Typed numeric casts and volatile inputs
@@ -327,7 +328,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03090 | A virtual generated column uses a user-defined function, conversion or type, appears in an index key, predicate, INCLUDE, primary key, UNIQUE or foreign key, or is the target of DROP EXPRESSION. |
 | CS03101 | Typed schema validation or declared database configuration failed |
 | CS03102 | The stored and declared default collations differ |
-| CS03103 | Verification found a missing database or the add-on found a missing or different recorded schema. |
+| CS03103 | Verification found a missing database, an unfinished creation or other files preventing open, or the add-on found a missing or different recorded schema. |
 | CS03105 | Destructive change without opt-in or an unsupported schema operation, including a return to an earlier declaration under the same policy. |
 | CS03106 | A migration plan has a mismatched source hash or an invalid operation payload |
 | CS03406 | SET CONSTRAINTS DEFERRED names a nondeferrable constraint (42809) |
@@ -344,19 +345,19 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03306 | Replacement changes an input type within the same storage signature |
 | CS03307 | An IMMUTABLE function has a scalar query body or reads a table, view or system relation in a set-returning body |
 | CS03308 | Replacing a function would change partial-index membership for a live row |
-| CS03401 | Schema/constraints |
+| CS03401 | Schema/constraints — SQL creation did not finish, a sidecar is missing or the creation evidence is inconsistent. For an unfinished creation declare the database or drop and create it again. For missing or inconsistent state preserve all files and restore from backup |
 | CS04001 | Transactions/locking |
 | CS04002 | Transactions/locking |
 | CS04003 | Transactions/locking |
-| CS04004 | Transactions/locking |
+| CS04004 | Transactions/locking — storage went offline during open or while the database was in use |
 | CS04005 | Transactions/locking |
-| CS04006 | Transactions/locking |
+| CS04006 | Transactions/locking — the transaction's snapshot predates a table replacement; use a new transaction |
 | CS04021 | Transactions/locking |
 | CS04044 | Transactions/locking — lock timeout, including sequence DDL waiting for a definition lease |
 | CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target under Snapshot (#1715) or a changed locking SELECT target at either supported isolation level (40001) |
 | CS04065 | Transactions/locking — hard deadlock (`40P01`) |
 | CS04066 | Transactions/locking — TRUNCATE inside an explicit transaction (25001) |
-| CS04067 | Transactions/locking — dropped or replaced sequence incarnation, or live referential default requires an unplanned sequence grant (40001) |
+| CS04067 | Transactions/locking — dropped or replaced sequence incarnation (40001) |
 | CS04068 | Transactions/session state — currval is undefined for this sequence in this session (55000) |
 | CS04069 | Transactions/session state — lastval is undefined or its sequence was dropped (55000) |
 | CS04070 | Transactions/session state — DISCARD ALL inside an explicit transaction (25001) |
@@ -374,7 +375,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05017 | Execution/budgets |
 | CS05032 | Execution/budgets |
 | CS05036 | Repeated target modification by ON CONFLICT or MERGE |
-| CS05042 | An execution limit is exceeded, including an 8,092-byte catalog definition limit or a 1,024-byte encoded index payload limit per row version (54000) |
+| CS05042 | An execution limit is exceeded, including an 8,076-byte catalog definition limit or a 1,024-byte encoded index payload limit per row version (54000) |
 | CS05043 | Execution/budgets |
 | CS05045 | Execution/budgets |
 | CS05057 | Execution/budgets, including an aggregate in a CHECK |
@@ -426,7 +427,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
 | CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
-| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 51. The marker check precedes any file write |
+| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 51, checked before any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.
@@ -550,10 +551,10 @@ payload accepts rows plus a matching affected count without capability negotiati
 | CD04101 | Transactions/locking |
 | CD05001 | Execution/budgets |
 | CD05015 | Execution/budgets — constructor, SELECT projection or result formatter depth, including its row wrapper (#1731) |
-| CD06102 | Storage/durability |
+| CD06102 | Storage/durability — storage went offline during open or while the database was in use |
 | CD06103 | Storage/durability |
-| CD06104 | Storage/durability |
-| CD06105 | Storage/durability |
+| CD06104 | Storage/durability — storage operation failure, including denied access, ordinary index failure during create or open, or storage going offline during creation |
+| CD06105 | Storage/durability — malformed or unsupported catalog or index metadata, including a repeated index registration |
 
 ## Graph
 
@@ -624,6 +625,11 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG03013 | Constraints — a relationship or endpoint-label write violates its edge type's source/target node-type membership |
 | CG03014 | Constraints — a data write under a CLOSED graph type requires a new token, leaves a node without a matching node type, or leaves an undeclared label, relationship type or property on an element |
 | CG03015 | Unknown full-text analyzer |
+| CG03016 | Verify cannot open the declared database because it is missing or creation did not finish |
+| CG03017 | Verify found a pending named script or a callback returned statements |
+| CG03018 | A named script controls a transaction or savepoint, a callback returned no list or a null or blank entry, or a statement left a transaction open |
+| CG03019 | A named Graph script already ran with different text. Register the new statement under a new name |
+| CG03101 | Graph schema declaration — duplicate node label, relationship type or index name, missing edge endpoint, or unsupported property type |
 | CG04007 | Transactions/locking |
 | CG04022 | Transactions/locking |
 | CG04023 | Transactions/locking |
@@ -645,11 +651,12 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05031 | Internal statement lookup unexpectedly lacks its key; original cause is retained |
 | CG05032 | EXCEPT or INTERSECT retained frames/rows/hash state exceeds the statement memory budget |
 | CG05033 | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
-| CG06006 | Storage/durability, including malformed catalog index records, invalid point extents and invalid vector dimensions or similarities |
-| CG06012 | Storage/durability |
+| CG05034 | Estimated GQL parse memory exceeds the configured byte limit |
+| CG06006 | Storage/durability — storage or index failure, including denied access and storage going offline during creation. Also reports malformed catalog records, including unknown owner bytes, invalid point extents and invalid vector dimensions or similarities |
+| CG06012 | Storage/durability — storage went offline during open or while the database was in use |
 | CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
 | CG06018 | Storage/durability |
-| CG06019 | Format — the graph catalog record version differs from 9. Recreate the database. The engine has no legacy reader |
+| CG06019 | Format — the graph catalog record version differs from 12. Recreate the database. |
 | CG07005 | Protocol or transport error including malformed typed values and invalid result headers |
 | CG08021 | Configuration |
 | CG09019 | Lifecycle |
@@ -661,11 +668,11 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CB02007 | Values/types |
 | CB04001 | Transactions/locking |
 | CB05001 | An entry would exceed the transaction undo ledger limit of 64 MiB. Commit in smaller transactions |
-| CB06002 | Storage/durability |
+| CB06002 | Storage/durability — storage went offline during open or while the database was in use |
 | CB06003 | Storage/durability |
 | CB06004 | Storage/durability |
-| CB06005 | Storage/durability |
-| CB06006 | Storage/durability |
+| CB06005 | Storage/durability — storage operation failure, including denied access, ordinary index failure during create or open, or storage going offline during creation |
+| CB06006 | Storage/durability — malformed or unsupported catalog or index metadata |
 | CB09003 | The engine state prevents a Blob session from starting an exchange |
 
 | Code | Condition | Client behavior |
@@ -695,10 +702,10 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CV03002 | Schema/constraints |
 | CV04019 | Transactions/locking |
 | CV04101 | Transactions/locking |
-| CV06102 | Storage/durability |
-| CV06104 | Storage/durability |
-| CV06105 | Storage/durability |
-| CV06106 | Storage/durability |
+| CV06102 | Storage/durability — storage went offline during open or while the database was in use |
+| CV06104 | Storage/durability — unsafe creation state, missing sidecars or incomplete durable data |
+| CV06105 | Storage/durability — storage or index failure, including denied access and storage going offline during creation, or malformed catalog records |
+| CV06106 | Storage/durability — interrupted creation, including an unfinished primary-index bootstrap |
 
 ## Rules-audit condition additions
 
@@ -740,14 +747,15 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04011 | A transaction has reached the supported limit of 65,535 open write streams (#1726) | — |
 | CK04012 | Savepoint control requires an explicit transaction with an owned kernel binding (#1726) | — |
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
-| CK04014 | Journal checkpoint admission wait canceled by a statement deadline, or refused while retaining metadata/gates (#1283) | 57014 |
-| CK06004 | Interrupted creation/drop left an orphan directory | — |
-| CK06005 | Physical data or catalog file set is absent | — |
+| CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL metadata lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
+| CK06004 | Database path lookup failed, directory unsafe, or exclusive access for automatic restart unproven. SQL and KeyValuePair also report this for sidecar bytes or foreign entries without a data file. An empty directory or only empty sidecars gives CS03401 or CV06106 respectively. | — |
+| CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
+| CK06008 | Another engine or process is using or creating the database. Close it there and retry. | — |
 | CK07003 | Session operations overlap | — |
 | CK07004 | Session is closed | — |
 | CK07005 | SQL export has invalid request parameters, response ordering, payload size or terminal counters | — |
-| CS06059 | Persisted SQL catalog metadata is malformed, including a missing, duplicate or invalid script receipt continuation | XX001 |
+| CS06059 | Malformed persisted SQL catalog metadata, including a duplicate table id or name, a live table id pending reclamation or a missing, duplicate or invalid script receipt continuation | XX001 |
 | CS06060 | SQL catalog metadata format/version is unsupported | 0A000 |
 | CS06062 | Recorded text analyzer or version is unavailable | 0A000 |
 | CS06061 | Sequence catalog definition, reservation or ownership is malformed | XX001 |
@@ -764,6 +772,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CD05021 | Statement planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open (#1803) | — |
 | CD05023 | Multiple MERGE INSERT actions select the same destination key (#1804) | — |
 | CD05024 | Replaying frames for registered aggregates or volatile aggregate arguments visits more than 1,000,000 members across the statement (#1805) | — |
+| CD05025 | Estimated OQL parse memory exceeds the configured byte limit | — |
 | CD07001 | Session belongs to another database | — |
 | CD09001 | Collection handle is stale | — |
 | CB01001 | Container is absent | — |
@@ -775,7 +784,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CB09002 | Engine cannot start the requested server | — |
 | CV05001 | Put execution produced no outcome row | — |
 | CV05002 | Executor request kind is unsupported | — |
-| CV06107 | Entry-space format is unsupported | — |
+| CV06107 | Entry-space marker is unsupported or missing from a registered primary | — |
 | CV07001 | Session belongs to another database | — |
 
 ## Developer function conditions
@@ -800,6 +809,7 @@ failures use the binding category; return-type failures use the value category.
 | CV02017 | A key-value parameter, function argument or declaration uses a dense vector, spatial value or SQL array | — |
 | CV05003 | Key-value application function callback failed | — |
 | CV05004 | An entry would exceed the transaction undo ledger limit of 64 MiB. Commit in smaller transactions | — |
+| CV05005 | Estimated command parse memory exceeds 64 MiB | — |
 
 ## Planar operations
 

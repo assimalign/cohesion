@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Linq;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 

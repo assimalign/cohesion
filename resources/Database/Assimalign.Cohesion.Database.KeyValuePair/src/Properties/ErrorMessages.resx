@@ -22,13 +22,16 @@
   <data name="ParameterReferenceExpected" xml:space="preserve"><value>Expected a parameter reference (@name) but found '{0}'.</value></data>
   <data name="ParameterMissing" xml:space="preserve"><value>The command references parameter '@{0}' but no value was bound for it.</value></data>
   <data name="CommandArityInvalid" xml:space="preserve"><value>{0} takes the form: {1}.</value></data>
+  <data name="DatabaseCreationFailed" xml:space="preserve"><value>Database '{0}' could not be created because a storage operation failed. Create it again after the condition is resolved. {1}</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
-  <data name="CreationSidecarMissing" xml:space="preserve"><value>Database '{0}' is missing a required data, journal or backup file. Preserve all files and restore the complete file set from backup; a missing sidecar cannot safely be replaced.</value></data>
-  <data name="DatabaseCatalogMissing" xml:space="preserve"><value>Database '{0}' cannot be opened: its data set exists but its catalog is missing. Preserve all storage and restore the complete database from backup; an empty catalog cannot recover the entries.</value></data>
-  <data name="DatabaseCreationIncomplete" xml:space="preserve"><value>Database '{0}' cannot be opened because creation stopped before both initial data pages were flushed. Clear this incomplete data set with DropDatabaseAsync, then call CreateDatabaseAsync again.</value></data>
+  <data name="CreationSidecarMissing" xml:space="preserve"><value>Database '{0}' has incomplete data, journal or backup files. Preserve all files and restore the complete file set from backup; a missing sidecar cannot safely be replaced.</value></data>
+  <data name="CatalogOwnerReserved" xml:space="preserve"><value>The page owner {0} is reserved for key-value catalog records.</value></data>
+  <data name="CatalogRecordStampInvalid" xml:space="preserve"><value>A key-value catalog record must begin with 16 zero bytes.</value></data>
+  <data name="CatalogLocationInvalid" xml:space="preserve"><value>The stored location does not identify a key-value catalog record.</value></data>
+  <data name="DatabaseBootstrapIncomplete" xml:space="preserve"><value>Creation of database '{0}' did not finish. Declare it on the engine builder with AddDatabase so the engine finishes creation at startup, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.</value></data>
+  <data name="DatabaseBootstrapInvalid" xml:space="preserve"><value>Database '{0}' has inconsistent creation metadata. Preserve all files and restore the complete database from backup.</value></data>
   <data name="PrimaryIndexRegistrationInvalid" xml:space="preserve"><value>The primary index registration has an invalid physical owner or shape.</value></data>
   <data name="IndexReclamationNoProgress" xml:space="preserve"><value>Index owner reclamation made no progress while allocated pages remained.</value></data>
-  <data name="DatabaseCreationFailed" xml:space="preserve"><value>Database '{0}' could not be created because a storage or index operation failed. {1}</value></data>
   <data name="TransactionCommitAborted" xml:space="preserve"><value>The session's transaction is aborted and cannot commit; nothing was committed.</value></data>
   <data name="TransactionOperationsAborted" xml:space="preserve"><value>The session's transaction is aborted; commands are refused until it is rolled back.</value></data>
   <data name="TransactionFailureCause" xml:space="preserve"><value> Cause: {0}</value></data>
@@ -43,7 +46,6 @@
   <data name="EngineBuilderStateProduceFailure2" xml:space="preserve"><value>The compose method requested a server before it attached every worker.</value></data>
   <data name="StateThrowIfPendingUnattachedFailure" xml:space="preserve"><value>The compose method read past a product it did not attach.</value></data>
   <data name="EngineOptionChecksRefuseFailure" xml:space="preserve"><value>{0}: {1} {2}</value></data>
-  <data name="FileNamesThrowIfInvalidArgument" xml:space="preserve"><value>{0} {1}</value></data>
   <data name="DatabaseMemoryFilesTryOpenFailure" xml:space="preserve"><value>The in-memory file set '{0}' was opened or created again while an open copied it.</value></data>
   <data name="DatabaseMemoryFilesThrowIfOpenFailure" xml:space="preserve"><value>The in-memory file set '{0}' is still open: its database's storage has not closed, so it cannot be opened again.</value></data>
   <data name="KeyValueDatabaseDatabase" xml:space="preserve"><value>Database '{0}' cannot be opened. {1}</value></data>
@@ -55,13 +57,15 @@
   <data name="ResolveStatementBracketDatabase" xml:space="preserve"><value>Transaction {0} has no statement bracket applying on this database.</value></data>
   <data name="EngineCreateDatabaseFilesDatabase" xml:space="preserve"><value>A database with name '{0}' already exists.</value></data>
   <data name="DatabaseEngineOpenDatabaseFailure" xml:space="preserve"><value>Database '{0}' does not exist.</value></data>
-  <data name="EngineRefuseStorageFormatDatabase" xml:space="preserve"><value>Database '{0}' cannot be opened: its {1} file set '{2}' was refused. {3}</value></data>
+  <data name="EngineRefuseStorageFormatDatabase" xml:space="preserve"><value>Database '{0}' cannot be opened: its files were refused. {1}</value></data>
   <data name="EngineDisposeAsyncCoreAggregate" xml:space="preserve"><value>One or more key-value databases failed to close.</value></data>
   <data name="BeginTransactionCoreAsyncDatabase" xml:space="preserve"><value>IsolationLevel.Serializable is not supported by the key-value engine yet: serialization-conflict detection is a post-MVP feature, and the session contract forbids running weaker than requested. Use IsolationLevel.Snapshot or IsolationLevel.ReadCommitted.</value></data>
   <data name="KeyValueDeleteRequestArgument" xml:space="preserve"><value>The key cannot be empty.</value></data>
   <data name="KeyValuePutRequestArgument" xml:space="preserve"><value>OnlyIfAbsent and ExpectedETag are contradictory conditions: one expects no entry, the other expects a specific one.</value></data>
   <data name="KeyValueScanRequestArgument" xml:space="preserve"><value>A prefix scan cannot combine with explicit start/end bounds.</value></data>
   <data name="KeyValueScanRequestArgument2" xml:space="preserve"><value>The scan limit cannot be negative.</value></data>
+  <data name="CatalogRecordDuplicate" xml:space="preserve"><value>Duplicate catalog record of kind {0}.</value></data>
+  <data name="CatalogRecordTrailingBytes" xml:space="preserve"><value>Catalog record of kind {0} contains trailing bytes.</value></data>
   <data name="KeyValueCatalogLoadKeyValueCatalog" xml:space="preserve"><value>Malformed catalog record of kind {0}.</value></data>
   <data name="DatabaseServerSessionAbortFailure" xml:space="preserve"><value>The server is shutting down.</value></data>
   <data name="ServerSessionExecuteAsyncProtocol" xml:space="preserve"><value>Malformed component encoding for parameter '{0}'.</value></data>
@@ -89,16 +93,8 @@
   <data name="OptionMaximumRequirement" xml:space="preserve"><value>must be at most {0}.</value></data>
   <data name="BufferPoolCapacityRequirement" xml:space="preserve"><value>must be a whole number of {0}-byte pages, at least {1} bytes ({2} pages) and at most {3} bytes.</value></data>
   <data name="JournalCheckpointMinimum" xml:space="preserve"><value>must be zero (the default) or at least the checkpoint journal size ({0} bytes): a journal would otherwise pass it before it is due for a checkpoint.</value></data>
-  <data name="DatabaseNameRule" xml:space="preserve"><value>A database name must be 1 to 128 ASCII letters, digits, underscores, hyphens and dots, must not start or end with a dot or hold two dots in a row, and must not be a Windows device name (CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9) on its own or before a dot.</value></data>
-  <data name="DatabaseNameEmpty" xml:space="preserve"><value>The name is empty.</value></data>
-  <data name="DatabaseNameTooLong" xml:space="preserve"><value>The name is {0} characters long.</value></data>
-  <data name="DatabaseNameCharacterInvalid" xml:space="preserve"><value>The name holds {0} at position {1}.</value></data>
-  <data name="DatabaseNameLeadingDot" xml:space="preserve"><value>The name starts with a dot.</value></data>
-  <data name="DatabaseNameTrailingDot" xml:space="preserve"><value>The name ends with a dot.</value></data>
-  <data name="DatabaseNameConsecutiveDots" xml:space="preserve"><value>The name holds two dots in a row.</value></data>
-  <data name="DatabaseNameDeviceReserved" xml:space="preserve"><value>'{0}' is a Windows device name.</value></data>
   <data name="FileStorageAlreadyExists" xml:space="preserve"><value>Storage for database '{0}' already exists.</value></data>
-  <data name="FileNamesOrphanDirectory" xml:space="preserve"><value>Database '{0}' cannot be created: its directory '{1}' is already there without a database in it, left by an interrupted create or drop. Delete the directory, or drop the database, which deletes it, and create the database again.</value></data>
+  <data name="FileNamesOrphanDirectory" xml:space="preserve"><value>Database '{0}' has a directory without a database in it at '{1}'. Call DropDatabaseAsync, then CreateDatabaseAsync.</value></data>
   <data name="StartupExpected" xml:space="preserve"><value>Expected a startup frame but received {0}.</value></data>
   <data name="ProtocolVersionUnsupported" xml:space="preserve"><value>Protocol major version {0} is not supported; the server speaks {1}.</value></data>
   <data name="DatabaseNotFound" xml:space="preserve"><value>The server's engine has no database named '{0}'.</value></data>
@@ -126,6 +122,8 @@
   <data name="FunctionNullValueRequired" xml:space="preserve"><value>A NULL function argument cannot be read as a non-nullable primitive.</value></data>
   <data name="SessionOperationActive" xml:space="preserve"><value>Another command or transaction begin is already active on this session.</value></data>
   <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
+  <data name="CreationInterrupted" xml:space="preserve"><value>Creation of database '{0}' did not finish. If the next open fails, follow the instructions in its error message.</value></data>
+  <data name="RecoveryInterrupted" xml:space="preserve"><value>Database '{0}' could not finish opening during recovery or the checks that follow it.</value></data>
   <data name="RootForeignEntry" xml:space="preserve">
     <value>Engine root directory '{0}' has mode {1} and holds the foreign entry '{2}'. The engine will not change the mode of a directory holding it. Use 0700 or 0750, with no group write and no access to others. If the directory belongs to this engine, run chmod 700 "{0}", or point RootPath at a new subdirectory, which the engine creates with mode 0700.</value>
   </data>
@@ -137,4 +135,12 @@
   </data>
   <data name="StatisticsRecordInvalid" xml:space="preserve"><value>The database statistics record is missing or invalid.</value></data>
   <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
+  <data name="DatabaseFilesBusy" xml:space="preserve"><value>Database '{0}' cannot be accessed because another engine or process is using or creating it. Close it there and retry.</value></data>
+  <data name="DatabaseFilesNoExclusiveLocks" xml:space="preserve"><value>Database '{0}' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync, then create the database again with CreateDatabaseAsync.</value></data>
+  <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>
+  <data name="DatabaseFilesWithoutData" xml:space="preserve"><value>Database '{0}' has files without a data file. If the database was being dropped, finish with DropDatabaseAsync, or otherwise preserve the files and restore the complete set from backup.</value></data>
+  <data name="DatabaseServerEngineUnavailable" xml:space="preserve"><value>The KeyValuePair engine is {0}.</value></data>
+  <data name="ParseMemoryLimit" xml:space="preserve">
+    <value>Estimated key-value command parse memory exceeds the limit of {0} bytes.</value>
+  </data>
 </root>

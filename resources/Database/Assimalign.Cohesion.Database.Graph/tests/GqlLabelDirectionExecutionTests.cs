@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
@@ -145,7 +146,7 @@ public sealed class GqlLabelDirectionExecutionTests
         await session.ExecuteAsync(
             "INSERT (:A {k: 1, name: 'a1'}), (:B {k: 1, name: 'b1'}), (:A:B {k: 1, name: 'ab1'}), (:C {k: 1, name: 'c1'}), " +
             "({k: 1, name: 'u1'}), (:A {k: 2, name: 'a2'})", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(database, session).CreateIndexAsync("A", "by_k", "k");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_k FOR (n:A) ON (n.k)");
 
         // Act
         var disjunction = (await PlanAsync(database, session, "MATCH (n:A|B {k: 1}) RETURN n.name")).MatchClauses.Single().Paths.Single().Anchor;

@@ -1,9 +1,9 @@
 using System;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -22,13 +22,13 @@ public sealed class SqlCatalogFunctionCallTests
         string[] calls = Enumerable.Repeat("F:\"ABS\"(4)", depth).ToArray();
         var check = new SqlCatalogConstraint("ck", SqlCatalogConstraintKind.Check, ["qty"],
             checkExpression: expression, checkFunctionCalls: calls);
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "repeated-calls");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("repeated-calls");
+        var catalog = SqlTestCatalog.Open(storage);
 
         // Act
         await catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("qty", new DatabaseTypeInfo(DatabaseType.Int32))],
-            [], DatabaseObjectOwner.Adhoc, null, default, [check]);
-        var reopened = SqlCatalog.Open(storage).Tables.ShouldHaveSingleItem();
+            [], default, constraints: [check]);
+        var reopened = SqlTestCatalog.Open(storage).Tables.ShouldHaveSingleItem();
 
         // Assert
         reopened.Constraints.ShouldHaveSingleItem().CheckExpression.ShouldBe(expression);
@@ -50,12 +50,12 @@ public sealed class SqlCatalogFunctionCallTests
         ];
         var check = new SqlCatalogConstraint("ck", SqlCatalogConstraintKind.Check, [],
             checkExpression: "p(f(f(1)), g(g(1)))", checkFunctionCalls: checkCalls);
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "interleaved-calls");
-        var catalog = SqlCatalog.Open(storage);
-        await catalog.CreateTableAsync("dbo", "t", columns, [], DatabaseObjectOwner.Adhoc, null, default, [check]);
+        using var storage = SqlTestCatalog.CreateStorage("interleaved-calls");
+        var catalog = SqlTestCatalog.Open(storage);
+        await catalog.CreateTableAsync("dbo", "t", columns, [], default, constraints: [check]);
 
         // Act
-        var reopened = SqlCatalog.Open(storage).Tables.ShouldHaveSingleItem();
+        var reopened = SqlTestCatalog.Open(storage).Tables.ShouldHaveSingleItem();
 
         // Assert
         reopened.Columns[0].DefaultFunctionCalls.ShouldBe(firstCalls);
@@ -68,8 +68,8 @@ public sealed class SqlCatalogFunctionCallTests
     public async Task CreateTableAsync_ImpossibleFunctionCallCount_ShouldRefuseBeforePublication()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "invalid-calls");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("invalid-calls");
+        var catalog = SqlTestCatalog.Open(storage);
         var column = new SqlCatalogColumn("v", new DatabaseTypeInfo(DatabaseType.Int32), defaultLiteral: "1",
             defaultFunctionCalls: ["F:\"F\"(4)", "F:\"F\"(4)"]);
 

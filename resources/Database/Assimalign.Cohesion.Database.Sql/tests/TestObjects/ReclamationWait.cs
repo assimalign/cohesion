@@ -17,10 +17,10 @@ internal static class ReclamationWait
     {
         var purge = database.Engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
         // Discovery can look idle before it publishes a fence. Check the retired owners
-        // directly, include separate catalog intents and let the last purge visit finish.
+        // directly, include their catalog intents and let the last purge visit finish.
         while (database.Catalog.CaptureTableReclamations().Length != 0 ||
             owners.Any(owner => database.DataStorage.HasOwnerPages(owner) ||
-                database.DataStorage.GetOwnerIndexPageCount(owner) != 0 || database.CatalogStorage.HasOwnerPages(owner)) ||
+                database.DataStorage.GetOwnerIndexPageCount(owner) != 0 || SqlTestCatalog.HasIntent(database, owner)) ||
             !purge.WaitForLanes(TimeSpan.Zero))
         { await Task.Delay(5, cancellationToken); }
         database.OfflineError.ShouldBeNull();
@@ -30,7 +30,7 @@ internal static class ReclamationWait
     {
         database.TableReclamation.Request();
         // Discovery can consume the request between reads. A retired owner
-        // stays visible in the catalog until its pages are durably reclaimed.
+        // stays in the catalog until the worker removes its intent after the final free.
         while (database.TableReclamation.SampleWork(afterRunningRead) || database.Catalog.GetPendingTableReclamations().Count != 0)
         {
             token.ThrowIfCancellationRequested();

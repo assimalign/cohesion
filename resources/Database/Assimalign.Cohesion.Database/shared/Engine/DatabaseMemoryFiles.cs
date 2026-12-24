@@ -9,20 +9,18 @@ using Assimalign.Cohesion.Database.Storage;
 namespace Assimalign.Cohesion.Database;
 
 /// <summary>
-/// The files of an engine's in-memory databases, kept for the engine's lifetime: each file set's
-/// data, journal and backup streams, by the database's storage name and the set's name. A closed
+/// An engine keeps one set of data, journal and backup streams per in-memory database,
+/// keyed by the database's storage name and the set's name. A closed
 /// in-memory database reopens with its data, as a database on disk reopens from its files (#1272;
 /// owner decision 33 of 2026-10-06, #1289): the open runs the same recovery over the bytes its last
 /// storage left.
 /// </summary>
 /// <remarks>
 /// <para>
-/// A database's file sets are keyed as a database directory holds them on disk
+/// A database's file set is keyed as its directory holds it on disk
 /// (<see cref="DatabaseFileNames"/>, #1392): by its storage name, the lower case of its name, so
 /// every spelling of the name reaches the same files, and by the set's name inside it, so no file
-/// set of one database can be another database. Until #1392 a catalog set was keyed
-/// <c>{name}.catalog</c>, which a database named <c>sales.catalog</c> shared with the catalog of
-/// <c>sales</c>.
+/// set of one database can be another database.
 /// </para>
 /// <para>
 /// A storage disposes its streams when it closes, and a <see cref="MemoryStream"/> keeps its bytes
@@ -30,8 +28,6 @@ namespace Assimalign.Cohesion.Database;
 /// a closed stream). An open copies them into new streams, outside the lock, so the reopened
 /// storage never shares a buffer with the one that closed, and a write the closed storage could
 /// still attempt fails on its own disposed stream rather than changing the reopened database.
-/// Before this type, an in-memory reopen got fresh empty streams and silently lost every row
-/// (#1272).
 /// </para>
 /// <para>
 /// An engine reopens a database only after its close ended (the root engine base waits for a
@@ -190,7 +186,7 @@ internal sealed class DatabaseMemoryFiles
     }
 
     /// <summary>
-    /// Drops a database: the bytes of every file set it has are released, as dropping a database
+    /// Drops a database: its file set's bytes are released, as dropping a database
     /// on disk deletes its directory, and a later create of the name starts empty.
     /// </summary>
     /// <param name="name">The database name, in any spelling.</param>

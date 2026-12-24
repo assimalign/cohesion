@@ -2,7 +2,6 @@ using System;
 using System.Globalization;
 using System.Text;
 
-using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Documents.Language;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;

@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Types.Text;
@@ -76,6 +75,9 @@ internal sealed partial class SqlPlanExecutor
     private async Task BuildPostingsAsync(SqlCatalogTable table, SqlCatalogIndex metadata, PostingIndex posting,
         int[] ordinals, SqlStatementContext statement, CancellationToken token)
     {
+        // BulkBuild opens its own physical brackets outside the root apply.
+        var gate = TransactionCheckpointInterlock.ForStorage(_storage);
+        gate.ThrowIfWriteNested();
         // The DDL table lock excludes writers. Retain only the sorted build
         // streams, charging capacity, key and position bytes before retaining.
         using var memory = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);
@@ -126,16 +128,20 @@ internal sealed partial class SqlPlanExecutor
             using var build = posting.BulkBuild(snapshot, documents, terms, token).GetEnumerator();
             while (true)
             {
-                long start = _storage.JournalLength;
-                IndexBuildBoundary?.Invoke("chunk-start", 0, start);
-                bool more = build.MoveNext();
+                IndexBuildBoundary?.Invoke("chunk-start", 0, _storage.JournalLength);
+                // Each move writes one batch or installs the completed dictionary.
+                // Admission precedes every page latch and may truncate the journal.
+                bool more;
+                using (gate.EnterIndependent("SqlIndexBuild", unchecked((long)builder.Sequence.Value), token))
+                {
+                    more = build.MoveNext();
+                }
                 IndexBuildBoundary?.Invoke(more ? "chunk-committed" : "posting-installed", more ? build.Current : 0, _storage.JournalLength);
-                await CheckpointReplacementCopyAsync(statement, start, token).ConfigureAwait(false);
                 if (!more) { break; }
             }
 
-            // Publication is a separate durable catalog commit. Its crash
-            // recovery must never scrub a published build as an aborted writer.
+            // Readers check this sequence. The builder never enrolls as a writer,
+            // so ending it appends nothing. Catalog publication confirms the build.
             await statement.Coordinator.CommitAsync(builder, token).ConfigureAwait(false);
             _indexManager.MarkPostingBuild(table.ObjectId, metadata.Name, builder.Sequence);
             statement.ProvisioningProgress?.Invoke(documents.Count, documents.Count);

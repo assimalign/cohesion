@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
@@ -92,10 +91,8 @@ public sealed partial class SqlPhysicalMaintenanceTests
                 await session.ExecuteAsync($"DROP TABLE retired{owner}", cancellationToken: guard.Token);
             }
             database.Coordinator.Checkpoint(guard.Token);
-            database.CatalogStorage.Checkpoint();
             const long threshold = 1024 * 1024;
             database.DataStorage.CheckpointJournalSize = threshold;
-            database.CatalogStorage.CheckpointJournalSize = 0;
             long reclaimed = database.TableReclamation.ReclaimedPages;
             long peak = 0;
             int batches = 0;

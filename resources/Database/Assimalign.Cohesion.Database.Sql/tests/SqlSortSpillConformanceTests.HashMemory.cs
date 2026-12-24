@@ -138,9 +138,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Hash live heap: replay stays within 256 KiB scratch and growth below 128 KiB (#1789)")]
     public async Task ExecuteAsync_HashLiveObjects_ShouldRejectRetainingMutant()
     {
-        if (!SqlHeapProcess.IsChild)
+        if (!HeapProcess.IsChild)
         {
-            await SqlHeapProcess.RunAsync(_output, ExecuteAsync_HashLiveObjects_ShouldRejectRetainingMutant);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_HashLiveObjects_ShouldRejectRetainingMutant);
             return;
         }
 
@@ -313,7 +313,7 @@ public sealed partial class SqlSortSpillConformanceTests
             await using var session = await database.CreateSessionAsync(); await Seed(session, 8000);
             await using (var before = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,k,note FROM t ORDER BY id"))
             { expected = await Rows(before); }
-            database.Coordinator.Checkpoint(CancellationToken.None); database.CatalogStorage.Checkpoint();
+            database.Coordinator.Checkpoint(CancellationToken.None);
             SqlPlanExecutor.ObserveHashSpill = (phase, _) =>
             { if (phase == "ordered" || phase == "input" && snapshots.Count == 0) { snapshots.Add(storage.CaptureDurableImages()); } };
             try

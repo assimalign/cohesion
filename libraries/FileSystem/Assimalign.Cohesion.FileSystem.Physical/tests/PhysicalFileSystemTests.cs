@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Shouldly;
 
@@ -202,6 +205,32 @@ public class PhysicalFileSystemTests
 
             Assert.NotNull(file);
             Assert.True(File.Exists(Path.Combine(root, "test.txt")));
+            fileSystem.Exists(file.Path).ShouldBeTrue();
+            file.Size.Length.ShouldBe(0L);
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [PhysicalFileSystem] - CreateFile: The returned file should not remember a state from before a write")]
+    public void CreateFile_WrittenAfterwards_ShouldReportTheWrite()
+    {
+        var root = TestRoot;
+        using var fileSystem = CreateFileSystem(root);
+
+        try
+        {
+            var file = fileSystem.CreateFile("written.txt");
+            var path = Path.Combine(root, "written.txt");
+            File.WriteAllText(path, "content");
+            var written = new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(path, written);
+
+            // Size refreshes the underlying FileInfo, so the timestamp comes first.
+            file.UpdatedOn.ShouldBe(written);
+            file.Size.Length.ShouldBe(7L);
         }
         finally
         {
@@ -255,10 +284,100 @@ public class PhysicalFileSystemTests
 
         try
         {
-            fileSystem.CreateFile("duplicate.txt");
+            var file = fileSystem.CreateFile("duplicate.txt");
+            var content = "keep these bytes"u8.ToArray();
+            using (var stream = file.Open(FileMode.Open, FileAccess.Write))
+            {
+                stream.Write(content);
+            }
 
             var ex = Assert.Throws<FileSystemException>(() => fileSystem.CreateFile("duplicate.txt"));
             Assert.Equal(FileSystemErrorCode.Conflict, ex.Code);
+            File.ReadAllBytes(Path.Combine(root, "duplicate.txt")).ShouldBe(content);
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [PhysicalFileSystem] - CreateFile: An existing directory should cause a conflict")]
+    public void CreateFile_ExistingDirectory_ShouldThrowConflict()
+    {
+        var root = TestRoot;
+        using var fileSystem = CreateFileSystem(root);
+
+        try
+        {
+            var path = Path.Combine(root, "occupied");
+            Directory.CreateDirectory(path);
+
+            var exception = Should.Throw<FileSystemException>(() => fileSystem.CreateFile("occupied"));
+
+            exception.Code.ShouldBe(FileSystemErrorCode.Conflict);
+            Directory.Exists(path).ShouldBeTrue();
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [PhysicalFileSystem] - CreateFile: Concurrent callers should preserve one winner's content per name")]
+    public async Task CreateFile_ConcurrentCallers_ShouldHaveOneWinnerPerName()
+    {
+        // Arrange
+        const int callerCount = 8;
+        var root = TestRoot;
+        using var fileSystem = CreateFileSystem(root);
+        using var start = new Barrier(callerCount);
+        // Each race includes creation of a fresh parent chain before the file is opened.
+        var races = Enumerable.Range(0, 256)
+            .Select(i => (Name: $"race-{i}/a/b/data.bin", Errors: new Exception?[callerCount]))
+            .ToArray();
+
+        void CreateFiles(int caller)
+        {
+            foreach (var (name, errors) in races)
+            {
+                start.SignalAndWait();
+                // Record each outcome so a failure cannot strand the other callers at the next barrier.
+                errors[caller] = Record.Exception(() =>
+                {
+                    var file = fileSystem.CreateFile(name);
+                    using var stream = file.Open(FileMode.Open, FileAccess.Write);
+                    stream.WriteByte((byte)(caller + 1));
+                });
+            }
+        }
+
+        try
+        {
+            // Act
+            var callers = Enumerable.Range(0, callerCount).Select(caller => Task.Factory.StartNew(
+                () => CreateFiles(caller), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+            await Task.WhenAll(callers);
+
+            // Assert
+            var failures = new List<string>();
+            foreach (var (name, errors) in races)
+            {
+                int successes = errors.Count(error => error is null);
+                int conflicts = errors.Count(error => error is FileSystemException { Code: FileSystemErrorCode.Conflict });
+                if (successes != 1 || conflicts != callerCount - 1)
+                {
+                    failures.Add($"{name} had {successes} successes and {conflicts} conflicts");
+                    continue;
+                }
+
+                int winner = Array.IndexOf(errors, null);
+                if (File.ReadAllBytes(Path.Combine(root, name)) is not [var marker] || marker != winner + 1)
+                {
+                    failures.Add($"{name} lost the winner's byte");
+                }
+            }
+
+            failures.ShouldBeEmpty($"{failures.Count} of {races.Length} names failed.");
         }
         finally
         {

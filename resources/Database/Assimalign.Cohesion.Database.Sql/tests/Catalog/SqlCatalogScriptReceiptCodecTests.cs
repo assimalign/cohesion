@@ -1,19 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.IO;
 
 using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Storage;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Types;
 
-using Codec = Assimalign.Cohesion.Database.Sql.Catalog.SqlCatalog.ScriptReceiptCodec;
+using Codec = Assimalign.Cohesion.Database.Sql.Internal.SqlCatalog.ScriptReceiptCodec;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
 
@@ -37,7 +35,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
 
         // Act
         var records = Codec.Encode(receipt);
-        var decoded = Codec.Decode(records);
+        var decoded = Codec.Decode(records, out _);
 
         // Assert
         AssertEqual(receipt, decoded);
@@ -46,7 +44,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         for (int index = 0; index < records.Count; index++)
         {
             byte[] record = records[index];
-            record.Length.ShouldBeLessThanOrEqualTo(SlottedPage.MaxRecordSize);
+            record.Length.ShouldBeLessThanOrEqualTo(SqlTestCatalog.PayloadLimit);
             var reader = new DatabaseKeyReader(record);
             reader.ReadInt32().ShouldBe(12);
             reader.ReadString(out _).ShouldBe(receipt.Name);
@@ -82,7 +80,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
 
         // Assert
         records.ShouldHaveSingleItem().Length.ShouldBe(125 + receipt.Name.Length);
-        AssertEqual(receipt, Codec.Decode(records));
+        AssertEqual(receipt, Codec.Decode(records, out _));
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - A malformed script continuation fails as corrupt catalog data")]
@@ -103,8 +101,8 @@ public sealed class SqlCatalogScriptReceiptCodecTests
     {
         // Arrange
         var records = Codec.Encode(MixedReceipt(2_000)).ToList();
-        records[1].Length.ShouldBe(SlottedPage.MaxRecordSize);
-        records[2].Length.ShouldBe(SlottedPage.MaxRecordSize);
+        records[1].Length.ShouldBe(SqlTestCatalog.PayloadLimit);
+        records[2].Length.ShouldBe(SqlTestCatalog.PayloadLimit);
         switch (damage)
         {
             case "missing": records.RemoveAt(1); break;
@@ -123,7 +121,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         }
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => Codec.Decode(records));
+        var failure = Should.Throw<SqlCatalogException>(() => Codec.Decode(records, out _));
 
         // Assert
         var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
@@ -140,7 +138,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         // Arrange
         int section = parameters ? 3 : 2;
         int low = 1;
-        int high = SlottedPage.MaxRecordSize;
+        int high = SqlTestCatalog.PayloadLimit;
         while (low + 1 < high)
         {
             int middle = (low + high) / 2;
@@ -154,7 +152,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         foreach (int length in new[] { low, high })
         {
             var receipt = Create(length);
-            AssertEqual(receipt, Codec.Decode(Codec.Encode(receipt)));
+            AssertEqual(receipt, Codec.Decode(Codec.Encode(receipt), out _));
         }
 
         int Parts(int entries) => Codec.Encode(Create(entries)).Count(record => Codec.Key(record).Section == section);
@@ -172,7 +170,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
     public void Encode_OversizedValues_ShouldPreserveQuotedAndUnicodeNames()
     {
         // Arrange
-        string name = new string('x', SlottedPage.MaxRecordSize * 2) + "\\\"雪";
+        string name = new string('x', SqlTestCatalog.PayloadLimit * 2) + "\\\"雪";
         var receipt = new SqlCatalogScript("é\0script", new string('B', 64), 1, 1, 0, ulong.MaxValue,
             [name], [name], [[name, "\"X\"", "x"]]);
 
@@ -181,8 +179,8 @@ public sealed class SqlCatalogScriptReceiptCodecTests
 
         // Assert
         records.Count.ShouldBeGreaterThan(9);
-        records.ShouldAllBe(record => record.Length <= SlottedPage.MaxRecordSize);
-        AssertEqual(receipt, Codec.Decode(records));
+        records.ShouldAllBe(record => record.Length <= SqlTestCatalog.PayloadLimit);
+        AssertEqual(receipt, Codec.Decode(records, out _));
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Extending a prefix preserves earlier full continuations of every list")]
@@ -222,7 +220,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
     public void Open_ReversePhysicalOrder_ShouldReassembleBothLogicalChains()
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-order");
+        using var storage = SqlTestCatalog.CreateStorage("script-order");
         var left = MixedReceipt(1_000, "load");
         var right = MixedReceipt(1_000, "Load");
         var a = Codec.Encode(left);
@@ -230,13 +228,13 @@ public sealed class SqlCatalogScriptReceiptCodecTests
         using var transaction = storage.BeginTransaction();
         for (int i = a.Count - 1; i >= 0; i--)
         {
-            storage.InsertRow(transaction, a[i]);
-            storage.InsertRow(transaction, b[i]);
+            SqlTestCatalog.Insert(storage, transaction, a[i]);
+            SqlTestCatalog.Insert(storage, transaction, b[i]);
         }
         transaction.Commit();
 
         // Act
-        var scripts = SqlCatalog.Open(storage).Scripts;
+        var scripts = SqlTestCatalog.Open(storage).Scripts;
 
         // Assert
         scripts.Count.ShouldBe(2);
@@ -248,8 +246,8 @@ public sealed class SqlCatalogScriptReceiptCodecTests
     public void StageScriptRecords_GrowingThenShrinking_ShouldReplaceOnlyChangedParts()
     {
         // Arrange. Exercise the physical writer independently of the forward-only publication gate.
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-rewrite");
-        var catalog = SqlCatalog.Open(storage);
+        using var storage = SqlTestCatalog.CreateStorage("script-rewrite");
+        var catalog = SqlTestCatalog.Open(storage);
         SqlCatalog.ScriptRecord[] previous = [];
 
         // Act
@@ -264,11 +262,11 @@ public sealed class SqlCatalogScriptReceiptCodecTests
             if (count == 1_500)
             {
                 var unchanged = previous[1];
-                unchanged.Data.Length.ShouldBe(SlottedPage.MaxRecordSize);
+                unchanged.Data.Length.ShouldBe(SqlTestCatalog.PayloadLimit);
                 next[1].Location.ShouldBe(unchanged.Location);
                 next[1].Data.ShouldBeSameAs(unchanged.Data);
             }
-            AssertEqual(receipt, SqlCatalog.Open(storage).Scripts.ShouldHaveSingleItem());
+            AssertEqual(receipt, SqlTestCatalog.Open(storage).Scripts.ShouldHaveSingleItem());
             next.Length.ShouldBe(Codec.Encode(receipt).Count);
             previous = next;
         }
@@ -285,7 +283,7 @@ public sealed class SqlCatalogScriptReceiptCodecTests
     public void Open_BrokenChain_ShouldReportStorageCorruption(string damage)
     {
         // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-chain");
+        using var storage = SqlTestCatalog.CreateStorage("script-chain");
         var records = Codec.Encode(MixedReceipt(1_000)).ToList();
         switch (damage)
         {
@@ -298,11 +296,11 @@ public sealed class SqlCatalogScriptReceiptCodecTests
             case "duplicate header": records.Add(records[0]); break;
         }
         using var transaction = storage.BeginTransaction();
-        var locations = records.Select(record => storage.InsertRow(transaction, record)).ToArray();
+        var locations = records.Select(record => SqlTestCatalog.Insert(storage, transaction, record)).ToArray();
         transaction.Commit();
 
         // Act
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+        var failure = Should.Throw<SqlCatalogException>(() => SqlTestCatalog.Open(storage));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");

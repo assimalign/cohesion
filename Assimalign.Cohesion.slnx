@@ -1729,6 +1729,9 @@
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/">
 		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/Assimalign.Cohesion.Database.Graph.RecoveryFixture.csproj" />
 	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph/samples/Assimalign.Cohesion.Database.Graph.AotSample/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph/samples/Assimalign.Cohesion.Database.Graph.AotSample/Assimalign.Cohesion.Database.Graph.AotSample.csproj" />
+	</Folder>
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph/src/">
 		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph/src/Assimalign.Cohesion.Database.Graph.csproj" />
 	</Folder>
@@ -1756,6 +1759,27 @@
 	</Folder>
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph.Language/tests/">
 		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph.Language/tests/Assimalign.Cohesion.Database.Graph.Language.Tests.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph.Schema/" />
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph.Schema/docs/">
+		<File Path="resources/Database/Assimalign.Cohesion.Database.Graph.Schema/docs/DESIGN.md" />
+		<File Path="resources/Database/Assimalign.Cohesion.Database.Graph.Schema/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph.Schema/src/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph.Schema/src/Assimalign.Cohesion.Database.Graph.Schema.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph.Schema/tests/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph.Schema/tests/Assimalign.Cohesion.Database.Graph.Schema.Tests.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/">
+		<File Path="resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/DESIGN.md" />
+		<File Path="resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/src/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/src/Assimalign.Cohesion.Database.Graph.Schema.Migrations.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/tests/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/tests/Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests.csproj" />
 	</Folder>
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Hosting/">
 		<File Path="resources/Database/Assimalign.Cohesion.Database.Hosting/README.md" />

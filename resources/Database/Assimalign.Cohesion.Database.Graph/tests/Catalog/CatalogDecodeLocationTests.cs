@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Graph.Internal;
-using Assimalign.Cohesion.Database.Graph.Storage;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Shouldly;
@@ -12,18 +12,23 @@ namespace Assimalign.Cohesion.Database.Graph.Catalog.Tests;
 
 public sealed class CatalogDecodeLocationTests
 {
-    [Fact(DisplayName = "Cohesion Test [Graph.Catalog] - Exceptions: legacy constructors retain caller messages and causes (#1470)")]
-    public void Exception_LegacyConstructors_ShouldRetainCallerContract()
+    [Fact(DisplayName = "Cohesion Test [Graph.Catalog] - Exceptions: catalog failures retain codes, messages and causes (#1470)")]
+    public void Exception_CatalogFailure_ShouldRetainCodeMessageAndCause()
     {
+        // Arrange
         var cause = new InvalidOperationException("caller cause");
-        var plain = new GraphCatalogException("caller message");
-        var wrapped = new GraphCatalogException("caller message", cause);
+
+        // Act
+        var plain = new GraphCatalogException("CG06006", "caller message");
+        var wrapped = new GraphCatalogException("CG06006", "caller message", cause);
+
+        // Assert
         plain.Message.ShouldBe("caller message");
         plain.InnerException.ShouldBeNull();
-        plain.Diagnostics.ShouldBeEmpty();
+        plain.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
         wrapped.Message.ShouldBe("caller message");
         wrapped.InnerException.ShouldBeSameAs(cause);
-        wrapped.Diagnostics.ShouldBeEmpty();
+        wrapped.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Decoding: confirmed malformed metadata reports page and slot (#1372)")]
@@ -35,7 +40,7 @@ public sealed class CatalogDecodeLocationTests
         await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
         var id = Guid.NewGuid();
         byte[] original = GraphCatalogCodec.Encode(new CatalogRecord(
-            label: new GraphLabelMetadata(id, "Person", DatabaseObjectOwner.Adhoc, null)), TransactionSequence.None);
+            label: new GraphLabelMetadata(id, "Person")), TransactionSequence.None);
         (PageId PageId, int SlotIndex) location;
         using (var bracket = storage.BeginTransaction())
         {

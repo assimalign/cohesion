@@ -11,6 +11,7 @@ using Xunit.Abstractions;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -161,7 +162,8 @@ public sealed class GqlPathSelectorPlanningTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:V {k:0})-[:T]->(:V {k:1})", cancellationToken: CancellationToken.None);
-        await GraphSchema.Open(database, session).CreateIndexAsync("V", "by_k", "k", CancellationToken.None);
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_k FOR (n:V) ON (n.k)", CancellationToken.None);
+
         // Act
         var ordinary = await PlanAsync(database, session, "MATCH (a:V)->(b) WHERE a.k=0 RETURN a.k");
         var selective = await PlanAsync(database, session, "MATCH ANY SHORTEST (a:V)->(b) WHERE a.k=0 RETURN a.k");

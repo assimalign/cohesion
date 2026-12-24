@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Language;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Storage;
@@ -51,9 +50,10 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// a <c>COMMIT</c> of a transaction the kernel ended rolls it back and throws <c>CS04005</c>.
 /// </para>
 /// <para>
-/// A target table definition changed during a lock wait invalidates the bound statement plan.
-/// Execution throws <see cref="DatabaseTransactionAbortedException"/> with diagnostic
-/// <c>CS04006</c>; retry in a fresh transaction. Adjacent FK changes rebuild before row reads.
+/// A changed definition during a lock wait causes the engine to replan the statement.
+/// If the transaction's snapshot still requires a replaced table, execution throws
+/// <see cref="DatabaseTransactionAbortedException"/> with <c>CS04006</c>. The transaction
+/// remains usable. Run that statement in a new transaction.
 /// </para>
 /// <para>
 /// <b>Shape (concrete-types plan, phase 4, #1260).</b> A public sealed leaf of the root's language
@@ -85,6 +85,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     // configures only the current block, never the session or a pooled connection's default.
     private readonly IsolationLevel _isolationLevel = IsolationLevel.Snapshot;
     private SqlStatementMetrics? _lastStatementMetrics;
+    private (ulong Definition, ulong Storage)? _failedGeneration;
     private TimeSpan? _statementTimeout;
     private CancellationTokenSource? _statementTimer;
     private CancellationToken _statementCallerToken;
@@ -358,6 +359,18 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         finally { _statementTimer = null; _statementCallerToken = default; }
     }
 
+    private IDisposable? EnterDdlStatement(SqlQueryRequest request)
+        => _provisioningSchema is null && IsSelfCommitting(request)
+            ? _database.DdlInterlock.EnterStatement(_database.Name.ToString()) : null;
+
+    private async ValueTask<DatabaseResult> ExecuteAfterAdmissionAsync(ValueTask admission, SqlQueryRequest request,
+        CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt)
+    {
+        await admission.ConfigureAwait(false);
+        using var ddl = EnterDdlStatement(request);
+        return await ExecuteStatementAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false);
+    }
+
     private async ValueTask<DatabaseResult> ExecuteUntimedRequestAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt)
     {
         _database.ThrowIfOffline();
@@ -365,17 +378,40 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         // before it runs leaves the previous statement's, which never classify this one.
         var previousMetrics = _lastStatementMetrics;
         long readerEpoch = EnterStatementExecution(request);
+        _failedGeneration = null;
         try
         {
-            using var ddl = _provisioningSchema is null && IsSelfCommitting(request)
-                ? _database.DdlInterlock.EnterStatement(_database.Name.ToString()) : null;
-            return await ExecuteStatementAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false);
+            if (IsSelfCommitting(request) && CurrentTransaction is null)
+            {
+                if (_ddlLockOwner is null && request.Statement.SqlExpression is not (SqlAlterSequenceExpression or SqlDropSequenceExpression))
+                {
+                    if (IsDefinition(request) || request.Statement.SqlExpression is SqlDropSchemaExpression)
+                    { _database.DdlInterlock.CheckDefinitionAdmission(_database.Name.ToString()); }
+                    else { _database.DdlInterlock.CheckForDefinition(_database.Name.ToString()); }
+                }
+                // Wait before taking any DDL lease or object grant. Keep the
+                // pause awaiter out of the state saved by every suspended query.
+                var admission = _database.Catalog.WaitForAdmissionAsync(cancellationToken);
+                if (!admission.IsCompletedSuccessfully)
+                {
+                    return await ExecuteAfterAdmissionAsync(admission, request, cancellationToken, scriptReceipt).ConfigureAwait(false);
+                }
+                admission.GetAwaiter().GetResult();
+            }
+            using var ddl = EnterDdlStatement(request);
+            while (true)
+            {
+                try { return await ExecuteStatementAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false); }
+                catch (SqlDefinitionChangedException) when ((!IsSelfCommitting(request) || CurrentTransaction is not null)
+                    && CanRebind(request, previousMetrics))
+                {
+                    PrepareRetry(cancellationToken);
+                }
+            }
         }
         catch (Exception exception) when (_database.TranslateFailure(exception, selfCommitted: SelfCommitted(request, previousMetrics)) is var translated
-            && (!ReferenceEquals(translated, exception) || exception is TransactionAdmissionCanceledException && !cancellationToken.IsCancellationRequested))
+            && !ReferenceEquals(translated, exception))
         {
-            if (exception is TransactionAdmissionCanceledException)
-            { throw SqlTimeoutException.Statement(exception, request.Statement.SqlExpression.Location); }
             // A statement that met the offline storage (#1243) gets the coded refusal, unless its
             // work may survive the reopen: a self-committing DDL statement that already committed a
             // catalog change a reopened database shows, or a bracket whose commit record was
@@ -552,8 +588,39 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private async ValueTask<DatabaseResult> ExecuteMetadataStatementAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt)
     {
         using var metadata = await EnterMetadataStatementAsync(request, cancellationToken).ConfigureAwait(false);
-        return await ExecuteStatementCoreAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false);
+        var previousMetrics = _lastStatementMetrics;
+        while (true)
+        {
+            try { return await ExecuteStatementCoreAsync(request, cancellationToken, scriptReceipt).ConfigureAwait(false); }
+            catch (SqlDefinitionChangedException) when (CanRebind(request, previousMetrics))
+            {
+                PrepareRetry(cancellationToken);
+            }
+        }
     }
+
+    private bool CanRebind(SqlQueryRequest request, SqlStatementMetrics? previousMetrics)
+    {
+        if (SelfCommitted(request, previousMetrics)) { return false; }
+        // Twice in the same catalog means the transaction still sees a retired owner.
+        var generation = _database.Catalog.BindingGeneration;
+        if (_failedGeneration == generation) { return false; }
+        _failedGeneration = generation;
+        return true;
+    }
+
+    private void PrepareRetry(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ReleaseStatementResources(_lastStatementMetrics);
+        ResultPreparation?.Reset();
+    }
+
+    private static bool IsDefinition(SqlQueryRequest request)
+        => request.Statement.SqlExpression
+            is SqlCreateFunctionExpression or SqlDropFunctionExpression or SqlCreateDomainExpression or SqlDropDomainExpression
+                or SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression
+                or SqlCreateSchemaExpression or SqlCreateViewExpression or SqlDropViewExpression;
 
     private async ValueTask<IDisposable?> EnterMetadataStatementAsync(SqlQueryRequest request, CancellationToken cancellationToken)
     {
@@ -566,10 +633,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             if (_ddlLockOwner is null) { _database.DdlInterlock.CheckDefinitionAdmission(_database.Name.ToString()); }
             return null;
         }
-        bool definition = request.Statement.SqlExpression
-            is SqlCreateFunctionExpression or SqlDropFunctionExpression or SqlCreateDomainExpression or SqlDropDomainExpression
-                or SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression
-                or SqlCreateSchemaExpression or SqlCreateViewExpression or SqlDropViewExpression;
+        bool definition = IsDefinition(request);
         var metadata = _ddlLockOwner is not null
             ? await _database.DdlInterlock.EnterMetadataAsync(definition, cancellationToken).ConfigureAwait(false)
             : _database.DdlInterlock.EnterMetadata(_database.Name.ToString(), definition);
@@ -636,11 +700,10 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             return await ExecuteTransactionControlAsync(control, request.Parameters, cancellationToken).ConfigureAwait(false);
         }
 
-        // Inside an explicit transaction, the statement rides its context. A statement is
-        // statement-atomic: its writes share one physical bracket that a failure rolls back, so a
-        // failed statement writes nothing and the transaction stays active. Only a transaction that
-        // is ending, or that the kernel ended under its caller, refuses statements, so a statement
-        // never runs in a half-rolled-back transaction or silently autocommits (#1225).
+        // A failed statement undoes its bracket. An INSERT SELECT with more than one
+        // bracket also rolls back its private savepoint. The transaction keeps prior work.
+        // A transaction that is ending or fenced by partial undo cannot accept a statement
+        // or silently fall through to autocommit (#1225).
         if (CurrentTransaction is { } transaction)
         {
             if (request.Statement.SqlExpression is SqlCopyToExpression)
@@ -655,6 +718,8 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
 
             try
             {
+                if (transaction.ReplacementDefinitions?.RetiredImage is not null)
+                { throw new SqlExecutionException(SqlExecutionException.SerializationFailureCode, ErrorMessages.FunctionReplacementConflict); }
                 await transaction.StartDataStatementAsync().ConfigureAwait(false);
                 // Fence the transaction before any definition work, including
                 // staged function replacements and refused DDL attempts.
@@ -722,7 +787,6 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     throw SqlExecutionException.Deadlock((TransactionDeadlockException)exception);
                 }
                 catch (Exception exception) when (exception is TransactionLockTimeoutException
-                    || exception is TransactionAdmissionCanceledException && !cancellationToken.IsCancellationRequested
                     || (exception is OperationCanceledException && _statementTimer?.IsCancellationRequested == true
                         && !_statementCallerToken.IsCancellationRequested))
                 {
@@ -865,6 +929,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 .Stage(_coordinator, cancellationToken);
             return result;
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch
         {
             if (!_database.IsOffline && transaction.Context.State == TransactionState.Active &&
@@ -898,6 +963,12 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             { return await RefuseEndedReadAsync(result, transaction.CreateStatementRefusal()).ConfigureAwait(false); }
             await _coordinator.ReleaseSavepointAsync(context, marker).ConfigureAwait(false);
             return result;
+        }
+        catch (SqlDefinitionChangedException) when (context.State == TransactionState.Active && !_database.IsOffline)
+        {
+            // The statement continues with another plan. Keep its row and table grants.
+            await _coordinator.ReleaseSavepointAsync(context, marker).ConfigureAwait(false);
+            throw;
         }
         catch
         {
@@ -940,14 +1011,14 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 ErrorMessages.ExplainAnalyzeSelectOnly, location: explain.Location);
         }
         var parameters = SqlQueryExecutor.NormalizeParameters(request.Parameters);
+        _database.Definitions.EnsureDefinitions(cancellationToken);
         var definitions = (CurrentTransaction?.ReplacementDefinitions ?? _database.Definitions).ForStatement();
-        definitions.EnsureDefinitions(cancellationToken);
         var functions = definitions.CaptureFunctions(out var valueSpillMode);
         var planner = new SqlPlanner(_database.Catalog, parameters, functions, cancellationToken, scope);
         try
         {
             using var jsonPlanning = SqlJsonPathExecution.BeginPlanning(scope.Metrics, _database.Definitions.StatementMemoryBudget, cancellationToken);
-            var plan = planner.Plan(explain.Statement, scope.Snapshot, expressionNestingLimit: _parserOptions.ExpressionNestingLimit);
+            var plan = planner.Plan(explain.Statement, scope.Snapshot, out _, _parserOptions.ExpressionNestingLimit, definitions);
             var sequenceUsage = plan.SequenceUsage;
             if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
             var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, definitions, valueSpillMode, planner.UsesSqlFunctions && definitions.HasQueryFunctions);
@@ -1188,6 +1259,12 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             // kernel ended under its caller rolls it back and throws CS04005.
             if (control.CommandType == SqlQueryCommandType.Commit)
             {
+                // A cancellation before the root commit starts leaves SQL ROLLBACK
+                // available. Once it starts, a validation failure ends the transaction.
+                if (transaction.ReplacementDefinitions is not null)
+                {
+                    await _database.Catalog.WaitForAdmissionAsync(cancellationToken).ConfigureAwait(false);
+                }
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             else

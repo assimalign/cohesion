@@ -7,7 +7,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
@@ -131,6 +130,12 @@ public sealed class SqlBindingConcurrencyTests
             await using var third = await database.CreateSessionAsync(CancellationToken.None);
             await QueryAsync(first, "CREATE FUNCTION review_sql(p TEXT) RETURNS INTEGER IMMUTABLE RETURN review_gate(1)");
             await CreateUnboundTableAsync(database, "cold", function);
+            if (binding == "refresh")
+            {
+                // Leave a real load pending so these callers compete to prepare its default body.
+                await database.Catalog.CreateDomainAsync(new SqlCatalogDomain("fresh", "INTEGER", null, false,
+                    null, null, [], DatabaseObjectOwner.Adhoc, null), CancellationToken.None);
+            }
             string sql = binding switch
             {
                 "refresh" => "SELECT review_sql('a') FROM INFORMATION_SCHEMA.TABLES",
@@ -387,7 +392,7 @@ public sealed class SqlBindingConcurrencyTests
         [
             new SqlCatalogConstraint("ck_binding", SqlCatalogConstraintKind.Check, [], checkExpression: "review_gate(1) > 0",
                 checkFunctionCalls: [SqlDefinitionBinder.Key(function)]),
-        ], DatabaseObjectOwner.Adhoc, null, cancellationToken: CancellationToken.None);
+        ], null, cancellationToken: CancellationToken.None);
         await database.Catalog.PublishTableAsync(table, [], [], cancellationToken: CancellationToken.None);
         return table;
     }

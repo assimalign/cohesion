@@ -212,8 +212,8 @@ volatile calls, sequence values, the first expression error and RecordsExamined 
 unchanged. File engines use their configured temporary space; in-memory engines require
 an explicit TempDirectory. Membership vectors can spill at child or vector admission. Recursive CTE working rows, shared results
 and UNION duplicate state can spill at their existing memory boundary. Excluded window and joined-DML owners retain their existing paths.
-INSERT SELECT charges its source against StatementMemoryBudget and keeps it in memory (#1828).
-CREATE TABLE AS is the only table-writing statement whose source spools.
+INSERT SELECT and CREATE TABLE AS can spool eligible SELECT sources. INSERT SELECT shares
+StatementMemoryBudget between its source, write batch and RETURNING rows (#1828).
 
 | Retained output | Capacity |
 | --- | --- |
@@ -359,12 +359,12 @@ during CTAS assignment (a conservative exclusion using a private expression scop
 ordered aggregates, ordered sequence deferral, and
 buffers belonging to operators preceding the root sort that have no handoff.
 Window and SQL/JSON owners keep their specific grant codes when they fill first.
-DML sources gain no spill permission. INSERT SELECT and subquery sources in DML can
-refuse CS05067 when their retained rows exhaust the statement grant. Spill also refuses CS05067 without temp space,
-for a nonfixed ordering collation, an unsupported
-row/key family, a binary value returned by an application function (including through CASE
-or a projected cell), or insufficient reader and merge workspace. Binary columns, binary parameters and
-built-in binary results remain eligible. Fitting statements keep their existing results.
+INSERT SELECT can spill its source. Other DML sources stay in memory. A retained buffer
+that exceeds the statement grant can refuse with CS05067. Spill also refuses CS05067 without
+temp space, for a nonfixed ordering collation, an unsupported row/key family, a binary value
+returned by an application function (including through CASE or a projected cell), or
+insufficient reader and merge workspace. Binary columns, binary parameters and built-in
+binary results remain eligible. Fitting statements keep their existing results.
 A statement also refuses before publication if one reader and its maximum decoded row,
 including decoding overlap, would exceed the grant.
 
@@ -578,7 +578,7 @@ DROP INDEX and DROP TABLE retire the owner. TRUNCATE leaves
 an empty index. RENAME COLUMN updates names. DROP COLUMN requires dropping
 a dependent index first (CS03056). A type rewrite rebuilds postings and
 rejects a change to a non-character key (CS05103) after ordinary conversion checks. Script ownership applies
-to indexes (CS03066). A catalog record exceeding 8,092 encoded bytes reports CS05042.
+to indexes (CS03066). A catalog record exceeding 8,076 encoded bytes reports CS05042.
 An unavailable stored analyzer version prevents open (CS06062).
 
 ### Expressions
@@ -1046,7 +1046,7 @@ Compatible groups carry their saved keys; their functions still execute group by
 Observed unordered order, peer ties, DISTINCT's first representative, LIMIT, volatile calls,
 sequence values, expression errors and RecordsExamined retain the fitting path's behavior.
 Eligible hash-aggregation output may feed a window. Unsupported grouped state retains its
-existing refusal. CTAS uses the same source path. INSERT SELECT uses the in-memory window path.
+existing refusal. CTAS and INSERT SELECT use the same source path.
 
 | Window state | Capacity |
 | --- | --- |
@@ -1380,10 +1380,10 @@ configured value without restarting. DROP SEQUENCE [IF EXISTS] accepts a name
 list and optional CASCADE | RESTRICT (default RESTRICT). Names default to dbo,
 share the table/view namespace, and follow the engine's case-insensitive identifier
 rules, including quoted names. IF NOT EXISTS atomically skips any occupied relation name
-before validating options (PostgreSQL sequence.c:135-159). IF EXISTS skips a sequence removed
-during the Exclusive wait; a replacement identity still refuses CS04067. DROP validates its entire list
-before one catalog commit. SQL sequence DDL is self-committing and is refused
-inside BEGIN with CS04003, exactly like table DDL.
+before validating options (PostgreSQL sequence.c:135-159). If a sequence changes during the
+Exclusive wait, ALTER and DROP look the names up again. IF EXISTS skips a missing sequence, also
+after that wait. DROP validates its entire list before one catalog commit. SQL sequence DDL is
+self-committing and is refused inside BEGIN with CS04003, exactly like table DDL.
 
 Defaults are BIGINT, INCREMENT 1, CACHE 1 and NO CYCLE. Ascending sequences use
 MINVALUE 1 and the type maximum; descending sequences use the type minimum and
@@ -1507,7 +1507,8 @@ following Microsoft's cited contract. Each remaining projected or VALUES row own
 disposable cache scope; nested executions save and restore the outer cache. INSERT SELECT
 assigns a distinct value to each row while sharing repeated standard occurrences within it.
 RETURNING lists containing sequence calls evaluate before the global apply gate, keeping
-durable reservation and setval commits outside that gate. Sequence effects remain nontransactional.
+durable reservation and setval commits outside that gate. INSERT SELECT keeps one batch for
+such a list so all target defaults run first. Sequence effects remain nontransactional.
 
 ## Generated columns
 
@@ -1562,8 +1563,8 @@ The same STORED expression fails during the write or backfill.
   even with IF EXISTS. An ordinary target without IF EXISTS reports CS03089.
   SET EXPRESSION reports CK00001. There is no conversion between kinds.
 * INFORMATION_SCHEMA.COLUMNS shows IS_GENERATED as ALWAYS for both kinds,
-  GENERATION_EXPRESSION as canonical SQL and COLUMN_DEFAULT as null. Use
-  `SqlCatalogColumn.IsVirtual` with GenerationExpression to distinguish them.
+  GENERATION_EXPRESSION as canonical SQL and COLUMN_DEFAULT as null.
+  The metadata views report stored and virtual generated columns the same way.
   Table-form COPY TO omits both kinds and refuses explicit names (CS01005).
   COPY of a query can export both.
 
@@ -1628,16 +1629,17 @@ Unknown string literals and folded text operands under CAST undergo input conver
 VALUES and MERGE INSERT also report failures from immutable-call and signed-constant
 folding before discard. Typed numeric casts and volatile inputs remain unevaluated.
 The assignment policy applies to VALUES,
-INSERT SELECT, ON CONFLICT and MERGE's INSERT action. A concurrent FK change that introduces
-a SET DEFAULT sequence dependency absent from a DELETE or MERGE plan raises CS04067
-(40001) before evaluating that default or mutating rows; retrying replans with the required sequence grants.
+INSERT SELECT, ON CONFLICT and MERGE's INSERT action. If a concurrent FK change adds a SET DEFAULT
+sequence dependency to DELETE or MERGE, the engine replans with the required sequence grants
+before evaluating the default or mutating rows.
 SELECT sources materialize normally
 before defaults. UPDATE, ON CONFLICT UPDATE and MERGE UPDATE of ALWAYS identities accept
 only DEFAULT; BY DEFAULT also accepts ordinary explicit assignments. Identity allocation
 sets the session's currval and lastval, including populated-table ADD COLUMN backfill, and
 therefore participates in the existing pool-return DISCARD ALL reset. Rollback and failures
 leave gaps. Explicit assignments do not advance the allocator. Exhaustion retains CS02002
-(22003). DDL removing an identity during planning uses retryable CS04067 (40001).
+(22003). An identity removed during planning triggers replanning. An allocation against a
+dropped sequence incarnation reports CS04067 (40001).
 UPDATE and DELETE take identity sequence grants only for explicit DEFAULT assignments or
 reachable ON DELETE SET DEFAULT actions; other identity-column changes allocate nothing.
 
@@ -1663,9 +1665,11 @@ remain CS03074, as do CHECK, domain, view, index and SQL-function sequence expre
 Declared provisioning scripts continue to refuse standalone sequence DDL. VALUES expressions
 materialize in written tuple/expression order before omitted column defaults are assigned.
 NEXT VALUE FOR shares repeated default/VALUES occurrences for each inserted row; INSERT SELECT source
-projection and subsequent default evaluation use their respective row scopes. Adding a
-nonidentity sequence-default column to populated storage retains the existing volatile-default
-backfill refusal (CS03027); populated identity additions use the rewrite described above.
+projection and subsequent default evaluation use their respective row scopes. If the statement
+calls a sequence and the target has an identity or sequence default, the source finishes
+before the target draws its first value. Adding a nonidentity sequence-default column to
+populated storage refuses volatile backfill (CS03027). Populated identity additions use the
+rewrite described above.
 
 INFORMATION_SCHEMA.COLUMNS retains existing ordinals and reports effective owned-sequence
 START, INCREMENT, MINIMUM, MAXIMUM and CYCLE options; COLUMN_DEFAULT remains NULL for an
@@ -1821,9 +1825,8 @@ index at open. DO UPDATE requires a target and reports this at
 planning time with CS03035. Untargeted DO NOTHING arbitrates on all unique indexes; with
 no unique indexes it inserts normally. Conflicts outside an explicit target still fail
 ordinary unique enforcement. If index-only DDL creates, drops or replaces unique indexes while the
-statement waits for its table intent lock, the bound arbiter set is invalidated and the
-transaction aborts retryably. A fresh execution binds the current indexes; an explicit target
-whose index was dropped then reports CS03035.
+statement waits for its table intent lock, the statement binds the current indexes after the wait.
+An explicit target whose index was dropped then reports CS03035.
 
 Arbiter keys use the index's collation and temporal normalization, so case_insensitive
 'ADA' conflicts with 'Ada'. **NULL conflicts with NULL** in an unconditional unique index,
@@ -1947,13 +1950,10 @@ all indexes remain defined. Neither row DELETE actions nor row scans run.
 RESTRICT refuses CS03067 (0A000) unless every referencing table is included, regardless of
 whether it contains rows. Self-references are allowed. CASCADE computes the recursive incoming
 foreign-key closure, including cycles and tables in other SQL namespaces, independent of
-ON DELETE action. The entire set is validated before publication. A concurrent identity,
-definition or foreign-key closure change retains retryable CS04064/CS04006; no partial table list is published.
-The closure is recomputed from the written targets at reservation and publication; added and
-removed dependents both require a retry. A cascaded table dropped or renamed during the lock
-wait reports CS04064 with the closure-change message; an explicitly named missing table keeps
-CS01051. Concurrent FK declarations retain the initially resolved parent identities and reject
-a missing or replaced parent with CS04064 before rebinding or validating existing rows.
+ON DELETE action. The engine recomputes the closure from the named targets at reservation
+and publication. It restarts TRUNCATE if a table changes identity or a dependent joins or
+leaves the set. It publishes the whole set together. A missing explicit target reports CS01051.
+FK declarations also rebind and lock the current parent before validating existing rows.
 RESTART IDENTITY resets every identity in the resulting set to its declared START, including
 its declared INCREMENT. CONTINUE preserves the allocator's exact in-process next value and
 unused reservation block. Reopen still skips reserved values under the existing identity
@@ -2022,10 +2022,9 @@ in process and over InMemory/TCP. Tables receive fresh physical owner identities
 storage descriptions, index seeks and dependent view bindings retain the retired owners.
 Direct joins, joining views and joins with untouched tables use that same snapshot. A statement snapshot
 retains its owner even when auto-commit or ReadCommitted binding starts after publication.
-DML targeting or joining a retired owner as a source is refused with retryable CS04006 before
-writes, including INSERT SELECT and joins inside DML subqueries, views and WITH bodies; end
-that transaction and retry against a fresh snapshot. Other table ALTER
-binding retains its existing behavior. Current readers see empty replacements. Deferred
+DML rebinds before writing. This includes INSERT SELECT and joins inside subqueries, views
+and WITH bodies. A fixed snapshot that still needs a retired table reports CS04006. Run the
+statement in a new transaction. Current readers see empty replacements. Deferred
 reclamation frees old rows and indexes only after all older transaction and statement pins end.
 Prepared storage is also durably reclaimable if cancellation, an exception or a crash prevents
 publication; recovery sees either the complete original set or the complete replacement set.
@@ -2303,7 +2302,7 @@ VIEWS returns canonical VIEW_DEFINITION, CHECK_OPTION `NONE` and IS_UPDATABLE `N
 Session-created views are Adhoc; declared scripts use Schema ownership and atomic
 `V:` publication/absence receipts. View DDL requires auto-commit (CS04003 inside
 an explicit transaction). The SQL catalog stores views in kind 6. The complete encoded record,
-including text, columns and dependencies, is limited to **8,092 bytes**; CREATE
+including text, columns and dependencies, is limited to **8,076 bytes**; CREATE
 refuses a larger record before publishing anything.
 
 MATERIALIZED, RECURSIVE, TEMP/TEMPORARY, IF NOT EXISTS, WITH (options), and
@@ -2339,7 +2338,7 @@ with operation `DROP SCHEMA`. Both schema statements are self-committing DDL and
 `CS04003` inside an explicit transaction.
 
 DROP SCHEMA acquires table locks before its definition metadata lease and revalidates the
-namespace contents before publication. A changed set receives `CS05013` with a retry remedy.
+namespace contents before publication. If they changed, it starts again with the current contents.
 
 After DROP SCHEMA/TABLE/INDEX or ALTER TABLE commits its catalog change, caller cancellation
 cannot interrupt required binding or live index-directory cleanup. Cleanup attempts every
@@ -2645,10 +2644,10 @@ function volatility when executing that statement.
 
 **Size.** A table's whole definition, including canonical CHECK/DEFAULT text and the
 resolved function identities (consecutive repeats are compacted), is one catalog record
-of at most 8,092 bytes. A CHECK can reach that limit in a few hundred comparisons
+of at most 8,076 bytes. A CHECK can reach that limit in a few hundred comparisons
 regardless of the nesting limit. In auto-commit mode, `CREATE TABLE` or `ALTER TABLE`
 rejects an oversized definition with `CS05042` (SQLSTATE `54000`) and the message
-`The definition of table '<schema>.<name>' encodes to <n> bytes, more than the 8092
+`The definition of table '<schema>.<name>' encodes to <n> bytes, more than the 8076
 bytes a catalog record can hold.` The statement stores nothing and the session
 can run the next statement. Inside an explicit transaction, the engine rejects
 table DDL with `CS04003` (SQLSTATE `25001`) before checking the size. The transaction
@@ -2893,9 +2892,10 @@ including a same-type USING expression; views reading only other columns retain 
 
 The shared #1265 rewrite copies live rows to a dense new owner and atomically publishes the
 definition, indexes and catalog generation. A conversion/constraint failure or cancellation
-before publication leaves the old table current. LockTimeout reports CS04044; stale writers
-retry with CS04006. Read-only old snapshots keep the original definition/owner. Cancellation
-after publication cannot undo the committed result. Full-definition storage/scale/domain/
+before publication leaves the old table current. LockTimeout reports CS04044. Writers rebind
+and report CS04006 only if their snapshot still requires a retired owner. Read-only snapshots
+keep the original definition and owner. Cancellation after publication cannot undo the committed
+result. Full-definition storage/scale/domain/
 collation changes use the same rewrite; decision 49a's validation-only facet path remains.
 Full definitions refuse CS05013 if the resulting default differs or collation changes without
 an explicit COLLATE, including when the type requires a rewrite. TYPE without USING retains
@@ -2971,7 +2971,7 @@ replacement, so queued DML retries consistently.
 
 The target lock precedes incoming-child Exclusive locks sorted by ObjectId. Related DDL may
 form a cycle; the existing lock manager aborts a victim and releases its locks so a retry succeeds.
-DML bound before a same-name change fails with "changed while the statement was waiting";
+DML bound before a same-name change binds the new definition after its lock wait;
 a queued writer behind RENAME TO reports the old table does not exist. Lock-free SELECT planning
 checks the DDL generation around table and index binding, including joins; an overlapping
 publication discards the plan or binding error and retries before execution.
@@ -3068,9 +3068,8 @@ new row.) A crash at any point leaves either the
 table as it was or the column dropped, with every value in its own column either
 way. DDL stays self-committing (above).
 
-Statements running beside the drop: a write or a join waits for it, and one planned
-on the old definition then fails with "changed while the statement was waiting" and
-can be retried. A single-table SELECT does not wait. Whichever definition it was
+Statements running beside the drop: a write or a join waits for it and then binds the
+new definition. A single-table SELECT does not wait. Whichever definition it was
 planned on, every value it returns is in its own column. One planned before the
 drop still sees the dropped column, with the values of the rows its snapshot
 sees; rows written after the drop are never visible to it, because a statement's
@@ -3650,19 +3649,19 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 
 ## Catalog size limits
 
-A single catalog record can hold **8,092 encoded bytes**. The following limits
+A single catalog payload can hold **8,076 encoded bytes**. The following limits
 apply in SQL storage format 51. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
 |---|---|---|
-| Index registrations | One record per index, including primary and unique keys | No database-wide count limit. In format 45, tables `q1`, `q2`, … with one generated primary key each filled the old record at 148 indexes. |
-| Tables and index descriptions | One definition per table and one description per index | 8,092 bytes per definition or description (CS05042). A table's columns and constraints share its definition. |
-| Schemas, SQL functions, domains and enum types | One record per schema, overload or type | 8,092 bytes each (CS05042). All labels of a single enum share its type record. |
-| Views | One record per view including dependencies | 8,092 bytes each (CS03033). |
-| Sequences and identity columns | One definition and one reservation per sequence | 8,092 bytes per definition (CS03072). |
+| Index registrations | One record per index, including primary and unique keys | No database-wide count limit. |
+| Tables and index descriptions | One definition per table and one description per index | 8,076 bytes per definition or description (CS05042). A table's columns and constraints share its definition. |
+| Schemas, SQL functions, domains and enum types | One record per schema, overload or type | 8,076 bytes each (CS05042). All labels of a single enum share its type record. |
+| Views | One record per view including dependencies | 8,076 bytes each (CS03033). |
+| Sequences and identity columns | One definition and one reservation per sequence | 8,076 bytes per definition (CS03072). |
 | Ownership and reclamation | Ownership is part of each owned definition. Each retired owner has a separate intent. | No separate list of owners or retired objects. |
-| Declared scripts | One receipt per script, containing its object claims, statement targets and parameter types | One header plus ordered continuations, each at most 8,092 bytes. The script-set marker stores only a digest and generation. |
+| Declared scripts | One receipt per script, containing its object claims, statement targets and parameter types | One header plus ordered continuations, each at most 8,076 bytes. The script-set marker stores only a digest and generation. |
 
 A script can create 200 tables under one name. As each statement commits,
 its receipt records the new table and target. SQL adds continuation records
@@ -3784,19 +3783,27 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 50 with an error that names
-the database, the format it found and the format it supports. The check reads
-only the database's catalog and runs before the engine opens the data files, so
-a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
-recovered read-only view before either original file set opens for writing (#1744).
-Clean and crashed databases are left byte-identical, including their journals. Separately,
-B-tree page format 3 (#1809) is required; format-2 trees are refused with CK06101
-through that same preflight, without changing the model marker. To move an older database to the current engine, export
-its data with the engine that wrote it (which can still open it), drop the
-database (`DropDatabaseAsync`), create it again and reload the data. An existing
-database requires its format marker. Only a proven interrupted creation may finish
-initializing its catalog.
-Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 51, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+open a database on any format except 51 with an error that names
+the database, the format it found and the format it supports. When the journal
+needs replay, the engine checks the catalog marker and index roots in Storage's
+read-only recovered view before writing to the database. A format refusal leaves
+all three files byte-identical. B-tree page format 3 (#1809) is required. An
+unsupported tree format is refused with CK06101. An established database
+requires its format marker. Only a declaration can finish an interrupted creation.
+Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE
+default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use
+format 51, storing canonical JSONB values, structural index keys, foreign-key timing and per-index
+owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling;
+earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse
+its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C#
+maintenance operation; it adds no SQL statement. Read-only snapshots retain the original layout
+until they end. Writers replan if a table changes during a lock wait. A fixed snapshot that still
+requires a retired owner for DML or a parent probe gets CS04006, including after a parent rename.
+Run the statement in a new transaction. Empty DML input, MATCH SIMPLE null keys and self-keys
+satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON
+CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal
+DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests
+and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 The catalog stores one kind-8 record for the SQL format marker.
@@ -4492,9 +4499,17 @@ column count and declared type compatibility even when the source returns no
 rows. Destination coercion and the literal-insert path enforce defaults for
 omitted columns, nullability, CHECK, primary/unique keys, and foreign keys for
 every selected row. Any failure leaves none of the statement's rows inserted.
-Reading from the destination table is supported: the entire source is
-materialized under the statement snapshot before inserts begin, so newly
-inserted rows cannot feed back into the source query.
+A source that can read the destination finishes under the statement snapshot before the
+first write. Newly inserted rows cannot feed back into the query. An independent scan can
+continue across batches. A constraint in an early batch can fail before a later source error.
+A failed statement can consume identity and sequence values.
+
+Each batch takes up to 1,024 rows and aims for 1/64 of the statement memory budget. It can
+always take its first row. Key locks are ordered per batch. Overlapping inserts can deadlock.
+Roll back the victim transaction and retry. ON CONFLICT, an immediate self-reference and a
+RETURNING list with a sequence call each require one batch for the whole statement. Such a
+batch must fit the grant. All RETURNING rows share one result and count against the grant
+until delivery. Either limit can refuse the statement with CS05067.
 
 Names resolve in the innermost FROM/JOIN scope first, then through enclosing
 query scopes, including references two or more levels out. Local names and aliases
@@ -4766,7 +4781,7 @@ follows `parse_relation.c:3759-3789`.
 ## Parse memory limit
 
 One statement has **64 MiB** of estimated parse memory by default.
-`SqlQueryParserOptions.ParseMemoryLimit` takes a positive byte count. It covers
+`QueryParserOptions.ParseMemoryLimit` takes a positive byte count. It covers
 the retained text, syntax tree and working collections across all clauses.
 `CS05114` names the limit and marks the token that would exceed it. The session
 remains usable.
@@ -6586,7 +6601,7 @@ declared text result raises CS02055 and names the expression.
   enum is unusable until commit. CASCADE is unsupported (CK00001).
 - Only ADD VALUE and RENAME VALUE are supported. PostgreSQL can renumber
   labels. Here keys never change and a full 32-byte gap raises CS02111.
-  The complete definition must fit one 8,092-byte catalog record (CS05042), which
+  The complete definition must fit one 8,076-byte catalog record (CS05042), which
   can limit repeated additions sooner.
 - PostgreSQL stores resolved enum constants by identity. Here a DEFAULT,
   frozen ADD COLUMN value, CHECK, generated expression, partial-index
@@ -7533,7 +7548,7 @@ and an update to any existing refusal test for that spelling.
 | `CS06041` | Error | Storage/index operation failed (I/O SQLSTATE 58030); ExecutionFailure preserves the connection and aborts an explicit transaction (#1364) |
 | `CS05042` | Error | An encoded row, index key, included-column payload or catalog definition exceeds its size limit, or catalog DDL generation is exhausted (SQLSTATE 54000, program_limit_exceeded); the statement writes nothing and an explicit transaction remains active (#1266, #1653) |
 | `CS05043` | Error | Server-side statement timeout (SQLSTATE 57014, query_canceled); failed statement changes and new lock resources are rolled back/released, and the session and explicit transaction remain usable (#1231) |
-| `CK04014` | Error | Statement deadline at journal checkpoint admission, or immediate admission refusal while metadata/gates must be retained (SQLSTATE 57014, query_canceled); the statement remains atomic. Persistent worker failures retain the offline window (#1283) |
+| `CK04014` | Error | The statement deadline expired while waiting for a journal checkpoint (SQLSTATE 57014, query_canceled). The statement remains atomic (#1283) |
 | `CS05097` | Error | Syntactic or expanded target list exceeds 1,664 entries; names the limit and attempted count (SQLSTATE 54011, too_many_columns; #1792) |
 | `CS05114` | Error | Estimated parse memory exceeds the configured [parse memory limit](#parse-memory-limit) |
 | `CS04044` | Error | Individual lock-wait timeout, including unique-key waits (SQLSTATE 55P03, lock_not_available); same statement-atomic failure contract as CS05043 (#1231) |
@@ -7589,14 +7604,20 @@ both timeouts to zero; their caller/lifecycle cancellation still applies, includ
 index builds. CREATE/DROP FUNCTION and DOMAIN finish binding after self-commit without observing
 cancellation again. SqlTimeoutConformanceTests and SqlTimeoutRegressionTests are the executable conformance corpus for
 these engine-visible limits; no grammar/profile clause count changes.
-JournalAdmissionPauseTests and SqlJournalAdmissionWireTests cover CK04014 / SQLSTATE 57014
-(#1283): a pending checkpoint near the journal limit delays new write brackets; expiry at
-that admission point releases failed-statement work and new grants, while caller cancellation
-keeps its cancellation meaning. Metadata operations that cannot release their gates refuse
-admission immediately with CK04014. An explicit transaction and TCP session remain usable.
-Reads retain ordinary snapshot and locking behavior.
-Paused engines report Degraded health with CK06006; a pending pause alone leaves the database online.
-Session catalog mutations keep the immediate CK04014 refusal. Index-owner reservations (CREATE INDEX and index-backed constraints) release the catalog monitor and wait, per refusal, up to the session or engine LockTimeout (no limit at 0), then report CK04014. An ordinary build's first data-allocation refusal stays immediate. Later roots and chunk retries wait outside the apply gate, bounded only by StatementTimeout and cancellation.
+
+Catalog mutations, index-owner reservations, roots and copy chunks all wait for a pending
+journal checkpoint. LockTimeout applies only to lock waits. If StatementTimeout expires
+during checkpoint admission, SQL reports CK04014 / SQLSTATE 57014. The failed statement
+releases its work and new grants. Caller cancellation remains cancellation. An explicit
+transaction and TCP session remain usable (JournalAdmissionPauseTests and
+SqlJournalAdmissionWireTests, #1283).
+
+Self-committing statements check catalog admission before taking locks. A pause that starts
+later can leave the statement holding model grants, a snapshot pin, the DDL metadata lease
+and a script's apply lease. It holds neither the apply gate nor catalog locks while waiting.
+Completed chunks stay in place. Reads retain ordinary snapshot and locking behavior.
+Paused engines report Degraded health with CK06006. A pending pause alone leaves the database online.
+
 A refusal carries CS05042 / SQLSTATE 54000, naming the table, actual byte size and limit.
 The failure leaves the session usable and an explicit transaction active, with earlier statements
 intact. Failed upsert preparation releases its new key and row grants, including a row retained
@@ -7971,7 +7992,7 @@ the diagnostic fixes introduce no persisted-format change beyond #1422's format-
 | `CS02062` | INTERVAL duration overflow in assignment, DEFAULT or CAST | 22015 (`interval_field_overflow`) |
 | `CS02063` | FOREIGN KEY columns have incompatible collations | 42P21 (`collation_mismatch`) |
 | `CS02064` | ALTER COLUMN TYPE old value, USING result or dependent DEFAULT has no assignment cast | 42804 (`datatype_mismatch`) |
-| `CS04064` | Retryable conflict when a bound table was replaced while DDL waited or a selected row changed before its lock was granted | 40001 (`serialization_failure`) |
+| `CS04064` | Retryable conflict when a selected row changed before its lock was granted, or the catalog changed before a pending function replacement could commit | 40001 (`serialization_failure`) |
 | `CS04066` | TRUNCATE inside an explicit transaction | 25001 (`active_sql_transaction`) |
 | `CS04071` | SET TRANSACTION outside a transaction block | 25000 (`invalid_transaction_state`) |
 | `CS04072` | SET TRANSACTION after data or during an operation | 25001 (`active_sql_transaction`) |
@@ -8000,9 +8021,9 @@ On the wire, Warning and Error diagnostics retain code, severity, message and so
 ## Concurrent foreign-key catalog changes (#1198)
 
 Before reading rows, DML refreshes adjacent foreign-key definitions changed during an
-object-lock wait, including ADD COLUMN and removal of a child table or constraint. A
-changed target table invalidates its already-bound plan: structured code `CS04006`
-is a retryable transaction abort; retry the statement in a fresh transaction.
+object-lock wait, including ADD COLUMN and removal of a child table or constraint. The engine
+replans a statement whose target definition changed. If a fixed snapshot still requires a
+replaced table, the statement reports `CS04006`. Run it in a new transaction.
 
 ### Text conversion diagnostics and persisted defaults (#1422)
 
@@ -8126,8 +8147,8 @@ SELECT-only `EXPLAIN ANALYZE` runs normal query expressions, including applicati
 returns the existing eight-column plan description. `actual_rows` counts candidates before
 residuals on instrumented nodes, rather than final output cardinality. `estimated_rows` and
 probe/heuristic qualifications appear in access and JoinStep nodes. Plain EXPLAIN never runs its
-wrapped statement and has NULL actual counts. Its index probes can still fail with `CS04006`
-when committed concurrent DDL changes a bound table definition. Unmeasured counts remain NULL in either form.
+wrapped statement and has NULL actual counts. If a definition changes during a lock wait,
+the engine replans. Unmeasured counts remain NULL in either form.
 Repeated correlated invocations accumulate on the child nodes. A parent's candidate count
 excludes descendant work, while statement-wide physical-work totals include every invocation.
 Single-source derived SELECTs count the candidates read from that source. Repeated view
@@ -8147,4 +8168,4 @@ standard .NET argument guards retain their own contracts.
 
 Type-modifier refusal templates come from each consuming assembly's generated resources. Runtime, schema and SDK consumers share the same grammar and text. Diagnostic identities, SQLSTATEs, accepted declarations and canonical modifier spelling are unchanged.
 
-CREATE INDEX and constraint backfills retain the table writer lock across bounded durable chunks, wait for journal admission outside the apply gate between chunks, then publish once. A refused or cancelled build leaves no visible definition and its committed owner pages are reclaimed after the safe horizon. DROP INDEX requests reclamation immediately; readers with older snapshots retain the tree until their pins end (#1808).
+CREATE INDEX and constraint backfills retain the table writer lock across bounded chunks and wait for journal admission outside the apply gate between chunks. A single publication makes the build durable and visible. A refused or cancelled build leaves no visible definition and its committed owner pages are reclaimed after the safe horizon. DROP INDEX requests reclamation immediately. Readers with older snapshots retain the tree until their pins end (#1808).

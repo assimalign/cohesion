@@ -8,8 +8,9 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -47,7 +48,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             {
                 holder = Task.Factory.StartNew(() =>
                 {
-                    using var lease = TransactionCheckpointInterlock.ForStorage(database.CatalogStorage).Enter("Test", cancellationToken: guard.Token);
+                    using var lease = TransactionCheckpointInterlock.ForStorage(SqlTestCatalog.Storage(database)).Enter("Test", cancellationToken: guard.Token);
                     entered.Set();
                     release.Wait(guard.Token);
                 }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -75,7 +76,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             if (holder is not null) { await holder.WaitAsync(guard.Token); }
             if (publishing is not null) { await publishing.JoinAsync(); }
         }
-        database.CatalogStorage.HasActiveTransactions.ShouldBeFalse();
+        SqlTestCatalog.Storage(database).HasActiveTransactions.ShouldBeFalse();
         Table(database).ShouldBeSameAs(old);
         database.Catalog.IsTruncatedTable(old).ShouldBeFalse();
         (await RowsAsync(reader, "SELECT i.v,r.v FROM items i CROSS JOIN rewrite r", guard.Token))
@@ -95,7 +96,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         var table = Table(database);
         var indexes = database.Catalog.GetIndexes(table.ObjectId).ToArray();
         var duplicate = indexes.Single(index => index.Name == "IX_items_Part");
-        long before = database.CatalogStorage.JournalLength;
+        long before = SqlTestCatalog.Storage(database).JournalLength;
         ulong generation = database.Catalog.DdlGeneration;
 
         // Act
@@ -106,7 +107,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05060");
         failure.Message.ShouldContain("IX_items_Part", Case.Sensitive);
-        database.CatalogStorage.JournalLength.ShouldBe(before);
+        SqlTestCatalog.Storage(database).JournalLength.ShouldBe(before);
         database.Catalog.DdlGeneration.ShouldBe(generation);
         DurableIndexRows(database, "IX_items_Part").ShouldBe(1);
     }
@@ -124,7 +125,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             await ExecuteOwnedDdlAsync(database, guard.Token,
                 "CREATE TABLE rewrite (v INT NOT NULL)", "CREATE TABLE items (v INT, w INT)");
             database.Catalog.TryGetTable("dbo", "rewrite", out var old).ShouldBeTrue();
-            var replacements = database.Catalog.ReserveStorageReplacement([old], null, null, guard.Token);
+            var replacements = await database.Catalog.ReserveStorageReplacementAsync([old], null, null, guard.Token);
             await using var writer = await database.CreateSessionAsync(guard.Token);
             await writer.ExecuteAsync("INSERT INTO items VALUES(7,8)", cancellationToken: guard.Token);
             var injected = new InvalidOperationException("injected after publication commit");
@@ -144,12 +145,14 @@ public sealed partial class SqlPhysicalMaintenanceTests
 
             // Assert
             failure.ShouldNotBeNull();
-            database.CatalogStorage.IsOffline.ShouldBeTrue();
             database.DataStorage.IsOffline.ShouldBeTrue();
-            failure.ShouldBeOfType<TransactionCommitUnconfirmedException>();
-            failure.InnerException.ShouldBeSameAs(database.CatalogStorage.OfflineError);
-            database.CatalogStorage.OfflineError!.InnerException.ShouldBeSameAs(injected);
-            database.CatalogStorage.OfflineError.Message.ShouldContain("Storage replacement publication failed after its catalog commit", Case.Sensitive);
+            var offline = failure.ShouldBeOfType<StorageOfflineException>();
+            offline.CommitRecordWritten.ShouldBeTrue();
+            offline.Cause.ShouldBe(database.DataStorage.OfflineError!.Cause);
+            offline.Message.ShouldBe(database.DataStorage.OfflineError.Message);
+            failure.InnerException.ShouldBeSameAs(injected);
+            database.DataStorage.OfflineError!.InnerException.ShouldBeSameAs(injected);
+            database.DataStorage.OfflineError.Message.ShouldContain("Catalog publication failed after its commit", Case.Sensitive);
         }
         await using var reopened = await Builder(crash!).BuildAsync(guard.Token);
         var current = await reopened.OpenDatabaseAsync("typed", guard.Token);
@@ -163,7 +166,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
     private static int DurableIndexRows(SqlDatabase database, string name)
     {
         int count = 0;
-        using var rows = database.CatalogStorage.GetUnitIterator();
+        using var rows = SqlTestCatalog.Scan(database);
         while (rows.MoveNext())
         {
             var reader = new DatabaseKeyReader(rows.Current.Data.Span);
@@ -177,19 +180,28 @@ public sealed partial class SqlPhysicalMaintenanceTests
     // Count is read during preparation and again when the committed catalog drops
     // prepared-owner entries. Inject at the first post-commit access without adding
     // a failure hook to the engine.
-    private sealed class PublicationTables(SqlCatalogTable[] tables, Action onCount) : IReadOnlyList<SqlCatalogTable>
+    private sealed class PublicationTables : IReadOnlyList<SqlCatalogTable>
     {
+        private readonly SqlCatalogTable[] _tables;
+        private readonly Action _onCount;
+
+        internal PublicationTables(SqlCatalogTable[] tables, Action onCount)
+        {
+            _tables = tables;
+            _onCount = onCount;
+        }
+
         public int Count
         {
             get
             {
-                onCount();
-                return tables.Length;
+                _onCount();
+                return _tables.Length;
             }
         }
 
-        public SqlCatalogTable this[int index] => tables[index];
-        public IEnumerator<SqlCatalogTable> GetEnumerator() => ((IEnumerable<SqlCatalogTable>)tables).GetEnumerator();
+        public SqlCatalogTable this[int index] => _tables[index];
+        public IEnumerator<SqlCatalogTable> GetEnumerator() => ((IEnumerable<SqlCatalogTable>)_tables).GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

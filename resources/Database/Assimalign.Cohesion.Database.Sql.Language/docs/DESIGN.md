@@ -165,7 +165,7 @@ of this parser assembly. Earlier catalog formats are refused without conversion.
 and before the optional predicate. INCLUDE is contextual. The parser shares the strict
 parenthesized column-name grammar used by INSERT. The renderer quotes each identifier
 and writes the clause in the same position. The key and key-order lists continue to
-describe only comparison keys. SQL format 41 introduced catalog storage for the included names.
+describe only comparison keys. The index definition persists the included names in the SQL catalog.
 Compiled-schema v13 has no INCLUDE field. The profile measures CREATE INDEX INCLUDE separately.
 
 ## Partial index grammar (#1630, SQ-P1/SQ-P2)
@@ -243,7 +243,7 @@ through identity type changes, bounded backfill refusal, hidden orphan names and
 and the intentional inclusion of identity generators in INFORMATION_SCHEMA.SEQUENCES with
 8/16/32/64-bit precision. Existing diagnostic identities and grammar remain unchanged.
 If a live FK action introduces an unplanned SET DEFAULT sequence dependency, execution
-returns retryable CS04067 (40001) before evaluating that default or mutating rows so the caller can replan.
+replans with the required sequence grant before evaluating the default or mutating rows.
 Ignored VALUES and MERGE INSERT inputs also convert unknown literals under CAST and report
 existing constant-fold failures before discard; typed numeric casts and volatile inputs
 remain unevaluated. The parser corpus retains these CAST forms for engine validation.
@@ -503,7 +503,7 @@ statement atomicity. Grammar, diagnostic transport and disk formats are unchange
 
 ## Parent replacement visibility (#1265)
 
-DIALECT.md records retryable FK probes by replacement ObjectId across renames. Empty input,
+DIALECT.md records FK probes of a replaced parent, by ObjectId across renames. Empty input,
 MATCH SIMPLE null keys and input-satisfied self-keys require no parent probe; read-committed
 ON CONFLICT uses refreshed probe visibility. Engine conformance cases exercise empty UPDATE,
 empty INSERT SELECT and all-null FK inserts across a retained parent rewrite. Grammar, AST,
@@ -862,7 +862,8 @@ column); CREATE also checks table primary keys after reading all definitions. Th
 PostgreSQL `src/backend/parser/parse_utilcmd.c:873`. INSERT target parsing leaves a bare
 OVERRIDING clause token unconsumed while explicit AS aliases retain their lexical meaning.
 SERIAL spellings live in the shared rejected-type table and cannot declare domains.
-Sql.Catalog has its own SQL-independent facet.
+The SQL engine stores the generation mode, start and increment in its internal
+`SqlCatalogIdentity` independently of the parser's `SqlIdentityDefinition`.
 
 ## RIGHT and parenthesized join AST (#1525)
 
@@ -1297,9 +1298,9 @@ output (the rule is in [DIALECT.md](DIALECT.md#persisted-definitions-are-canonic
 
 ## Parse memory limit
 
-`SqlQueryParser` captures the positive `ParseMemoryLimit` in bytes (default 64 MiB)
-and starts a fresh allowance for each statement. The estimate models retained x64
-storage. It includes the UTF-16 source copy, a fixed root cost and token-based costs
+`SqlQueryParser` captures the positive `QueryParserOptions.ParseMemoryLimit` in bytes
+(default 64 MiB) and starts a fresh allowance for each statement. The estimate models
+retained x64 storage. It includes the UTF-16 source copy, a fixed root cost and token-based costs
 for nodes, locations and strings. Expression and row lists charge growth in published
 array capacity and any wrappers around their items, such as an ORDER BY key.
 Short lists charge an exact array. Nested queries and SQL/JSON rewrites also
@@ -1754,8 +1755,8 @@ comparison, distinct, LIKE and BETWEEN rungs still refuse chaining once at the s
 bind above COLLATE (gram.y:910), and NOT EXISTS resumes the ordinary NOT operand
 grammar before choosing the compact leaf. DIALECT.md specifies behavior.
 
-Concurrent FK catalog refresh is engine-owned. DIALECT records retryable CS04006
-for an invalidated target plan; adjacent definition changes rebuild before row reads.
+The engine refreshes adjacent FK definitions before row reads and replans a changed target.
+DIALECT describes CS04006 when a snapshot still requires a retired owner.
 
 ## Temporal text conformance (#1422)
 
@@ -1829,7 +1830,7 @@ a type whose base supplies both debugger attributes inherits that view.
 Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
 or materialize lazy results. The additions are debugger metadata and nested helper types; existing
 instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK and Studio source are outside this rule's scope.
+not change. SDK source is outside this rule's scope.
 
 The concrete SqlQueryExpression base supplies the inherited view for its derived query
 expressions. The view shows only CommandType. Text and Location are non-virtual getters

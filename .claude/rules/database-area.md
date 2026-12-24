@@ -2,15 +2,13 @@
 paths:
   - "resources/Database/**"
   - "sdks/Assimalign.Cohesion.Sdk.Database/**"
-  - "tooling/Studio/Assimalign.Cohesion.Database.Studio/**"
 ---
 
 # Database Area (`resources/Database/**`)
 
 Rules specific to the Database resource area. The concrete-first deviation applies only to
-projects under `resources/Database/`. This file also loads for `Sdk.Database` and Database Studio
-under `tooling/Studio/Assimalign.Cohesion.Database.Studio` because they bind the area's type names
-(the extractor's metadata-name strings, Studio's engine casts). Code in those projects keeps the
+projects under `resources/Database/`. This file also loads for `Sdk.Database` because it binds
+the area's type names (the extractor's metadata-name strings). Code there keeps the
 general rules, interface-first included. The rules here layer on `resource-areas.md`, whose
 hosting-isolation rules (COHRES001/002/004) apply here unchanged. The
 [Database area record](../../docs/resources/Database/DESIGN.md#concrete-first-owner-decisions)

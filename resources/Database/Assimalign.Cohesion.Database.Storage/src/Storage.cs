@@ -96,7 +96,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     // The commit durability (a StorageCommitDurability) and the group-commit window in ticks.
     // Written by their setters only, the durability under _transactionLock (owner decision 26 of
     // 2026-10-06): a checkpoint holds that lock throughout, so it reads one value, and a commit
-    // reads the field once (CommitTransaction). Read with Volatile, since commits do not hold it.
+    // or a separate confirmation reads the field once. Commits read without the lock.
     private int _commitDurability = (int)StorageCommitDurability.Synchronous;
     private long _groupCommitWindowTicks = TimeSpan.FromMilliseconds(5).Ticks;
 
@@ -139,12 +139,9 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     // chain alone, so rewriting one slot never touches the pages the other slot reads.
     private readonly List<long>[] _anchorChains = [new List<long>(), new List<long>()];
 
-    // The offline latch of a storage that has no journal yet. Once the journal is attached, its
-    // latch is the storage's only one: every path that takes the storage offline (a failed drain
-    // or fsync of the journal, a failed data-file fsync, a failed header slot write, another file
-    // set of the database) sets it, it keeps the first error, and OfflineError reads it, so the
-    // error OnOffline was raised with is the one OfflineError reports for the life of the
-    // instance (#1243, #1252, #1268).
+    // The offline latch until the journal is attached. From then on every path to offline
+    // uses the journal's latch. OfflineError reports the first error, the one OnOffline
+    // was raised with, for the life of the instance (#1243, #1252, #1268).
     private StorageOfflineException? _offline;
 
     // The hook raised once when the storage goes offline, and 1 once it was raised.
@@ -414,28 +411,6 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     public bool IsOffline => OfflineError is not null;
 
     /// <summary>
-    /// Takes this storage offline because another file set of the same database went offline:
-    /// an engine whose database spans several storages (a data set and a catalog set) stops
-    /// writing to all of them when one fails, so no file of the database changes after the
-    /// failure, closing included. Has no effect on a storage already offline.
-    /// </summary>
-    /// <param name="error">The error that took the other file set offline.</param>
-    /// <remarks>
-    /// Engines call it from the other storage's <see cref="OnOffline"/>, so the second file set
-    /// goes offline when the first does, not when something next reads either state.
-    /// </remarks>
-    public void TakeOffline(StorageOfflineException error)
-    {
-        ArgumentNullException.ThrowIfNull(error);
-
-        // At once on a storage already offline, without the journal's lock (see OnOffline).
-        if (!IsOffline)
-        {
-            Latch(error);
-        }
-    }
-
-    /// <summary>
     /// Takes this storage offline because its engine gave up on it (owner decision 25 of
     /// 2026-10-06): a background worker's work on the storage failed as many times in a row as the
     /// engine allows, or the journal grew past the engine's hard cap while its checkpoints kept
@@ -468,8 +443,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// Called outside every storage lock. It waits for the journal's medium lock, then latches
     /// under its append lock, so it still waits for an in-flight fsync; an engine
     /// therefore calls it on a thread of its own, never on a background worker's, whose other
-    /// databases would wait with it. Like <see cref="TakeOffline(StorageOfflineException)"/> it
-    /// returns at once on a storage already offline, without the journal's lock.
+    /// databases would wait with it. If the storage is already offline, the call returns
+    /// at once without taking the journal's lock.
     /// </remarks>
     public bool TakeOffline(StorageOfflineCause cause, string reason, Exception failure)
     {
@@ -491,26 +466,18 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Gets or sets the hook invoked once, with the error, when this storage goes offline: a
-    /// durable flush of its journal or its data file failed (#1243), a write of the journal failed
-    /// (#1252), a write of its file header failed after the slot write was issued (#1268),
-    /// <see cref="TakeOffline(StorageOfflineException)"/> was called, or its engine gave up on it
-    /// (<see cref="TakeOffline(StorageOfflineCause, string, Exception)"/>, owner decision 25). An
-    /// engine whose database spans several storages takes the others offline from it, so none of
-    /// them is written after the failure.
+    /// Gets or sets the hook invoked once with <see cref="OfflineError"/> when the storage
+    /// goes offline, including when its engine calls
+    /// <see cref="TakeOffline(StorageOfflineCause, string, Exception)"/>.
     /// </summary>
     /// <remarks>
     /// <para>
     /// Raised by the call that took the storage offline, before that call returns or throws, so
     /// whoever sees the failure sees it after the hook ran. It runs outside this storage's
-    /// journal lock and group-commit lock, which is what lets a handler take another storage
-    /// offline even while that storage is going offline through its own hook: the two storages
-    /// never wait on each other's journal. It may run while the failing call holds this
-    /// storage's header, transaction or buffer-pool lock, so a handler must not call back into
-    /// this storage, except <see cref="TakeOffline(StorageOfflineException)"/>, which returns at once on a storage
-    /// already offline. It should only take other storages offline, or end the database's lock
-    /// waits (the transaction coordinator's <c>AbandonLockWaits</c>, which does no lock-table work
-    /// on the calling thread), and must not throw.
+    /// journal and group-commit locks, but the failing call may hold the storage's header,
+    /// transaction or buffer-pool lock. A handler may end the database's lock waits through
+    /// the transaction coordinator's <c>AbandonLockWaits</c>, which does no lock-table work on
+    /// the calling thread. It must never call back into the storage or throw.
     /// </para>
     /// <para>
     /// Set it before the storage does any work; a storage already offline when it is set does
@@ -798,7 +765,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// (<c>doc/src/sgml/config.sgml:3458-3460</c>; <c>RecordTransactionCommit</c> reads it once,
     /// <c>src/backend/access/transam/xact.c:1540-1542</c>). Here a commit reads it once, when its
     /// storage bracket starts to commit, and uses that one value for its durability check and its
-    /// wait; a logical commit's later record reads it once in <see cref="EnsureCommitDurable"/>.
+    /// wait. A separate <see cref="StorageTransaction.ConfirmCommit"/> reads it once when
+    /// called, as does <see cref="EnsureCommitDurable"/> for a logical commit's later record.
     /// Both durable modes flush the data file and the journal alike and differ only in who issues a
     /// commit's fsync, so a checkpoint is durable under either. The setter takes the lock a
     /// checkpoint holds throughout, so a change waits for a running checkpoint and a checkpoint
@@ -921,6 +889,46 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
+    /// Confirms the journal through its last record when at least <paramref name="byteLimit"/>
+    /// bytes have accumulated since the last durable flush.
+    /// </summary>
+    /// <param name="byteLimit">The positive number of pending journal bytes that triggers a wait.</param>
+    /// <remarks>
+    /// An operation that commits many brackets without waiting calls this between brackets.
+    /// Checking after each bracket leaves a later commit at most the limit plus one bracket
+    /// to sync from that work. The check includes all writers on this storage. The operation
+    /// still needs a waiting commit before it publishes its changes.
+    /// <para>
+    /// Reads <see cref="CommitDurability"/> once. Below the limit or under
+    /// <see cref="StorageCommitDurability.None"/> the call returns without waiting or draining.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="byteLimit"/> is zero or negative.</exception>
+    /// <exception cref="InvalidOperationException">The storage has no journal.</exception>
+    /// <exception cref="StorageOfflineException">
+    /// Confirmation failed. The storage is offline and <see cref="StorageOfflineException.CommitRecordWritten"/>
+    /// is set because the commit records are already in the journal.
+    /// </exception>
+    public void ConfirmPendingCommits(long byteLimit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(byteLimit);
+        var durability = CommitDurability;
+        if (durability == StorageCommitDurability.None) { return; }
+        var journal = WriteAheadLog;
+        if (journal.PendingBytes < byteLimit) { return; }
+        long target = journal.LastLsn;
+        try
+        {
+            if (journal.DurableLsn < target) { AwaitCommitDurable(target, durability); }
+        }
+        catch (Exception failure)
+        {
+            // A failed group notification also leaves the appended commits unconfirmed.
+            throw StorageOfflineException.CommitUnconfirmed(FenceCommitFailure(failure));
+        }
+    }
+
+    /// <summary>
     /// Applies one durability setting, read once by the caller, to an appended commit record.
     /// </summary>
     /// <param name="lsn">The appended commit record's log sequence number.</param>
@@ -1022,9 +1030,6 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 AnchorChainPageCount: 0),
             _identity,
             ReadOnlySpan<long>.Empty);
-        Data.WritePage((PageId)0L, headerPage);
-        _headerSlot = 0;
-        _headerGeneration = 1;
 
         // Allocate first data page (page 1) — the shared (owner-zero) space's
         // initial write page.
@@ -1035,7 +1040,26 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         RegisterOwnerPage(0, dataHandle.Id, empty: true);
         dataHandle.Dispose();
 
-        _pageManager.FlushAll();
+        // Allocation extended the file to both pages. A verified header must prove that
+        // page 1 reached the medium first, even when the first commit precedes any checkpoint.
+        try
+        {
+            if (_bufferPool.FlushSome(Data, 1) != 1) { throw new StorageIOException(ErrorMessages.PinnedDirtyPages); }
+            FlushData();
+            Data.WritePage((PageId)0L, headerPage);
+            FlushData();
+        }
+        catch
+        {
+            // No storage was returned to the caller. Release its handles without a
+            // shutdown checkpoint that could publish a partially initialized file.
+            _pageManager = null;
+            Dispose();
+            throw;
+        }
+
+        _headerSlot = 0;
+        _headerGeneration = 1;
         _consistency?.AllWrittenBack();
         MarkCheckpointed();
 
@@ -1131,16 +1155,15 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// verified frame of another frame format; there is no upgrade path (#1152).
     /// </exception>
     /// <exception cref="StorageCorruptionException">
-    /// The identity block of page 0 fails its checksum, neither header slot verifies, or the
-    /// newest slot's checkpoint anchor chain does not verify.
+    /// Both halves of page 0 were read and neither header slot verifies, or the newest
+    /// slot's identity copy or checkpoint anchor chain does not verify.
     /// </exception>
     /// <exception cref="StorageIOException">
     /// The file is not a Cohesion storage file, or a header half ended prematurely and no
     /// journal-covered fallback is available.
     /// </exception>
     /// <exception cref="IOException">
-    /// A header half could not be read and the journal cannot prove coverage of the other slot,
-    /// or neither half could be read. Checksum damage without a valid slot is corruption instead.
+    /// A header half could not be read and no verified slot with journal coverage is available.
     /// </exception>
     /// <remarks>With a read-only data stream, recovery is a lazy in-memory view; no original stream is written and no checkpoint runs.</remarks>
     /// <param name="cancellationToken">Cancels journal replay and page reconstruction between records.</param>
@@ -1174,6 +1197,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             if (_recoveredView is null) { StorageEventSource.Log.HeaderReadFallback(this, _headerSlot, header.Generation, header.LsnFloor, headerReadFailure); }
         }
         bool journalHadRecords = _journal!.LastLsn > 0;
+        long checkpointLsn;
 
         // LSNs resume above both the journal's last record and the floor the newest header
         // generation persisted: a checkpoint truncates the journal before it appends its
@@ -1204,7 +1228,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             // floor a lost checkpoint record would leave the redo point at zero, no page would be
             // imaged again, and the next delta of a page would have no image to chain onto. The page
             // scan below can raise it further.
-            long redoLsn = Math.Max(header.LsnFloor, recovery.CheckpointLsn);
+            checkpointLsn = recovery.CheckpointLsn;
+            long redoLsn = Math.Max(header.LsnFloor, checkpointLsn);
 
             // Rebuild the free-space map and the per-owner page directory in one pass
             // over the on-disk page headers. The stream length is the source of truth
@@ -1338,7 +1363,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         // A deferred open-time checkpoint is the owner's to take (an engine's CompleteRecovery);
         // the time backstop counts from the open either way.
         Volatile.Write(ref _lastCheckpointTimestamp, System.Diagnostics.Stopwatch.GetTimestamp());
-        if (!journalHadRecords || checkpointOnOpen)
+        if (!journalHadRecords || checkpointOnOpen || checkpointLsn == _journal.LastLsn)
         {
             Volatile.Write(ref _lastCheckpointLsn, _journal.LastLsn);
         }
@@ -2033,13 +2058,12 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Reads the record at a location captured earlier (an index entry, a cached directory
-    /// reference, a version-ledger entry) when the location still holds a record on a data
-    /// page of any owner.
+    /// reference) when the location still holds a record on a data page of any owner.
     /// </summary>
     /// <remarks>
     /// The classification is the one <see cref="TryReadRecord(PageId, int, ulong, out ReadOnlyMemory{byte})"/>
-    /// describes, without the owner check: a caller that does not know the record's owner,
-    /// such as the version ledger, rechecks the record's stamps instead.
+    /// describes, without the owner check: a caller that does not know the record's owner
+    /// validates the record it gets by other means.
     /// </remarks>
     /// <param name="pageId">The page the reference names.</param>
     /// <param name="slotIndex">The slot the reference names.</param>
@@ -2716,50 +2740,61 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             }
         }
 
-        long commitLsn = _journal!.AppendCommit(transaction.Sequence);
-        transaction.CommitRecordLsn = commitLsn;
-        _consistency?.CommitRecordAppended(transaction.Sequence);
-
         try
         {
+            long commitLsn = _journal!.AppendCommit(transaction);
+            _consistency?.CommitRecordAppended(transaction.Sequence);
             if (awaitDurability)
             {
-                // Durability only controls the flush after the same commit record.
-                // An outer logical commit may own this wait through its later record.
                 AwaitCommitDurable(commitLsn, durability);
             }
-        }
-        catch (StorageOfflineException offline)
-        {
-            // The commit record is in the journal and its flush failed, which took the storage
-            // offline: nothing of this bracket is written again, and the reopen's recovery
-            // decides its outcome. The bracket ends committed in memory, as recovery reads it
-            // whenever the record reached stable storage; rolling its pages back would show this
-            // process the opposite (#1243). The exception says the record was written, so an
-            // engine reports the operation as unconfirmed, not refused: a self-committing
-            // statement whose bracket this was survives the reopen when the record did.
             CompleteCommitted(transaction);
-            StorageEventSource.Log.StorageCommitUnconfirmed(this, transaction.Sequence, commitLsn, offline);
-            throw StorageOfflineException.CommitUnconfirmed(offline);
+        }
+        catch (Exception failure) when (transaction.CommitRecordLsn != 0)
+        {
+            // Every failure after append, including a notification in AppendCommit,
+            // must fence the storage before the bracket can be mistaken for an abort.
+            throw UnconfirmedCommit(transaction, failure);
+        }
+    }
+
+    internal void ConfirmCommit(StorageTransaction transaction)
+    {
+        var durability = CommitDurability;
+        long commitLsn = transaction.CommitRecordLsn;
+        try
+        {
+            // A flush outside the group gate can cover a deferred record without
+            // notifying the gate. In that case even signaling a worker is unnecessary.
+            if (_journal!.DurableLsn >= commitLsn) { return; }
+            AwaitCommitDurable(commitLsn, durability);
         }
         catch (Exception failure)
         {
-            // Any other failure of the wait (the storage disposed under it, a durable flush the
-            // handle stopped supporting after the check above): the commit record is in the journal
-            // all the same, so recovery redoes the bracket whenever the record reaches the media.
-            // Its caller has not published cached metadata or record locations, so allowing another
-            // mutation would reuse stale state (B2 catalog review). Fence through the same journal
-            // latch and engine hook as an fsync failure; only reopen can reconcile the outcome.
-            // PostgreSQL stops on every error in its commit critical section too
-            // (src/backend/access/transam/xact.c:1470-1583).
-            var offline = GoOffline(StorageOfflineException.Create(StorageOfflineCause.JournalFlush,
-                "confirmation of an appended commit record", failure));
-            CompleteCommitted(transaction);
-            StorageEventSource.Log.StorageCommitUnconfirmed(this, transaction.Sequence, commitLsn, offline);
-            throw StorageOfflineException.CommitUnconfirmed(offline);
+            // The bracket has ended. Every confirmation failure still requires the fence.
+            throw UnconfirmedCommit(transaction, failure);
         }
+    }
 
-        CompleteCommitted(transaction);
+    private StorageOfflineException FenceCommitFailure(Exception failure)
+        => OfflineError ?? GoOffline(StorageOfflineException.Create(StorageOfflineCause.JournalFlush,
+            ErrorMessages.CommitConfirmation, failure));
+
+    private StorageOfflineException UnconfirmedCommit(StorageTransaction transaction, Exception failure)
+    {
+        var offline = FenceCommitFailure(failure);
+        lock (_transactionLock)
+        {
+            // A failed free may have retired the writer without ending the bracket.
+            // Leave any remaining frees to recovery. A deferred wait already ended it.
+            if (_activeBrackets.ContainsKey(transaction))
+            {
+                if (transaction.IsActive) { ReleasePageWriteLocks(transaction); }
+                EndBracket(transaction);
+            }
+        }
+        StorageEventSource.Log.StorageCommitUnconfirmed(this, transaction.Sequence, transaction.CommitRecordLsn, offline);
+        return StorageOfflineException.CommitUnconfirmed(offline);
     }
 
     /// <summary>
@@ -3762,13 +3797,16 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             // write-backs the operating system dropped and truncate the journal that holds them.
             FlushWriteAhead(writeAheadLsn);
             _pageManager.FlushAll();
+            // A refused allocation can leave a free id beyond EOF. Count only whole
+            // physical pages covered by the flush that precedes this slot.
+            long totalPageCount = Data.Length / Page.Size;
             FlushData();
 
             var state = new StorageHeaderSlot(
                 Generation: generation,
                 LsnFloor: lsnFloor,
                 SequenceFloor: sequenceFloor,
-                TotalPageCount: _pageManager.PageCount,
+                TotalPageCount: totalPageCount,
                 FreePageCount: _pageManager.FreePageCount,
                 ModifiedAtUtcTicks: DateTime.UtcNow.Ticks,
                 AnchorCount: anchor.Length,
@@ -3971,11 +4009,9 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// that emulates 512-byte ones, power lost during a slot-0 write can leave that whole
     /// physical sector unreadable or garbage — magic and format version included — while slot
     /// 1 is intact. A page 0 whose magic or identity checksum fails is therefore opened from
-    /// the newest valid slot's copy of the identity block, and only a page 0 with neither a
-    /// verified identity block nor a valid slot is refused: as not a storage file when its
-    /// magic is wrong, as corruption otherwise. After a read error, an invalid slot in the
-    /// readable half is page-0 corruption with the read error attached; two unreadable halves
-    /// preserve the I/O failure. A valid fallback still requires journal coverage before replay.
+    /// the newest valid slot's copy of the identity block. If no slot verifies after a read
+    /// error, the unreadable half may contain the only valid slot, so open rethrows the
+    /// read failure. A valid fallback still requires journal coverage before replay.
     /// </remarks>
     private StorageHeaderSlot ReadHeader(out long[] anchor, out List<long> anchorChain, out Exception? readFailure)
     {
@@ -3987,7 +4023,6 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
         var page0 = new byte[Page.Size];
         readFailure = null;
-        int unreadableBlocks = 0;
         for (int offset = 0; offset < Page.Size; offset += StorageHeaderPage.LeadingBlockSize)
         {
             var block = page0.AsSpan(offset, StorageHeaderPage.LeadingBlockSize);
@@ -4010,7 +4045,6 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 // A failed read may have copied a prefix: invalidate the entire physical block.
                 // The other 4 KiB block has an independent slot and identity copy (#1270).
                 block.Clear();
-                unreadableBlocks |= 1 << (offset / StorageHeaderPage.LeadingBlockSize);
                 readFailure ??= exception;
             }
         }
@@ -4029,8 +4063,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         int newestSlot = -1;
         for (int slot = 0; slot < 2; slot++)
         {
-            var bytes = page0.AsSpan(StorageHeaderPage.SlotOffset(slot), StorageHeaderPage.SlotSize);
-            if (StorageHeaderPage.TryReadSlot(bytes, out var candidate) && (newest is null || candidate!.Generation > newest.Generation))
+            if (StorageHeaderPage.TryReadSlot(page0, slot, out var candidate) && (newest is null || candidate!.Generation > newest.Generation))
             {
                 newest = candidate;
                 newestSlot = slot;
@@ -4040,15 +4073,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         var identity = StorageHeaderPage.IdentityBlock(page0);
         if (newest is null && readFailure is not null)
         {
-            if (unreadableBlocks == 3)
-            {
-                // No readable bytes establish checksum damage: retain the device I/O failure.
-                ExceptionDispatchInfo.Capture(readFailure).Throw();
-            }
-
-            // At least one half was read completely and its slot did not validate. An I/O
-            // failure on the other half must not hide that page-0 corruption (#1270).
-            throw new StorageCorruptionException((PageId)0L, ErrorMessages.HeaderSlotsUnreadableOrDamaged, readFailure);
+            ExceptionDispatchInfo.Throw(readFailure);
         }
         if (magic != StorageFileHeader.ExpectedMagic || !StorageHeaderPage.VerifyIdentity(identity))
         {
@@ -4098,7 +4123,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         // from replay too. A chain rewritten before a crashed slot update is no longer live;
         // only the newest slot's chain is required to verify for open to succeed.
         int olderSlot = 1 - newestSlot;
-        if (StorageHeaderPage.TryReadSlot(page0.AsSpan(StorageHeaderPage.SlotOffset(olderSlot), StorageHeaderPage.SlotSize), out var older))
+        if (StorageHeaderPage.TryReadSlot(page0, olderSlot, out var older))
         {
             try
             {

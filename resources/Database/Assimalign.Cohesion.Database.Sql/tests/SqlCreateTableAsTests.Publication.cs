@@ -7,7 +7,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
@@ -301,7 +300,7 @@ public sealed partial class SqlCreateTableAsTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS: all copy batches append without flushing and the builder commit supplies durability")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS: batches below the byte limit append without flushing and the builder commit supplies durability")]
     [InlineData(65)]
     [InlineData(128)]
     [InlineData(129)]
@@ -320,7 +319,12 @@ public sealed partial class SqlCreateTableAsTests
         int copied = 0, committed = 0;
         SqlPlanExecutor.TableAsStage = (stage, owner) =>
         {
-            // Observe actual data-journal flush calls, independent of the executor's arguments.
+            // The reservation is durable before the first copy.
+            if (stage == "Reserved")
+            {
+                (strategy.JournalFlushes("db") - flushes).ShouldBe(1);
+                flushes++;
+            }
             if (stage == "Copied")
             {
                 copied++;

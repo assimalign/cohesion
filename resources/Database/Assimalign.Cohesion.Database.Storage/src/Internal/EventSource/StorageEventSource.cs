@@ -359,8 +359,7 @@ internal sealed class StorageEventSource : EventSource
     }
 
     /// <summary>
-    /// Writes that a storage went offline: a device operation failed, another file set of the
-    /// database went offline, or its engine gave up on it.
+    /// Reports that the storage went offline and records the cause of the failure.
     /// </summary>
     /// <param name="storage">The storage.</param>
     /// <param name="error">The error that took it offline; its inner exception is the failure written.</param>
@@ -375,16 +374,15 @@ internal sealed class StorageEventSource : EventSource
     }
 
     /// <summary>
-    /// Writes that a storage transaction's commit record is in the journal but the wait for its
-    /// durability failed: the bracket ended committed in memory, and the reopen's recovery decides
-    /// whether it survives.
+    /// Reports a failure after a storage transaction's commit record was appended.
+    /// The bracket ended committed in memory and recovery decides whether it survives.
     /// </summary>
     /// <param name="storage">The storage.</param>
     /// <param name="transactionSequence">The storage transaction's sequence.</param>
     /// <param name="commitLsn">The commit record's LSN.</param>
     /// <param name="error">
-    /// The failure of the wait. For a <see cref="StorageOfflineException"/> the message written is
-    /// its inner exception's, the device failure that
+    /// The failure that took the storage offline. For a <see cref="StorageOfflineException"/>
+    /// the message written is its inner exception's, the same failure that
     /// <see cref="StorageOffline(Storage, StorageOfflineException)"/> writes too, so one query on
     /// that message finds both events.
     /// </param>

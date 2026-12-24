@@ -687,8 +687,8 @@ The package exposes the following concrete types.
 - **Typed surface.** `ConnectAsync` returns the sealed `SqlConnection`, which wraps the core's
   sealed `DatabaseConnection`; nothing casts. `Settings` reads the core's settings.
 - **What changed for a caller.** `ISqlClient` and `ISqlConnection` become `SqlClient` and
-  `SqlConnection` (phase 5 retyped the former `Sdk.ApplicationModel` `EnabledWeb` fixture and
-  Studio's SQL workspace), and an observer overrides `protected` hooks instead of implementing public ones.
+  `SqlConnection` (phase 5 retyped the former `Sdk.ApplicationModel` `EnabledWeb` fixture),
+  and an observer overrides `protected` hooks instead of implementing public ones.
   An observer cannot forward to another observer instance: outside this assembly the hooks are
   protected (CS1540), so an application that needs several sinks fans out inside one subclass
   (owner decision 38, 2026-10-07).
@@ -857,16 +857,18 @@ a type whose base supplies both debugger attributes inherits that view.
 Inspection does not perform I/O, take lifecycle locks, mutate state, invoke application callbacks,
 or materialize lazy results. The additions are debugger metadata and nested helper types; existing
 instance fields, runtime operations, error identities, data formats and protocol contracts do
-not change. SDK and Studio source are outside this rule's scope.
+not change. SDK source is outside this rule's scope.
 
 Connection inspection reads its existing database name without checking connection health,
 taking the shared exchange lock, dialing, or returning a lease. Result views read already
 materialized columns/diagnostics and row counts; row and parameter views do not enumerate values
 or call typed conversions. Client exchange behavior and wire framing remain unchanged.
 
-## Journal admission refusal (#1283)
+## Waiting for a journal checkpoint (#1283)
 
-CK04014 crosses TCP as an execution failure with structured diagnostics. The refused statement
-leaves its explicit transaction active and authenticated session usable; a later table read,
-write and commit succeed after checkpoint admission resumes. SQLSTATE 57014 remains a
-documented mapping, not a new wire field.
+SQL writes wait for a pending journal checkpoint. The server may keep model grants, a
+snapshot pin, the DDL metadata lease and a script's apply lease while it waits. LockTimeout
+applies only to lock waits. If the statement deadline expires during checkpoint admission,
+CK04014 crosses TCP as an execution failure with structured diagnostics. The explicit
+transaction stays active and the authenticated session remains usable. The client can read,
+write and commit after admission resumes. SQLSTATE 57014 is the documented mapping.

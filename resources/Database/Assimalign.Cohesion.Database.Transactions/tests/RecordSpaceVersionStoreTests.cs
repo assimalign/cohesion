@@ -13,6 +13,7 @@ namespace Assimalign.Cohesion.Database.Transactions.Tests;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests;
 using Assimalign.Cohesion.Database.Storage.Units;
+using Assimalign.Cohesion.Database.Transactions.Tests.TestObjects;
 
 /// <summary>
 /// Exercises record-space undo through real storage brackets and the shared
@@ -20,6 +21,403 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// </summary>
 public class RecordSpaceVersionStoreTests
 {
+    /// <summary>
+    /// Verifies that a rejected owner leaves the writer free to register the correct location.
+    /// </summary>
+    /// <returns>The test task.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - AppendVersionAsync: a mismatched owner identifies both ids and leaves no undo entry")]
+    public async Task AppendVersionAsync_WrongOwner_ShouldRejectBeforeTrackingAsync()
+    {
+        // Arrange
+        using var storage = new RecordStorage();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        var record = Stamped(writer.Sequence, TransactionSequence.None, 7);
+        var row = await coordinator.ApplyStatementAsync(writer, bracket => storage.Insert(bracket, record, 137), CancellationToken.None);
+        ulong location = storage.PackLocation(row.PageId, row.SlotIndex);
+        var versions = coordinator.VersionStore;
+
+        // Act
+        var failure = await Should.ThrowAsync<ArgumentException>(async () =>
+            await versions.AppendVersionAsync(253, location, record, writer.Sequence, CancellationToken.None));
+
+        // Assert
+        failure.ParamName.ShouldBe("objectId");
+        failure.Message.ShouldContain("253", Case.Sensitive);
+        failure.Message.ShouldContain("137", Case.Sensitive);
+        versions.TrackedVersionCount.ShouldBe(0);
+        await versions.AppendVersionAsync(137, location, record, writer.Sequence, CancellationToken.None);
+        await coordinator.RollbackAsync(writer, CancellationToken.None);
+        storage.HasOwnerPages(137).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// A refused owner read must leave the undo ledger untouched on all three entry points.
+    /// </summary>
+    /// <returns>The test task.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - AppendVersionAsync: a freed page leaves no creation or tombstone to undo")]
+    public async Task AppendVersionAsync_FreedPage_ShouldLeaveLedgerUnchangedAsync()
+    {
+        // Arrange
+        using var storage = new RecordStorage();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        var record = Stamped(writer.Sequence, TransactionSequence.None, 7);
+        (PageId PageId, int SlotIndex) row;
+        using (var bracket = storage.BeginTransaction())
+        {
+            row = storage.Insert(bracket, record, 37);
+            storage.Delete(bracket, row.PageId, row.SlotIndex);
+            bracket.Commit();
+        }
+        storage.FreeSpaceMap.IsAllocated(row.PageId).ShouldBeFalse();
+        ulong location = storage.PackLocation(row.PageId, row.SlotIndex);
+        var versions = coordinator.VersionStore;
+        versions.TrackedVersionCount.ShouldBe(0);
+
+        // Act
+        Should.Throw<StorageIOException>(() => versions.RecordCreated(writer.Sequence, row.PageId, row.SlotIndex));
+        Should.Throw<StorageIOException>(() => versions.RecordTombstoned(writer.Sequence, row.PageId, row.SlotIndex));
+        await Should.ThrowAsync<StorageIOException>(async () =>
+            await versions.AppendVersionAsync(37, location, record, writer.Sequence, CancellationToken.None));
+
+        // Assert
+        versions.TrackedVersionCount.ShouldBe(0);
+        await coordinator.RollbackAsync(writer, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Checks both row effects of an aborted replacement against the original physical owner.
+    /// </summary>
+    /// <param name="owner">The nonzero owner of both versions.</param>
+    /// <returns>The test task.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - RollbackAsync: abort removes the new row and restores the old row on the original owner")]
+    [InlineData(17UL)]
+    [InlineData(1UL << 63)]
+    public async Task RollbackAsync_OwnedRows_ShouldRemoveCreationAndRestoreTombstoneAsync(ulong owner)
+    {
+        // Arrange
+        using var storage = new RecordStorage();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var original = Stamped(TransactionSequence.None, TransactionSequence.None, 11);
+        (PageId PageId, int SlotIndex) old;
+        using (var seed = storage.BeginTransaction())
+        {
+            old = storage.Insert(seed, original, owner);
+            seed.Commit();
+        }
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        var created = await coordinator.ApplyStatementAsync(writer, bracket =>
+        {
+            storage.Update(bracket, old.PageId, old.SlotIndex, RecordVersionStamp.WithDeleter(original, writer.Sequence));
+            coordinator.VersionStore.RecordTombstoned(writer.Sequence, old.PageId, old.SlotIndex);
+            var row = storage.Insert(bracket, Stamped(writer.Sequence, TransactionSequence.None, 22), owner);
+            coordinator.VersionStore.RecordCreated(writer.Sequence, row.PageId, row.SlotIndex);
+            return row;
+        }, CancellationToken.None);
+
+        // Act
+        await coordinator.RollbackAsync(writer, CancellationToken.None);
+
+        // Assert
+        storage.TryReadRecord(created.PageId, created.SlotIndex, owner, out _).ShouldBeFalse();
+        storage.TryReadRecord(old.PageId, old.SlotIndex, owner, out var restored).ShouldBeTrue();
+        restored.ToArray().ShouldBe(original);
+    }
+
+    /// <summary>
+    /// Exercises the prune candidate transferred directly from the committing writer's ledger.
+    /// </summary>
+    /// <returns>The test task.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - RunVersionPurgePass: commit preserves the tombstone's nonzero owner for pruning")]
+    public async Task RunVersionPurgePass_CommittedOwnedTombstone_ShouldRemoveOneVersionAsync()
+    {
+        // Arrange
+        const ulong owner = 1UL << 63;
+        using var storage = new RecordStorage();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        var row = await coordinator.ApplyStatementAsync(writer, bracket =>
+        {
+            var deleted = storage.Insert(bracket, Stamped(TransactionSequence.None, writer.Sequence, 7), owner);
+            coordinator.VersionStore.RecordTombstoned(writer.Sequence, deleted.PageId, deleted.SlotIndex);
+            return deleted;
+        }, CancellationToken.None);
+        await coordinator.CommitAsync(writer, CancellationToken.None);
+        coordinator.VersionStore.TrackedVersionCount.ShouldBe(1);
+        storage.TryReadRecord(row.PageId, row.SlotIndex, owner, out _).ShouldBeTrue();
+
+        // Act
+        long pruned = coordinator.RunVersionPurgePass(CancellationToken.None);
+
+        // Assert
+        pruned.ShouldBe(1);
+        storage.TryReadRecord(row.PageId, row.SlotIndex, owner, out _).ShouldBeFalse();
+        coordinator.VersionStore.TrackedVersionCount.ShouldBe(0);
+    }
+
+    /// <summary>
+    /// Uses a fresh coordinator so the only prune candidate comes from recovery.
+    /// </summary>
+    /// <returns>The test task.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - AnalyzeAndScrub: a committed tombstone on a nonzero owner is pruned after reopen")]
+    public async Task AnalyzeAndScrub_OwnedTombstone_ShouldSeedPruningAfterReopenAsync()
+    {
+        // Arrange
+        using var storage = new UndoTestStorage();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        var row = await coordinator.ApplyStatementAsync(writer, bracket =>
+        {
+            var deleted = storage.Insert(bracket, Stamped(TransactionSequence.None, writer.Sequence, 7), 37);
+            coordinator.VersionStore.RecordTombstoned(writer.Sequence, deleted.PageId, deleted.SlotIndex);
+            return deleted;
+        }, CancellationToken.None);
+        await coordinator.CommitAsync(writer, CancellationToken.None);
+        storage.FlushDurable();
+        using var reopened = new UndoTestStorage(image: storage.Capture());
+        await using var recovered = new TransactionCoordinator(reopened, reopened.Log, reopened.Records);
+        recovered.VersionStore.TrackedVersionCount.ShouldBe(0);
+
+        // Act
+        recovered.AnalyzeAndScrub(CancellationToken.None);
+        recovered.CompleteRecovery(CancellationToken.None);
+        recovered.VersionStore.TrackedVersionCount.ShouldBe(1);
+        reopened.TryReadRecord(row.PageId, row.SlotIndex, 37, out _).ShouldBeTrue();
+        long pruned = await recovered.VersionStore.PruneAsync(new TransactionSequence(ulong.MaxValue), CancellationToken.None);
+
+        // Assert
+        pruned.ShouldBe(1);
+        reopened.TryReadRecord(row.PageId, row.SlotIndex, 37, out _).ShouldBeFalse();
+        recovered.VersionStore.TrackedVersionCount.ShouldBe(0);
+    }
+
+    /// <summary>
+    /// Exercises a dead slot and more than two mutation batches on one pinned page.
+    /// </summary>
+    /// <returns>The test task.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - ScrubRecovered: dead slots are skipped and the scan pin is released before undo")]
+    public async Task ScrubRecovered_DensePage_ShouldReleasePinBeforeUndoAsync()
+    {
+        // Arrange
+        using var storage = new RecordStorage();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var aborted = new TransactionSequence(99);
+        var doomed = Stamped(aborted, TransactionSequence.None, 1);
+        var stable = Stamped(TransactionSequence.None, TransactionSequence.None, 2);
+        (PageId PageId, int SlotIndex) survivor;
+        using (var bracket = storage.BeginTransaction())
+        {
+            var dead = storage.Insert(bracket, doomed, 37);
+            for (int i = 0; i < 129; i++) { storage.Insert(bracket, doomed, 37); }
+            survivor = storage.Insert(bracket, stable, 37);
+            storage.Delete(bracket, dead.PageId, dead.SlotIndex);
+            bracket.Commit();
+        }
+        storage.GetOwnerPages(37).ShouldHaveSingleItem().ShouldBe(survivor.PageId);
+        int deletes = 0;
+        storage.RecordDeleted = () =>
+        {
+            using var probe = storage.PageManager.GetPage(survivor.PageId);
+            probe.PinCount.ShouldBe(1);
+            deletes++;
+        };
+
+        // Act
+        long changed = coordinator.VersionStore.ScrubRecovered(new HashSet<TransactionSequence> { aborted }, CancellationToken.None);
+
+        // Assert
+        changed.ShouldBe(129);
+        deletes.ShouldBe(129);
+        storage.TryReadRecord(survivor.PageId, survivor.SlotIndex, 37, out var remaining).ShouldBeTrue();
+        remaining.ToArray().ShouldBe(stable);
+    }
+
+    /// <summary>
+    /// Checks that foreign payloads and stamps remain unread.
+    /// </summary>
+    /// <returns>The test task.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Version lookup: wrong owners see neither a visible payload nor a short record")]
+    public async Task GetVisibleVersionAsync_WrongOwner_ShouldReturnAbsenceBeforeDecodingAsync()
+    {
+        // Arrange
+        using var storage = new RecordStorage();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        var record = Stamped(TransactionSequence.None, TransactionSequence.None, 42);
+        ulong visible;
+        ulong damaged;
+        using (var bracket = storage.BeginTransaction())
+        {
+            var full = storage.Insert(bracket, record, ulong.MaxValue);
+            var shortRecord = storage.Insert(bracket, new byte[15], ulong.MaxValue);
+            visible = storage.PackLocation(full.PageId, full.SlotIndex);
+            damaged = storage.PackLocation(shortRecord.PageId, shortRecord.SlotIndex);
+            bracket.Commit();
+        }
+
+        // Act
+        var versions = coordinator.VersionStore;
+        var wrong = await versions.GetVisibleVersionAsync(0, visible, reader.Snapshot, CancellationToken.None);
+        var wrongShort = await versions.GetVisibleVersionAsync(0, damaged, reader.Snapshot, CancellationToken.None);
+        var own = await versions.GetVisibleVersionAsync(ulong.MaxValue, visible, reader.Snapshot, CancellationToken.None);
+
+        // Assert
+        wrong.ShouldBeNull();
+        wrongShort.ShouldBeNull();
+        own.GetValueOrDefault().ToArray().ShouldBe(record);
+        await coordinator.RollbackAsync(reader, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Exercises stale ledger and prune entries against a reused slot.
+    /// </summary>
+    /// <param name="operation">The path retaining the original location.</param>
+    /// <returns>The test task.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Version cleanup: reuse by another owner defeats even a matching stamp")]
+    [InlineData("created")]
+    [InlineData("appended")]
+    [InlineData("tombstoned")]
+    [InlineData("prune")]
+    [InlineData("recovered")]
+    public async Task PurgeVersion_ReusedPageAndSlot_ShouldPreserveTheNewOwnerAsync(string operation)
+    {
+        // Arrange
+        const ulong original = 1UL << 63;
+        using var storage = new RecordStorage();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var versions = coordinator.VersionStore;
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        bool prune = operation is "prune" or "recovered";
+        var record = operation is "created" or "appended"
+            ? Stamped(writer.Sequence, TransactionSequence.None, 7)
+            : Stamped(TransactionSequence.None, writer.Sequence, 8);
+        var location = await coordinator.ApplyStatementAsync(writer, bracket =>
+        {
+            var row = storage.Insert(bracket, record, original);
+            if (operation == "created") { versions.RecordCreated(writer.Sequence, row.PageId, row.SlotIndex); }
+            if (operation is "tombstoned" or "prune") { versions.RecordTombstoned(writer.Sequence, row.PageId, row.SlotIndex); }
+            return row;
+        }, CancellationToken.None);
+        ulong packed = storage.PackLocation(location.PageId, location.SlotIndex);
+        if (operation == "appended")
+        {
+            await versions.AppendVersionAsync(original, packed, record, writer.Sequence, CancellationToken.None);
+        }
+        if (prune) { await coordinator.CommitAsync(writer, CancellationToken.None); }
+        if (operation == "recovered") { versions.ScrubRecovered(new HashSet<TransactionSequence>(), CancellationToken.None); }
+        versions.TrackedVersionCount.ShouldBe(1);
+        using (var release = storage.BeginTransaction())
+        {
+            storage.FreeOwnerPages(release, original).ShouldBe(1);
+            release.Commit();
+        }
+        using (var reuse = storage.BeginTransaction())
+        {
+            storage.Insert(reuse, record, 9).ShouldBe(location);
+            reuse.Commit();
+        }
+
+        // Act
+        long removed = prune
+            ? await versions.PruneAsync(new TransactionSequence(ulong.MaxValue), CancellationToken.None)
+            : await versions.PurgeWriterAsync(writer.Sequence, CancellationToken.None);
+
+        // Assert
+        removed.ShouldBe(0);
+        versions.TrackedVersionCount.ShouldBe(0);
+        storage.TryReadRecord(location.PageId, location.SlotIndex, 9, out var replacement).ShouldBeTrue();
+        replacement.ToArray().ShouldBe(record);
+        if (!prune) { await coordinator.RollbackAsync(writer, CancellationToken.None); }
+    }
+
+    /// <summary>
+    /// Reopens a checkpointed writer alongside an uncommitted physical bracket.
+    /// </summary>
+    /// <returns>The test task.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Recovery: mixed owners retain zero stamps across a raw abort and an anchored writer")]
+    public async Task AnalyzeAndScrub_AnchoredWriterAndRawAbort_ShouldScrubEveryOwnerAsync()
+    {
+        // Arrange
+        using var storage = new UndoTestStorage();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        ulong[] owners = [0, ulong.MaxValue, 17];
+        var stable = Stamped(TransactionSequence.None, TransactionSequence.None, 1);
+        var live = Stamped(TransactionSequence.None, TransactionSequence.None, 2);
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        await coordinator.ApplyStatementAsync(writer, bracket =>
+        {
+            foreach (ulong owner in owners)
+            {
+                storage.Insert(bracket, stable, owner);
+                var deleted = storage.Insert(bracket, RecordVersionStamp.WithDeleter(live, writer.Sequence), owner);
+                coordinator.VersionStore.RecordTombstoned(writer.Sequence, deleted.PageId, deleted.SlotIndex);
+                var created = storage.Insert(bracket, Stamped(writer.Sequence, TransactionSequence.None, 3), owner);
+                coordinator.VersionStore.RecordCreated(writer.Sequence, created.PageId, created.SlotIndex);
+            }
+            return true;
+        }, CancellationToken.None);
+        coordinator.Checkpoint(CancellationToken.None);
+        using var raw = storage.BeginTransaction();
+        storage.Insert(raw, Stamped(TransactionSequence.None, TransactionSequence.None, 4), 17);
+        storage.FlushDurable();
+        using var reopened = new UndoTestStorage(image: storage.Capture());
+        await using var recovered = new TransactionCoordinator(reopened, reopened.Log, reopened.Records);
+        reopened.CheckpointActiveTransactions.ShouldBe([(long)writer.Sequence.Value]);
+
+        // Act
+        var plan = recovered.AnalyzeAndScrub(CancellationToken.None);
+        recovered.CompleteRecovery(CancellationToken.None);
+
+        // Assert
+        plan.Aborted.ShouldContain(writer.Sequence);
+        plan.Aborted.ShouldContain(new TransactionSequence((ulong)raw.Sequence));
+        recovered.VersionStore.TrackedVersionCount.ShouldBe(0);
+        foreach (ulong owner in owners)
+        {
+            using var records = reopened.GetUnitIterator(owner);
+            records.MoveNext().ShouldBeTrue();
+            records.Current.Data.ToArray().ShouldBe(stable);
+            records.MoveNext().ShouldBeTrue();
+            records.Current.Data.ToArray().ShouldBe(live);
+            records.MoveNext().ShouldBeFalse();
+        }
+    }
+
+    /// <summary>
+    /// Retries recovery after cancellation between committed batches.
+    /// </summary>
+    /// <returns>The test task.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Recovery: cancellation after a physical batch leaves the next owner for retry")]
+    public async Task ScrubRecovered_CancellationBetweenBatches_ShouldResumeInPhysicalOrderAsync()
+    {
+        // Arrange
+        using var storage = new RecordStorage();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var aborted = new TransactionSequence(99);
+        var record = Stamped(aborted, TransactionSequence.None, 1);
+        using (var bracket = storage.BeginTransaction())
+        {
+            for (int i = 0; i < 64; i++) { storage.Insert(bracket, record, ulong.MaxValue); }
+            storage.Insert(bracket, record, 1);
+            bracket.Commit();
+        }
+        using var stop = new CancellationTokenSource();
+        int deletes = 0;
+        storage.RecordDeleted = () => { if (++deletes == 64) { stop.Cancel(); } };
+        var writers = new HashSet<TransactionSequence> { aborted };
+
+        // Act
+        Should.Throw<OperationCanceledException>(() => coordinator.VersionStore.ScrubRecovered(writers, stop.Token));
+
+        // Assert
+        deletes.ShouldBe(64);
+        storage.HasOwnerPages(ulong.MaxValue).ShouldBeFalse();
+        storage.HasOwnerPages(1).ShouldBeTrue();
+        coordinator.VersionStore.ScrubRecovered(writers, CancellationToken.None).ShouldBe(1);
+        storage.HasOwnerPages(1).ShouldBeFalse();
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Version decoding: a present short record is corruption with its location (#1372)")]
     [InlineData(1)]
     [InlineData(15)]
@@ -679,8 +1077,10 @@ public class RecordSpaceVersionStoreTests
 
         internal StorageJournal Log => WriteAheadLog;
 
-        internal (PageId PageId, int SlotIndex) Insert(StorageTransaction transaction, ReadOnlySpan<byte> record)
-            => InsertRecord(transaction, record);
+        internal Action? RecordDeleted { get; set; }
+
+        internal (PageId PageId, int SlotIndex) Insert(StorageTransaction transaction, ReadOnlySpan<byte> record, ulong ownerId = 0)
+            => InsertRecord(transaction, ownerId, record);
 
         internal ReadOnlyMemory<byte> Read(PageId pageId, int slotIndex) => ReadRecord(pageId, slotIndex);
 
@@ -688,7 +1088,10 @@ public class RecordSpaceVersionStoreTests
             => UpdateRecord(transaction, pageId, slotIndex, record);
 
         internal void Delete(StorageTransaction transaction, PageId pageId, int slotIndex)
-            => DeleteRecord(transaction, pageId, slotIndex);
+        {
+            DeleteRecord(transaction, pageId, slotIndex);
+            RecordDeleted?.Invoke();
+        }
 
         internal ulong PackLocation(PageId pageId, int slotIndex)
             => ((ulong)(long)pageId << 16) | (ushort)slotIndex;

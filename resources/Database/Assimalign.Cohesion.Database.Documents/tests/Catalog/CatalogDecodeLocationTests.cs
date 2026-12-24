@@ -1,30 +1,83 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
-using Assimalign.Cohesion.Database.Documents.Internal;
-using Assimalign.Cohesion.Database.Documents.Storage;
-using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Transactions;
+
 using Shouldly;
 using Xunit;
+
+using Assimalign.Cohesion.Database.Documents.Internal;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 
 public sealed class CatalogDecodeLocationTests
 {
-    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Exceptions: legacy constructors retain caller messages and causes (#1470)")]
-    public void Exception_LegacyConstructors_ShouldRetainCallerContract()
+    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Exceptions: catalog failures retain codes, messages and causes (#1470)")]
+    public void Exception_CatalogFailure_ShouldRetainCodeMessageAndCause()
     {
+        // Arrange
         var cause = new InvalidOperationException("caller cause");
-        var plain = new DocumentCatalogException("caller message");
-        var wrapped = new DocumentCatalogException("caller message", cause);
+
+        // Act
+        var plain = new DocumentCatalogException("CD06105", "caller message");
+        var wrapped = new DocumentCatalogException("CD06105", "caller message", cause);
+
+        // Assert
         plain.Message.ShouldBe("caller message");
         plain.InnerException.ShouldBeNull();
-        plain.Diagnostics.ShouldBeEmpty();
+        plain.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
         wrapped.Message.ShouldBe("caller message");
         wrapped.InnerException.ShouldBeSameAs(cause);
-        wrapped.Diagnostics.ShouldBeEmpty();
+        wrapped.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
+    }
+
+    /// <summary>
+    /// Both registration scans reject a repeated physical owner before attaching the index.
+    /// </summary>
+    /// <param name="fence">Choose the format check or the catalog load.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Registration decoding: a duplicate owner identifies the second registration")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Read_DuplicateRegistration_ShouldRefuseWithCatalogCodeAsync(bool fence)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await using var engine = DocumentDatabaseEngine.Create("duplicate-registration", new());
+        var database = await engine.CreateDatabaseAsync("indexed", token);
+        await using var session = await database.CreateSessionAsync(token);
+        await session.CreateCollectionAsync("items", token);
+        await session.ExecuteAsync("CREATE INDEX rank_index ON items (rank)", cancellationToken: token);
+        byte[] registration;
+        using (var scan = database.DataStorage.GetUnitIterator(1))
+        {
+            scan.MoveNext().ShouldBeTrue();
+            registration = scan.Current.Data.ToArray();
+        }
+        (PageId PageId, int SlotIndex) duplicate;
+        using (var bracket = database.DataStorage.BeginTransaction())
+        {
+            duplicate = database.DataStorage.InsertIndexRegistration(bracket, registration);
+            bracket.Commit();
+        }
+
+        // Act
+        var failure = Should.Throw<DocumentCatalogException>(() =>
+        {
+            if (fence) { DocumentCatalog.EnsureIndexFormat(database.DataStorage); }
+            else { DocumentCatalog.Open(database.DataStorage, database.Coordinator); }
+        });
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
+        failure.PageId.ShouldBe(duplicate.PageId);
+        failure.SlotIndex.ShouldBe(duplicate.SlotIndex);
+        StorageCorruptionException.Find(failure).ShouldNotBeNull();
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Registration decoding: malformed index metadata reports page and slot (#1372)")]

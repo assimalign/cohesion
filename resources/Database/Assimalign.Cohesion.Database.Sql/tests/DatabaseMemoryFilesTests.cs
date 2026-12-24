@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// The in-memory files an engine keeps for its in-memory databases (#1272; owner decision 33 of
 /// 2026-10-06), compiled into the SQL assembly from the root's shared source: an open copies the
 /// closed files' bytes into new streams, refuses files whose storage has not closed, and an
-/// engine's disposal releases every file set. Since #1392 a file set is keyed by its database's
+/// engine's disposal releases every file set. A file set is keyed by its database's
 /// lower-case storage name and the set's name, as a database directory holds it on disk.
 /// </summary>
 public sealed class DatabaseMemoryFilesTests
@@ -114,16 +114,14 @@ public sealed class DatabaseMemoryFilesTests
         reopenedData.Dispose();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Sql] - In-memory files: a database's catalog set is never a database named for it, and a drop takes every set of the database alone (#1392)")]
-    public void Drop_DatabaseWithACatalogBesideADatabaseNamedForIt_ShouldDropOnlyThatDatabase()
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - In-memory files: a drop leaves a database with a common name prefix alone (#1392)")]
+    public void Drop_NamesWithCommonPrefix_ShouldDropOnlyTheNamedDatabase()
     {
-        // Arrange: 'sales' with a data and a catalog set, and a database literally named
-        // 'sales.catalog', whose files were the catalog of 'sales' before #1392.
+        // Arrange
         var files = new DatabaseMemoryFiles();
         files.TryCreate("sales", set, out var a, out var b, out var c).ShouldBeTrue();
-        files.TryCreate("sales", DatabaseFileNames.CatalogFileSet, out var d, out var e, out var f).ShouldBeTrue();
         bool separate = files.TryCreate("sales.catalog", set, out var g, out var h, out var i);
-        foreach (var stream in new[] { a, b, c, d, e, f, g, h, i })
+        foreach (var stream in new[] { a, b, c, g, h, i })
         {
             stream?.Dispose();
         }
@@ -135,7 +133,6 @@ public sealed class DatabaseMemoryFilesTests
         separate.ShouldBeTrue();
         dropped.ShouldBeTrue();
         files.Exists("sales", set).ShouldBeFalse();
-        files.Exists("sales", DatabaseFileNames.CatalogFileSet).ShouldBeFalse();
         files.Exists("sales.catalog", set).ShouldBeTrue();
         files.Names.ShouldBe(["sales.catalog"]);
         files.Drop("sales").ShouldBeFalse();

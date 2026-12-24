@@ -7,6 +7,7 @@ using Shouldly;
 using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Language;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
@@ -464,8 +465,8 @@ public sealed class GqlProfileExecutionTests
                 await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
                 var database = await engine.CreateDatabaseAsync("audit", token);
                 await using var session = await database.CreateSessionAsync(token);
-                await GraphSchema.Open(database, session).SaveLabelAsync(new(_personLabelId, "Person"), token);
-                await GraphSchema.Open(database, session).SaveLabelAsync(new(_robotLabelId, "Robot"), token);
+                await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new(_personLabelId, "Person"), context, token), token);
+                await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new(_robotLabelId, "Robot"), context, token), token);
                 await session.ExecuteAsync(seed, cancellationToken: token);
 
                 await ExecuteAndVerifyAsync(session, executionCase, clause, token);
@@ -480,22 +481,19 @@ public sealed class GqlProfileExecutionTests
         await using var engine = GraphDatabaseEngine.Create("schema-corpus", new());
         var database = await engine.CreateDatabaseAsync("audit");
         await using var session = await database.CreateSessionAsync();
-        var schema = GraphSchema.Open(database, session);
-        await schema.SaveLabelAsync(new(_personLabelId, "Person"));
-        await schema.CreateConstraintAsync(new(_personLabelId, "age_type", "age", Types.DatabaseType.Int64));
-        await schema.CreateConstraintAsync(new(_personLabelId, "age_exists", "age"));
+        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new(_personLabelId, "Person"), context));
+        await GraphStatements.RunAsync(session, "CREATE CONSTRAINT age_type FOR (n:Person) REQUIRE n.age IS :: INT64");
+        await GraphStatements.RunAsync(session, "CREATE CONSTRAINT age_exists FOR (n:Person) REQUIRE n.age IS NOT NULL");
         var corpus = new ExecutionCase[]
         {
             new("SHOW PROPERTY KEYS", [["audit", "LABEL", _personLabelId, "Person", "age", "Int64", true]]),
             new("SHOW OBJECT OWNERSHIP", [
-                ["audit", "LABEL", _personLabelId, "Person", "LABEL", "Person", "Adhoc", null],
-                ["audit", "LABEL", _personLabelId, "Person", "PROPERTY KEY", "age", "Adhoc", null],
                 ["audit", "LABEL", _personLabelId, "Person", "CONSTRAINT", "age_exists", "Adhoc", null],
                 ["audit", "LABEL", _personLabelId, "Person", "CONSTRAINT", "age_type", "Adhoc", null]]),
         };
         // Act / Assert
         foreach (var item in corpus) { await ExecuteAndVerifyAsync(session, item, GqlClauses.Show, CancellationToken.None); }
-        await schema.DropConstraintAsync("age_exists");
+        await GraphStatements.RunAsync(session, "DROP CONSTRAINT age_exists");
         await ExecuteAndVerifyAsync(session, new("SHOW PROPERTY KEYS",
             [["audit", "LABEL", _personLabelId, "Person", "age", "Int64", false]]), GqlClauses.Show, CancellationToken.None);
     }

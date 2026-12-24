@@ -11,7 +11,7 @@ internal static class IndexBuildLoop
 {
     internal const int ChunkSize = 64;
 
-    // The model supplies durable apply and checkpoint admission, retaining its writer
+    // The model supplies the apply and checkpoint admission, retaining its writer
     // reservation throughout. Publication happens once, after every chunk succeeds.
     // Source-owned memory is charged before retaining a row in the bounded array.
     internal static async ValueTask RunAsync<T>(IEnumerable<T> source,

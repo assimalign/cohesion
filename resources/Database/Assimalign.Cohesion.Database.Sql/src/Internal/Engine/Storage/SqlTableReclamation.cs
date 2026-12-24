@@ -5,16 +5,18 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Transactions;
 
-using Assimalign.Cohesion.Database.Sql.Storage;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>Retires unreachable owner chains in durable, bounded storage brackets.</summary>
+/// <summary>
+/// Retires unreachable owner chains in bounded storage brackets.
+/// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlTableReclamation")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlTableReclamation.DebugView))]
 internal sealed class SqlTableReclamation
 {
     internal const int BatchSize = 32;
+    private const int bracketsPerPass = 64;
     private readonly SqlDatabase _database;
     private readonly object _readersLock = new();
     private readonly object _runLock = new();
@@ -23,6 +25,7 @@ internal sealed class SqlTableReclamation
     private readonly Dictionary<ulong, Pending> _pending = new();
     private readonly CancellationTokenSource _stop = new();
     private long _epoch;
+    private long _lastBracketEpoch = -1;
     private long _reclaimedPages;
     private int _discover = 1;
     private int _pendingCount;
@@ -63,7 +66,7 @@ internal sealed class SqlTableReclamation
     // Tests wait for an in-flight discovery pin to roll back and capture while
     // still excluding the next discovery. Waiting for HasWork alone leaves a
     // gap before enumeration and can wait forever behind a leaked builder.
-    // Call without a data apply gate or catalog monitor: reclamation holds this
+    // Release the data gate, _writer and _sync first. Reclamation holds this
     // run lock while waiting for the data gate and later accesses the catalog.
     // The snapshot excludes reclamation pins, not other background/application work.
     internal IReadOnlyList<TransactionContext> CaptureOpenContextsForTesting(Action? waiting = null)
@@ -121,9 +124,17 @@ internal sealed class SqlTableReclamation
                     catch { Volatile.Write(ref _discover, 1); throw; }
                 }
 
-                foreach (var pending in _pending.Values.ToArray())
+                // Dictionary slots are reused as owners finish. Resume in discovery
+                // order so newly discovered owners cannot jump ahead of waiting ones.
+                var owners = _pending.Values.ToArray();
+                Array.Sort(owners, static (left, right) => left.Epoch.CompareTo(right.Epoch));
+                int start = 0;
+                while (start < owners.Length && owners[start].Epoch <= _lastBracketEpoch) { ++start; }
+                int brackets = 0;
+                for (int i = 0; i < owners.Length && brackets < bracketsPerPass; ++i)
                 {
                     token.ThrowIfCancellationRequested();
+                    var pending = owners[(start + i) % owners.Length];
                     // A prepared TRUNCATE owner can become live atomically with removal of
                     // its intent, then later retire with a NEW intent for that same identity.
                     // Recheck the incarnation after the pins clear, before touching pages;
@@ -160,7 +171,7 @@ internal sealed class SqlTableReclamation
                     // table or row lock is acquired or awaited inside this interlock.
                     // These identities can never acquire new writers or be reused by CREATE.
                     using (TransactionCheckpointInterlock.ForStorage(_database.DataStorage)
-                        .Enter("SqlTableReclamation", unchecked((long)pending.ObjectId), token, waitForAdmission: false))
+                        .EnterIndependent("SqlTableReclamation", unchecked((long)pending.ObjectId), token, waitForAdmission: false))
                     {
                         // Admission may have waited behind a writer that crossed the trigger.
                         // Disposal services a size-due checkpoint before the next admission.
@@ -171,6 +182,9 @@ internal sealed class SqlTableReclamation
                             return;
                         }
                         using var bracket = _database.DataStorage.BeginTransaction("SqlTableReclamation", unchecked((long)pending.ObjectId));
+                        // Even a batch that rolls back gives the next owner its turn.
+                        _lastBracketEpoch = pending.Epoch;
+                        ++brackets;
                         reclaimed = _database.DataStorage.FreeOwnerPages(bracket, pending.ObjectId, BatchSize);
                         BeforeBatchCommit?.Invoke(pending.ObjectId, token);
                         token.ThrowIfCancellationRequested();
@@ -181,9 +195,11 @@ internal sealed class SqlTableReclamation
                             Interlocked.Add(ref _reclaimedPages, reclaimed);
                         }
                     }
-                    // Statements can join the durability group after gate release. Only
-                    // intent removal requires the reclaimed pages to be durable.
-                    _database.DataStorage.EnsureCommitDurable(commitLsn);
+                    // Pace large owners outside the gate so successive batches
+                    // leave other writers a turn. Short batches only keep the limit on
+                    // unsynced journal bytes. Journal order protects the frees.
+                    if (reclaimed == BatchSize) { _database.DataStorage.EnsureCommitDurable(commitLsn); }
+                    else { _database.DataStorage.ConfirmPendingCommits(); }
                     // The crossing append can wake a checkpoint while this bracket is
                     // still active. Retry after it closes. Due persists until checkpoint,
                     // so the next bracket check yields: exactly one retry wake per cycle.
@@ -198,8 +214,8 @@ internal sealed class SqlTableReclamation
                     if (reclaimed < BatchSize && !_database.DataStorage.HasOwnerPages(pending.ObjectId) &&
                         _database.DataStorage.GetOwnerIndexPageCount(pending.ObjectId) == 0)
                     {
-                        // Data durability precedes intent removal. A crash in between just
-                        // visits the remaining owner directory again; freed pages have no owner.
+                        // The journal orders intent removal after the last batch. A crash
+                        // between them leaves an empty owner directory to visit again.
                         token.ThrowIfCancellationRequested();
                         _database.Catalog.CompleteTableReclamationAsync(pending.ObjectId, pending.Intent, token).GetAwaiter().GetResult();
                         _pending.Remove(pending.ObjectId);
@@ -215,8 +231,8 @@ internal sealed class SqlTableReclamation
 
     private void Discover(CancellationToken cancellationToken)
     {
-        // The catalog copies committed identities under its publication lock. Discovery
-        // never reads mutable slotted pages, and no catalog lock covers fencing or data I/O.
+        // The catalog copies committed identities under its image monitor. Discovery
+        // releases that monitor before fencing or data I/O.
         foreach (var (objectId, intent) in _database.Catalog.CaptureTableReclamations())
         {
             cancellationToken.ThrowIfCancellationRequested();

@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Assimalign.Cohesion.Database.Documents.Language;
-using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Types;
 
+using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents;
 
@@ -49,9 +50,12 @@ public sealed class DocumentQueryRequest : DatabaseRequest
     /// <exception cref="ArgumentException">The statement text is empty.</exception>
     /// <exception cref="DatabaseParseException">The statement has an error diagnostic.</exception>
     public static DocumentQueryRequest FromOql(string oql, IReadOnlyDictionary<string, object?>? parameters = null)
+        => FromOql(null, oql, parameters);
+
+    internal static DocumentQueryRequest FromOql(QueryParserOptions? options, string oql, IReadOnlyDictionary<string, object?>? parameters)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(oql);
-        var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true).Parse(oql);
+        var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true, options).Parse(oql);
         var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         if (error is not null)
         {

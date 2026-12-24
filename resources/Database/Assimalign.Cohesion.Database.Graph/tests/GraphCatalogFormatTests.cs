@@ -7,8 +7,8 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Graph.Storage;
 using Assimalign.Cohesion.Database.Graph.Internal;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -29,7 +29,7 @@ public sealed class GraphCatalogFormatTests
 
         // Assert: the recovered read-only gate refuses before physical redo (#1744).
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
-        failure.Message.ShouldContain("supports only format 9", Case.Sensitive);
+        failure.Message.ShouldContain("supports only format 12", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Catalog format: uncheckpointed v3 refusal names the database")]
@@ -58,7 +58,7 @@ public sealed class GraphCatalogFormatTests
         var failure = await RefuseUncheckpointedCatalogAsync(kind, 4);
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
-        failure.Message.ShouldContain("supports only format 9", Case.Sensitive);
+        failure.Message.ShouldContain("supports only format 12", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Catalog format: every v5 record kind refuses from WAL without writes (#1806)")]
@@ -70,7 +70,7 @@ public sealed class GraphCatalogFormatTests
         var failure = await RefuseUncheckpointedCatalogAsync(kind, 5);
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
-        failure.Message.ShouldContain("supports only format 9", Case.Sensitive);
+        failure.Message.ShouldContain("supports only format 12", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Refuse catalog format six in recovered records without writing")]
@@ -119,7 +119,7 @@ public sealed class GraphCatalogFormatTests
                 {
                     0 => new(label: new(id, "N")),
                     1 => new(relationshipType: new(id, "T")),
-                    2 => new(property: new(id, "p", DatabaseType.Int64, true)),
+                    2 => new(property: new(id, "p")),
                     3 => new(index: new(id, "index", "p")),
                     4 => new(constraint: new(id, "typed", "p", DatabaseType.Int64)),
                     5 => new(graphType: GraphTypeDeclaration.Create()),
@@ -171,19 +171,22 @@ public sealed class GraphCatalogFormatTests
     [InlineData(6)]
     [InlineData(7)]
     [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(10)]
+    [InlineData(11)]
     public Task OpenDatabaseAsync_UnsupportedCatalogVersion_ShouldRefuseWithoutWritingAsync(byte version)
         => RefuseCleanImageAsync(version);
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Opening a damaged vector index definition preserves every file")]
     [InlineData(5)] [InlineData(1)]
     public Task OpenDatabaseAsync_InvalidVectorDefinition_ShouldRefuseWithoutWritingAsync(int fromEnd)
-        => RefuseCleanImageAsync(9, fromEnd);
+        => RefuseCleanImageAsync(12, fromEnd);
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Corrupt point element kind or extent refuses before writing")]
     [InlineData(33)] [InlineData(32)] [InlineData(24)] [InlineData(16)] [InlineData(8)]
     [InlineData(32, true)] [InlineData(24, true)] [InlineData(16, true)] [InlineData(8, true)]
     public Task OpenDatabaseAsync_InvalidPointDefinition_ShouldPreserveFiles(int offset, bool reversed = false)
-        => RefuseCleanImageAsync(9, offset, reversed);
+        => RefuseCleanImageAsync(12, offset, reversed);
 
     private static async Task RefuseCleanImageAsync(byte version, int fieldOffset = 0, bool reversed = false)
     {
@@ -210,7 +213,7 @@ public sealed class GraphCatalogFormatTests
                 while (fieldOffset != 0 && records.Current.Data.Span[16] != 4);
                 var record = records.Current;
                 byte[] bytes = record.Data.ToArray();
-                bytes[17].ShouldBe((byte)9);
+                bytes[17].ShouldBe((byte)12);
                 bytes[17] = version;
                 if (fieldOffset == 33) { bytes[^33] = 255; }
                 else if (fieldOffset >= 8)
@@ -233,7 +236,7 @@ public sealed class GraphCatalogFormatTests
             failure.Diagnostics.Select(d => d.Code).ShouldBe(codes);
             reopened.FailedOpens.ShouldHaveSingleItem().FailureCode.ShouldBe(codes[0]);
             reopened.FailedOpens[0].ExceptionType.ShouldBe(failure.GetType().Name);
-            if (fieldOffset == 0) { failure.Message.ShouldContain("supports only format 9", Case.Sensitive); }
+            if (fieldOffset == 0) { failure.Message.ShouldContain("supports only format 12", Case.Sensitive); }
             reopened.TryGetDatabase("graph", out _).ShouldBeFalse();
             await reopened.DisposeAsync();
             Directory.GetFiles(directory).Order().ShouldBe(before.Keys.Order());

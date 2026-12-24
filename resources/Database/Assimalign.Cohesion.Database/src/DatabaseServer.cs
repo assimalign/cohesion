@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.Tracing;
+using System.Globalization;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
@@ -95,6 +96,8 @@ public abstract class DatabaseServer : IAsyncDisposable
     /// </summary>
     /// <param name="cancellationToken">Cancellation token for the start.</param>
     /// <returns>A task that completes once the server is accepting.</returns>
+    /// <exception cref="DatabaseException">The listener needs an explicit authenticator (CK07103)
+    /// or reports only a file handle after binding (CK07105).</exception>
     /// <exception cref="ObjectDisposedException">The server was stopped, or a start of it failed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the start began.</exception>
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -189,10 +192,23 @@ public abstract class DatabaseServer : IAsyncDisposable
     /// and before starting the accept loop.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="endPoint"/> is null.</exception>
+    /// <exception cref="DatabaseException">The listener still reports a file handle after binding (CK07105).</exception>
     /// <exception cref="InvalidOperationException">The bound address was already recorded.</exception>
     protected void SetEndPoint(EndPoint endPoint)
     {
         ArgumentNullException.ThrowIfNull(endPoint);
+        if (endPoint is FileHandleEndPoint)
+        {
+            string model = _engine.Model switch
+            {
+                EngineModel.Sql => "SQL",
+                EngineModel.Document => "Documents",
+                _ => _engine.Model.ToString(),
+            };
+            throw DatabaseException.CreateRootFailure("CK07105",
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerSocketAddressUnknown, model, _engine.Name));
+        }
+
         if (Interlocked.CompareExchange(ref _endPoint, endPoint, null) is not null)
         {
             throw new InvalidOperationException(ErrorMessages.ServerEndPointAlreadySet);

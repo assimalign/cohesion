@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
 
@@ -172,7 +173,8 @@ public sealed class GqlQuantifiedPathTests
         ];
         var expected = new List<string[]>();
         foreach (string source in sources) { expected.Add(await PathKeys(session, source)); }
-        await GraphSchema.Open(database, session).CreateIndexAsync("V", "by_name", "name");
+        await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:V) ON (n.name)");
+
         // Act / Assert
         for (int i = 0; i < sources.Length; i++)
         {

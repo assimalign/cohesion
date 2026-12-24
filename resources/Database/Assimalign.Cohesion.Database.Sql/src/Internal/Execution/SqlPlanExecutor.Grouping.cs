@@ -15,17 +15,14 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    private SqlProjection[] GroupOutput(SqlGroupPlan plan, int start)
+    private static SqlProjection[] GroupOutput(SqlGroupPlan plan, int start)
     {
-        // Correlated ordering reads slots already evaluated in the group. Keep
-        // the terminal destination when replacing expressions with those slots.
-        var output = plan.Projections.Select((projection, i) => projection with
+        // Correlated ordering reads slots already evaluated in the group.
+        return plan.Projections.Select((projection, i) => projection with
         {
             Value = new SqlBoundSlot(start + i),
             ColumnOrdinal = null,
         }).ToArray();
-        if (IsInsertOutput(plan.Projections)) { _metrics!.Spill!.Insert!.Output = output; }
-        return output;
     }
 
     private Task<DatabaseResult> ExecuteGroupAsync(SqlGroupPlan plan, SqlStatementContext statement,
@@ -200,7 +197,8 @@ internal sealed partial class SqlPlanExecutor
             bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
             using var collected = new SqlRowCollector(plan.OrderBy, _subqueryValues,
-                plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset, cancellationToken, statement.Metrics, OutputBudget(plan.Projections, plan.OrderBy, plan.IsDistinct));
+                plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset,
+                cancellationToken, statement.Metrics, SelectBufferBudget);
             Collation[]? projectionCollations = null;
             foreach (var (key, states) in groups)
             {
@@ -418,7 +416,8 @@ internal sealed partial class SqlPlanExecutor
                 bool deferredSequence = sequenceOrdering is not null && plan.OrderBy.Count > 0 && !OrderingUsesSequence(plan.Projections, sequenceOrdering);
                 bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
                 using var collected = new SqlRowCollector(plan.OrderBy, _subqueryValues,
-                    plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset, cancellationToken, statement.Metrics, OutputBudget(plan.Projections, plan.OrderBy, plan.IsDistinct));
+                    plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset,
+                    cancellationToken, statement.Metrics, SelectBufferBudget);
                 Collation[]? projectionCollations = null;
                 foreach (var (key, states) in groups)
                 {

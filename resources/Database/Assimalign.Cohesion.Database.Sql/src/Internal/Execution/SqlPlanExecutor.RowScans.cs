@@ -176,6 +176,6 @@ internal sealed partial class SqlPlanExecutor
             work.Candidates += count;
             statement.Metrics.Analysis(source.Bindings[0])!.Candidates += count;
         }
-        return FinishOutput(group.Projections, ApplyRowWindow([[count]], group.Limit, group.Offset));
+        return MaterializeProjected(group.Projections, ApplyRowWindow([[count]], group.Limit, group.Offset));
     }
 }
