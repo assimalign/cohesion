@@ -39,6 +39,11 @@ public sealed partial class DatabaseContractTests
         await session.ExecuteAsync("INSERT INTO items VALUES (7)");
     }
 
+    private static async Task WriteUnfinishedAsync(SqlDatabase database, SqlDatabaseSession session, int number)
+    {
+        await session.ExecuteAsync($"INSERT INTO items VALUES ({number})");
+    }
+
     private static async Task<int> ReadDataAsync(SqlDatabase database)
     {
         await using var session = await database.CreateSessionAsync();

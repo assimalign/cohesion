@@ -46,12 +46,9 @@ Language stack backstops use SQL `CS05004`, Graph `CG05008` and Documents `CD050
 Each refuses the statement while keeping the session usable, including over TCP; none ends
 the process. The per-model rows below describe the guarded stages.
 
-Process-crash test reopening (#1713) changes no error identity or engine behavior. An underlying
-sharing/lock violation (Windows HRESULT 0x80070020/0x80070021, or EWOULDBLOCK/EAGAIN errno
-11 on Linux and 35 on macOS) still fails open with Blob CB06005,
-Documents CD06104 or Graph CG06006, retaining the I/O cause. Only the test harness retries those
-causes; unrelated errors propagate immediately. Its 30-second timeout names the file and last
-error and has no production diagnostic code.
+A sharing or lock conflict during open gives `CK06008` with the I/O error as its cause.
+Only the process-crash test harness retries these conflicts (#1713). Other failures propagate
+immediately. The 30-second test timeout names the file and last error.
 
 ## Kernel
 
@@ -71,6 +68,7 @@ error and has no production diagnostic code.
 | CK06003 | Record or page corruption |
 | CK06006 | Write admission paused for a pending journal checkpoint (Degraded health) |
 | CK06007 | Unix root grants group write or access to others; a named foreign entry, failed directory inspection or failed mode change prevents automatic tightening |
+| CK06008 | Another engine or process is using or creating the database. Close it there and retry. |
 | CK06101 | A registered index root has an unsupported physical format |
 | CK06102 | An attached index reaches damaged metadata or node data |
 | CK06103 | Full-text prefix expansion exceeded its term or dictionary visit limit |
@@ -749,6 +747,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK06004 | Database path lookup failed, directory unsafe, or exclusive access for automatic restart unproven. SQL and KeyValuePair also report this for sidecar bytes or foreign entries without a data file. An empty directory or only empty sidecars gives CS03401 or CV06106 respectively. | — |
 | CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
+| CK06008 | Another engine or process is using or creating the database. Close it there and retry. | — |
 | CK07003 | Session operations overlap | — |
 | CK07004 | Session is closed | — |
 | CK07005 | SQL export has invalid request parameters, response ordering, payload size or terminal counters | — |

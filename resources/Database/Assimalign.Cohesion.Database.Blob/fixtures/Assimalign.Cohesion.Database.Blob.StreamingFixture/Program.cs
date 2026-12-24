@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Blob;
+using Assimalign.Cohesion.Database.Tests;
 
 namespace Assimalign.Cohesion.Database.Blob.StreamingFixture;
 
@@ -96,7 +97,9 @@ internal static class Program
             Directory.CreateDirectory(recoveryDirectory);
             foreach (string file in new[] { "blob.dat", "blob.log", "blob.bak" })
             {
-                File.Copy(Path.Combine(sourceDirectory, file), Path.Combine(recoveryDirectory, file));
+                using var input = HeldFile.Open(Path.Combine(sourceDirectory, file));
+                using var output = new FileStream(Path.Combine(recoveryDirectory, file), FileMode.CreateNew, FileAccess.Write);
+                await input.CopyToAsync(output, token);
             }
         }
 

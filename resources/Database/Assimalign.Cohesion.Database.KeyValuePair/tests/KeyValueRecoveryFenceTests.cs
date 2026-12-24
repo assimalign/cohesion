@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
@@ -124,8 +125,8 @@ public sealed class KeyValueRecoveryFenceTests
                 storage.Journal.CanRead.ShouldBeTrue();
                 storage.Backup.CanRead.ShouldBeTrue();
 
-                // The engine still has a write handle. Share it while inspecting the file on Windows.
-                using var input = File.Open(journal, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                // The engine still holds the file for writing.
+                using var input = HeldFile.Open(journal);
                 var retained = new byte[checked((int)input.Length)];
                 await input.ReadExactlyAsync(retained, token);
                 retained.AsSpan().StartsWith(evidence).ShouldBeTrue();
@@ -300,7 +301,7 @@ public sealed class KeyValueRecoveryFenceTests
         var destination = Directory.CreateDirectory(Path.Combine(root, "kv"));
         foreach (string path in Directory.GetFiles(Path.Combine(source, "kv")))
         {
-            using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var input = HeldFile.Open(path);
             using var output = File.Create(Path.Combine(destination.FullName, Path.GetFileName(path)));
             await input.CopyToAsync(output, token);
         }

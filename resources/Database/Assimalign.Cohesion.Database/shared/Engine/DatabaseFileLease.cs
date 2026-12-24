@@ -86,23 +86,16 @@ internal sealed class DatabaseFileLease
         }
     }
 
-    // Only a busy check can ignore unrelated entries. Cleanup always inspects the entire directory.
-    internal static void CheckBusy(string name, string directory, Func<string, bool> belongsToDatabase)
-        => Inspect(name, directory, belongsToDatabase, static _ => { });
-
-    internal static void WithFiles(string name, string directory, Action<DatabaseFileLease> action)
-        => Inspect(name, directory, null, action);
-
     // The same refusals for links and other entries as WithFiles, with no file opened.
     internal static void WithListing(string name, string directory, Action<DatabaseFileLease> action)
-        => action(new DatabaseFileLease(name, ListFiles(name, directory, null), null));
+        => action(new DatabaseFileLease(name, ListFiles(name, directory), null));
 
-    private static void Inspect(string name, string directory, Func<string, bool>? include, Action<DatabaseFileLease> action)
+    internal static void WithFiles(string name, string directory, Action<DatabaseFileLease> action)
     {
         var held = new Dictionary<string, FileStream>(StringComparer.Ordinal);
         try
         {
-            var files = ListFiles(name, directory, include);
+            var files = ListFiles(name, directory);
             foreach (var (key, file) in files)
             {
                 var handle = Open(name, file.FullName);
@@ -113,14 +106,14 @@ internal sealed class DatabaseFileLease
                     // even the effective locks before reading the unprotected directory.
                     foreach (var stream in held.Values) { stream.Dispose(); }
                     held.Clear();
-                    action(new DatabaseFileLease(name, ListFiles(name, directory, include), null));
+                    action(new DatabaseFileLease(name, ListFiles(name, directory), null));
                     return;
                 }
             }
 
             // Check entries a second time with all handles held. The restart predicates
             // read lengths and creation evidence from these handles up to the last unlink.
-            files = ListFiles(name, directory, include);
+            files = ListFiles(name, directory);
             if (files.Count != held.Count) { throw Busy(name); }
             foreach (string key in files.Keys)
             {
@@ -142,20 +135,14 @@ internal sealed class DatabaseFileLease
     internal static bool IsLink(FileSystemInfo entry)
         => (entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.LinkTarget is not null;
 
-    private static Dictionary<string, FileInfo> ListFiles(string name, string directory, Func<string, bool>? include)
+    private static Dictionary<string, FileInfo> ListFiles(string name, string directory)
     {
         var folder = new DirectoryInfo(directory);
-        // Only the busy check of a complete database follows its directory and sidecars.
-        // Opening the path below then takes the lock on the same target as the engine.
-        if (include is null && IsLink(folder)) { throw UnsafeDirectory(name); }
+        if (IsLink(folder)) { throw UnsafeDirectory(name); }
         var files = new Dictionary<string, FileInfo>(StringComparer.Ordinal);
         foreach (var entry in folder.EnumerateFileSystemInfos())
         {
-            if (include is not null && !include(entry.Name)) { continue; }
-            if (entry is not FileInfo file || IsLink(file) && (include is null || file.Extension is not (".log" or ".bak")))
-            {
-                throw UnsafeDirectory(name);
-            }
+            if (entry is not FileInfo file || IsLink(file)) { throw UnsafeDirectory(name); }
             files.Add(entry.Name, file);
         }
         return files;
@@ -184,10 +171,10 @@ internal sealed class DatabaseFileLease
     private static bool LockIsEffective(string path)
     {
         if (OperatingSystem.IsWindows()) { return true; }
-        // Probe with an engine's access and sharing. On NFS, SMB and CIFS .NET
-        // can lock an exclusive handle while leaving this engine handle unlocked.
-        try { using var probe = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read); }
-        catch (IOException error) when (error.HResult is 11 or 35) { return true; }
+        // A file system or runtime setting can disable locking. Verify that the
+        // lease actually excludes an engine handle before trusting it for restart.
+        try { using var probe = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, DatabaseFiles.WriterShare); }
+        catch (IOException error) when (IsSharingConflict(error)) { return true; }
         return false;
     }
 

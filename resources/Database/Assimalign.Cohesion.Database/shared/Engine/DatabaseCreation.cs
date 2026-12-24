@@ -13,8 +13,6 @@ namespace Assimalign.Cohesion.Database;
 
 internal static class DatabaseCreation
 {
-    // An ordinary open of a complete database keeps the model's existing sharing policy.
-    // Provisioning a declaration also checks for a live creator before opening the files.
     internal static void CheckFiles(string name, string directory, string set, bool create, bool declared,
         long unfinishedGeneration, Func<string, bool, DatabaseException> refuse, bool reportMissingPrimary = false)
     {
@@ -31,15 +29,7 @@ internal static class DatabaseCreation
                 (!journal.Exists || journal.Length == 0) && (!backup.Exists || backup.Length == 0) &&
                 LooksEmpty(name, data.FullName, unfinishedGeneration);
             bool established = regular && data.Length >= 2L * Page.Size && !mayRestart;
-            if (established && journal.Exists && backup.Exists)
-            {
-                if (declared)
-                {
-                    var primary = DatabaseFileNames.GetFiles(string.Empty, set);
-                    DatabaseFileLease.CheckBusy(name, directory, key => BelongsTo(key, primary));
-                }
-                return;
-            }
+            if (established && journal.Exists && backup.Exists) { return; }
 
             InspectFiles(name, directory, set, create, declared, unfinishedGeneration, refuse, reportMissingPrimary,
                 mayRestart, listingOnly: !declared && established);

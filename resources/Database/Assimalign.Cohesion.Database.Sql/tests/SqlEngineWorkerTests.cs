@@ -53,7 +53,7 @@ public sealed class SqlEngineWorkerTests : IDisposable
 
     private static long GetFileLength(string path)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var stream = HeldFile.Open(path);
         return stream.Length;
     }
 

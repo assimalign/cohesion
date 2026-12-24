@@ -37,6 +37,13 @@ public sealed partial class DatabaseContractTests
         stream.WriteByte(7);
     }
 
+    private static async Task WriteUnfinishedAsync(BlobDatabase database, BlobDatabaseSession session, int number)
+    {
+        var container = await session.GetContainerAsync("items");
+        await using var stream = await container.OpenWriteAsync($"pending-{number}");
+        stream.WriteByte((byte)number);
+    }
+
     private static async Task<int> ReadDataAsync(BlobDatabase database)
     {
         await using var session = await database.CreateSessionAsync();

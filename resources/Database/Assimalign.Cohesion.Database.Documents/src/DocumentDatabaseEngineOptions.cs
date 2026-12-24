@@ -190,6 +190,8 @@ public sealed class DocumentDatabaseEngineOptions
     /// <remarks>
     /// When a root is provided, each database's files live in a directory of its own under it.
     /// When it is null, the databases are held in memory.
+    /// While this engine has a database open on disk, another engine or process that tries
+    /// to open it gets CK06008. The claim ends when the database closes or the process exits.
     /// </remarks>
     public FileSystemPath? RootPath { get; set; }
 

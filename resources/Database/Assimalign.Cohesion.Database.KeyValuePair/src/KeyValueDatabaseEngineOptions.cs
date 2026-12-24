@@ -172,6 +172,8 @@ public sealed class KeyValueDatabaseEngineOptions
     /// When <see cref="StorageStrategy"/> is null and <see cref="RootPath"/> is provided,
     /// a file-based strategy is used automatically. When both are null, an in-memory
     /// strategy is used.
+    /// While this engine has a database open on disk, another engine or process that tries
+    /// to open it gets CK06008. The claim ends when the database closes or the process exits.
     /// </remarks>
     public FileSystemPath? RootPath { get; set; }
 

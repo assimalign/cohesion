@@ -1141,7 +1141,7 @@ open after fixture termination (#1713). Only native sharing/lock failures (0x800
 or EWOULDBLOCK/EAGAIN errno 11 on Linux and 35 on macOS),
 including coded storage wrappers, retry. A successful open decides readiness; 25 ms pacing and
 a 30-second hang guard bound the wait and name the file and last error on timeout. The engine
-returns CG06006 immediately for a sharing violation.
+returns `CK06008` immediately for a sharing violation.
 
 An autocommit statement whose commit succeeded reports success even if releasing its
 ReadCommitted snapshot pin fails during disposal (an OutOfMemoryException still propagates).
@@ -1172,9 +1172,10 @@ reports the same storage failure and open raises `DatabaseOfflineException` with
 This holds whether or not a commit record was written.
 
 `CG06006` also covers malformed catalog records and I/O failures inside catalog or
-index-registration wrappers. When construction fails, the engine takes any acquired
-storage offline before disposing it so cleanup cannot checkpoint an unfinished creation
-or partial recovery.
+index-registration wrappers.
+Any failure during construction takes the acquired storage offline before disposal.
+This preserves the journal without checkpointing an unfinished creation or partial recovery.
+If taking the storage offline fails, the engine leaves it open.
 
 ## Storage corruption (#1160)
 
@@ -1417,8 +1418,8 @@ With surviving sidecar bytes and no data file, finish a known drop or preserve a
 files and restore the complete set from backup. A clean-close journal beside a
 truncated header also requires preservation.
 
-See [file ownership during creation and drop](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
-for busy checks, unrelated entries and the behavior when exclusive locks are unavailable.
+See [file ownership](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership)
+for open conflicts, unrelated entries and the behavior when exclusive locks are unavailable.
 
 A partial final data page proceeds through WAL recovery. Recovery may leave an uncommitted extension torn
 at the tail; storage ignores that tail and overwrites it at the next allocation, preserving all

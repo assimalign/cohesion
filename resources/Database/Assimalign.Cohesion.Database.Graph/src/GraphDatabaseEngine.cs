@@ -676,14 +676,11 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
             }
             catch (Exception failure)
             {
-                // Closing an online storage can checkpoint a partial initialization.
-                // If fencing fails, leave the storage undisposed.
-                if (storage is { IsOffline: false })
+                if (storage is not null)
                 {
-                    storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted,
+                    DatabaseFiles.CloseAfterFailure(storage,
                         string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseInitializationInterrupted, name), failure);
                 }
-                storage?.Dispose();
                 throw;
             }
             finally { RebuildSnapshot(); }
@@ -711,11 +708,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
             }
             else
             {
-                var mode = create ? FileMode.CreateNew : FileMode.Open;
-                var files = DatabaseFileNames.GetFiles(directory, DataFileSet);
-                data = readOnly ? new StorageStream(new FileStream(files.Data, FileMode.Open, FileAccess.Read, FileShare.Read)) : StorageStream.FromFile(files.Data, mode, FileShare.Read);
-                journal = readOnly ? new StorageStream(new FileStream(files.Journal, FileMode.Open, FileAccess.Read, FileShare.Read)) : StorageStream.FromFile(files.Journal, create ? FileMode.CreateNew : FileMode.Open, FileShare.Read);
-                backup = readOnly ? new StorageStream(new FileStream(files.Backup, FileMode.Open, FileAccess.Read, FileShare.Read)) : StorageStream.FromFile(files.Backup, create ? FileMode.CreateNew : FileMode.Open, FileShare.Read);
+                DatabaseFiles.Open(name, directory, DataFileSet, create, readOnly, out data, out journal, out backup);
             }
 
             return create ? GraphStorage.Create(data!, journal!, backup!, name, durability) : GraphStorage.Open(data!, journal!, backup!, checkpointOnOpen: false, readOnly ? null : durability);

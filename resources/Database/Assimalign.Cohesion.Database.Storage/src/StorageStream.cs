@@ -266,11 +266,16 @@ public sealed class StorageStream : Stream, IFileSystemFileHandle
         return new StorageStream(StorageFileSystem.OpenHandle(path, null, FileShare.None));
     }
 
-    /// <summary>Opens physical storage with an explicit creation and sharing policy.</summary>
+    /// <summary>
+    /// Opens physical storage with an explicit creation and sharing policy.
+    /// </summary>
     /// <param name="path">The file path.</param>
     /// <param name="mode">Open, OpenOrCreate, Create, or CreateNew.</param>
     /// <param name="share">Access permitted to other handles.</param>
     /// <returns>A storage stream retaining the physical handle's durability contract.</returns>
+    /// <remarks>
+    /// On Unix every sharing mode except <see cref="FileShare.None"/> allows another writer.
+    /// </remarks>
     public static StorageStream FromFile(string path, FileMode mode, FileShare share)
         => new(StorageFileSystem.OpenHandle(path, null, share, mode));
 

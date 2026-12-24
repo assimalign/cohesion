@@ -38,6 +38,11 @@ public sealed partial class DatabaseContractTests
         await session.ExecuteAsync("INSERT (:N {k:7})");
     }
 
+    private static async Task WriteUnfinishedAsync(GraphDatabase database, GraphDatabaseSession session, int number)
+    {
+        await session.ExecuteAsync($"INSERT (:N {{k:{number}}})");
+    }
+
     private static async Task<int> ReadDataAsync(GraphDatabase database)
     {
         await using var session = await database.CreateSessionAsync();

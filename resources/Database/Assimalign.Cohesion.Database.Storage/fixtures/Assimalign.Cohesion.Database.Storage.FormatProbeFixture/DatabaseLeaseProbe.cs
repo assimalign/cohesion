@@ -16,7 +16,6 @@ internal static class DatabaseLeaseProbe
 {
     private const string noLocks = "Database 'sales' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync, then create the database again with CreateDatabaseAsync.";
 
-    // The parent holds the data file exclusively throughout this process.
     internal static async Task OpenAsync(string root, string model, bool declare)
     {
         DatabaseEngine? engine = null;
@@ -24,6 +23,7 @@ internal static class DatabaseLeaseProbe
         {
             engine = await BuildAsync(root, model, declare);
             if (!declare) { await engine.OpenDatabaseAsync("sales"); }
+            Console.WriteLine("OPENED");
         }
         catch (DatabaseException failure) when (declare || engine is not null && !engine.TryGetDatabase("sales", out _))
         {

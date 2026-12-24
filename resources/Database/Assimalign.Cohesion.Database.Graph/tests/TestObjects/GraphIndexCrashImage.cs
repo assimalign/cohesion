@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
@@ -82,7 +83,7 @@ internal static class GraphIndexCrashImage
         string target = Directory.CreateDirectory(Path.Combine(root, "image")).FullName;
         foreach (string name in new[] { "graph.dat", "graph.log", "graph.bak" })
         {
-            using var input = File.Open(Path.Combine(directory, name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var input = HeldFile.Open(Path.Combine(directory, name));
             using var output = File.Create(Path.Combine(target, name));
             await input.CopyToAsync(output, cancellationToken);
         }

@@ -74,6 +74,103 @@ public sealed partial class DatabaseContractTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database] - Another process can open a database only after its owner closes it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenDatabaseAsync_OtherProcess_ShouldRespectTheOpenDatabase(bool declared)
+    {
+        // Arrange
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var builder = CreateBuilder();
+            builder.Options.RootPath = root;
+            await using var owner = await builder.BuildAsync(CancellationToken.None);
+            var database = await owner.CreateDatabaseAsync("sales", CancellationToken.None);
+            string directory = Path.Combine(root, "sales");
+            var before = Snapshot(directory);
+
+            // Act
+            string answer = await FormatProbeCrash.ProbeOpenAsync(root, DataSet, declared);
+
+            // Assert
+            answer.ShouldBe("REFUSED CK06008");
+            AssertSnapshot(directory, before);
+            await WriteDataAsync(database);
+            (await ReadDataAsync(database)).ShouldBe(7);
+            await database.DisposeAsync();
+            (await FormatProbeCrash.ProbeOpenAsync(root, DataSet, declared)).ShouldBe("OPENED");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database] - An open refused by any held file releases the rest of the set")]
+    [MemberData(nameof(HeldFiles))]
+    public async Task OpenDatabaseAsync_OneHeldFile_ShouldReleasePartialSet(string held)
+    {
+        // Arrange
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string directory = await CreateFilesAsync(root);
+            var before = Snapshot(directory);
+            var builder = CreateBuilder();
+            builder.Options.RootPath = root;
+            await using var engine = await builder.BuildAsync(CancellationToken.None);
+
+            // Act
+            DatabaseException failure;
+            using (var handle = new FileStream(Path.Combine(directory, held), FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+            {
+                failure = await Should.ThrowAsync<DatabaseException>(
+                    () => engine.OpenDatabaseAsync("sales", CancellationToken.None).AsTask());
+            }
+
+            // Assert
+            AssertBusy(failure);
+            failure.InnerException.ShouldBeAssignableTo<IOException>();
+            engine.TryGetDatabase("sales", out _).ShouldBeFalse();
+            AssertSnapshot(directory, before);
+            var database = await engine.OpenDatabaseAsync("sales", CancellationToken.None);
+            database.Name.ToString().ShouldBe("Sales");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Read-only sets share with readers and exclude writers in both directions")]
+    public async Task Open_ReadOnlyFiles_ShouldShareOnlyWithReaders()
+    {
+        // Arrange
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string directory = await CreateFilesAsync(root);
+            void WithFiles(bool readOnly, Action? action = null)
+            {
+                DatabaseFiles.Open("sales", directory, DataSet, create: false, readOnly,
+                    out var data, out var journal, out var backup);
+                using (data) using (journal) using (backup)
+                {
+                    data.CanWrite.ShouldBe(!readOnly);
+                    journal.CanWrite.ShouldBe(!readOnly);
+                    backup.CanWrite.ShouldBe(!readOnly);
+                    action?.Invoke();
+                }
+            }
+
+            // Act
+            DatabaseException? refusedWriter = null, refusedReader = null;
+            WithFiles(true, () => WithFiles(true, () =>
+                refusedWriter = Should.Throw<DatabaseException>(() => WithFiles(false))));
+            WithFiles(false, () => refusedReader = Should.Throw<DatabaseException>(() => WithFiles(true)));
+
+            // Assert
+            AssertBusy(refusedWriter.ShouldNotBeNull());
+            AssertBusy(refusedReader.ShouldNotBeNull());
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     public static IEnumerable<object[]> CreationStops()
     {
         yield return ["data"];
@@ -81,7 +178,7 @@ public sealed partial class DatabaseContractTests
         yield return ["open"];
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database] - A second declaration and drop respect a live creator's files")]
+    [Theory(DisplayName = "Cohesion Test [Database] - A second open, declaration and drop respect a live creator's files")]
     [MemberData(nameof(CreationStops))]
     public async Task BuildAsync_AnotherOwner_ShouldKeepEveryFile(string stop)
     {
@@ -139,10 +236,10 @@ public sealed partial class DatabaseContractTests
                 var dropper = CreateBuilder();
                 dropper.Options.RootPath = root;
                 await using var engine = await dropper.BuildAsync(token);
+                AssertBusy(await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("sales", token).AsTask()));
+                AssertSnapshot(pause.DirectoryPath, before);
                 if (stop == "data")
                 {
-                    AssertBusy(await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("sales", token).AsTask()));
-                    AssertSnapshot(pause.DirectoryPath, before);
                     AssertBusy(await Should.ThrowAsync<DatabaseException>(() => engine.CreateDatabaseAsync("sales", token).AsTask()));
                     AssertSnapshot(pause.DirectoryPath, before);
                 }
@@ -255,7 +352,7 @@ public sealed partial class DatabaseContractTests
     {
         return Directory.GetFileSystemEntries(directory).ToDictionary(path => path, path =>
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var stream = HeldFile.Open(path);
             var bytes = new byte[stream.Length];
             stream.ReadExactly(bytes);
             return bytes;

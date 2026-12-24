@@ -277,12 +277,14 @@ reports the same storage failure and open raises `DatabaseOfflineException` with
 This holds whether or not a commit record was written.
 
 A malformed catalog carries `CB06006`. An I/O failure inside a catalog or index-registration
-wrapper carries `CB06005`. When construction fails, the engine takes any acquired storage
-offline before disposing it so cleanup cannot checkpoint an unfinished creation or partial
-recovery.
+wrapper carries `CB06005`.
+Any failure during construction takes the acquired storage offline before disposal.
+This preserves the journal without checkpointing an unfinished creation or partial recovery.
+If taking the storage offline fails, the engine leaves it open.
 
 ## Storage corruption (#1160)
 
+The engine reports `CK06008` immediately for a sharing violation.
 The process-crash harness retries open only for an underlying sharing or lock
 violation (HRESULT 0x80070020/0x80070021, or the current platform's EWOULDBLOCK/EAGAIN errno:
 11 on Linux, 35 on macOS), including coded wrappers (#1713). .NET 10's Unix FileShare advisory
@@ -547,8 +549,8 @@ With surviving sidecar bytes and no data file, finish a known drop or preserve a
 files and restore the complete set from backup. A clean-close journal beside a
 truncated header also requires preservation.
 
-See [file ownership during creation and drop](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership-during-creation-and-drop)
-for busy checks, unrelated entries and the behavior when exclusive locks are unavailable.
+See [file ownership](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership)
+for open conflicts, unrelated entries and the behavior when exclusive locks are unavailable.
 
 A partial final data page proceeds through WAL recovery. Recovery may leave an uncommitted extension torn
 at the tail; storage ignores that tail and overwrites it at the next allocation, preserving all
