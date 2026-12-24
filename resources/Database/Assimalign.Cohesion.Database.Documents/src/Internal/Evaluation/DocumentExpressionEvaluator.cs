@@ -308,7 +308,10 @@ internal sealed partial class DocumentExpressionEvaluator
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 var inner = document.Bind(expression.Variable, ReadJson(item));
-                if (Matches(expression.Predicate, inner, group)) { return Evaluate(expression.Projection, inner, group); }
+                if (Matches(expression.Predicate, inner, group))
+                {
+                    return FirstValue(expression, array, Evaluate(expression.Projection, inner, group), null);
+                }
             }
             return DocumentMissing.Instance;
         }
@@ -336,6 +339,27 @@ internal sealed partial class DocumentExpressionEvaluator
 
     private static bool? QuantifiedResult(OqlQuantifiedExpression expression, object? value)
         => (Truth(value) is true) != expression.IsEvery ? !expression.IsEvery : null;
+
+    // A parameter, a cached constant constructor and a cached subquery have one buffer for
+    // the whole statement. Detaching an item from it would duplicate the item for every match.
+    internal bool KeepsArray(OqlExpression collection, DocumentNestedExecutionContext? nested)
+        => collection is OqlParameterExpression ||
+           collection is OqlSubqueryExpression subquery && nested is not null && nested.KeepsResult(subquery) ||
+           collection is OqlArrayExpression && _state?.Constructors is { } constructors &&
+           constructors.TryGetValue((collection, _constructorMaxDepth), out var entry) && entry.Constant;
+
+    private object? FirstValue(OqlComprehensionExpression expression, JsonElement array, object? value,
+        DocumentNestedExecutionContext? nested)
+    {
+        // A group or sort key can keep FIRST after the temporary array it searched is gone.
+        if (value is JsonElement json && expression.Collection is not OqlPathExpression &&
+            !KeepsArray(expression.Collection, nested) &&
+            JsonMarshal.GetRawUtf8Value(array).Overlaps(JsonMarshal.GetRawUtf8Value(json)))
+        {
+            return DocumentJsonValue.Own(json);
+        }
+        return value;
+    }
 
     private static bool KeepMapped(OqlComprehensionExpression expression, object? value)
         => expression.IsFirst || value is not DocumentMissing;

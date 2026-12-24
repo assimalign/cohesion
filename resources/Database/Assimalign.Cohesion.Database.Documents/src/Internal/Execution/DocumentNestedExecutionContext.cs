@@ -166,6 +166,9 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         _lookupLimit = database.Engine.EngineOptions.StatementMemoryBudget / 8;
     }
 
+    // A query without outer references runs once. Its array stays until the statement ends.
+    internal bool KeepsResult(OqlSubqueryExpression expression) => _plans[expression].CacheForStatement;
+
     internal async ValueTask<object?> EvaluateAsync(OqlSubqueryExpression expression,
         DocumentVariableBinding? outer, CancellationToken cancellationToken)
     {

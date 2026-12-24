@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,6 +11,17 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal static class DocumentJsonValue
 {
+    // Gives a part of a larger buffer a buffer of its own, so it can release the rest.
+    internal static JsonElement Own(JsonElement value)
+    {
+        // Clone copies from a disposable document, but a child of a clone still shares its
+        // parent's buffer. That text was parsed before, so its depth needs no second limit.
+        var copy = value.Clone();
+        var raw = JsonMarshal.GetRawUtf8Value(value);
+        return raw == JsonMarshal.GetRawUtf8Value(copy)
+            ? JsonElement.Parse(raw, new JsonDocumentOptions { MaxDepth = int.MaxValue }) : copy;
+    }
+
     internal static byte[] Encode(object? value, string? writeVerb = null)
     {
         var buffer = new ArrayBufferWriter<byte>();

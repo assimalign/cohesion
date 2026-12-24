@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -185,6 +186,8 @@ internal static partial class DocumentPlanExecutor
             if (evaluator.Matches(logical.Query.Predicate, source)) { sourceMemory.Charge(128); matches.Add(source); }
             return;
         }
+        bool computed = logical.Query.Unnest.Any(binding => binding.Collection is not (OqlPathExpression or OqlParameterExpression));
+        DocumentVariableBinding? borrowed = null;
         using var rows = Expand(logical.Query, source, evaluator, operation, cancellationToken).GetEnumerator();
         // Test the completed window before advancing, including within one source document.
         while (!PageComplete(logical, matches.Count) && rows.MoveNext())
@@ -192,7 +195,8 @@ internal static partial class DocumentPlanExecutor
             if (evaluator.Matches(logical.Query.Predicate, rows.Current))
             {
                 sourceMemory.Charge(128L + logical.Query.Unnest.Count * 64L);
-                matches.Add(rows.Current);
+                matches.Add(computed ? RetainBindings(logical.Query, rows.Current, evaluator, sourceMemory, null, matches, borrowed) : rows.Current);
+                borrowed = rows.Current.Bindings;
             }
         }
     }
@@ -399,21 +403,61 @@ internal static partial class DocumentPlanExecutor
             object?[] values;
             try { values = logical.Projections.Select(projection => evaluator.EvaluateProjection(projection.Expression, document, group, DocumentRowWriter.WritesBareValue(query))).ToArray(); }
             finally { memory.Release(memory.Bytes - before); }
-            if (query.IsValue && values[0] is DocumentMissing) { values[0] = null; }
-            for (int i = 0; i < values.Length; i++)
-            { if (values[i] is JsonElement json) { values[i] = json.Clone(); } }
-            long bytes = 192L + values.Length * 32L;
-            memory.Charge(bytes);
-            if (query.Projections.Count == 1 && query.Projections[0].Expression is OqlStarExpression)
-            { memory.Charge(document.RawContent.Length); bytes += document.RawContent.Length; }
-            foreach (var value in values) { bytes += memory.Retain(value); }
-            output.Add(new EvaluatedRow(values, document, group, output.Count) { RetainedBytes = bytes });
+            AddProjectedRow(query, values, document, group, output, memory);
         }
+    }
+
+    private static void AddProjectedRow(OqlSelectExpression query, object?[] values, DocumentEvaluationContext document,
+        IReadOnlyList<DocumentEvaluationContext>? group, List<EvaluatedRow> output, DocumentAggregateMemory memory)
+    {
+        if (query.IsValue && values[0] is DocumentMissing) { values[0] = null; }
+        long bytes = 192L + values.Length * 32L;
+        memory.Charge(bytes);
+        if (query.Projections.Count == 1 && query.Projections[0].Expression is OqlStarExpression)
+        {
+            memory.Charge(document.RawContent.Length);
+            bytes += document.RawContent.Length;
+        }
+        foreach (var value in values) { bytes += memory.Retain(value); }
+        output.Add(new EvaluatedRow(values, document, group, output.Count) { RetainedBytes = bytes });
+    }
+
+    private static void OwnValues(DocumentLogicalPlan logical, object?[] values, DocumentEvaluationContext row)
+    {
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (values[i] is not JsonElement json) { continue; }
+            values[i] = FillsItsBuffer(logical.Query, logical.Projections[i].Expression, json, row)
+                ? json.Clone() : DocumentJsonValue.Own(json);
+        }
+    }
+
+    // The row pays for the entire buffer of these values, so it can share it: the row's own
+    // document, a joined document, and an array or object that the statement built.
+    private static bool FillsItsBuffer(OqlSelectExpression query, OqlExpression expression, JsonElement json,
+        DocumentEvaluationContext row)
+        => expression switch
+        {
+            OqlArrayExpression or OqlObjectExpression or OqlSubqueryExpression => true,
+            OqlComprehensionExpression { IsFirst: false } or OqlCallExpression { Name: "ARRAY_AGG" } => true,
+            OqlStarExpression when row.Bindings is not null => true,
+            OqlPathExpression { Segments: [{ Name: string name }] } when name == query.GroupAs || IsJoined(query, name) => true,
+            _ => row.Content.ValueKind != JsonValueKind.Undefined &&
+                JsonMarshal.GetRawUtf8Value(json) == JsonMarshal.GetRawUtf8Value(row.Content),
+        };
+
+    private static bool IsJoined(OqlSelectExpression query, string name)
+    {
+        for (int i = 0; i < query.Bindings.Count; i++)
+        {
+            if (query.Bindings[i] is OqlJoinExpression && query.Bindings[i].Variable == name) { return true; }
+        }
+        return false;
     }
 
     private static DocumentQueryResult CreateResult(DocumentLogicalPlan logical, List<EvaluatedRow> output,
         CancellationToken cancellationToken, long affectedCount = -1, DocumentAggregateMemory? memory = null,
-        HashSet<DatabaseType>?[]? observedTypes = null)
+        HashSet<DatabaseType>?[]? observedTypes = null, bool ownsValues = false)
     {
         var query = logical.Query;
         var columns = new DatabaseColumn[logical.Projections.Count];
@@ -446,6 +490,16 @@ internal static partial class DocumentPlanExecutor
                 { if (i < start || i >= start + take) { memory.Release(output[i].RetainedBytes); } }
             }
             output = output.GetRange(start, take);
+        }
+        // A blocking stage holds its documents until here, so only the rows that paging
+        // leaves copy their values.
+        if (!ownsValues)
+        {
+            foreach (var row in output)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                OwnValues(logical, row.Values, ScansParameter(query) ? default : row.Document);
+            }
         }
         bool wholeDocument = query.Projections.Count == 1 && query.Projections[0].Expression is OqlStarExpression;
         return new DocumentQueryResult(columns, output.Select(row => row.Values).ToList(),
