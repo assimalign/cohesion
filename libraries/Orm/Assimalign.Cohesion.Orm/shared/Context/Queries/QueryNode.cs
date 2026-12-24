@@ -2,29 +2,29 @@ using System;
 using System.Collections.Generic;
 using System.Linq.Expressions;
 
-using Assimalign.Cohesion.Orm.Internal;
-
-namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
+// Deviates from the repo RootNamespace rule per design decision: the ORM of each database compiles this file into its own
+// assembly, and the type keeps the namespace of the library that owns it.
+namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
-/// Is what a part of an expression means in SQL.
+/// Is what a part of an expression means in the database.
 /// </summary>
-internal abstract record SqlNode;
+internal abstract record QueryNode;
 
 /// <summary>
 /// Is a value that is known before the query is sent. It becomes a parameter once the type of the other side is known.
 /// </summary>
-internal sealed record SqlConstant(object? Value, Type Type) : SqlNode;
+internal sealed record ConstantNode(object? Value, Type Type) : QueryNode;
 
 /// <summary>
 /// Is an entity.
 /// </summary>
-internal sealed record SqlEntity(EntitySource Source) : SqlNode;
+internal sealed record EntityNode(EntitySource Source) : QueryNode;
 
 /// <summary>
-/// Is a value object with several columns.
+/// Is a value object with several stored values.
 /// </summary>
-internal sealed record SqlValueObject(EntitySource Source, string Path) : SqlNode;
+internal sealed record ValueObjectNode(EntitySource Source, string Path) : QueryNode;
 
 /// <summary>
 /// Is a collection of related entities.
@@ -32,7 +32,7 @@ internal sealed record SqlValueObject(EntitySource Source, string Path) : SqlNod
 /// <param name="Owner">The expression for the entity that has it.</param>
 /// <param name="Source">The entity that has it.</param>
 /// <param name="Link">The relationship.</param>
-internal sealed record SqlCollection(Expression Owner, EntitySource Source, EntityLink Link) : SqlNode
+internal sealed record CollectionNode(Expression Owner, EntitySource Source, EntityLink Link) : QueryNode
 {
     /// <summary>
     /// Gets the parameter for an item, which all filters and the selector share.
@@ -47,12 +47,13 @@ internal sealed record SqlCollection(Expression Owner, EntitySource Source, Enti
 /// <summary>
 /// Is one value.
 /// </summary>
-internal sealed record SqlValue(string Text, ValueMapping Mapping) : SqlNode
+internal sealed partial record ValueNode(string Text, ValueMapping Mapping) : QueryNode
 {
     public bool CanBeNull { get; init; }
 
     /// <summary>
-    /// Gets whether this is a comparison or a combination of them. C# counts it as false when SQL does not know the result.
+    /// Gets whether this is a comparison or a combination of them. C# counts it as false when the database does not know
+    /// the result.
     /// </summary>
     public bool IsCondition { get; init; }
 
@@ -67,11 +68,19 @@ internal sealed record SqlValue(string Text, ValueMapping Mapping) : SqlNode
     public bool IsCombination { get; init; }
 
     /// <summary>
-    /// Gets the column and the list when this is a condition that finds a column's value in a list.
+    /// Gets the value and the list when this is a condition that finds the value in a list, so that a query can start from
+    /// the list.
     /// </summary>
-    public (string Column, string List)? Search { get; init; }
+    public (string Value, string List)? Search { get; init; }
 
     public string Operand => IsOperation ? $"({Text})" : Text;
 
     public string Term => IsCombination ? $"({Text})" : Text;
+
+    /// <summary>
+    /// Takes the form that this value needs next to another one, when the database stores both differently.
+    /// </summary>
+    /// <param name="other">The other side of a comparison.</param>
+    /// <returns>The same value.</returns>
+    public partial ValueNode Match(QueryNode other);
 }

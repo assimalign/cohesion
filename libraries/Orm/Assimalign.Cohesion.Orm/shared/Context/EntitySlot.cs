@@ -18,5 +18,10 @@ internal sealed partial record EntitySlot(Type Entity, string Path, ValueMapping
     /// </summary>
     public IOrmEntityNavigation? Reference { get; init; }
 
+    /// <summary>
+    /// Gets where the value is stored, for an error message.
+    /// </summary>
+    public partial string Place { get; }
+
     public override string ToString() => $"{Entity.Name}.{Path}";
 }

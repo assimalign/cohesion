@@ -4,25 +4,24 @@ using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 
-using Assimalign.Cohesion.Database.Sql.Client;
-using Assimalign.Cohesion.Orm.Internal;
-
-namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
+// Deviates from the repo RootNamespace rule per design decision: the ORM of each database compiles this file into its own
+// assembly, and the type keeps the namespace of the library that owns it.
+namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
 /// Splits the expression for a result into values that the database returns and objects that are created from them.
 /// </summary>
-internal sealed class SqlProjection
+internal sealed class QueryProjection
 {
     private static readonly Func<string, object> _missing = path => throw new InvalidOperationException(
         string.Format(CultureInfo.CurrentCulture, ErrorMessages.SelectedValueMissing, path));
 
-    public SqlProjection(SqlQueryPart part)
+    public QueryProjection(QueryPart part)
     {
         Part = part;
     }
 
-    public SqlQueryPart Part { get; }
+    public QueryPart Part { get; }
 
     /// <summary>
     /// Gets the parameter for the values of a row.
@@ -47,7 +46,7 @@ internal sealed class SqlProjection
 
             case MemberInitExpression creation:
                 return creation.Update((NewExpression)Translate(creation.NewExpression), creation.Bindings.Select(binding => binding is MemberAssignment assignment
-                    ? assignment.Update(Translate(assignment.Expression)) : throw SqlTranslator.NotSupported(expression)));
+                    ? assignment.Update(Translate(assignment.Expression)) : throw QueryTranslator.NotSupported(expression)));
 
             case ListInitExpression list:
                 return list.Update((NewExpression)Translate(list.NewExpression), list.Initializers.Select(item => item.Update(item.Arguments.Select(Translate))));
@@ -58,7 +57,7 @@ internal sealed class SqlProjection
             case var _ when Part.Items.TryEvaluate(expression, out object? known):
                 return Expression.Constant(known, expression.Type);
 
-            // A choice can be between objects, which SQL does not have.
+            // A choice can be between objects, which no database has.
             case ConditionalExpression choice:
                 return choice.Update(Translate(choice.Test), Translate(choice.IfTrue), Translate(choice.IfFalse));
 
@@ -70,8 +69,8 @@ internal sealed class SqlProjection
                 return conversion.Update(Translate(conversion.Operand));
         }
 
-        SqlNode node = Part.Items.Translate(expression);
-        if (node is SqlConstant constant)
+        QueryNode node = Part.Items.Translate(expression);
+        if (node is ConstantNode constant)
         {
             return Expression.Constant(constant.Value, expression.Type);
         }
@@ -92,36 +91,36 @@ internal sealed class SqlProjection
         BinaryExpression { NodeType: ExpressionType.Coalesce } => true,
         UnaryExpression { NodeType: ExpressionType.Convert } conversion => IsObject(conversion.Operand),
         ParameterExpression or MemberExpression => !Part.Items.TryEvaluate(expression, out _)
-            && Part.Items.Translate(expression) is SqlEntity or SqlValueObject,
+            && Part.Items.Translate(expression) is EntityNode or ValueObjectNode,
         _ => false
     };
 
-    private Func<SqlRow, UnitOfWork, object?> GetReader(SqlNode node, Expression expression)
+    private Func<QueryRow, UnitOfWork, object?> GetReader(QueryNode node, Expression expression)
     {
         switch (node)
         {
-            case SqlEntity { Source: var source }:
+            case EntityNode { Source: var source }:
                 return Part.AddEntity(source, expression == Part.Item);
 
-            case SqlValueObject { Source: var source, Path: var path }:
+            case ValueObjectNode { Source: var source, Path: var path }:
                 Func<object?, object?> create = source.Map.Accessor.Members.First(member => member.Path == path).FromStored!;
                 (int Column, StoredType Type)[] columns = [.. source.Map.GetValues(path)
-                    .Select(slot => (Part.Select.AddColumn(source.GetColumn(slot)), source.Map.Slots[slot].Mapping.Stored))];
+                    .Select(slot => (Part.Select.AddColumn(source.GetValue(slot).Text), source.Map.Slots[slot].Mapping.Stored))];
                 return (row, _) =>
                 {
-                    object?[] values = [.. columns.Select(column => Part.ReadValue(row, column.Column, column.Type, path))];
+                    object?[] values = [.. columns.Select(column => row.Read(column.Column, column.Type, path))];
                     return values.All(value => value is null) ? null : create(values);
                 };
 
-            case SqlCollection:
+            case CollectionNode:
                 throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CollectionSelected, expression));
 
             default:
-                SqlValue value = Part.Items.ToValue(node, null, expression);
+                ValueNode value = Part.Items.ToValue(node, null, expression);
                 int index = Part.Select.AddColumn(value.Text);
                 ValueMapping mapping = value.Mapping;
                 string text = expression.ToString();
-                return (row, _) => Part.ReadValue(row, index, mapping.Stored, text) is { } stored
+                return (row, _) => row.Read(index, mapping.Stored, text) is { } stored
                     ? mapping.FromStored is null ? stored : mapping.FromStored(stored) : null;
         }
     }

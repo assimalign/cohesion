@@ -1,13 +1,13 @@
 using System.Collections.Generic;
 
-using Assimalign.Cohesion.Database.Sql.Client;
-
-namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
+// Deviates from the repo RootNamespace rule per design decision: the ORM of each database compiles this file into its own
+// assembly, and the type keeps the namespace of the library that owns it.
+namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
-/// Collects the parameters of a statement while its text is written.
+/// Collects the parameters of a statement while its text is written. Each database adds how its client takes them.
 /// </summary>
-internal sealed class SqlStatement
+internal sealed partial class QueryStatement
 {
     public List<object?> Parameters { get; } = [];
 
@@ -22,16 +22,5 @@ internal sealed class SqlStatement
     {
         Parameters.Add(value);
         return $"@p{Parameters.Count - 1}";
-    }
-
-    public SqlCommand CreateCommand(string text)
-    {
-        SqlCommand command = new(text);
-        for (int i = 0; i < Parameters.Count; i++)
-        {
-            command.WithParameter($"@p{i}", Parameters[i]);
-        }
-
-        return command;
     }
 }

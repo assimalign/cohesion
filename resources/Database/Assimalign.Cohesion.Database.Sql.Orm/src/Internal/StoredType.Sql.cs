@@ -45,10 +45,7 @@ internal sealed partial class StoredType
     /// </summary>
     public string? ColumnType { get; private init; }
 
-    /// <summary>
-    /// Gets the conversion of one item.
-    /// </summary>
-    public StoredType Item => IsArray ? Find(Element, ColumnType)! : this;
+    public partial StoredType Item => IsArray ? Find(Element, ColumnType)! : this;
 
     public static partial StoredType? Find(Type type) => Find(type, columnType: null);
 

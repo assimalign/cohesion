@@ -12,4 +12,6 @@ internal sealed partial record EntitySlot
     public required SqlTable Table { get; init; }
 
     public required string Column { get; init; }
+
+    public partial string Place => $"{Table.Name}.{Column}";
 }

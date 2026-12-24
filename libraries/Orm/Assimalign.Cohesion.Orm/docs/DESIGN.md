@@ -272,6 +272,9 @@ database compiles these files into its own assembly.
 - **The classes are partial.** `EntityMap` knows the values of an entity, and the part in the SQL package knows their
   tables. `UnitOfWork` decides when a query or a save may run, and the part in the package sends it. The compiler asks
   for what a database left out.
+- **The meaning of a condition is shared, and its words are not.** `QueryTranslator` settles what C# means: how `null`
+  compares, where a relationship leads, and what is evaluated before the query is sent. Each database has one table with
+  its text for the operators and members of C#. What has no text there is refused.
 
 ## The neutral model
 

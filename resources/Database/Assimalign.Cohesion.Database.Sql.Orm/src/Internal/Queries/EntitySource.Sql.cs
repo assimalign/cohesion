@@ -2,16 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-using Assimalign.Cohesion.Orm.Internal;
+using Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
-namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
+// Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which
+// keeps the namespace of the library that owns it.
+namespace Assimalign.Cohesion.Orm.Internal;
 
-/// <summary>
-/// Gives access to the values of an entity in a <c>SELECT</c>, and joins further tables when their values are used.
-/// </summary>
-internal sealed class EntitySource
+internal sealed partial class EntitySource
 {
-    public EntitySource(SqlSelect select, EntityMap map, Func<int, string> getColumn, bool isOptional = false)
+    public EntitySource(QuerySelect select, EntityMap map, Func<int, string> getColumn, bool isOptional = false)
     {
         Select = select;
         Map = map;
@@ -19,21 +18,16 @@ internal sealed class EntitySource
         IsOptional = isOptional;
     }
 
-    public SqlSelect Select { get; }
-
-    public EntityMap Map { get; }
-
     /// <summary>
     /// Gets the text for the value with an index.
     /// </summary>
     public Func<int, string> GetColumn { get; }
 
-    /// <summary>
-    /// Gets whether there can be no entity. Its values are null then.
-    /// </summary>
-    public bool IsOptional { get; }
+    public partial IReadOnlyList<ValueNode> Key => [.. Map.Key.Select(GetValue)];
 
-    public Dictionary<EntityLink, EntitySource> References { get; } = [];
+    public partial string Presence => GetColumn(Map.Key[0]);
+
+    public static partial EntitySource Create(QuerySelect select, EntityMap map) => Join(select, map, "FROM", []);
 
     /// <summary>
     /// Adds the table of an entity.
@@ -43,13 +37,13 @@ internal sealed class EntitySource
     /// <param name="join">The kind of join when it is not the first source.</param>
     /// <param name="values">The values to find the rows by when it is not the first source.</param>
     /// <returns>The rows of the entity.</returns>
-    public static EntitySource Create(SqlSelect select, EntityMap map, string join = "JOIN", IReadOnlyList<(int Slot, string Value)>? values = null)
+    public static EntitySource Join(QuerySelect select, EntityMap map, string join, IReadOnlyList<(int Slot, string Value)> values)
     {
         Dictionary<SqlTable, string> names = [];
         bool isFirst = select.Sources.Count == 0;
-        names[map.Table] = select.AddSource(SqlStatement.Quote(map.Table.Name), join, name =>
+        names[map.Table] = select.AddSource(QueryStatement.Quote(map.Table.Name), join, name =>
         {
-            string[] conditions = [.. values!.Select(value => $"{Column(name, value.Slot)} = {value.Value}")];
+            string[] conditions = [.. values.Select(value => $"{Column(name, value.Slot)} = {value.Value}")];
             return string.Join(" AND ", map.GetPresence(slot => Column(name, slot)) is { } present ? [.. conditions, present] : conditions);
         });
         EntitySource source = new(select, map, GetColumn, join == "LEFT JOIN");
@@ -60,7 +54,7 @@ internal sealed class EntitySource
 
         return source;
 
-        string Column(string name, int slot) => $"{name}.{SqlStatement.Quote(map.Slots[slot].Column)}";
+        string Column(string name, int slot) => $"{name}.{QueryStatement.Quote(map.Slots[slot].Column)}";
 
         string GetColumn(int slot)
         {
@@ -68,8 +62,8 @@ internal sealed class EntitySource
             if (!names.TryGetValue(table, out string? name))
             {
                 // The key of a second table has the parts in the same order.
-                name = select.AddSource(SqlStatement.Quote(table.Name), "LEFT JOIN", other => string.Join(" AND ",
-                    table.Key.Zip(map.Key, (column, key) => $"{other}.{SqlStatement.Quote(column)} = {GetColumn(key)}")));
+                name = select.AddSource(QueryStatement.Quote(table.Name), "LEFT JOIN", other => string.Join(" AND ",
+                    table.Key.Zip(map.Key, (column, key) => $"{other}.{QueryStatement.Quote(column)} = {GetColumn(key)}")));
                 names.Add(table, name);
             }
 
@@ -84,30 +78,26 @@ internal sealed class EntitySource
     /// <param name="link">The relationship.</param>
     /// <param name="keys">The values that lead to them, or <see langword="null"/> when they are the first source.</param>
     /// <returns>The rows, and for each of them the values that lead to it.</returns>
-    public static (EntitySource Rows, IReadOnlyList<string> Keys) Create(SqlSelect select, EntityLink link, IReadOnlyList<string>? keys)
+    public static (EntitySource Rows, IReadOnlyList<string> Keys) Join(QuerySelect select, EntityLink link, IReadOnlyList<string>? keys)
     {
         if (link.Join is not { } join)
         {
-            EntitySource rows = Create(select, link.Target, values: keys is null ? null : [.. link.TargetSlots.Zip(keys)]);
+            EntitySource rows = Join(select, link.Target, "JOIN", keys is null ? [] : [.. link.TargetSlots.Zip(keys)]);
             return (rows, [.. link.TargetSlots.Select(rows.GetColumn)]);
         }
 
-        string between = select.AddSource(SqlStatement.Quote(join.Name), condition: name => string.Join(" AND ",
-            link.SourceColumns.Zip(keys!, (column, key) => $"{name}.{SqlStatement.Quote(column)} = {key}")));
-        return (Create(select, link.Target, values: [.. link.TargetSlots.Zip(link.TargetColumns.Select(GetColumn))]),
+        string between = select.AddSource(QueryStatement.Quote(join.Name), condition: name => string.Join(" AND ",
+            link.SourceColumns.Zip(keys!, (column, key) => $"{name}.{QueryStatement.Quote(column)} = {key}")));
+        return (Join(select, link.Target, "JOIN", [.. link.TargetSlots.Zip(link.TargetColumns.Select(GetColumn))]),
             [.. link.SourceColumns.Select(GetColumn)]);
 
-        string GetColumn(string column) => $"{between}.{SqlStatement.Quote(column)}";
+        string GetColumn(string column) => $"{between}.{QueryStatement.Quote(column)}";
     }
 
-    public SqlValue GetValue(int slot) => new(GetColumn(slot), Map.Slots[slot].Mapping) { CanBeNull = IsOptional || !Map.Slots[slot].IsRequired };
+    public partial ValueNode GetValue(int slot)
+        => new(GetColumn(slot), Map.Slots[slot].Mapping) { CanBeNull = IsOptional || !Map.Slots[slot].IsRequired };
 
-    /// <summary>
-    /// Follows a relationship to one entity.
-    /// </summary>
-    /// <param name="link">The relationship.</param>
-    /// <returns>The related entity. Its table is joined when a value other than the foreign key is used.</returns>
-    public EntitySource GetReference(EntityLink link)
+    public partial EntitySource GetReference(EntityLink link)
     {
         if (!References.TryGetValue(link, out EntitySource? reference))
         {
@@ -119,7 +109,7 @@ internal sealed class EntitySource
                     return GetColumn(link.SourceSlots[0]);
                 }
 
-                joined ??= Create(Select, link.Target, "LEFT JOIN", [.. link.TargetSlots.Zip(link.SourceSlots.Select(GetColumn))]);
+                joined ??= Join(Select, link.Target, "LEFT JOIN", [.. link.TargetSlots.Zip(link.SourceSlots.Select(GetColumn))]);
                 return joined.GetColumn(slot);
             }, IsOptional || !link.IsOnSource || !Map.Slots[link.SourceSlots[0]].IsRequired);
             References.Add(link, reference);
@@ -127,4 +117,6 @@ internal sealed class EntitySource
 
         return reference;
     }
+
+    public partial EntitySource Import(QuerySelect select) => new(select, Map, slot => select.Import(GetColumn(slot)), IsOptional);
 }

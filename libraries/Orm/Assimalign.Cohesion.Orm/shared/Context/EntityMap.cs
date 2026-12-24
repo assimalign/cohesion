@@ -48,6 +48,11 @@ internal sealed partial class EntityMap
     /// </summary>
     public IReadOnlyList<EntityMap> Family { get; private set; } = [];
 
+    /// <summary>
+    /// Gets where the entities are stored, for an error message.
+    /// </summary>
+    public partial string Place { get; }
+
     public int FindForeignKey(IOrmEntityNavigation reference) => Slots.Index().First(slot => slot.Item.Reference == reference).Index;
 
     public EntityLink GetLink(IOrmEntityNavigation navigation) => Links.First(link => link.Navigation == navigation);
@@ -107,6 +112,13 @@ internal sealed partial class EntityMap
     /// <exception cref="InvalidOperationException">A part of the key has no value.</exception>
     public EntityKey GetKey(object entity) => FindKey(entity) ?? throw new InvalidOperationException(
         string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyMissing, Accessor.Type.Name));
+
+    /// <summary>
+    /// Converts a key to what the database compares.
+    /// </summary>
+    /// <param name="key">The stored key.</param>
+    /// <returns>The values that the client sends for it.</returns>
+    public partial IReadOnlyList<object?> GetSentKey(EntityKey key);
 
     /// <summary>
     /// Gets the map for an object, which can have a derived class.

@@ -127,7 +127,7 @@ public class SqlValueTests : IAsyncLifetime
         (await RefuseAsync("\"Byte\" = 1, \"Numbers\" = ARRAY[1, NULL]")).ShouldBe(
             "SampleEntity.Numbers is stored as Int32[], and cannot hold the Array in its column. Change the type of the property, or correct the value.");
         (await RefuseAsync("\"Numbers\" = ARRAY[1], \"Text\" = NULL")).ShouldBe(
-            "SampleEntity.Text does not allow null, but the column Text of Sample has no value in a row. Make the property nullable.");
+            "SampleEntity.Text does not allow null, but the column Sample.Text has no value in a row. Make the property nullable.");
 
         async Task<string> RefuseAsync(string values)
         {

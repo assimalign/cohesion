@@ -23,6 +23,8 @@ internal sealed partial class EntityMap
     /// </summary>
     public bool IsPart => Table.SharedKey is not null;
 
+    public partial string Place => Table.Name;
+
     /// <summary>
     /// Creates the maps for the entities of a model.
     /// </summary>
@@ -44,6 +46,8 @@ internal sealed partial class EntityMap
 
         return maps;
     }
+
+    public partial IReadOnlyList<object?> GetSentKey(EntityKey key) => [.. Key.Zip(key.Parts, (slot, part) => Slots[slot].Mapping.Stored.ToSent(part))];
 
     /// <summary>
     /// Forms the condition that a row has this entity when it is a part of another one.

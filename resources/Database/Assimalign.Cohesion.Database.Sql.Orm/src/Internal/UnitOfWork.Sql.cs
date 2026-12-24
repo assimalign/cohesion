@@ -15,7 +15,7 @@ internal sealed partial class UnitOfWork
 
     private async partial ValueTask<List<T>> ReadAsync<T>(EntityMap map, IReadOnlyList<QueryStep> steps, CancellationToken cancellationToken)
     {
-        SqlQueryPlan plan = new(map, steps);
+        QueryPlan plan = new(map, steps);
         SqlResultSet rows;
         SqlConnection connection = await Client.ConnectAsync(cancellationToken).ConfigureAwait(false);
         await using (connection.ConfigureAwait(false))

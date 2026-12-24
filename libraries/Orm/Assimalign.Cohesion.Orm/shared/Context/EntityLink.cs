@@ -61,6 +61,14 @@ internal sealed partial class EntityLink
     public EntityLink Inverse => Target.GetLink(Navigation.Inverse);
 
     /// <summary>
+    /// Reads the key that leads to the related entities.
+    /// </summary>
+    /// <param name="values">The stored values of the source.</param>
+    /// <returns>The key of the target when the source has its foreign key, or else the key of the source itself.</returns>
+    public EntityKey? GetSourceKey(IReadOnlyList<object?> values) => !IsOnSource ? EntityKey.Create(values, SourceSlots)
+        : values[SourceSlots[0]] is { } reference ? EntityKey.FromReference(reference) : null;
+
+    /// <summary>
     /// Reads the related entities of an entity from its property.
     /// </summary>
     /// <param name="entity">The entity.</param>

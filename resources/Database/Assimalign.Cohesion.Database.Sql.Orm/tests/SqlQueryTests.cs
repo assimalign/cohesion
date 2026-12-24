@@ -47,6 +47,8 @@ public class SqlQueryTests : IClassFixture<ShopFixture>
 
         Should.Throw<InvalidOperationException>(() => shop.Orders.ThenBy(o => o.Id)).Message.ShouldBe("ThenBy needs an order to continue. Start with OrderBy.");
         await Should.ThrowAsync<NotSupportedException>(async () => await shop.Orders.OrderBy(o => o.Customer).ToListAsync());
+        (await Should.ThrowAsync<NotSupportedException>(async () => await shop.Customers.OrderBy(c => c.Level).ToListAsync())).Message
+            .ShouldBe("entity.Level orders an enum that is stored by its name, and SQL would compare the names. Store the enum as a number, or compare it with ==.");
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should return a page")]
