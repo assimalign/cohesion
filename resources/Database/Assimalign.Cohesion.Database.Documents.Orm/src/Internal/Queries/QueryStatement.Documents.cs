@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Orm.Internal;
 
 internal sealed partial class QueryStatement
 {
-    // The client would round a floating-point number, and it takes no arrays.
+    // The client takes no arrays.
     public Dictionary<string, object?> CreateParameters() => Parameters.Index().ToDictionary(parameter => $"p{parameter.Index}",
-        parameter => parameter.Item is double or float or object?[] ? DocumentWriter.ToElement(parameter.Item) : parameter.Item);
+        parameter => parameter.Item is object?[] items ? DocumentWriter.ToElement(items) : parameter.Item);
 }

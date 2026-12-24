@@ -26,18 +26,16 @@ internal sealed class DocumentTestDatabase : IAsyncDisposable
     private readonly DocumentDatabaseEngine _engine;
     private readonly InMemoryConnectionListener _listener;
     private readonly DocumentDatabaseServer _server;
-    private readonly ConnectionFactory _connections;
 
     private DocumentTestDatabase(DocumentDatabaseEngine engine, InMemoryConnectionListener listener, DocumentDatabaseServer server)
     {
         _engine = engine;
         _listener = listener;
         _server = server;
-        _connections = new ConnectionFactory(this, listener.CreateFactory());
         Client = DocumentClient.Create(new DocumentClientOptions
         {
             Settings = new DatabaseConnectionSettings { Database = "app", Principal = "tester", EndPoint = listener.EndPoint },
-            ConnectionFactory = _connections
+            ConnectionFactory = new ConnectionFactory(this, listener.CreateFactory())
         });
     }
 
@@ -107,9 +105,15 @@ internal sealed class DocumentTestDatabase : IAsyncDisposable
     }
 
     /// <summary>
-    /// Breaks the open connections as a network failure does. New ones are possible.
+    /// Breaks the open connections at the end of the server, as a network failure does. New ones are possible.
     /// </summary>
-    public void Break() => _connections.Opened.ForEach(connection => connection.Abort());
+    public void Break()
+    {
+        foreach (IDuplexConnection connection in _listener.Connections)
+        {
+            connection.Abort();
+        }
+    }
 
     /// <summary>
     /// Ends the open connections with a notice, and takes no new ones.
@@ -146,20 +150,10 @@ internal sealed class DocumentTestDatabase : IAsyncDisposable
             _factory = factory;
         }
 
-        public List<IDuplexConnection> Opened { get; } = [];
-
         public override ConnectionCapabilities Capabilities => _factory.Capabilities;
 
         protected override async ValueTask<IDuplexConnection> ConnectCoreAsync(EndPoint endPoint, CancellationToken cancellationToken = default)
-        {
-            IDuplexConnection connection = new RecordedConnection(_database, await _factory.ConnectAsync(endPoint, cancellationToken));
-            lock (Opened)
-            {
-                Opened.Add(connection);
-            }
-
-            return connection;
-        }
+            => new RecordedConnection(_database, await _factory.ConnectAsync(endPoint, cancellationToken));
     }
 
     private sealed class RecordedConnection : DuplexConnection

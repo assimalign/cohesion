@@ -27,7 +27,7 @@ internal sealed class SqlRowPlan
     /// Finds the rows and their order.
     /// </summary>
     /// <param name="changes">All entities, also those without a change.</param>
-    /// <param name="pairs">The changed pairs of many-to-many relationships between entities that are not removed.</param>
+    /// <param name="pairs">The changed pairs of many-to-many relationships.</param>
     /// <returns>The rows in the order to send them.</returns>
     /// <exception cref="InvalidOperationException">Some rows wait for each other.</exception>
     public static IReadOnlyList<SqlRowChange> Create(IReadOnlyCollection<EntityChange> changes,
@@ -44,7 +44,9 @@ internal sealed class SqlRowPlan
             }
         }
 
-        foreach (var ((link, source, target), (isAdded, _)) in pairs)
+        // A removed entity loses all of its pairs, also those that were never loaded.
+        foreach (var ((link, source, target), (isAdded, _)) in pairs.Where(pair => pair.Key.Source.State != EntityState.Removed
+            && pair.Key.Target.State != EntityState.Removed))
         {
             plan.AddPair(link, source, target, isAdded);
         }
@@ -160,7 +162,6 @@ internal sealed class SqlRowPlan
         }
     }
 
-    // The entity can have pairs that were never loaded, and a list of the other entity can have them.
     private void AddPairsOfRemoved(EntityChange change)
     {
         if (change.State == EntityState.Removed && change.Entry.Key is not null)

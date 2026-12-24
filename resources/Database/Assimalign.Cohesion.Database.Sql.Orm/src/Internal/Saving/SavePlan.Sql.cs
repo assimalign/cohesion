@@ -15,7 +15,7 @@ internal sealed partial class SavePlan
     public IReadOnlyList<SqlSaveStatement> Statements => field ??= SqlSaveStatement.Create(SqlRowPlan.Create(Changes.Values, Pairs));
 
     // A part goes with the row that it shares, unless it belongs to the entity that gets the row next.
-    partial void RemoveParts()
+    partial void Complete()
     {
         HashSet<(EntityState, int, EntityKey)> owners = [.. Changes.Values.Where(change => !change.Map.IsPart)
             .Select(change => (change.State, change.Map.Table.Place, change.Key))];

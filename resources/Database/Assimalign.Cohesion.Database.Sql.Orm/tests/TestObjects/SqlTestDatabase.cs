@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net;
-using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Connections;
@@ -20,18 +18,16 @@ internal sealed class SqlTestDatabase : IAsyncDisposable
     private readonly SqlDatabaseEngine _engine;
     private readonly InMemoryConnectionListener _listener;
     private readonly SqlDatabaseServer _server;
-    private readonly ConnectionFactory _connections;
 
     private SqlTestDatabase(SqlDatabaseEngine engine, InMemoryConnectionListener listener, SqlDatabaseServer server)
     {
         _engine = engine;
         _listener = listener;
         _server = server;
-        _connections = new ConnectionFactory(listener.CreateFactory());
         Client = SqlClient.Create(new SqlClientOptions
         {
             Settings = new DatabaseConnectionSettings { Database = "app", Principal = "tester", EndPoint = listener.EndPoint },
-            ConnectionFactory = _connections,
+            ConnectionFactory = listener.CreateFactory(),
             Observer = new Recorder(this)
         });
     }
@@ -78,9 +74,15 @@ internal sealed class SqlTestDatabase : IAsyncDisposable
     }
 
     /// <summary>
-    /// Breaks the open connections as a network failure does. New ones are possible.
+    /// Breaks the open connections at the end of the server, as a network failure does. New ones are possible.
     /// </summary>
-    public void Break() => _connections.Opened.ForEach(connection => connection.Abort());
+    public void Break()
+    {
+        foreach (IDuplexConnection connection in _listener.Connections)
+        {
+            connection.Abort();
+        }
+    }
 
     /// <summary>
     /// Ends the open connections with a notice, and takes no new ones.
@@ -94,31 +96,6 @@ internal sealed class SqlTestDatabase : IAsyncDisposable
         await StopAsync();
         await _listener.DisposeAsync();
         await _engine.DisposeAsync();
-    }
-
-    private sealed class ConnectionFactory : DuplexConnectionFactory
-    {
-        private readonly InMemoryConnectionFactory _factory;
-
-        public ConnectionFactory(InMemoryConnectionFactory factory)
-        {
-            _factory = factory;
-        }
-
-        public List<IDuplexConnection> Opened { get; } = [];
-
-        public override ConnectionCapabilities Capabilities => _factory.Capabilities;
-
-        protected override async ValueTask<IDuplexConnection> ConnectCoreAsync(EndPoint endPoint, CancellationToken cancellationToken = default)
-        {
-            IDuplexConnection connection = await _factory.ConnectAsync(endPoint, cancellationToken);
-            lock (Opened)
-            {
-                Opened.Add(connection);
-            }
-
-            return connection;
-        }
     }
 
     private sealed class Recorder : SqlClientObserver

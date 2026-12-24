@@ -12,6 +12,9 @@ namespace Assimalign.Cohesion.Orm.Internal;
 /// </summary>
 internal sealed partial class EntityChange
 {
+    // The values that follow from a relationship. Their properties get them after the save.
+    private readonly HashSet<int> _assigned = [];
+
     public EntityChange(EntityEntry entry)
     {
         Entry = entry;
@@ -117,20 +120,12 @@ internal sealed partial class EntityChange
     {
         foreach ((EntityLink reference, EntityChange? related) in References)
         {
-            int slot = reference.SourceSlots[0];
-            object? value = related is null ? null : GetReference(reference, related.GetKeyPart);
-            if (slot < Map.Accessor.Values.Count && !StoredType.AreEqual(value, Row[slot]))
-            {
-                // The property gets the new key after the save. One without a setter has to be refused before it.
-                Map.Accessor.SetValue(Entity, slot, Row[slot]);
-            }
-
-            Row[slot] = value;
+            Assign(reference.SourceSlots[0], related is null ? null : GetReference(reference, related.GetKeyPart));
         }
     }
 
     /// <summary>
-    /// Finds the values to write, and refuses a missing or changed key and a missing required value.
+    /// Finds the values to write, and refuses a missing or changed key.
     /// </summary>
     public void Compare()
     {
@@ -158,13 +153,19 @@ internal sealed partial class EntityChange
         {
             EntityState.Added => true,
             EntityState.Loaded => !StoredType.AreEqual(Row[slot], Entry.Row![slot]),
-            _ => !Map.Key.Contains(slot) && (References.Keys.Any(reference => reference.SourceSlots[0] == slot)
-                || slot < Map.Accessor.Values.Count && Map.Accessor.HasValue(Entity, slot))
+            _ => !Map.Key.Contains(slot) && (_assigned.Contains(slot) || slot < Map.Accessor.Values.Count && Map.Accessor.HasValue(Entity, slot))
         })];
-        if (Written.FirstOrDefault(slot => Row[slot] is null && Map.Slots[slot].IsRequired, -1) is >= 0 and var missing)
+    }
+
+    /// <summary>
+    /// Refuses a missing value that every stored entity has to have.
+    /// </summary>
+    public void EnsureRequired()
+    {
+        if (State != EntityState.Removed && Written.FirstOrDefault(slot => Row[slot] is null && Map.Slots[slot].IsRequired, -1) is >= 0 and var missing)
         {
-            throw new SaveException(OrmErrorCode.ValueMissing,
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.RequiredValueMissing, name, Map.Slots[missing].Path));
+            throw new SaveException(OrmErrorCode.ValueMissing, string.Format(CultureInfo.CurrentCulture, ErrorMessages.RequiredValueMissing,
+                Map.Accessor.Type.Name, Map.Slots[missing].Path));
         }
     }
 
@@ -173,8 +174,8 @@ internal sealed partial class EntityChange
     /// </summary>
     public void Accept()
     {
-        object?[] current = References.Count > 0 ? Map.Read(Entity) : [];
-        foreach (int slot in References.Keys.Select(reference => reference.SourceSlots[0]).Where(slot => slot < Map.Accessor.Values.Count))
+        object?[] current = _assigned.Count > 0 ? Map.Read(Entity) : [];
+        foreach (int slot in _assigned.Where(slot => slot < Map.Accessor.Values.Count))
         {
             if (!StoredType.AreEqual(current[slot], Row[slot]))
             {
@@ -197,4 +198,16 @@ internal sealed partial class EntityChange
     private object? GetKeyPart(int slot)
         => References.FirstOrDefault(reference => reference.Key.SourceSlots[0] == slot) is { Key: { } reference, Value: { } related }
             ? GetReference(reference, related.GetKeyPart) : Row[slot];
+
+    private void Assign(int slot, object? value)
+    {
+        if (slot < Map.Accessor.Values.Count && !StoredType.AreEqual(value, Row[slot]))
+        {
+            // The property cannot get the value after the save without a setter, so that has to be refused before it.
+            Map.Accessor.SetValue(Entity, slot, Row[slot]);
+        }
+
+        Row[slot] = value;
+        _assigned.Add(slot);
+    }
 }

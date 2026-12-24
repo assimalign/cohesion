@@ -1,0 +1,59 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+using Assimalign.Cohesion.Orm.Internal;
+
+namespace Assimalign.Cohesion.Database.Documents.Orm.Internal;
+
+/// <summary>
+/// Adds, changes or removes documents of one class.
+/// </summary>
+/// <param name="Map">The class.</param>
+/// <param name="Text">The statement.</param>
+/// <param name="Parameters">The values in the statement.</param>
+/// <param name="ExpectedCount">How many documents it has to write.</param>
+/// <param name="IsWhole">Whether the database writes all of the documents or none without a transaction.</param>
+internal sealed record DocumentSaveStatement(EntityMap Map, string Text, QueryStatement Parameters, int ExpectedCount, bool IsWhole)
+{
+    /// <summary>
+    /// Writes the statements for a save.
+    /// </summary>
+    /// <param name="plan">What changed.</param>
+    /// <returns>The statements in their order. Each one takes a request.</returns>
+    public static IReadOnlyList<DocumentSaveStatement> Create(SavePlan plan)
+    {
+        var pairs = plan.Pairs.ToLookup(pair => pair.Key.Source, pair => (pair.Key.Link, pair.Key.Target, pair.Value.IsAdded));
+        // A unique index holds after every document, so what can free a value goes before what can take it.
+        return [.. plan.Changes.Values.Select(change => DocumentRow.Create(change, pairs[change])).OfType<DocumentRow>()
+            .OrderBy(row => row.Action switch
+            {
+                "DELETE" => 0,
+                { } action when action.Contains("= MISSING", StringComparison.Ordinal) => 1,
+                { } => 2,
+                null => 3
+            }).GroupBy(row => (row.Map, row.Action), row => row.Values).SelectMany(rows => Create(rows.Key.Map, rows.Key.Action, rows))];
+    }
+
+    private static IEnumerable<DocumentSaveStatement> Create(EntityMap map, string? action, IEnumerable<object?[]> rows)
+    {
+        string collection = QueryStatement.Quote(map.Collection.Name);
+        foreach (var (part, count) in DocumentWriter.ToElements(rows))
+        {
+            QueryStatement parameters = new();
+            string source = parameters.AddParameter(part);
+            if (action is null)
+            {
+                yield return new DocumentSaveStatement(map, $"INSERT INTO {collection} (KEY k, VALUE v) SELECT s[0] AS k, s[1] AS v FROM {source} AS s",
+                    parameters, count, IsWhole: true);
+                continue;
+            }
+
+            // Another class of the collection can have a document with the same key.
+            string condition = map.Kind is { } kind ? $" WHERE t{kind.Slot.Access} = {parameters.AddParameter(kind.Slot.Mapping.ToSent(kind.Value))}" : "";
+            // The database changes the documents that it finds, also when others are missing.
+            yield return new DocumentSaveStatement(map, $"MERGE INTO {collection} AS t USING {source} AS s ON META(t).id = s[0] WHEN MATCHED THEN {action}{condition}",
+                parameters, count, IsWhole: count == 1);
+        }
+    }
+}

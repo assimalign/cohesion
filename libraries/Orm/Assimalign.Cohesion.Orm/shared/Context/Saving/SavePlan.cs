@@ -27,12 +27,20 @@ internal sealed partial class SavePlan
             change.Compare();
         }
 
-        RemoveParts();
-        EnsureNewKeys();
-        foreach (var pair in Pairs.Keys.Where(pair => pair.Source.State == EntityState.Removed || pair.Target.State == EntityState.Removed))
+        Complete();
+        foreach (EntityChange change in Changes.Values)
         {
-            Pairs.Remove(pair);
+            change.EnsureRequired();
         }
+
+        EnsureNewKeys();
+        // A removed entity gets no new relationships, but it can have left a list before.
+        foreach (var pair in Pairs.Where(pair => pair.Value.IsAdded && (IsRemoved(pair.Key.Source) || IsRemoved(pair.Key.Target))))
+        {
+            Pairs.Remove(pair.Key);
+        }
+
+        static bool IsRemoved(EntityChange change) => change.State == EntityState.Removed;
     }
 
     public UnitOfWork Work { get; }
@@ -191,9 +199,10 @@ internal sealed partial class SavePlan
     }
 
     /// <summary>
-    /// Removes the entities that are stored inside a removed one.
+    /// Adds what follows from where the database stores the entities, such as the removal of an entity that is stored inside
+    /// a removed one. The keys and the written values are already known.
     /// </summary>
-    partial void RemoveParts();
+    partial void Complete();
 
     private void UpdateRelationships(IReadOnlyList<EntityChange> saved, HashSet<object> forgotten)
     {

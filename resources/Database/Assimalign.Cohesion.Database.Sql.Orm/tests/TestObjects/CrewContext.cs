@@ -1,55 +1,10 @@
-using System;
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
 
-[OrmEntity]
-internal sealed partial class CrewEntity
-{
-    public int Id { get; set; }
-
-    public string Name { get; set; } = string.Empty;
-
-    public List<MemberEntity>? Members { get; set; }
-}
-
-// It needs a crew, and its motto and photo are in a second table.
-[OrmEntity]
-internal sealed partial class MemberEntity
-{
-    public int Id { get; set; }
-
-    public string Name { get; set; } = string.Empty;
-
-    public string? Motto { get; set; }
-
-    public byte[]? Photo { get; set; }
-
-    public int CrewId { get; set; }
-
-    public CrewEntity? Crew { get; set; }
-
-    public MemberEntity? Mentor { get; set; }
-
-    public List<MemberEntity>? Mentored { get; set; }
-
-    public BadgeEntity? Badge { get; set; }
-}
-
-// Only one badge can belong to a member.
-[OrmEntity]
-internal sealed partial class BadgeEntity
-{
-    public string Code { get; set; } = string.Empty;
-
-    public int? MemberId { get; set; }
-
-    public MemberEntity? Member { get; set; }
-}
-
+// The motto and the photo of a member are in a second table.
 internal sealed class CrewContext : SqlContext
 {
     public const string Script = """

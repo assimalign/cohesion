@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Client;
+using Assimalign.Cohesion.Database.Documents.Orm.Internal;
 
 // Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which
 // keeps the namespace of the library that owns it.
@@ -30,7 +31,44 @@ internal sealed partial class UnitOfWork
 
     private async partial ValueTask WriteAsync(SavePlan plan, CancellationToken cancellationToken)
     {
-        await Task.CompletedTask.ConfigureAwait(false);
-        throw new System.NotSupportedException();
+        if (plan.Statements.Count == 0)
+        {
+            return;
+        }
+
+        bool isTransaction = plan.Statements is not [{ IsWhole: true }];
+        DocumentSaveStatement? current = null;
+        bool isLast = false;
+        try
+        {
+            // An open transaction ends without its changes when the connection goes back to the client.
+            DocumentConnection connection = await Client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            await using (connection.ConfigureAwait(false))
+            {
+                if (isTransaction)
+                {
+                    await connection.ExecuteAsync("BEGIN", cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
+
+                foreach (DocumentSaveStatement statement in plan.Statements)
+                {
+                    (current, isLast) = (statement, !isTransaction);
+                    if (await connection.ExecuteAsync(statement.Text, statement.Parameters.CreateParameters(), cancellationToken).ConfigureAwait(false) < statement.ExpectedCount)
+                    {
+                        throw SaveException.CreateNotFound(statement);
+                    }
+                }
+
+                if (isTransaction)
+                {
+                    (current, isLast) = (null, true);
+                    await connection.ExecuteAsync("COMMIT", cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (DocumentClientException error)
+        {
+            throw SaveException.Create(error, current, isLast);
+        }
     }
 }

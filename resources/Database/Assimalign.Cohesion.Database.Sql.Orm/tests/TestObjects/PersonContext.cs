@@ -1,25 +1,8 @@
 using Assimalign.Cohesion.Database.Sql.Client;
-using Assimalign.Cohesion.Database.Sql.Orm.Tests;
 using Assimalign.Cohesion.Orm;
-
-[assembly: OrmEntity(typeof(Person))]
+using Assimalign.Cohesion.Orm.Tests.Shop;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
-
-// An application model. Its entity has a value that the application does not see.
-internal sealed class Person
-{
-    public int Id { get; set; }
-
-    public string Name { get; set; } = string.Empty;
-
-    public string? City { get; set; }
-}
-
-internal sealed partial class PersonEntity
-{
-    public string? PasswordHash { get; set; }
-}
 
 internal sealed class PersonContext : SqlContext
 {

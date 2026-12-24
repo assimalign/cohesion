@@ -21,10 +21,10 @@ internal sealed partial record ReaderEntity(int Id, UserInfo Info, BlogEntity? B
 internal sealed partial record SpouseEntity(int Id, int PartnerId, SpouseEntity? Partner, SpouseEntity? Other);
 
 [OrmEntity]
-internal sealed partial record MemberEntity(UserInfo Info);
+internal sealed partial record BorrowerEntity(UserInfo Info);
 
 [OrmEntity]
-internal sealed partial record LoanEntity(string MemberInfoSurname, MemberEntity? Member);
+internal sealed partial record LoanEntity(string BorrowerInfoSurname, BorrowerEntity? Borrower);
 
 [OrmEntity]
 internal sealed partial record AlbumEntity(int Id, List<TrackEntity>? Tracks);

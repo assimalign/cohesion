@@ -721,8 +721,8 @@ public class ModelBuilderTests
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Build: Should refuse the same property at both ends")]
     public void Build_WithOnePropertyAtBothEnds_ShouldNameTheReusedProperty()
-        => Refuse(builder => builder.Entity<PersonEntity>(person => person.HasMany(p => p.Friends).WithMany(p => p.Friends)))
-            .ShouldBe("PersonEntity.Friends is used for more than one end of a relationship. Declare each relationship once, from one side, and leave out the selector of WithOne or WithMany when the other class has no property of its own for it.");
+        => Refuse(builder => builder.Entity<PupilEntity>(pupil => pupil.HasMany(p => p.Friends).WithMany(p => p.Friends)))
+            .ShouldBe("PupilEntity.Friends is used for more than one end of a relationship. Declare each relationship once, from one side, and leave out the selector of WithOne or WithMany when the other class has no property of its own for it.");
 
     private static string Refuse(Action<TestModelBuilder> configure)
         => Should.Throw<InvalidOperationException>(() => TestModel.Build(configure)).Message;

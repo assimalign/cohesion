@@ -55,7 +55,7 @@ internal sealed partial class StoredType
     /// </summary>
     /// <param name="value">The stored value.</param>
     /// <returns>The text.</returns>
-    public string ToText(object value) => ToItem(value) switch
+    public string ToText(object value) => (Key is null && value is double or float ? value : ToItem(value)) switch
     {
         string text => text,
         bool isTrue => isTrue ? "true" : "false",
@@ -119,8 +119,19 @@ internal sealed partial class StoredType
         DateOnly or TimeOnly => ((IFormattable)value).ToString("O", CultureInfo.InvariantCulture),
         TimeSpan span => span.Ticks,
         byte[] bytes => Convert.ToBase64String(bytes),
+        double or float => ToDecimal((IFormattable)value),
         _ => value
     };
+
+    // A document has only decimal numbers. The database refuses one that it would have to round.
+    private static decimal ToDecimal(IFormattable value)
+    {
+        string text = value.ToString(null, CultureInfo.InvariantCulture);
+        return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal number)
+            && (value is double ? double.Parse(number.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture).Equals(value)
+                : float.Parse(number.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture).Equals(value)) ? number
+            : throw new OverflowException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NumberNotStored, text));
+    }
 
     private Array ReadItems(JsonElement cell)
     {

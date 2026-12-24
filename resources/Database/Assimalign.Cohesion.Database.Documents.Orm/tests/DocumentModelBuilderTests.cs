@@ -206,13 +206,13 @@ public class DocumentModelBuilderTests
     public void Build_WithNestedKey_ShouldReuseTheFieldWithTheJoinedName()
         => Describe(model =>
         {
-            model.Collection<MemberEntity>(member => member.HasKey(m => m.Info.Surname));
+            model.Collection<BorrowerEntity>(borrower => borrower.HasKey(b => b.Info.Surname));
             model.Collection<LoanEntity>(loan =>
             {
-                loan.HasKey(l => l.Member);
-                loan.HasOne(l => l.Member).WithMany();
+                loan.HasKey(l => l.Borrower);
+                loan.HasOne(l => l.Borrower).WithMany();
             });
-        })[1].ShouldBe("loans { memberInfoSurname } key (memberInfoSurname)");
+        })[1].ShouldBe("loans { borrowerInfoSurname } key (borrowerInfoSurname)");
 
     [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Build: Should follow a relationship key to compare the stored types")]
     public void Build_WithReferenceChain_ShouldUseTheWrappedIdentifier()

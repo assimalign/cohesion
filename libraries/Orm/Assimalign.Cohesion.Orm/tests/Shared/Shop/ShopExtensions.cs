@@ -16,6 +16,6 @@ internal static class ShopExtensions
         public IOrmQuerySet<TopicEntity> Topics => shop.Query<TopicEntity>();
 
         // Only some databases have sets that can be queried.
-        private IOrmQuerySet<T> Query<T>() where T : class, IOrmEntity<T> => (IOrmQuerySet<T>)shop.Set<T>();
+        public IOrmQuerySet<T> Query<T>() where T : class, IOrmEntity<T> => (IOrmQuerySet<T>)shop.Set<T>();
     }
 }

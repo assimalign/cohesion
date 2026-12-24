@@ -80,7 +80,7 @@ internal sealed partial class DogEntity : AnimalEntity;
 internal sealed partial record CollarEntity(AnimalEntity? Animal, DogEntity? Previous, List<DogEntity>? Dogs);
 
 [OrmEntity]
-internal sealed partial record PersonEntity(int Id, List<PersonEntity>? Friends);
+internal sealed partial record PupilEntity(int Id, List<PupilEntity>? Friends);
 
 [OrmEntity]
 internal sealed partial record OwnerEntity(int Id, DetailEntity? Detail);

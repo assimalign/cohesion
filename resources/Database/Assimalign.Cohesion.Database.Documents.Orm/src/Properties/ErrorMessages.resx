@@ -57,4 +57,6 @@
   <data name="SaveConflict" xml:space="preserve"><value>Other changes to the same documents came in between at every attempt, so nothing was saved. Another save can succeed.</value></data>
   <data name="DatabaseUnavailable" xml:space="preserve"><value>The database cannot be reached, so nothing was saved. The inner exception has the reason.</value></data>
   <data name="SaveOutcomeUnknown" xml:space="preserve"><value>The connection was lost before the database confirmed the save, so the changes may or may not be stored.</value></data>
+  <data name="NumberNotStored" xml:space="preserve"><value>{0} is a number that a document cannot have. Its numbers are decimal: they have at most 28 decimal places, and none is larger than about 7.9E+28.</value></data>
+  <data name="ValueNotStored" xml:space="preserve"><value>{0} has a value that cannot be stored. {1}</value></data>
 </root>
