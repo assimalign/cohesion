@@ -77,7 +77,8 @@ internal sealed partial class GraphSchemaExecutor
             catch (ArgumentException)
             { throw DatabaseException.CreateGraphFailure("CG03011", ErrorMessages.GraphTypeDuplicate); }
             await ChangeGraphTypeAsync(op, (previous, _) => graphType.Operation == GqlGraphTypeOperation.Set ? type :
-                MergeGraphTypes(previous, type, graphType.Operation == GqlGraphTypeOperation.Alter), token, type, graphType.IsClosed).ConfigureAwait(false);
+                MergeGraphTypes(previous, type, graphType.Operation == GqlGraphTypeOperation.Alter), token, type, graphType.IsClosed,
+                alter: graphType.Operation == GqlGraphTypeOperation.Alter).ConfigureAwait(false);
         }
     }
 
@@ -110,7 +111,7 @@ internal sealed partial class GraphSchemaExecutor
     }
 
     private async ValueTask ChangeGraphTypeAsync(GraphOperation op,
-        Func<GraphTypeDeclaration?, GraphPlanExecutor.ExpansionBudget, GraphTypeDeclaration?> change, CancellationToken token, GraphTypeDeclaration? input = null, bool? closed = null)
+        Func<GraphTypeDeclaration?, GraphPlanExecutor.ExpansionBudget, GraphTypeDeclaration?> change, CancellationToken token, GraphTypeDeclaration? input = null, bool? closed = null, bool alter = false)
     {
         using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
         op.QueryBudget.Consume();
@@ -145,18 +146,8 @@ internal sealed partial class GraphSchemaExecutor
         var oldEdges = (previous?.EdgeTypes ?? []).ToDictionary(item => item.RelationshipType, StringComparer.Ordinal);
         var newNodes = type.NodeTypes.ToDictionary(item => item.IdentifyingLabel, StringComparer.Ordinal);
         var newEdges = type.EdgeTypes.ToDictionary(item => item.RelationshipType, StringComparer.Ordinal);
-        // Removal changes the rules over the old definitions, including removed implied
-        // labels. Check both sides of changed declarations, leaving retained ones alone.
-        foreach (var node in oldNodes.Values)
-        {
-            if (!newNodes.TryGetValue(node.IdentifyingLabel, out var next) || !GraphTypeChanges.Same(node, next))
-            { EnsureNodeMutable(node); }
-        }
-        foreach (var edge in oldEdges.Values)
-        {
-            if (!newEdges.TryGetValue(edge.RelationshipType, out var next) || !GraphTypeChanges.Same(edge, next))
-            { EnsureMutableDefinition(edge.RelationshipType, true); }
-        }
+        op.AssertGraphTypePublication();
+        var publication = _database.Catalog.PrepareGraphTypeChange(declaration, records, _session.ActingOwner, alter);
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in type.NodeTypes)
         {
@@ -184,13 +175,11 @@ internal sealed partial class GraphSchemaExecutor
                 { throw DatabaseException.CreateGraphFailure("CG03011", string.Format(CultureInfo.CurrentCulture, ErrorMessages.GraphTypeLabelOverlap, implied)); }
             }
             if (oldNodes.TryGetValue(node.IdentifyingLabel, out var old) && GraphTypeChanges.Same(old, node)) { continue; }
-            EnsureNodeMutable(node);
             _database.Catalog.EnsureNodeTypeCompatible(node, op.Context.Snapshot, op.QueryBudget.Consume, memory.Add);
         }
         foreach (var edge in type.EdgeTypes)
         {
             if (oldEdges.TryGetValue(edge.RelationshipType, out var old) && GraphTypeChanges.Same(old, edge)) { continue; }
-            EnsureMutableDefinition(edge.RelationshipType, true);
             _database.Catalog.EnsureEdgeTypeCompatible(edge, op.Context.Snapshot, op.QueryBudget.Consume, memory.Add);
         }
         _database.Catalog.ProposeNumbers(op.Context, previous, declaration);
@@ -249,23 +238,11 @@ internal sealed partial class GraphSchemaExecutor
         if (declaration.IsClosed)
         {
             ReserveClosedRoutes(memory, declaration);
-            await _database.Catalog.SetGraphTypeAsync(declaration, records, op.Context, token, op.QueryBudget.Consume, memory.Add).ConfigureAwait(false);
+            await _database.Catalog.SetGraphTypeAsync(declaration, publication, op.Context, token, op.QueryBudget.Consume, memory.Add).ConfigureAwait(false);
         }
         else
         {
-            await _database.Catalog.SetGraphTypeAsync(declaration, records, op.Context, token).ConfigureAwait(false);
-        }
-
-        void EnsureNodeMutable(GraphNodeTypeDeclaration node)
-        {
-            EnsureMutableDefinition(node.IdentifyingLabel, false);
-            foreach (string implied in node.ImpliedLabels) { EnsureMutableDefinition(implied, false); }
-        }
-        void EnsureMutableDefinition(string name, bool relationship)
-        {
-            token.ThrowIfCancellationRequested();
-            op.QueryBudget.Consume();
-            _database.Catalog.EnsureGraphTypeDefinitionMutable(name, relationship, op.Context.Snapshot);
+            await _database.Catalog.SetGraphTypeAsync(declaration, publication, op.Context, token).ConfigureAwait(false);
         }
     }
 

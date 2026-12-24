@@ -9,21 +9,25 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 /// </summary>
 internal sealed record CatalogRecord
 {
-    // Only one variant is present. Keep the common property token inline.
+    // A property key is the only variant with no boxed definition. Its inline value
+    // needs no nullable tag, leaving room for the owner without growing a decoded record.
+    private readonly GraphPropertyKeyMetadata _property;
     private readonly object? _definition;
 
     public CatalogRecord(GraphLabelMetadata? label = null, GraphRelationshipTypeMetadata? relationshipType = null,
         GraphPropertyKeyMetadata? property = null, GraphIndexMetadata? index = null, GraphConstraintMetadata? constraint = null,
-        GraphTypeDeclaration? graphType = null, GraphNodeTypeDeclaration? nodeType = null, GraphEdgeTypeDeclaration? edgeType = null)
+        GraphTypeDeclaration? graphType = null, GraphNodeTypeDeclaration? nodeType = null, GraphEdgeTypeDeclaration? edgeType = null,
+        DatabaseObjectOwner owner = DatabaseObjectOwner.Adhoc)
     {
-        Property = property;
+        _property = property.GetValueOrDefault();
+        Owner = owner;
         _definition = (object?)graphType ?? (object?)nodeType ?? (object?)edgeType ?? (object?)label ?? (object?)relationshipType
             ?? (object?)index ?? constraint;
     }
 
     public GraphLabelMetadata? Label => _definition is GraphLabelMetadata label ? label : null;
     public GraphRelationshipTypeMetadata? RelationshipType => _definition is GraphRelationshipTypeMetadata type ? type : null;
-    public GraphPropertyKeyMetadata? Property { get; }
+    public GraphPropertyKeyMetadata? Property => _definition is null ? _property : null;
     public GraphIndexMetadata? Index => _definition is GraphIndexMetadata index ? index : null;
     public GraphConstraintMetadata? Constraint => _definition is GraphConstraintMetadata constraint ? constraint : null;
     public GraphTypeDeclaration? GraphType => _definition as GraphTypeDeclaration;
@@ -37,6 +41,5 @@ internal sealed record CatalogRecord
     internal Guid Parent => Kind is <= 2 or 6 ? Guid.Empty : Id;
     internal string Name => GraphType is not null ? "CURRENT" : NodeType?.IdentifyingLabel ?? EdgeType?.RelationshipType
         ?? Label?.Name ?? RelationshipType?.Name ?? Index?.Name ?? Constraint?.Name ?? Property!.Value.Name;
-    internal DatabaseObjectOwner Owner => Label?.Owner ?? RelationshipType?.Owner ?? DatabaseObjectOwner.Adhoc;
-    internal string? OwningSchema => Label?.OwningSchema ?? RelationshipType?.OwningSchema;
+    internal DatabaseObjectOwner Owner { get; }
 }

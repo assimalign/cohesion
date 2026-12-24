@@ -15,12 +15,18 @@ var builder = GraphDatabaseEngine.CreateBuilder("graph-aot");
 builder.Functions.Add(GraphScalarFunction.Create<long, long>("developer_twice", value => checked(value * 2)));
 builder.Functions.Add(GraphAggregateFunction.Create<long, long, long>("developer_sum", () => 0L,
     (state, value) => checked(state + value), state => state, _ => 8));
+builder.AddDatabase("app", declaration => declaration.Script((_, _) =>
+    ValueTask.FromResult<IReadOnlyList<string>>(["CREATE INDEX declared_price FOR (n:DeclaredItem) ON (n.price)"])));
 await using var engine = await builder.BuildAsync();
-var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
+var database = await engine.OpenDatabaseAsync("app", CancellationToken.None);
 await using var session = await database.CreateSessionAsync(CancellationToken.None);
 var parameters = new Dictionary<string, object?> { ["xs"] = Enumerable.Range(0, 317).ToArray() };
 int checks = 0;
 
+var declared = (await RowsAsync("SHOW OBJECT OWNERSHIP")).Single();
+if (!Equals(declared[5], "declared_price") || !Equals(declared[6], "Schema") || !Equals(declared[7], "app"))
+{ throw new InvalidOperationException("The declared index must belong to app."); }
+checks++;
 await CheckVectorSubstrate();
 var embedding = DatabaseVector.Create(Enumerable.Range(0, 2000).Select(i => (float)i).ToArray());
 var location = GraphPoint.Create(4979, 12, 34, 56);

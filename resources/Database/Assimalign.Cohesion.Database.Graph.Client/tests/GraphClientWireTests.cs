@@ -172,7 +172,13 @@ public sealed class GraphClientWireTests
             .ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { "graph", "LABEL", labelId, "Person", "name", "String", true });
         (await connection.QueryAsync("SHOW INDEXES", cancellationToken: harness.Token))
             .ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { "graph", labelId, "Person", "by_name", "name", false, "EXACT", "NODE", null, null, null });
-        (await connection.QueryAsync("SHOW OBJECT OWNERSHIP", cancellationToken: harness.Token)).Count.ShouldBe(6);
+        var ownership = await connection.QueryAsync("SHOW OBJECT OWNERSHIP", cancellationToken: harness.Token);
+        ownership.Select(row => row.ToArray()).ShouldBe(new object?[][]
+        {
+            ["graph", "LABEL", labelId, "Person", "CONSTRAINT", "name_required", "Adhoc", null],
+            ["graph", "LABEL", labelId, "Person", "CONSTRAINT", "name_type", "Adhoc", null],
+            ["graph", "LABEL", labelId, "Person", "INDEX", "by_name", "Adhoc", null],
+        });
         var error = await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.QueryAsync("SHOW LABELS FROM other", cancellationToken: harness.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);

@@ -32,7 +32,7 @@
   <data name="ClosedPropertyToken" xml:space="preserve"><value>A closed graph type forbids discovery of property key token '{0}'.</value></data>
   <data name="GraphEdgeEndpointViolation" xml:space="preserve"><value>Edge type '{0}' requires source node type '{1}' and target node type '{2}'.</value></data>
   <data name="TextIndexKindInvalid" xml:space="preserve"><value>Invalid graph index kind.</value></data>
-  <data name="CatalogFormatUnsupported" xml:space="preserve"><value>This engine supports only format 10 of the Graph catalog. Found format {0}. Recreate the database.</value></data>
+  <data name="CatalogFormatUnsupported" xml:space="preserve"><value>This engine supports only format 11 of the Graph catalog. Found format {0}. Recreate the database.</value></data>
   <data name="CatalogIndexPropertyMismatch" xml:space="preserve"><value>Index '{0}' already identifies property '{1}' with a fixed index kind.</value></data>
   <data name="CatalogIdentityMismatch" xml:space="preserve"><value>Definition '{0}' already has a different identity.</value></data>
   <data name="CatalogIdentityReused" xml:space="preserve"><value>A definition identity cannot be reused or renamed. After a drop, wait for version purge before reusing the identity.</value></data>
@@ -263,7 +263,7 @@
   <data name="GraphCatalogCodecDecodeGraphCatalog6" xml:space="preserve"><value>Trailing graph catalog metadata.</value></data>
   <data name="GraphCatalogCodecDecodeGraphCatalog7" xml:space="preserve"><value>Malformed graph catalog metadata.</value></data>
   <data name="GraphCatalogCodecValidateArgument" xml:space="preserve"><value>A graph definition requires a nonempty identity.</value></data>
-  <data name="GraphCatalogCodecValidateArgument2" xml:space="preserve"><value>Only a schema-owned definition may name an owning schema, and must name one.</value></data>
+  <data name="GraphCatalogCodecValidateArgument2" xml:space="preserve"><value>The graph catalog record has an invalid owner.</value></data>
   <data name="GraphCatalogCodecValidateArgument3" xml:space="preserve"><value>Unknown graph property type.</value></data>
   <data name="CatalogCodecReadStringGraphCatalog" xml:space="preserve"><value>Invalid graph catalog string length.</value></data>
   <data name="EvaluatorEvaluateGraphPlanning" xml:space="preserve"><value>Unsupported graph expression.</value></data>
@@ -388,4 +388,10 @@
   <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>
   <data name="DatabaseFilesWithoutData" xml:space="preserve"><value>Database '{0}' has files without a data file. If the database was being dropped, finish with DropDatabaseAsync, or otherwise preserve the files and restore the complete set from backup.</value></data>
   <data name="DatabaseServerEngineUnavailable" xml:space="preserve"><value>The Graph engine is {0}.</value></data>
+  <data name="VerifyUnavailable" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. {2} Declare the database in Apply mode to complete creation.</value></data>
+  <data name="VerifyPending" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. A script returned {2} pending statement(s). The first is '{3}'.</value></data>
+  <data name="ScriptMissing" xml:space="preserve"><value>Graph engine '{0}', database '{1}': a script returned no statement list.</value></data>
+  <data name="ScriptBlank" xml:space="preserve"><value>Graph engine '{0}', database '{1}': statement {2} is null or blank.</value></data>
+  <data name="ScriptOpenTransaction" xml:space="preserve"><value>The statement left a transaction open. It was rolled back. Each statement must commit independently.</value></data>
+  <data name="ScriptStatementFailure" xml:space="preserve"><value>Graph engine '{0}', database '{1}', statement {2} failed. {3} Statement: {4}</value></data>
 </root>

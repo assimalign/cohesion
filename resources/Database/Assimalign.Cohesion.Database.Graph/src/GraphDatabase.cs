@@ -79,7 +79,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
 
         var recovery = recover ? Coordinator.AnalyzeAndScrub() : null;
-        Catalog = GraphCatalog.Open(storage, Coordinator);
+        Catalog = GraphCatalog.Open(storage, Coordinator, name.ToString());
         Store = GraphStore.Open(storage, Coordinator);
         Store.AnalyzeText = AnalyzeText;
         Store.ReadPointKey = (name, snapshot, record) =>
@@ -721,22 +721,11 @@ public sealed partial class GraphDatabase : DatabaseInstance
     {
         ValidateConstraints(definition, owner, properties, operation, deferRequired);
         if (properties is null) { return; }
-        bool? schemaOwned = null;
         foreach (var property in properties)
         {
             if (!Catalog.HasPropertyKey(definition, property.Key, operation.Context.Snapshot))
             {
-                // Schema-owned definitions remain closed to ad-hoc metadata changes.
-                schemaOwned ??= Catalog.FindLabel(definition, operation.Context.Snapshot)?.Owner == DatabaseObjectOwner.Schema ||
-                    Catalog.FindRelationshipType(definition, operation.Context.Snapshot)?.Owner == DatabaseObjectOwner.Schema;
-                if (!schemaOwned.Value)
-                {
-                    await Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(definition, property.Key), operation.Context, token).ConfigureAwait(false);
-                }
-                else
-                {
-                    await Catalog.DiscoverPropertyKeyAsync(property.Key, operation.Context, token).ConfigureAwait(false);
-                }
+                await Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(definition, property.Key), operation.Context, token).ConfigureAwait(false);
             }
         }
     }

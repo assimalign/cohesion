@@ -40,7 +40,7 @@ public sealed class CatalogDecodeLocationTests
         await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
         var id = Guid.NewGuid();
         byte[] original = GraphCatalogCodec.Encode(new CatalogRecord(
-            label: new GraphLabelMetadata(id, "Person", DatabaseObjectOwner.Adhoc, null)), TransactionSequence.None);
+            label: new GraphLabelMetadata(id, "Person")), TransactionSequence.None);
         (PageId PageId, int SlotIndex) location;
         using (var bracket = storage.BeginTransaction())
         {

@@ -106,8 +106,7 @@ public sealed class GraphUpdateTests
         (await session.ExecuteAsync("OPTIONAL MATCH (a:Absent) SET a.x=1 REMOVE a:Graph")).AffectedCount.ShouldBe(0);
         (await Read(await session.ExecuteAsync("SHOW PROPERTY KEYS"))).ShouldContain(row => row.Contains("seen"));
         var graphLabel = (await Read(await session.ExecuteAsync("SHOW LABELS"))).Single(row => Equals(row[2], "Graph"));
-        (await Read(await session.ExecuteAsync("SHOW OBJECT OWNERSHIP"))).ShouldContain(row =>
-            Equals(row[2], graphLabel[1]) && Equals(row[4], "LABEL") && Equals(row[6], "Adhoc"));
+        (await Read(await session.ExecuteAsync("SHOW OBJECT OWNERSHIP"))).ShouldNotContain(row => Equals(row[2], graphLabel[1]));
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - SET: type-exact no-ops and left-to-right items (#1149)")]
@@ -228,15 +227,12 @@ public sealed class GraphUpdateTests
         (await Read(await session.ExecuteAsync("MATCH (a:P {age:19}) RETURN a"))).ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - SET: schema-owned definitions retain their ownership and closed key metadata (#1149)")]
-    public async Task Execute_SchemaOwnedLabel_ShouldStoreValuesWithoutDiscoveringKeys()
+    [Fact(DisplayName = "Cohesion Test [Graph] - SET: a declared node type retains ownership while discovering property keys (#1149)")]
+    public async Task Execute_OwnedNodeType_ShouldDiscoverPropertyKeys()
     {
         // Arrange
-        await using var engine = GraphDatabaseEngine.Create("updates", new());
-        var db = await engine.CreateDatabaseAsync("graph");
-        await using var session = await db.CreateSessionAsync();
-        Guid id = Guid.NewGuid();
-        await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(new(id, "Managed", DatabaseObjectOwner.Schema, "Application"), context));
+        await using var engine = await GraphStatements.DeclaredAsync("ALTER CURRENT GRAPH TYPE SET {(:Managed =>)}");
+        await using var session = await (await engine.OpenDatabaseAsync("graph")).CreateSessionAsync();
         await session.ExecuteAsync("INSERT (:Managed)");
         var ownership = await Read(await session.ExecuteAsync("SHOW OBJECT OWNERSHIP"));
 
@@ -244,7 +240,8 @@ public sealed class GraphUpdateTests
         (await session.ExecuteAsync("MATCH (a:Managed) SET a.discovered=1")).AffectedCount.ShouldBe(1);
 
         // Assert
-        (await GraphStatements.RowsAsync(session, "SHOW PROPERTY KEYS")).ShouldBeEmpty();
+        ownership.ShouldHaveSingleItem()[6].ShouldBe("Schema");
+        (await GraphStatements.RowsAsync(session, "SHOW PROPERTY KEYS")).ShouldHaveSingleItem()[4].ShouldBe("discovered");
         (await Read(await session.ExecuteAsync("MATCH (a:Managed) RETURN a.discovered"))).Single()[0].ShouldBe(1L);
         var after = await Read(await session.ExecuteAsync("SHOW OBJECT OWNERSHIP"));
         after.Count.ShouldBe(ownership.Count);

@@ -16,7 +16,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 /// <remarks>
 /// Mutations join the supplied transaction without committing it. The caller holds the
 /// database's definition lock and handles any graph data affected by a definition change.
-/// Schema-owned definitions refuse all alterations and drops. Each encoded definition
+/// Only a declaration can change its graph elements, indexes and constraints. Each definition
 /// must fit in one slotted-page record.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("GraphCatalog")]
@@ -24,6 +24,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal sealed partial class GraphCatalog
 {
     private readonly GraphStorage _storage;
+    private readonly string _databaseName;
     private readonly TransactionCoordinator _coordinator;
     private readonly object _sync = new();
     private readonly Dictionary<(byte Kind, Guid Parent, string Name), List<Reference>> _versions = new();
@@ -43,17 +44,17 @@ internal sealed partial class GraphCatalog
     internal Action<string>? BeforePropertyKeyLookup { get; set; }
     internal Action? BeforeDirectoryKeyVisit { get; set; }
 
-    private GraphCatalog(GraphStorage storage, TransactionCoordinator coordinator)
-        => (_storage, _coordinator) = (storage, coordinator);
+    private GraphCatalog(GraphStorage storage, TransactionCoordinator coordinator, string databaseName)
+        => (_storage, _coordinator, _databaseName) = (storage, coordinator, databaseName);
 
     /// <summary>
     /// Attach the catalog after recovery has scrubbed abandoned writers.
     /// </summary>
-    public static GraphCatalog Open(GraphStorage storage, TransactionCoordinator coordinator)
+    public static GraphCatalog Open(GraphStorage storage, TransactionCoordinator coordinator, string? databaseName = null)
     {
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(coordinator);
-        var catalog = new GraphCatalog(storage, coordinator);
+        var catalog = new GraphCatalog(storage, coordinator, databaseName ?? storage.Name.ToString());
         List<GraphConstraintMetadata>? properties = null;
         using var iterator = storage.GetUnitIterator(0);
         while (iterator.MoveNext())
@@ -145,15 +146,17 @@ internal sealed partial class GraphCatalog
     /// The drop includes child properties and indexes. A full-text index spanning another
     /// definition blocks it (CG03003).
     /// </summary>
-    public ValueTask DeleteLabelAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default)
-        => DeleteDefinitionAsync(1, id, context, cancellationToken);
+    public ValueTask DeleteLabelAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default,
+        DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
+        => DeleteDefinitionAsync(1, id, context, cancellationToken, actor);
 
     /// <summary>
     /// The drop includes child properties and indexes. A full-text index spanning another
     /// definition blocks it (CG03003).
     /// </summary>
-    public ValueTask DeleteRelationshipTypeAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default)
-        => DeleteDefinitionAsync(2, id, context, cancellationToken);
+    public ValueTask DeleteRelationshipTypeAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default,
+        DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
+        => DeleteDefinitionAsync(2, id, context, cancellationToken, actor);
 
     internal IReadOnlyList<GraphPropertyKeyMetadata> GetPropertyKeys(Guid definitionId, TransactionSnapshot snapshot)
         => List(3, definitionId, snapshot).Select(item => item.Record.Property!.Value).ToArray();
@@ -196,7 +199,6 @@ internal sealed partial class GraphCatalog
         EnsureActive(context);
         var record = new CatalogRecord(property: property);
         GraphCatalogCodec.Validate(record);
-        RequireMutableDefinition(property.DefinitionId, context.Snapshot, "ALTER");
         EnsureParentUnchanged(property.DefinitionId, context);
         return SaveAsync(record, EnsureUnchanged(3, property.DefinitionId, property.Name, context), context, cancellationToken);
     }
@@ -206,6 +208,14 @@ internal sealed partial class GraphCatalog
     /// </summary>
     public IReadOnlyList<GraphIndexMetadata> GetIndexes(Guid labelId, TransactionSnapshot snapshot)
         => IndexesFor(labelId, snapshot).Select(item => item.Record.Index!.Value).ToArray();
+
+    // A multi-token index has one stored record, under its first definition.
+    internal IEnumerable<CatalogRecord> GetOwnership(Guid id, string name, bool relationship, TransactionSnapshot snapshot)
+    {
+        if (Find(relationship ? (byte)8 : (byte)7, GraphTypeId, name, snapshot) is { } member) { yield return member.Record; }
+        foreach (var item in List(5, id, snapshot)) { yield return item.Record; }
+        foreach (var item in List(4, id, snapshot)) { yield return item.Record; }
+    }
 
     internal IReadOnlyList<GraphIndexMetadata> GetIndexesForDrop(Guid id, TransactionSnapshot snapshot)
         => CascadeIndexes(id, snapshot).Select(item => item.Record.Index!.Value).ToArray();
@@ -272,14 +282,18 @@ internal sealed partial class GraphCatalog
     /// Check the owning definition and competing rules against the writer's snapshot.
     /// </summary>
     internal async ValueTask CreateConstraintAsync(GraphConstraintMetadata constraint, TransactionContext context, CancellationToken cancellationToken,
-        Action? consume, Action<long>? reserve)
+        Action? consume, Action<long>? reserve, DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
     {
         EnsureActive(context);
         if (constraint.Type is Types.DatabaseType.Geography or Types.DatabaseType.Array) { throw new GraphCatalogException("CG03003", ErrorMessages.PropertyKindUnsupported) { IsCallerError = true }; }
-        var record = new CatalogRecord(constraint: constraint);
+        var record = new CatalogRecord(constraint: constraint, owner: actor);
         GraphCatalogCodec.Validate(record);
-        RequireMutableDefinition(constraint.DefinitionId, context.Snapshot, "ALTER");
-        EnsureParentUnchanged(constraint.DefinitionId, context);
+        var definition = EnsureParentUnchanged(constraint.DefinitionId, context);
+        if (actor == DatabaseObjectOwner.Adhoc && HasGraphTypeMarker())
+        {
+            RefuseOwnedElement(definition, context.Snapshot, consume, reserve);
+            RefuseOwnedElement(definition, Latest(context), consume, reserve);
+        }
         EnsureSchemaNameAvailable(record, context, allowExisting: false);
         var latest = Latest(context);
         if (GetConstraints(constraint.DefinitionId, latest).Any(item => item.PropertyKey == constraint.PropertyKey &&
@@ -302,14 +316,15 @@ internal sealed partial class GraphCatalog
     /// <summary>
     /// Tombstones a named constraint without changing other constraints or property metadata.
     /// </summary>
-    public ValueTask DeleteConstraintAsync(string name, TransactionContext context, CancellationToken cancellationToken = default)
+    public ValueTask DeleteConstraintAsync(string name, TransactionContext context, CancellationToken cancellationToken = default,
+        DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
     {
         EnsureActive(context);
         var prior = FindSchemaRule(name, context.Snapshot);
         var latest = FindSchemaRule(name, Latest(context));
+        if (latest?.Record.Constraint is not null) { RequireAuthority(latest.Value.Record, actor, "DROP CONSTRAINT"); }
         if (prior?.Reference != latest?.Reference) { throw Conflict(); }
         if (prior?.Record.Constraint is not { } constraint) { return ValueTask.CompletedTask; }
-        RequireMutableDefinition(constraint.DefinitionId, context.Snapshot, "ALTER");
         EnsureParentUnchanged(constraint.DefinitionId, context);
         return DeleteAsync([prior], context, cancellationToken);
     }
@@ -320,16 +335,16 @@ internal sealed partial class GraphCatalog
     /// <summary>
     /// Publishes named index metadata alongside the physical graph-store index.
     /// </summary>
-    public ValueTask SaveIndexAsync(GraphIndexMetadata index, TransactionContext context, CancellationToken cancellationToken = default)
+    public ValueTask SaveIndexAsync(GraphIndexMetadata index, TransactionContext context, CancellationToken cancellationToken = default,
+        DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
     {
         EnsureActive(context);
         ArgumentException.ThrowIfNullOrWhiteSpace(index.Name);
-        var record = new CatalogRecord(index: index);
+        var record = new CatalogRecord(index: index, owner: actor);
         GraphCatalogCodec.Validate(record);
         foreach (Guid id in index.DefinitionIds)
         {
-            RequireMutableDefinition(id, context.Snapshot, "ALTER", labelOnly: index.ElementKind == GraphIndexElementKind.Node);
-            EnsureParentUnchanged(id, context);
+            EnsureParentUnchanged(id, context, labelOnly: index.ElementKind == GraphIndexElementKind.Node);
         }
         var prior = EnsureUnchanged(4, index.DefinitionIds[0], index.Name, context);
         if (prior?.Record.Index is { } previous && previous != index)
@@ -338,19 +353,22 @@ internal sealed partial class GraphCatalog
                 index.Name, previous.Properties[0])) { IsCallerError = true };
         }
         EnsureSchemaNameAvailable(record, context, allowExisting: true);
-        return SaveAsync(record, prior, context, cancellationToken);
+        return SaveAsync(prior?.Record ?? record, prior, context, cancellationToken);
     }
 
     /// <summary>
     /// Tombstones named index metadata alongside the physical graph-store index.
     /// </summary>
-    public ValueTask DeleteIndexAsync(Guid labelId, string name, TransactionContext context, CancellationToken cancellationToken = default)
+    public ValueTask DeleteIndexAsync(Guid labelId, string name, TransactionContext context, CancellationToken cancellationToken = default,
+        DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
     {
         EnsureActive(context);
-        var found = EnsureUnchanged(4, labelId, name, context);
+        var found = Find(4, labelId, name, context.Snapshot);
+        var latest = Find(4, labelId, name, Latest(context));
+        if (latest is { } index) { RequireAuthority(index.Record, actor, "DROP INDEX"); }
+        if (found?.Reference != latest?.Reference) { throw Conflict(); }
         foreach (var id in found?.Record.Index?.DefinitionIds ?? [labelId])
         {
-            RequireMutableDefinition(id, context.Snapshot, "ALTER", labelOnly: false);
             EnsureParentUnchanged(id, context);
         }
         return DeleteAsync([found], context, cancellationToken);
@@ -360,15 +378,9 @@ internal sealed partial class GraphCatalog
     {
         EnsureActive(context);
         GraphCatalogCodec.Validate(record);
-        var current = Find(record.Kind, Guid.Empty, record.Name, Latest(context));
-        if (current is { } latest)
-        {
-            RefuseSchemaOwner(latest.Record, "ALTER");
-        }
         var previous = EnsureUnchanged(record.Kind, Guid.Empty, record.Name, context);
         if (previous is { } found)
         {
-            RefuseSchemaOwner(found.Record, "ALTER");
             if (found.Record.Id != record.Id)
             {
                 throw new GraphCatalogException("CG03003", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogIdentityMismatch,
@@ -389,16 +401,12 @@ internal sealed partial class GraphCatalog
         return SaveAsync(record, previous, context, cancellationToken);
     }
 
-    private ValueTask DeleteDefinitionAsync(byte kind, Guid id, TransactionContext context, CancellationToken cancellationToken)
+    private ValueTask DeleteDefinitionAsync(byte kind, Guid id, TransactionContext context, CancellationToken cancellationToken, DatabaseObjectOwner actor)
     {
         EnsureActive(context);
         var previous = FindDefinition(id, context.Snapshot, kind) ?? default;
         var latestSnapshot = Latest(context);
         var latest = FindDefinition(id, latestSnapshot, kind) ?? default;
-        if (latest.Record is not null)
-        {
-            RefuseSchemaOwner(latest.Record, "DROP");
-        }
         if (previous.Record?.Id != latest.Record?.Id || previous.Reference != latest.Reference)
         {
             throw Conflict();
@@ -408,12 +416,15 @@ internal sealed partial class GraphCatalog
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.CompletedTask;
         }
-        RefuseSchemaOwner(previous.Record, "DROP");
         var records = new List<Found?> { previous };
         foreach (byte childKind in new byte[] { 3, 4, 5 })
         {
             var children = childKind == 4 ? CascadeIndexes(id, context.Snapshot) : List(childKind, id, context.Snapshot);
             var latestChildren = childKind == 4 ? IndexesFor(id, latestSnapshot) : List(childKind, id, latestSnapshot);
+            foreach (var child in latestChildren)
+            {
+                RequireAuthority(child.Record, actor, kind == 1 ? "DROP LABEL" : "DROP RELATIONSHIP TYPE");
+            }
             if (!children.Select(item => item.Reference).SequenceEqual(latestChildren.Select(item => item.Reference)))
             {
                 throw Conflict();
@@ -465,40 +476,25 @@ internal sealed partial class GraphCatalog
         return previous;
     }
 
-    private void EnsureParentUnchanged(Guid id, TransactionContext context)
+    private CatalogRecord EnsureParentUnchanged(Guid id, TransactionContext context, bool labelOnly = false)
     {
-        var latestSnapshot = Latest(context);
-        var previous = FindDefinition(id, context.Snapshot) ?? default;
-        var latest = FindDefinition(id, latestSnapshot) ?? default;
-        if (latest.Record is not null)
+        var previous = FindDefinition(id, context.Snapshot, labelOnly ? (byte)1 : null);
+        if (previous is null)
         {
-            RefuseSchemaOwner(latest.Record, "ALTER");
+            throw new GraphCatalogException("CG03003", ErrorMessages.CatalogOwnerMissing) { IsCallerError = true };
         }
-        if (previous.Record?.Id != latest.Record?.Id || previous.Reference != latest.Reference)
-        {
-            throw Conflict();
-        }
+        if (previous.Value.Reference != FindDefinition(id, Latest(context))?.Reference) { throw Conflict(); }
+        return previous.Value.Record;
     }
 
     internal static GraphCatalogException Conflict()
         => new("CG04007", ErrorMessages.GraphCatalogConflictGraphCatalog) { IsConflict = true };
 
-    private void RequireMutableDefinition(Guid id, TransactionSnapshot snapshot, string operation, bool labelOnly = false)
+    private void RequireAuthority(CatalogRecord record, DatabaseObjectOwner actor, string operation)
     {
-        var found = FindDefinition(id, snapshot, labelOnly ? (byte)1 : null) ?? default;
-        if (found.Record is null)
+        if (actor == DatabaseObjectOwner.Adhoc && record.Owner == DatabaseObjectOwner.Schema)
         {
-            throw new GraphCatalogException("CG03003", ErrorMessages.CatalogOwnerMissing) { IsCallerError = true };
-        }
-        RefuseSchemaOwner(found.Record, operation);
-    }
-
-    private static void RefuseSchemaOwner(CatalogRecord record, string operation)
-    {
-        if (record.Owner == DatabaseObjectOwner.Schema)
-        {
-            throw new DatabaseObjectLockedException(record.Name, record.OwningSchema!,
-                operation + (record.Kind == 1 ? " LABEL" : " RELATIONSHIP TYPE"));
+            throw new DatabaseObjectLockedException(record.Name, _databaseName, operation);
         }
     }
 

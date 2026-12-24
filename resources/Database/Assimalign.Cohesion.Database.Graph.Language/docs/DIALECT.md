@@ -43,9 +43,20 @@ live crash images with and without the enclosing commit.
 Indexes and constraints share a database-wide namespace. A type constraint permits NULL.
 An existence constraint requires a non-null value. Each checks existing data and every
 subsequent write. Dropping one leaves the others in force. SHOW PROPERTY KEYS reports
-the type and required state from named constraints. SHOW OBJECT OWNERSHIP lists each
-constraint with its parent's ownership. Duplicate names use CG03008, conflicting rules
+the type and required state from named constraints. Duplicate names use CG03008, conflicting rules
 CG03009, invalid existing data CG03010 and an absent named drop CG01021.
+
+### Ownership of graph definitions
+
+`SHOW OBJECT OWNERSHIP` lists each `NODE TYPE`, `EDGE TYPE`, `INDEX` and `CONSTRAINT` once.
+For objects owned by the database declaration, OWNER is `Schema` and OWNING_SCHEMA is the
+database name. For other objects these columns hold `Adhoc` and NULL.
+
+A live session can create indexes, labels and relationship types. It can add graph elements
+and change the OPEN or CLOSED mode. SET can repeat an owned element unchanged. Changing or
+dropping an owned element, index or constraint is refused, including a cascading drop.
+A live constraint cannot restrict an owned node type through its identifying or implied
+labels, or an owned edge type through its relationship type.
 
 ## Schema DDL (#1738, GQ-D2; #1249)
 
@@ -146,7 +157,7 @@ declarations and mode. OPEN definitions omit the suffix. SHOW uses existing row 
 InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with CK00001.
 This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
 Dropping the last element leaves a declared empty type. The catalog stores the mode in
-format 10 and refuses other formats with CG06019 before any write. Graph entities use format 6.
+format 11 and refuses other formats with CG06019 before any write. Graph entities use format 6.
 
 Standalone commands run on the session's database:
 
@@ -216,7 +227,7 @@ Read-only statements warn with structured CG01023 for each distinct, ordinal, st
 entity property unknown database-wide (#1249, GQ-D3). This includes MATCH node/relationship
 property-map keys and entity fields in RETURN, WHERE and ORDER BY, including aliases, lexical
 collections, correlated patterns, NEXT and composite operands. A name known on any label or
-relationship type, or stored by an unlabeled entity or on a schema-owned definition, suppresses the
+relationship type, or stored by an unlabeled entity, suppresses the
 warning, even when absent on the entity being read. Parenthesized and typed member accesses in
 ORDER BY use the projected alias's type, including when it shadows an incoming binding. Missing map
 fields, dynamic subscripts (`n[$key]` or `n['key']`) and writing statements do not warn. Values,
@@ -246,7 +257,7 @@ language profile. `<-[r]-` and `<-` are incoming; `<-[r]->` and `<->` are left-o
 Double-quoted identifiers double an embedded `"`: `"a""b"` names `a"b` in variables,
 labels, relationship types, property keys and aliases. Rendered label expressions and
 source-free projection names use the same escape. A missing closing quote is CG00003.
-Catalog metadata must fit one 8,092-byte encoded record; an oversized name or schema name
+Catalog metadata must fit one 8,092-byte encoded record. An oversized definition
 fails with CG02009 and preserves the session (#1235).
 
 ### Numeric store assignment

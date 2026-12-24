@@ -152,9 +152,7 @@ public sealed class GraphLockHandoffTests
             {
                 (await GraphStatements.RowsAsync(setup, "SHOW LABELS", token)).ShouldContain(row => Equals(row[1], label.Id) && Equals(row[2], label.Name));
                 (await GraphStatements.RowsAsync(setup, "SHOW RELATIONSHIP TYPES", token)).ShouldContain(row => Equals(row[1], type.Id) && Equals(row[2], type.Name));
-                var ownership = await GraphStatements.RowsAsync(setup, "SHOW OBJECT OWNERSHIP", token);
-                ownership.Count.ShouldBe(2);
-                ownership.ShouldAllBe(row => Equals(row[6], "Adhoc") && row[7] == null);
+                (await GraphStatements.RowsAsync(setup, "SHOW OBJECT OWNERSHIP", token)).ShouldBeEmpty();
                 (await GraphStatements.RowsAsync(setup, "SHOW PROPERTY KEYS", token)).ShouldBeEmpty();
             }
 

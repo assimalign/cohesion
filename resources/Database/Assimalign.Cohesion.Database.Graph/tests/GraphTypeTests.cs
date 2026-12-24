@@ -305,9 +305,9 @@ public sealed class GraphTypeTests
     public async Task SetGraphTypeAsync_DiscoveryBudget_ShouldRollbackPartialTokensAsync(bool memory)
     {
         // Arrange
-        // Include the command's node, implied labels and property in the work budget.
-        // Exhaust it immediately after four token discoveries.
-        await using var engine = GraphDatabaseEngine.Create("types", new() { QueryWorkBudget = memory ? 100 : 21,
+        // The command costs six units, publication and the node cost two and
+        // four implied-label checks cost four. Leave four more for discovery.
+        await using var engine = GraphDatabaseEngine.Create("types", new() { QueryWorkBudget = memory ? 100 : 16,
             QueryMemoryBudget = memory ? 7000 : 1048576 });
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);

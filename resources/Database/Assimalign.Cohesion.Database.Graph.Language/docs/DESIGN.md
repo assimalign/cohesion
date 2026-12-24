@@ -146,7 +146,7 @@ shared with vector indexes. Nullable coordinate pairs `CartesianMin` and
 `CartesianMax` retain explicit options. Canonical text uses invariant round-trip
 numbers, minimum first, an undirected edge and a parenthesized property.
 The engine supplies defaults, hashes the effective coordinates, validates
-programmatic trees and owns catalog format 10. The [point dialect](DIALECT.md#point-indexes)
+programmatic trees and owns catalog format 11. The [point dialect](DIALECT.md#point-indexes)
 lists refusals and access paths. No reserved word or SEARCH variant is added.
 
 ## Text index grammar (#1644)
@@ -158,7 +158,7 @@ node-only, single-property grammar, name and conditional rules. Unsupported comp
 relationship forms keep CK00001. CreateTextIndex is advertised beside CreateIndex and has
 parser, profile execution, Unicode differential and InMemory/TCP conformance cases. No
 ordinary query-expression layout, lexer keyword or wire encoding changes. Graph DESIGN owns
-posting maintenance, runtime parameter selection and the format 10 catalog check. Text access preserves
+posting maintenance, runtime parameter selection and the format 11 catalog check. Text access preserves
 the anchor node and label selected without text indexes, substituting only an eligible
 label scan after exact and relationship candidates compete. DIALECT records the tie rule.
 
@@ -187,7 +187,7 @@ the typed model contract, deliberately broader than Neo4j's nonempty-node semant
 GraphTypeDdlTests, GqlGraphTypeParserTests and the InMemory/TCP GraphTypeWireTests pin execution,
 canonical reparse, refusal and availability. SHOW renders the complete SET definition with a
 CLOSED suffix for a closed type. DIALECT defines the three SHOW columns, write rules and defaults.
-Catalog format 10 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
+Catalog format 11 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
 with CG06019 before writing. Graph entities use format 6 and SHOW uses existing wire row framing.
 
 Reference grammar: local Neo4j Cypher25Parser.g4:1280-1410 under
@@ -201,8 +201,8 @@ property/member AST and source spans. The parser corpus admits the same syntax i
 database contents. Graph DESIGN describes snapshot token resolution and statement-wide
 de-duplication; DIALECT specifies CG01023 and the entity/map/dynamic/write boundary. Parenthesized
 and direct member ASTs use the projected ORDER BY alias's receiver type. Stored-key discovery
-also covers unlabeled entities and undeclared keys on schema-owned definitions, independently
-of their declared property metadata; writing statements suppress analysis in nested reads too.
+covers unlabeled entities and keys on any label or relationship type. Writing statements
+suppress analysis in nested reads too.
 
 Standalone CREATE/DROP INDEX and CONSTRAINT plus Cohesion LABEL/RELATIONSHIP TYPE definition
 commands use GqlSchemaCommand, GqlSchemaObjectKind and GqlSchemaPropertyType.

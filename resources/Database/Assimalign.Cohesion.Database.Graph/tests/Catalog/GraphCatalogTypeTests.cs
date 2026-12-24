@@ -82,6 +82,7 @@ public sealed class GraphCatalogTypeTests
             writer.Write(GraphCatalogCodec.FormatVersion);
             writer.Write(first.ToByteArray());
             Text("ix");
+            writer.Write((byte)DatabaseObjectOwner.Adhoc);
             Text(fault switch { "null first key" => null, "empty first key" => "", _ => "p" });
             writer.Write(fault == "method" ? byte.MaxValue : (byte)GraphIndexKind.FullText);
             if (fault == "method") { return stream.ToArray(); }
@@ -110,7 +111,7 @@ public sealed class GraphCatalogTypeTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v10")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v11")]
     [InlineData(6)]
     [InlineData(7)]
     [InlineData(8)]
@@ -130,7 +131,7 @@ public sealed class GraphCatalogTypeTests
         var decoded = GraphCatalogCodec.Decode(bytes);
 
         // Assert
-        bytes[17].ShouldBe((byte)10);
+        bytes[17].ShouldBe((byte)11);
         decoded.Kind.ShouldBe(kind);
         decoded.Id.ShouldBe(GraphCatalog.GraphTypeId);
         decoded.Name.ShouldBe(record.Name);
@@ -193,7 +194,7 @@ public sealed class GraphCatalogTypeTests
         else if (damage == 1) { bytes[^1] = 2; }
         else if (damage == 2) { bytes[^2] = 254; }
         else if (damage == 3) { bytes[18] ^= 1; }
-        else if (damage == 4) { bytes[39] = 255; bytes[40] = 255; bytes[41] = 255; bytes[42] = 127; }
+        else if (damage == 4) { bytes[40] = 255; bytes[41] = 255; bytes[42] = 255; bytes[43] = 127; }
         else { bytes = [.. bytes, 0]; }
 
         // Act / Assert

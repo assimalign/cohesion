@@ -167,7 +167,7 @@ public sealed class SqlDialectDocumentationTests
     [InlineData("Sql", "DESIGN.md", "Current format 51 also requires extension 10's foreign-key timing byte")]
     [InlineData("Indexing", "DESIGN.md", "B-tree page format 2, but this engine supports only format 3")]
     [InlineData("Graph", "DESIGN.md", "catalog v3 and B-tree page format 2 therefore reports only CK06101")]
-    [InlineData("Graph", "DESIGN.md", "and roots, and catalog v10 records including")]
+    [InlineData("Graph", "DESIGN.md", "and roots, and catalog v11 records including")]
     [InlineData("Sql.Language", "DIALECT.md", "The engine tracks only scripts.")]
     [InlineData("Sql", "DESIGN.md", "SQL remains format 29: ordinary dense table records")]
     public void Documentation_FormatHistory_ShouldDistinguishHistoricalAndCurrentVersions(string project, string file, string expected)

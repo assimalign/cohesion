@@ -43,8 +43,8 @@ public sealed class GraphHygieneTests
     [InlineData(true)]
     public async Task Encode_CatalogNameAtRecordLimit_ShouldAcceptExactFitAndRefuseOverflow(bool multibyte)
     {
-        // Arrange: a label's fixed header and null schema occupy 43 bytes.
-        int capacity = SlottedPage.MaxRecordSize - 43;
+        // Arrange: a label's header and UTF-8 length occupy 38 bytes.
+        int capacity = SlottedPage.MaxRecordSize - 38;
         string name = multibyte ? new string('é', capacity / 2) + new string('x', capacity % 2) : new string('x', capacity);
         var label = new GraphLabelMetadata(Guid.NewGuid(), name);
 
@@ -61,8 +61,7 @@ public sealed class GraphHygieneTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(label, context, CancellationToken.None), CancellationToken.None);
         (await GraphStatements.RowsAsync(session, "SHOW LABELS", CancellationToken.None)).ShouldHaveSingleItem().ShouldBe(new object?[] { "test", label.Id, label.Name });
-        (await GraphStatements.RowsAsync(session, "SHOW OBJECT OWNERSHIP")).Single(row => Equals(row[4], "LABEL"))
-            .ShouldBe(new object?[] { "test", "LABEL", label.Id, label.Name, "LABEL", label.Name, "Adhoc", null });
+        (await GraphStatements.RowsAsync(session, "SHOW OBJECT OWNERSHIP")).ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Graph] - Wire: oversized catalog names fail with CG02009 and preserve the session")]
@@ -101,21 +100,21 @@ public sealed class GraphHygieneTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Catalog: metadata-only overflow carries structured CG02009")]
-    public async Task SaveLabelAsync_CatalogOnlyOverflow_ShouldReportStructuredSizeFailure()
+    public async Task ExecuteAsync_CatalogOnlyOverflow_ShouldReportStructuredSizeFailure()
     {
-        // Arrange: the label name fits a node record; only the catalog stores its owner name.
+        // Arrange: only the catalog stores the index name.
         await using var engine = GraphDatabaseEngine.Create("catalog-only-size", new());
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         string name = "Fits";
-        var label = new GraphLabelMetadata(Guid.NewGuid(), name, DatabaseObjectOwner.Schema, new string('s', 9000));
+        var label = new GraphLabelMetadata(Guid.NewGuid(), name);
         var record = new StoredGraphNode(1, [name], new Dictionary<string, object?>());
         GraphRecordCodec.Encode(new GraphRecord(1, 1, Node: record, LabelIds: [label.Id]), new TransactionSequence(1)).Length
             .ShouldBeLessThan(SlottedPage.MaxRecordSize);
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-            await GraphStatements.EditCatalogAsync(session, (catalog, context) => catalog.SaveLabelAsync(label, context, CancellationToken.None), CancellationToken.None));
+            await session.ExecuteAsync($"CREATE INDEX {new string('s', 9000)} FOR (n:{name}) ON (n.p)", cancellationToken: CancellationToken.None));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG02009");

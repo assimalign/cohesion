@@ -238,6 +238,7 @@ public sealed class SystemCatalogTests
         ShouldSucceed(await ide.ExecuteAsync(new("gql", """
             ALTER CURRENT GRAPH TYPE SET {} OPEN;
             INSERT (:Person {name: 'Ada'})-[:MEMBER]->(:Team);
+            CREATE INDEX names FOR (n:Person) ON (n.name);
             """, database.Id), token));
 
         // Act and assert
