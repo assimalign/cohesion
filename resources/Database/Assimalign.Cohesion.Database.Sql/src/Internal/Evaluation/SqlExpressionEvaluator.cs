@@ -784,7 +784,7 @@ internal sealed partial class SqlExpressionEvaluator
     /// Cancellation, resource exhaustion and collation conflicts must surface at binding.
     /// </summary>
     private static bool IsDeferrable(Exception exception)
-        => exception is not (OperationCanceledException or InsufficientExecutionStackException or OutOfMemoryException)
+        => exception is not (OperationCanceledException or InsufficientExecutionStackException or OutOfMemoryException or SqlDefinitionChangedException)
             && !SqlPlanningException.IsCollationMismatch(exception);
 
     /// <summary>An alias hides the base name in every statement (PostgreSQL parse_relation.c:3759).</summary>

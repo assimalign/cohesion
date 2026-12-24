@@ -46,6 +46,7 @@ internal sealed partial class SqlPlanExecutor
             }
             return await ExecuteCoreAsync(plan, statement, cancellationToken).ConfigureAwait(false);
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch when (!_storage.IsOffline)
         {
             locks.ReleaseSince(mark);

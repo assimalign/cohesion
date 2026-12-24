@@ -71,9 +71,10 @@ internal sealed partial class SqlPlanExecutor
         if (!sequences.SequenceEqual(current.Sequences.Where(s => s.Schema.Equals(plan.Name, StringComparison.OrdinalIgnoreCase)).OrderBy(s => s.ObjectId)) || !ReferenceEquals(schema, currentSchema) || !contents.Tables.SequenceEqual(currentContents.Tables) ||
             !contents.AffectedTables.SequenceEqual(currentContents.AffectedTables) || !contents.Indexes.SequenceEqual(currentContents.Indexes) || !contents.Views.SequenceEqual(currentContents.Views))
         {
-            // The statement's ordinary cleanup releases its complete lock set. Never publish
-            // by name using locks and ownership checks for a previous namespace image.
-            throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture, ErrorMessages.NamespaceChanged, plan.Name));
+            // The statement's ordinary cleanup releases its complete lock set, and the next
+            // attempt locks the current objects. Never publish by name using locks and
+            // ownership checks for a previous namespace image.
+            throw new SqlDefinitionChangedException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NamespaceChanged, plan.Name), "CS05013");
         }
         if (schema is null)
         {

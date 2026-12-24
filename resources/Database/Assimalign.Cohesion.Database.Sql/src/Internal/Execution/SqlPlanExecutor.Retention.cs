@@ -495,7 +495,7 @@ internal sealed partial class SqlPlanExecutor
     // As in grouped consumption, stack-guard failures wait for the base input drain.
     // Cancellation, OOM and statement memory refusal still abort immediately.
     private static bool CanDeferRetentionFailure(Exception failure)
-        => failure is not (OperationCanceledException or OutOfMemoryException)
+        => failure is not (OperationCanceledException or OutOfMemoryException or SqlDefinitionChangedException)
             && (failure is not SqlExecutionException sql || sql.Diagnostics[0].Code != SqlExecutionException.StatementMemoryBudgetCode);
 
     private IAsyncEnumerable<object?[]> EnumerateRetentionJoinRowsAsync(SqlJoinPlan plan, SqlStatementContext statement,

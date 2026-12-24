@@ -67,12 +67,12 @@ internal sealed partial class SqlCatalog
         return retirements.Length != 0 && !snapshot.IsVisible(retirements[^1].Marker);
     }
 
-    internal SqlCatalogSnapshot? CaptureTruncateReadSnapshot(TransactionSnapshot snapshot)
-        => NeedsRetiredBindings(snapshot) ? CaptureRetiredReadSnapshot(snapshot) : null;
+    internal SqlCatalogSnapshot? CaptureTruncateReadSnapshot(TransactionSnapshot snapshot, SqlCatalogSnapshot? image = null)
+        => NeedsRetiredBindings(snapshot) ? CaptureRetiredReadSnapshot(snapshot, image) : image;
 
     // Keep captured predicates out of the common no-retirement check. Adding a
     // visibility filter must not allocate a closure for every ordinary statement.
-    private SqlCatalogSnapshot? CaptureRetiredReadSnapshot(TransactionSnapshot snapshot)
+    private SqlCatalogSnapshot? CaptureRetiredReadSnapshot(TransactionSnapshot snapshot, SqlCatalogSnapshot? image)
     {
         lock (_sync)
         {
@@ -84,6 +84,7 @@ internal sealed partial class SqlCatalog
             foreach (var retired in _orderedTruncations)
             {
                 if (snapshot.IsVisible(retired.Marker)) { continue; }
+                if (image is not null && image.Tables.Any(table => table.ObjectId == retired.ObjectId)) { continue; }
                 var before = _truncatedTables[retired.ObjectId].Before;
                 var table = before.Tables.Single(table => table.ObjectId == retired.ObjectId);
                 // Multiple truncations can overlap one reader: keep the first owner it
@@ -96,15 +97,14 @@ internal sealed partial class SqlCatalog
                     views.TryAdd(SqlObjectIdentity.View(view.Schema, view.Name), view);
                 }
             }
-            if (tables.Count == 0) { return null; }
-            return new SqlCatalogSnapshot(_tables.Values.Select(slot => slot.Table)
-                    .Where(table => !tables.ContainsKey((table.Schema, table.Name))).Concat(tables.Values),
-                _indexes.Values.Select(slot => slot.Index).Concat(indexes),
-                _defaultCollation, _functions.Values.Select(slot => slot.Value), _domains.Values.Select(slot => slot.Value),
-                _namespaces.Values.Select(slot => slot.Value),
-                _views.Where(pair => !views.ContainsKey(pair.Key)).Select(pair => pair.Value.Value).Concat(views.Values))
-                { Sequences = Array.AsReadOnly(_sequencesById.Values.Where(sequence =>
-                    (sequence.OwnerTableId == 0 || !_pendingReclamations.ContainsKey(sequence.OwnerTableId)) &&
+            if (tables.Count == 0) { return image; }
+            image ??= CaptureSnapshot();
+            var remaining = image.Tables.Where(table => !tables.ContainsKey((table.Schema, table.Name)));
+            return new SqlCatalogSnapshot(remaining.Concat(tables.Values),
+                remaining.SelectMany(table => image.GetIndexes(table.ObjectId)).Concat(indexes),
+                image.DefaultCollation, image.Functions, image.Domains, image.Namespaces,
+                image.Views.Where(view => !views.ContainsKey(SqlObjectIdentity.View(view.Schema, view.Name))).Concat(views.Values))
+                { Sequences = Array.AsReadOnly(image.Sequences.Where(sequence =>
                     !sequences.ContainsKey(sequence.ObjectId)).Concat(sequences.Values).ToArray()) };
         }
     }
@@ -413,8 +413,7 @@ internal sealed partial class SqlCatalog
         {
             if (!_tables.TryGetValue((table.Schema, table.Name), out var slot) || !ReferenceEquals(slot.Table, table))
             {
-                throw new SqlCatalogException("CS04064", string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.TableIdentityReplaced, table.Schema, table.Name));
+                throw new SqlDefinitionChangedException(table);
             }
         }
         if (named is null) { return; } // A rewrite preserves contents and needs no FK closure.
@@ -439,7 +438,7 @@ internal sealed partial class SqlCatalog
         } while (added);
         if (names.Count != expected.Count || expected.Any(table => !names.Contains((table.Schema, table.Name))))
         {
-            throw new SqlCatalogException("CS04064", ErrorMessages.TruncateClosureChanged);
+            throw new SqlDefinitionChangedException(expected[0]);
         }
     }
 

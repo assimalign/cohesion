@@ -82,8 +82,8 @@ public sealed class SqlSchemaProvisioningTests : IDisposable
         await creator.ExecuteAsync("CREATE INDEX ix_orders_id ON orders (id);");
         await holdingTransaction.CommitAsync();
 
-        DatabaseException exception = await Should.ThrowAsync<DatabaseException>(async () => await waiting);
-        exception.Message.ShouldContain("was replaced while waiting for a DDL lock");
+        var exception = await Should.ThrowAsync<SqlDefinitionChangedException>(async () => await waiting);
+        exception.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04006");
         await waitingTransaction.RollbackAsync();
         catalog.TryGetTable("dbo", "orders", out var replacement).ShouldBeTrue();
         replacement.Owner.ShouldBe(DatabaseObjectOwner.Adhoc);

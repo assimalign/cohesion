@@ -40,7 +40,7 @@ internal sealed partial class SqlCatalog
                 var location = _storage.WriteCatalogRecord(transaction, slot.Location, record);
                 var next = new DefinitionSlot<SqlCatalogFunction>(replacement, location);
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: "F:" + key,
-                    parameterTypes: replacement.ParameterTypes);
+                    parameterTypes: replacement.ParameterTypes, retireDefinitions: true);
                 return () =>
                 {
                     publishChange();
@@ -106,24 +106,11 @@ internal sealed partial class SqlCatalog
         CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
         => DropDefinitionAsync(_domains, name, cancellationToken, publication, SqlObjectIdentity.Domain(name));
 
-    // Only statements already holding the retired type environment need the
-    // pre-ALTER table descriptors. Keep the image alive exactly as long as
-    // those bindings, without capturing a catalog on every ordinary query.
-    internal sealed class EnumBinding
-    {
-        internal SqlCatalogSnapshot? RetiredImage { get; set; }
-    }
-
-    internal SqlCatalogSnapshot? RetiredEnumImage(EnumBinding binding)
-    {
-        lock (_sync) { return binding.RetiredImage; }
-    }
-
-    internal ValueTask AlterEnumAsync(SqlCatalogDomain previous, SqlCatalogDomain replacement, EnumBinding binding, ulong generation,
+    internal ValueTask AlterEnumAsync(SqlCatalogDomain previous, SqlCatalogDomain replacement, ulong generation,
         SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken)
-        => WriteAsync(() => AlterEnumAttempt(previous, replacement, binding, generation, publication, publish, cancellationToken), cancellationToken);
+        => WriteAsync(() => AlterEnumAttempt(previous, replacement, generation, publication, publish, cancellationToken), cancellationToken);
 
-    private void AlterEnumAttempt(SqlCatalogDomain previous, SqlCatalogDomain replacement, EnumBinding binding, ulong generation,
+    private void AlterEnumAttempt(SqlCatalogDomain previous, SqlCatalogDomain replacement, ulong generation,
         SqlCatalogScriptPublication? publication, Action publish, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -135,7 +122,7 @@ internal sealed partial class SqlCatalog
             ThrowIfOffline();
             if (_ddlGeneration != generation || !_domains.TryGetValue(name, out var slot) || !ReferenceEquals(slot.Value, previous))
             {
-                throw new SqlCatalogException("CS04064", ErrorMessages.EnumAlterConflict);
+                throw new SqlDefinitionChangedException(ErrorMessages.EnumAlterConflict);
             }
 
             // Keep descriptors held by older statements immutable. Only the kind 11
@@ -159,15 +146,14 @@ internal sealed partial class SqlCatalog
                 var next = record is null ? slot : new DefinitionSlot<SqlCatalogDomain>(replacement, _storage.WriteCatalogRecord(transaction, slot.Location, record));
                 // Joined readers check the identity of their table descriptors.
                 // These versions still describe the same physical owners and layout.
-                var before = changed ? CaptureSnapshot() : null;
-                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Domain(name));
+                var publishChange = StageCatalogChange(transaction, publication: publication,
+                    actualObject: SqlObjectIdentity.Domain(name), retireDefinitions: changed);
                 return () =>
                 {
                     publishChange();
-                    binding.RetiredImage = before;
                     _domains[name] = next;
                     foreach (var entry in tables) { _tables[(entry.Table.Schema, entry.Table.Name)] = entry; }
-                    publish();
+                    if (changed) { publish(); }
                 };
             }, keepVersions: tables.Select(entry => entry.Table).ToArray());
         }
@@ -195,7 +181,7 @@ internal sealed partial class SqlCatalog
                     }
                     _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex);
                 }
-                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: target);
+                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: target, retireDefinitions: true);
                 return () =>
                 {
                     publishChange();
@@ -237,7 +223,8 @@ internal sealed partial class SqlCatalog
                 var location = _storage.WriteCatalogRecord(transaction, null, record);
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: actualObject,
                     createsObject: value is SqlCatalogNamespace,
-                    parameterTypes: value is SqlCatalogFunction function ? function.ParameterTypes : null);
+                    parameterTypes: value is SqlCatalogFunction function ? function.ParameterTypes : null,
+                    retireDefinitions: value is not SqlCatalogNamespace);
                 return () =>
                 {
                     publishChange();
@@ -278,7 +265,7 @@ internal sealed partial class SqlCatalog
             {
                 _storage.DeleteCatalogRecord(transaction, slot.Location.PageId, slot.Location.SlotIndex);
                 var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: actualObject,
-                    parameterTypes: requestedParameterTypes);
+                    parameterTypes: requestedParameterTypes, retireDefinitions: slot.Value is not SqlCatalogNamespace);
                 return () =>
                 {
                     publishChange();

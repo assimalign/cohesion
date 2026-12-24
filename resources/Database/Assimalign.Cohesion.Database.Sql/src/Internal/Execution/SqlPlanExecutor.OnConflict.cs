@@ -15,7 +15,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlPlanExecutor
 {
     private static readonly string _upsertSnapshotConflict = ErrorMessages.UpsertSnapshotConflict;
-    private static readonly string _upsertIndexesChanged = ErrorMessages.UpsertIndexesChanged;
     private sealed record SqlUpsertWrite(ulong? OldLocation, object?[]? OldValues, object?[] Values, byte[] Record);
     private sealed record SqlPartialUpsertPreparation(IEnumerable<(object?[] Values, IndexKey[] Keys)> Rows,
         HashSet<(object?[] Values, SqlCatalogIndex Index)> Failures);
@@ -28,8 +27,7 @@ internal sealed partial class SqlPlanExecutor
         if (indexes.Count(index => index.Metadata.IsUnique) != plan.UniqueIndexes.Count ||
             plan.UniqueIndexes.Any(expected => !indexes.Any(current => ReferenceEquals(current.Metadata, expected))))
         {
-            throw new TransactionAbortedException(string.Format(CultureInfo.CurrentCulture,
-                _upsertIndexesChanged, table.Schema, table.Name));
+            throw new SqlDefinitionChangedException(table);
         }
     }
 
@@ -316,9 +314,10 @@ internal sealed partial class SqlPlanExecutor
             }, durable: false, cancellationToken).ConfigureAwait(false);
 
         }
+        catch (SqlDefinitionChangedException) { throw; }
         catch when (!applyStarted)
         {
-            // Every preparation failure must release its new grants, including rows kept
+            // A final preparation failure releases its new grants, including rows kept
             // by completed waits. Earlier transaction work and any started apply stay locked.
             locks.ReleaseSince(statementMark);
             throw;
@@ -344,7 +343,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     bool matches;
                     try { matches = MatchesIndex(table, index.Metadata, values, cancellationToken: cancellationToken, record: false); }
-                    catch (DatabaseException)
+                    catch (DatabaseException failure) when (failure is not SqlDefinitionChangedException)
                     {
                         failures.Add((values, index.Metadata));
                         continue;

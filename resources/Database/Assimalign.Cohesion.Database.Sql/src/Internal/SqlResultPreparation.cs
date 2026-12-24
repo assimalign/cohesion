@@ -37,6 +37,15 @@ internal sealed class SqlResultPreparation
     internal byte[]? Completion { get; private set; }
     internal bool IsPrepared => _prepared is not null;
 
+    // An attempt that fails after it encoded rows leaves none of them to the next attempt.
+    internal void Reset()
+    {
+        _prepared = null;
+        Header = null;
+        Rows.Clear();
+        Completion = null;
+    }
+
     internal async ValueTask<DatabaseResult> OverrideAsync(DatabaseResult result)
     {
         if (_resultOverride is null) { return result; }

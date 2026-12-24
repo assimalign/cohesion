@@ -19,11 +19,11 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlUpsertConcurrencyCollection.Name)]
 public sealed class SqlUpsertConcurrencyTests
 {
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Upsert: unique-index DDL while waiting invalidates the bound arbiter set")]
-    [InlineData("CREATE UNIQUE INDEX by_v ON t(v)", "INSERT INTO t VALUES (2, 1) ON CONFLICT DO NOTHING", false, 0)]
-    [InlineData("DROP INDEX uq ON t", "INSERT INTO t VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET v = EXCLUDED.v", true, 0)]
-    [InlineData("DROP INDEX uq ON t|CREATE UNIQUE INDEX uq ON t(id)", "INSERT INTO t VALUES (1, 2) ON CONFLICT ON CONSTRAINT uq DO UPDATE SET v = EXCLUDED.v", false, 1)]
-    public async Task ExecuteAsync_ArbiterDdlWhileWaiting_ShouldAbortAndRequireFreshBinding(string ddl, string sql, bool retryFails, int retriedCount)
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Upsert: unique-index DDL while waiting binds the current arbiter set")]
+    [InlineData("CREATE UNIQUE INDEX by_v ON t(v)", "INSERT INTO t VALUES (2, 1) ON CONFLICT DO NOTHING", 0, 1)]
+    [InlineData("DROP INDEX uq ON t", "INSERT INTO t VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET v = EXCLUDED.v", null, 1)]
+    [InlineData("DROP INDEX uq ON t|CREATE UNIQUE INDEX uq ON t(id)", "INSERT INTO t VALUES (1, 2) ON CONFLICT ON CONSTRAINT uq DO UPDATE SET v = EXCLUDED.v", 1, 2)]
+    public async Task ExecuteAsync_ArbiterDdlWhileWaiting_ShouldBindCurrentIndexes(string ddl, string sql, int? affected, int value)
     {
         // Arrange: block the write after planning, as SqlConstraintRaceTests gates index DDL.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -52,15 +52,13 @@ public sealed class SqlUpsertConcurrencyTests
             await database.Coordinator.CommitAsync(holder, timeout.Token);
 
             // Assert: no discarded arbiter can silently turn the statement into a plain insert.
-            var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
-            failure.Message.ShouldContain("unique index definitions", Case.Sensitive);
-            (await RowsAsync(session, "SELECT id, v FROM t")).ShouldHaveSingleItem().ShouldBe(new object?[] { 1, 1 });
-            if (retryFails)
+            if (affected is { } count) { (await pending).AffectedCount.ShouldBe(count); }
+            else
             {
-                var invalid = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: timeout.Token));
-                invalid.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS03035");
+                var failure = await Should.ThrowAsync<DatabaseException>(async () => await pending);
+                failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS03035");
             }
-            else { (await session.ExecuteAsync(sql, cancellationToken: timeout.Token)).AffectedCount.ShouldBe(retriedCount); }
+            (await RowsAsync(session, "SELECT id, v FROM t")).ShouldHaveSingleItem().ShouldBe(new object?[] { 1, value });
         }
         finally
         {

@@ -124,7 +124,8 @@ two-byte statement Ready (I/T/E plus 0/1 retained state). Host timeout reset val
 clean Ready certification avoids a reset exchange. No new diagnostic identity is allocated.
 
 Identity integration corrections (#1717) preserve CS02002 for allocator exhaustion, including
-column-context wrapping, and CS04067 for an identity incarnation removed during planning.
+column-context wrapping. A changed identity grant triggers replanning. An allocation against a
+dropped sequence incarnation reports CS04067.
 CS06061 reports malformed persisted sequence metadata. Catalog admission checks for live and
 retired owner collisions before writing even on malformed images. OVERRIDING
 USER performs binding and assignment checks before discarding an input, retaining their existing
@@ -349,13 +350,13 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS04003 | Transactions/locking |
 | CS04004 | Transactions/locking — storage went offline during open or while the database was in use |
 | CS04005 | Transactions/locking |
-| CS04006 | Transactions/locking |
+| CS04006 | Transactions/locking — the transaction's snapshot predates a table replacement; use a new transaction |
 | CS04021 | Transactions/locking |
 | CS04044 | Transactions/locking — lock timeout, including sequence DDL waiting for a definition lease |
 | CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target under Snapshot (#1715) or a changed locking SELECT target at either supported isolation level (40001) |
 | CS04065 | Transactions/locking — hard deadlock (`40P01`) |
 | CS04066 | Transactions/locking — TRUNCATE inside an explicit transaction (25001) |
-| CS04067 | Transactions/locking — dropped or replaced sequence incarnation, or live referential default requires an unplanned sequence grant (40001) |
+| CS04067 | Transactions/locking — dropped or replaced sequence incarnation (40001) |
 | CS04068 | Transactions/session state — currval is undefined for this sequence in this session (55000) |
 | CS04069 | Transactions/session state — lastval is undefined or its sequence was dropped (55000) |
 | CS04070 | Transactions/session state — DISCARD ALL inside an explicit transaction (25001) |

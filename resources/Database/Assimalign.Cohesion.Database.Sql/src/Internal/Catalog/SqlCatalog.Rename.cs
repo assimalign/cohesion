@@ -35,7 +35,7 @@ internal sealed partial class SqlCatalog
             ThrowIfOffline();
             if (!_tables.TryGetValue((expected.Schema, expected.Name), out var original) || !ReferenceEquals(original.Table, expected))
             {
-                throw new SqlCatalogException("CS04064", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogRenameCoreAsyncSqlCatalog, expected.Schema, expected.Name));
+                throw new SqlDefinitionChangedException(expected);
             }
             if (expectedGeneration is null) { EnsureNoViewReads(expected, columnName, rename: true); }
             else if (expectedGeneration != DdlGeneration) { return null; }
@@ -138,7 +138,8 @@ internal sealed partial class SqlCatalog
                 ulong next = _nextObjectId;
                 var owned = StageOwnedSequences(transaction, expected, tableSlots.Single(slot => slot.Table.ObjectId == expected.ObjectId).Table,
                     ref next, renamedColumn: columnName, newColumn: newName);
-                var publishChange = StageCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Table(expected.Schema, expected.Name));
+                var publishChange = StageCatalogChange(transaction, publication: publication,
+                    actualObject: SqlObjectIdentity.Table(expected.Schema, expected.Name), retireDefinitions: functions.Length != 0);
                 return () =>
                 {
                     publishChange();

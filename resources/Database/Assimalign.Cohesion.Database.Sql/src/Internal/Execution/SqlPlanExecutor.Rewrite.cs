@@ -37,8 +37,7 @@ internal sealed partial class SqlPlanExecutor
         // Exact description identity also refuses a metadata edit with unchanged owner id.
         if (!_catalog.TryGetTable(table.Schema, table.Name, out var current) || !ReferenceEquals(current, table))
         {
-            throw new SqlCatalogException("CS04064", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.TableIdentityReplaced, table.Schema, table.Name));
+            throw new SqlDefinitionChangedException(table);
         }
         describe ??= static (previous, id) => new SqlCatalogTable(id, previous.Schema, previous.Name,
             previous.Columns, previous.PrimaryKeyColumns, previous.Owner, previous.OwningSchema, previous.Constraints);

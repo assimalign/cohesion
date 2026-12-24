@@ -102,8 +102,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (!_catalog.TryGetTable(parent.Schema, parent.Name, out var current))
             {
-                throw new SqlExecutionException(SqlExecutionException.SerializationFailureCode,
-                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.TableIdentityReplaced, parent.Schema, parent.Name));
+                throw new SqlDefinitionChangedException(parent);
             }
             EnsureSameIdentity(parent, current);
         }

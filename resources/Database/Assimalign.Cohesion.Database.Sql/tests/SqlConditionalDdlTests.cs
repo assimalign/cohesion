@@ -147,16 +147,8 @@ public sealed class SqlConditionalDdlTests
         }, token);
 
         // Assert
-        if (outcome == "replaced")
-        {
-            var failure = await Should.ThrowAsync<DatabaseException>(() => secondResult!.WaitAsync(token));
-            failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS04064");
-            builds.ShouldBe(0);
-            database.Catalog.GetIndexRegistrations().ShouldBeEmpty();
-            return;
-        }
         (await secondResult!.WaitAsync(token)).AffectedCount.ShouldBe(0);
-        waiting.LastStatementMetrics!.SelfCommits.ShouldBe(outcome == "extended" ? 1 : 0);
+        waiting.LastStatementMetrics!.SelfCommits.ShouldBe(outcome is "extended" or "replaced" ? 1 : 0);
         if (outcome == "absent") { database.Catalog.Tables.ShouldBeEmpty(); }
         else
         {
@@ -169,15 +161,15 @@ public sealed class SqlConditionalDdlTests
     }
 
     /// <summary>
-    /// Reusing a column name cannot redirect a planned index to a new physical ordinal.
+    /// Rebinding resolves the reused column name to its new physical ordinal.
     /// </summary>
     /// <param name="sql">An index using the replaced column as a key, payload or predicate input.</param>
     /// <returns>The asynchronous test.</returns>
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Index creation rejects a reused column name before reserving a tree")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Index creation rebinds a reused column before reserving a tree")]
     [InlineData("CREATE INDEX ix ON t(v)")]
     [InlineData("CREATE INDEX ix ON t(id) INCLUDE (v)")]
     [InlineData("CREATE INDEX ix ON t(id) WHERE v > 0")]
-    public async Task ExecuteAsync_IndexColumnRecreatedDuringWait_ShouldRefuseBeforeBuildAsync(string sql)
+    public async Task ExecuteAsync_IndexColumnRecreatedDuringWait_ShouldRebindBeforeBuildAsync(string sql)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -207,10 +199,10 @@ public sealed class SqlConditionalDdlTests
         finally { await database.Coordinator.RollbackAsync(holder, CancellationToken.None); }
 
         // Assert
-        var failure = await Should.ThrowAsync<DatabaseException>(() => creating.WaitAsync(token));
-        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS04064");
-        builds.ShouldBe(0);
-        database.Catalog.GetIndexRegistrations().ShouldBeEmpty();
+        (await creating.WaitAsync(token)).AffectedCount.ShouldBe(0);
+        builds.ShouldBe(1);
+        database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
+        database.Catalog.GetIndexes(table.ObjectId).ShouldHaveSingleItem().Name.ShouldBe("ix");
     }
 
     private static Task ObserveWait(LockWaitListener listener)

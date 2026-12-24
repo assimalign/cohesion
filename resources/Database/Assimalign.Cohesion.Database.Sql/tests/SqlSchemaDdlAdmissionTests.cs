@@ -18,8 +18,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection("SQL namespace DDL interlock")]
 public sealed class SqlSchemaDdlAdmissionTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - A namespace changed during DROP's lock wait receives a coded retry refusal")]
-    public async Task ExecuteAsync_NamespaceChangedWhileWaiting_ShouldReleaseLocksWithoutPublication()
+    [Fact(DisplayName = "Cohesion Test [Sql] - DROP SCHEMA CASCADE also drops a table created during its lock wait")]
+    public async Task ExecuteAsync_NamespaceChangedWhileWaiting_ShouldDropCurrentObjects()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -40,17 +40,13 @@ public sealed class SqlSchemaDdlAdmissionTests
         await waits.WaitForAsync(value => value.EventName == "LockWaitStart" &&
             value.Payload is { Count: > 3 } payload && Equals(payload[0], "db") && Equals(payload[3], "Exclusive"), timeout.Token);
         await creator.ExecuteAsync("CREATE TABLE sales.added(id INT)", cancellationToken: timeout.Token);
-        ulong generation = database.Catalog.DdlGeneration;
         await transaction.CommitAsync(timeout.Token);
-        var failure = await Should.ThrowAsync<DatabaseException>(async () => await pending.WaitAsync(timeout.Token));
+        var result = await pending.WaitAsync(timeout.Token);
 
-        // Assert: the retry operates on the complete new set, with no stranded locks.
-        failure.Diagnostics.ShouldContain(value => value.Code == "CS05013");
-        failure.Message.ShouldContain("Retry the statement", Case.Sensitive);
-        database.Catalog.DdlGeneration.ShouldBe(generation);
-        database.Catalog.Tables.Count.ShouldBe(2);
-        (await dropper.ExecuteAsync("DROP SCHEMA sales CASCADE", cancellationToken: timeout.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
+        // Assert
+        result.Status.ShouldBe(DatabaseResultStatus.Success);
         database.Catalog.Tables.ShouldBeEmpty();
+        (await creator.ExecuteAsync("CREATE SCHEMA sales", cancellationToken: timeout.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
         database.IsOffline.ShouldBeFalse();
     }
 

@@ -16,8 +16,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (index.PredicateFunctionCalls.Count != 0)
             {
-                throw new SqlExecutionException(SqlExecutionException.SerializationFailureCode,
-                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionIndexStale, index.Name));
+                throw new SqlDefinitionChangedException(table);
             }
         }
     }

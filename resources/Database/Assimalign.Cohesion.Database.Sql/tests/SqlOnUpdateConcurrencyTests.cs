@@ -201,7 +201,7 @@ public sealed class SqlOnUpdateConcurrencyTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - ON UPDATE: an action published after planning cannot acquire a late sequence grant (#1723)")]
-    public async Task ExecuteAsync_LateSequenceAction_ShouldRequireRetry()
+    public async Task ExecuteAsync_LateSequenceAction_ShouldReplanBeforeAllocation()
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("update-late-grant",new());
@@ -222,15 +222,14 @@ public sealed class SqlOnUpdateConcurrencyTests
         try
         {
             // Act
-            var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("UPDATE p SET k=4 WHERE tag=1"));
+            var result = await session.ExecuteAsync("UPDATE p SET k=4 WHERE tag=1");
+
             // Assert
+            result.AffectedCount.ShouldBe(1);
             published.ShouldBe(1);
-            error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS04067");
-            (await SqlOnUpdateClosureTests.Rows(session,"SELECT k FROM c")).ShouldBe([[1L]]);
-            (await SqlOnUpdateClosureTests.Rows(session,"SELECT k FROM p ORDER BY tag")).ShouldBe([[1L],[2L]]);
+            (await SqlOnUpdateClosureTests.Rows(session,"SELECT k FROM p ORDER BY tag")).ShouldBe([[4L],[2L]]);
         }
         finally { SqlPlanExecutor.ReferenceIntentsDiscovered = null; }
-        await session.ExecuteAsync("UPDATE p SET k=4 WHERE tag=1");
         (await SqlOnUpdateClosureTests.Rows(session,"SELECT k FROM c")).ShouldBe([[2L]]);
     }
 

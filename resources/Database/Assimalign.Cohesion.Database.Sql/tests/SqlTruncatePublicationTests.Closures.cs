@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlTruncatePublicationTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - TRUNCATE: a missing cascaded target requires retry while a missing named target retains its error (#1716)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - TRUNCATE: rebind a missing cascaded target and report a missing named target (#1716)")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -54,14 +54,22 @@ public sealed partial class SqlTruncatePublicationTests
             // Act
             await transaction.CommitAsync(timeout.Token);
             await changing;
-            var failure = await Should.ThrowAsync<DatabaseException>(async () => await truncating);
 
             // Assert
-            var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
-            diagnostic.Code.ShouldBe(named ? "CS01051" : "CS04064");
-            diagnostic.Message.ShouldBe(named ? string.Format(ErrorMessages.TableMissing, "dbo", "c") : ErrorMessages.TruncateClosureChanged);
-            (await RowsAsync(holder, "SELECT id FROM p", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
-            await ExecAsync(truncator, "TRUNCATE p CASCADE", timeout.Token);
+            if (named)
+            {
+                var failure = await Should.ThrowAsync<DatabaseException>(async () => await truncating);
+                var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+                diagnostic.Code.ShouldBe("CS01051");
+                diagnostic.Message.ShouldBe(string.Format(ErrorMessages.TableMissing, "dbo", "c"));
+                (await RowsAsync(holder, "SELECT id FROM p", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
+                await ExecAsync(truncator, "TRUNCATE p CASCADE", timeout.Token);
+            }
+            else
+            {
+                await truncating;
+                if (rename) { (await RowsAsync(holder, "SELECT * FROM renamed", timeout.Token)).ShouldBeEmpty(); }
+            }
             (await RowsAsync(holder, "SELECT id FROM p", timeout.Token)).ShouldBeEmpty();
         }
         finally

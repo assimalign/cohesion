@@ -966,6 +966,8 @@ internal sealed partial class SqlCatalog
         });
     }
 
+    internal event Action<SqlCatalogSnapshot>? DefinitionsChanging;
+
     private Action StageCatalogChange(
         StorageTransaction transaction,
         ulong? nextObjectId = null,
@@ -973,7 +975,8 @@ internal sealed partial class SqlCatalog
         bool reservationOnly = false,
         string? actualObject = null,
         bool createsObject = false,
-        IReadOnlyList<string>? parameterTypes = null)
+        IReadOnlyList<string>? parameterTypes = null,
+        bool retireDefinitions = false)
     {
         if (_ddlGeneration == ulong.MaxValue)
         {
@@ -995,8 +998,11 @@ internal sealed partial class SqlCatalog
         {
             script = StageScript(transaction, CreateScriptReceipt(publication, generation, actualObject!, createsObject, reservationOnly, parameterTypes));
         }
+        var before = retireDefinitions ? CaptureSnapshot() : null;
         return () =>
         {
+            // A planner that observes the new generation must see the old bindings' image.
+            if (before is not null) { DefinitionsChanging?.Invoke(before); }
             Volatile.Write(ref _ddlGeneration, generation);
             _snapshot = null;
             if (script is not null) { _scripts[script.Value.Name] = script; }

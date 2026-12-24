@@ -80,8 +80,8 @@ public partial class SqlCatalogTests
         ulong generation = catalog.DdlGeneration;
 
         // Act / Assert
-        var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await catalog.RenameTableAsync(original, "u", new Dictionary<string, string>(), CancellationToken.None));
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04064");
+        var failure = await Should.ThrowAsync<SqlDefinitionChangedException>(async () => await catalog.RenameTableAsync(original, "u", new Dictionary<string, string>(), CancellationToken.None));
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04006");
         catalog.DdlGeneration.ShouldBe(generation);
         harness.Reopen().TryGetTable("dbo", "t", out var table).ShouldBeTrue();
         table.Columns.Count.ShouldBe(2);

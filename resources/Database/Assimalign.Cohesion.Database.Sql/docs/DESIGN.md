@@ -2303,10 +2303,10 @@ SET DEFAULT evaluates the bound default per affected row, including sequence and
 a missing default assigns NULL. Normal coercion, domain, NOT NULL, CHECK, unique and final FK checks
 apply to the complete closure. Fixed-snapshot child crosschecks and stale update versions retain
 structured CS04064 and name the actual ON UPDATE action; delete diagnostics keep their prior contract.
-Sequence grant discovery follows reachable update actions and mixed
-delete/update chains before taking any table lock; a newly published sequence-backed action without
-its planned grant retains retryable CS04067. Sequence allocations retain their existing nontransactional
-gap semantics on abandoned preparation attempts. No format bump beyond F1's catalog 30 / compiled v9,
+Sequence grant discovery follows reachable update actions and mixed delete/update chains before
+taking any table lock. A new action that needs another sequence grant triggers replanning.
+Sequence allocations can leave gaps on abandoned preparation attempts. No format bump beyond
+F1's catalog 30 / compiled v9,
 new public interface, protocol frame or client API is required.
 
 Lock/latch order is sequence objects, adjacent table IS in ObjectId order and own IX, sorted target
@@ -2834,15 +2834,12 @@ from the engine's existing immutable-call and
 signed-constant folds before discard, including MERGE's otherwise deferred action scope.
 Successful folds run once; typed numeric casts and volatile inputs remain deferred and are
 discarded without execution. Allocator exhaustion retains
-CS02002 through the column context. A
-disappearing identity incarnation uses retryable CS04067, never the persisted-metadata
-corruption condition CS06061.
+CS02002 through the column context. A changed identity grant triggers replanning. A dropped
+sequence incarnation at allocation reports CS04067. Corrupt metadata reports CS06061.
 
-Referential actions read the live FK graph during execution. Before resolving a column
-default, execution verifies that its sequence grants were captured by the plan; a newly
-introduced SET DEFAULT dependency raises retryable CS04067 (40001) before evaluating that
-default or mutating rows. The caller replans the statement. This keeps sequence grants ahead
-of table and row grants without a new FK-generation dependency or an evaluation-time lock wait.
+Referential actions read the live FK graph during execution. Before evaluating a SET DEFAULT
+expression or mutating rows, the engine checks that the plan obtained all its sequence grants.
+A new dependency restarts the statement so sequence locks still precede table and row locks.
 
 Catalog load is read-only. It validates live/retired owner disjointness, every ownership edge,
 default dependency and reservation before open publication; the reclamation worker later deletes
@@ -5986,8 +5983,8 @@ They are independent catalog descriptions, never compiled-schema declarations. D
 Exclusive object locks with DdlLockOwner in ObjectId order on all contained tables and external
 children whose incoming foreign keys will be removed, before taking the definition metadata lease.
 It then captures the catalog again and compares namespace, contained-table, external-child and
-index instances with the original enumeration. Changed contents receive CS05013 with a retry
-remedy; normal statement cleanup releases every lock. Namespace, table and index ownership is
+index instances with the original enumeration. If the contents changed, normal statement cleanup
+releases every lock and DROP SCHEMA starts again. Namespace, table and index ownership is
 checked against that revalidated set before publication, naming DROP SCHEMA in the existing
 ownership diagnostic. Table/index/constraint DDL cannot publish while the lease is held, including
 CREATE TABLE's durable reservation.
@@ -6014,7 +6011,7 @@ Reads and DML in missing namespaces retain CS01014.
 CREATE TABLE, unguarded DROP TABLE, ALTER TABLE and table-qualified CREATE/DROP INDEX use
 CS01028 (3F000). DROP TABLE IF EXISTS checks for absence again after the exclusive
 table lock. Absence at either check gives the same no-op and declared-script absence
-receipt. A different table with that name requires a retry (CS04064).
+receipt. If the name identifies another table, the engine repeats the lookup and locks that table.
 PostgreSQL anchors are namespace.c:673-683,3605-3616, tablecmds.c:1498-1506,4534-4539,
 utility.c:1480-1483 and namespace.c:526-531.
 
@@ -6034,7 +6031,7 @@ available.
 DDL re-reads catalog ownership after acquiring the exclusive object lock. If a
 table was dropped and its name reused while the statement waited, the acquired
 lock covers the old object id: the statement rejects a schema-owned replacement
-and requires a retry for any other replacement before changing metadata or rows.
+and looks up the name again for any other, before changing metadata or rows.
 Index drops likewise refresh their description after the wait. Missing-table
 paths fail directly rather than issuing an unlocked catalog mutation by name.
 
@@ -6281,8 +6278,9 @@ and IOException propagate, including through inner exceptions and aggregates. At
 exhaustion reaches the existing larger-stack advisory; on reads it reports CS05004 and
 StatementTooComplex. Unrelated queries, metadata
 and DROP remain usable. Set, CASE and COALESCE outputs carry collation metadata only for
-character/string result types. The existing bind-time system-relation
-capture seam is re-entered for cached bodies so each caller retains its own catalog image.
+character/string result types. A cached body also captures system relations for its caller.
+A snapshot transaction reads these relations in its BEGIN image. Other statements use the
+catalog image that fits their definitions.
 
 View body caches retain immutable catalog images by source-definition identity. Equivalent
 captures share bindings. COLUMNS reads frozen view columns from its own catalog image without
@@ -6380,8 +6378,8 @@ with a query body protect their referenced tables and columns against rename unl
 the virtual column rename path updates their bodies. SQL format 17 / table extension 6 persist the default/missing split without a legacy reader.
 
 Crash-point tests reopen every recorded storage write/flush around parent and column renames
-and require complete old or new FK metadata. Ordered lock-wait tests prove stale writers refuse
-all six actions; a related-table cycle exercises deadlock detection and retry. Explicit-transaction
+and require complete old or new FK metadata. Ordered lock-wait tests check that a writer rebinds
+after each of six changes. A related-table cycle exercises deadlock detection. Explicit-transaction
 DDL remains CS04003 and preserves pending DML. No new public interface, assembly grant,
 record kind, wire message, reflection or runtime code generation is introduced.
 PostgreSQL references: tablecmds.c:3903-4062 (column identity), :4329-4385 (relation name),
@@ -6597,7 +6595,7 @@ DO NOTHING and false/UNKNOWN filters produce no row or affected count.
 The conflict plan selects all matching unique column-set indexes or one named unique index;
 untargeted DO NOTHING selects all unique indexes. The plan also retains the complete unique-index
 directory. After acquiring IX, execution compares its immutable metadata identities with the
-live directory; a create, drop or replacement during the wait aborts retryably before defaults
+live directory; a create, drop or replacement during the wait starts a new plan before defaults
 or identity allocation. Index-only DDL does not replace the table definition, so its existing
 identity check alone cannot protect arbiter binding. Gated tests cover all three changes.
 The parser supplies EXCLUDED, so binding
@@ -7711,10 +7709,9 @@ description + exported registrations), the engine binds them.
 - **DDL flow.** CREATE INDEX takes the table's Exclusive lock (DDL-blocking
   build — in-flight writers finish first, Indexing's documented no-online-rebuild
   posture). Under the grant it checks the table identity and the index and constraint
-  names again. IF NOT EXISTS skips an index that appeared during the wait. A new table
-  identity or a missing or replaced key, included or predicate column requires a retry
-  (CS04064) before any tree is reserved. Physical ordinals determine column identity,
-  so an unrelated ADD COLUMN allows the build to proceed on the current definition.
+  names again. IF NOT EXISTS skips an index that appeared during the wait. The engine replans
+  before reserving a tree if the table identity or a key, included or predicate column changed.
+  Physical ordinals identify columns, so an unrelated ADD COLUMN lets the build proceed.
   The build uses bounded gated brackets, walks **every stored version** and
   inserts entries carrying the version's original writer/deleter stamps — so
   snapshots older than the index read exactly what the row scan shows them —
@@ -8718,6 +8715,38 @@ names. Before phase 4 the session dropped a transaction whose kernel state left 
 statement after it ran in auto-commit, and a commit of an ended transaction said "Cannot commit
 transaction in state '…'".
 
+## Statement bindings across catalog changes (#2264, #2278)
+
+A statement resolves names in one catalog image, including calls inside views, functions,
+checks and defaults. Before publishing a change to a function, domain or enum, the catalog
+hands the current image to the database's binding cache. This includes a rename that rewrites
+function text. The catalog holds its monitor, then takes the cache monitor. It publishes the
+generation only after retirement. Loading and preparing definitions happens outside both locks.
+
+The first retired image wins. It is the last one whose names fit the functions a reader holds.
+Each change replaces the pending load. A statement starting after publication waits for that
+load or uses the candidate published with the change. Refresh only waits and prepares. Replacing
+a state without retiring it would leave its readers unable to learn about the next rename.
+A staged replacement shares the retirement of its base until it commits.
+
+Planning uses the retired image when present. Function execution captures the current catalog
+before checking for retirement, so a concurrent publication leaves it a matching image either
+way. A transaction's fixed BEGIN image supplies system relations only. TRUNCATE visibility
+selects the physical owners within the statement's image. A retired plan bypasses plan reuse.
+
+After a lock wait the executor checks the definitions behind its grants. A stale binding raises
+`SqlDefinitionChangedException`. The session recognizes the type because a diagnostic code
+alone cannot distinguish a stale plan from a row conflict. A failed statement rolls back its
+writes even in an explicit transaction. The session releases statement resources, discards
+prepared wire rows and replans under the same deadline and cancellation token. Transaction
+grants remain held. DDL keeps its metadata lease and cannot repeat a committed catalog change.
+
+Each publication can invalidate another plan, so the engine imposes no attempt count. The first
+failure gets a fresh plan. Two consecutive failures at the same logical and physical catalog
+generation mean that a fixed snapshot predates a replacement. The statement reports `CS04006`
+through `DatabaseTransactionAbortedException`. The transaction stays usable. Run the statement
+in a new transaction to see the replacement.
+
 ## Integrity constraints
 
 Incoming references are cached by parent ObjectId in shared statement state (#1198),
@@ -8735,21 +8764,15 @@ Catalog generation is validated under own IX, rebuilding incoming edges if publi
 preceded that grant. Adding an incoming FK requires X on its referenced parent
 (`LockReferencedTablesAsync`); removing or changing one requires X on its child. Adjacent
 ADD COLUMN, FK removal and child DROP during a wait therefore refresh the graph and
-continue before any row is read. A changed target definition invalidates the bound plan
-and returns retryable `DatabaseTransactionAbortedException` with structured `CS04006`;
-retry in a fresh transaction. This code is reserved for target-plan invalidation, not
-adjacent cache refresh.
-
-| Code | Meaning | Retry |
-| --- | --- | --- |
-| `CS04006` | The statement's target definition was changed, dropped or replaced during lock preparation | Retry in a fresh transaction |
+continue before any row is read. A changed target invalidates the bound plan and restarts the
+statement. Only a snapshot that still requires a replaced owner needs a new transaction.
 
 Neither locked endpoint can change until transaction end. Row locks,
 then sorted unique-key locks, precede the apply gate and storage/index latches; a cascade
 locks a discovered row before preparing its adjacent tables, and no latch crosses a wait.
 The cache expires at statement end even inside an explicit transaction. Snapshot's
-BEGIN-time catalog image serves metadata relations; integrity checks use the live,
-lock-protected definitions and latest-state row checks, never that older image.
+BEGIN-time catalog image serves metadata relations alone. Integrity checks use live definitions
+under lock and check the latest rows.
 
 At a deferred check, READ COMMITTED admits a parent another transaction has since
 inserted. REPEATABLE READ requires the parent version to be visible in the fixed
@@ -9515,8 +9538,9 @@ Oversized encoded rows and index keys fail with `SqlEvaluationException` / `CS05
 mapped to SQLSTATE 54000 (program_limit_exceeded), naming the table, byte size and limit (#1266).
 Catalog definition records and exhausted catalog DDL generations use the same code. Index-name
 collisions use 42P07, constraint names retain 42710, and FK collation mismatches use CS02063 /
-42P21. A replaced table uses CS04064 / 40001. Unknown declaration collations use 42704;
-an unknown collation in a stored definition raises CS01111 on use. Fresh CREATE VIEW rendering failures use XX000.
+42P21. A fixed snapshot that predates a table replacement can report CS04006. Unknown declaration
+collations use 42704. A stored definition with an unknown collation raises CS01111 on use.
+Fresh CREATE VIEW rendering failures use XX000.
 `SqlRowCodec.Encode` enforces `SlottedPage.MaxRecordSize` (8,092 bytes), covering every caller,
 including script receipts. Referential SET NULL/SET DEFAULT records are encoded only after all
 assignments to their final rows are collected, before the apply bracket. The checked index-key
@@ -10278,10 +10302,10 @@ system relations under the same rules as a stored view. No separate definer iden
 or privilege grant is stored.
 
 The function retains its parsed query and signature pins. Each statement binds a physical
-subplan per invoked body and input collation against its own catalog image. That keeps
-TRUNCATE, view replacement and the transaction's system metadata visible at the right
-boundary. The synchronous scalar entry point runs the child to completion in a private
-subquery frame. An async-local execution scope passes the original statement context
+subplan per invoked body and input collation against the image of its own bindings. Direct
+references and function queries therefore agree on names, even inside a transaction that reads
+system relations as of BEGIN. The synchronous scalar entry point runs the child to completion in
+a private subquery frame. An async-local execution scope passes the original statement context
 through nested calls and restores its predecessor on exit. The child inherits the
 statement's snapshot, transaction instant, memory accounting and cancellation token.
 INSERT VALUES evaluates its rows before applying them. UPDATE SET stages every replacement
@@ -10339,7 +10363,7 @@ To add ordinality to a record, the definition list belongs inside the
 single-function ROWS FROM and ordinality follows the closing parenthesis.
 
 `BindTableFunction` inlines the SELECT as a child plan of the function scan
-using the caller's catalog image and the body's pinned signatures. Every
+using the image of the caller's definitions and the body's pinned signatures. Every
 admitted body uses this path. Each invocation evaluates and converts the
 arguments once before installing the positional parameter frame. STRICT
 skips the child on any NULL and yields zero rows. The child uses the caller's
@@ -10381,16 +10405,18 @@ Under definition admission, replacement builds a private binding environment in 
 order. It rechecks transitive callers, view outputs, CHECKs, DEFAULTs and partial predicates
 before any catalog write. Partial-index validation holds a shared table grant and compares
 old and proposed membership on live rows. CS03308 rejects changed membership. A conflicting
-writer or stale predicate generation requires retry (CS04064). The catalog updates the
-single record and any script receipt in one storage transaction. Only after commit does
-it publish the prepared environment and notify internal invalidation subscribers once per
-replaced or dropped signature. Readers retain their captured environment. View plan storage
-is partitioned by function catalog, so an older or private environment cannot seed a new one.
+writer can block replacement (CS04064). A writer holding a stale predicate replans its statement.
+The catalog updates the single record and any script receipt in one storage transaction.
+After commit it publishes the prepared environment and notifies internal invalidation subscribers
+once per replaced or dropped signature. Readers keep their captured environment. The view plan cache
+separates function catalogs so an older or private environment cannot seed a new one.
 
 An explicit transaction may stage one replacement of an existing function alongside reads.
 The transaction's memory undo entry restores the old bindings on rollback to a preceding
 savepoint. Full rollback discards the private environment. COMMIT checks the catalog
 generation again under definition admission. A competing publication fails with CS04064.
+If the base definitions retire, the next data statement also reports that conflict. Between
+statements no reader pin protects the tables in the retired image.
 Mixing the replacement with data writes, SET CONSTRAINTS or a second replacement reports
 CS04003, keeping the catalog as the only durable participant.
 
@@ -11266,12 +11292,10 @@ and CASCADE are independent; omission means CONTINUE IDENTITY and RESTRICT. Sche
 is preserved and does not forbid this data operation. An explicit transaction is refused with
 CS04066, leaving its earlier work active. Under `_writer` at reservation and publication,
 the incoming FK closure is recomputed from the explicitly named targets and must equal the
-locked set. Both added and removed dependencies invalidate it with retryable CS04064, including
-CASCADE. A cascaded table disappearing during lock acquisition reports TruncateClosureChanged
-with CS04064; an explicitly named missing table retains CS01051. FK DDL retains every resolved
-parent from its first bind, locks those exact identities, and rejects missing or replacement
-parents with CS04064 before rebinding or backfill. This also covers a name disappearing before
-lock acquisition starts. CTAS remains outside SQ-T1.
+locked set. Adding or removing a dependent restarts TRUNCATE, including CASCADE. A missing
+explicit target reports CS01051. FK DDL locks the parent identities it resolved. It replans
+before backfill if a parent disappears or changes identity, even before lock acquisition
+starts. CTAS remains outside SQ-T1.
 
 The catalog internally reserves fresh owner identities with existing kind-14 reclamation
 intents, without changing the logical generation. The publication commit confirms the
@@ -11292,18 +11316,17 @@ record. A statement whose fixed MVCC snapshot cannot see that marker retains the
 table descriptions, indexes and directly dependent views, even when binding starts after
 publication. This covers BEGIN, auto-commit and ReadCommitted statements without allocating a
 catalog capture or an extra planner field on ordinary stored reads. The fixed visibility snapshot
-is passed on the planning call stack, including retries, preserving existing DML allocation budgets.
-Multiple truncations choose the earliest owner the
-snapshot predates. DML targets use the same retained image, so existing target-definition
-validation refuses stale writes with CS04006 before apply. Unrelated current definitions retain
-existing ALTER behavior. The volatile
+is passed on the planning call stack. Multiple truncations choose the earliest owner the
+snapshot predates. A retained definition image supplies the base tables and indexes. A table
+already present by identity needs no substitution. A writer rebinds before apply and reports
+CS04006 if its fixed snapshot still names a retired owner. The volatile
 association lasts until reclamation retires its owner; no snapshot survives reopen. Retired tree
 handles leave the mutable manager after publication but remain in the catalog alongside their
 exact immutable index descriptions until reclamation. Retained reads bind those descriptions
 and resolve those handles, preserving index seeks. Join read validation accepts these
 protected retired definitions only for read-only statements. The outer statement's DML status
 propagates through WITH, INSERT SELECT sources, derived/view bodies and subquery materialization,
-so every DML join source retains its CS04006 definition check before reading retired rows.
+so every DML join source checks its definition before reading retired rows.
 Catalog-image equivalence includes each table's index descriptions, so a cached view image
 cannot hide an index created before retirement while table and view descriptions stay identical.
 Retirements are published as an ordered immutable array. Serialized monotonic markers let
@@ -11505,7 +11528,8 @@ session. Abandonment clears the volatile prepared-owner mark even if directory c
 leaving the durable intent publicly pending until reclamation frees its pages. This applies to
 TYPE and the maintenance RewriteTableAsync path. The shared copier publishes the logical description,
 indexes, generation and optional script receipt in one transaction. Older snapshots retain the
-old owner; stale writers retry with CS04006. Cancellation after publication cannot undo it.
+old owner. Writers replan and report CS04006 if the snapshot still requires the old owner.
+Cancellation after publication cannot undo it.
 
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
@@ -11544,12 +11568,11 @@ Index builds and rewrites use the [journal admission backstop](#journal-admissio
 for roots and copy chunks.
 Script-owned tables are supported because the operation preserves the logical definition and
 DDL generation. It always replaces the physical owner, even when
-there are no dropped columns. The internal description-based entry refuses stale bindings
-with existing CS04064 before reservation.
-Maintenance takes fail-fast admission. Session DDL is excluded for
-the operation. Ordinary readers retain their snapshot layouts. Writers that bound a retired owner,
-including transactions begun before publication, abort retryably with CS04006 after waiting
-for table X; retry the entire transaction against a fresh snapshot. The lock
+there are no dropped columns. The internal description-based entry rejects a stale binding
+before reservation. The public operation repeats the name lookup and acquires the current lock.
+Maintenance takes fail-fast admission. Session DDL is excluded for the operation. Ordinary
+readers retain their snapshot layouts. Writers rebind after waiting. A transaction that still
+sees the retired owner gets CS04006 and needs a fresh snapshot for that statement. The lock
 and latch order in SqlPlanExecutor.RewriteTableAsync is fail-fast schema admission, source-table
 X before queueing, fail-fast EnterMetadata on the worker, then reserved-table X and data apply.
 EnterMetadata must not wait while source-table X is held: definition DDL can own metadata
@@ -11600,9 +11623,9 @@ FK intent preparation rechecks the physical binding generation after grants and 
 outgoing parents after a swap. Retained publications identify their replacement by ObjectId,
 so a later rename cannot hide an invisible compact owner. Only the first non-null, non-self
 key that actually probes a parent checks visibility, using the probe's snapshot (refreshed
-committed visibility for read-committed ON CONFLICT). An invisible replacement aborts with
-CS04006 instead of reporting a false FK violation; empty input and MATCH SIMPLE null keys
-need no parent probe and can commit. Seeing the newest ordered publication marker skips all
+committed visibility for read-committed ON CONFLICT). An invisible replacement triggers a
+fresh attempt. A snapshot that still predates the replacement gets CS04006. Empty input and
+MATCH SIMPLE null keys need no parent probe. Seeing the newest ordered publication marker skips all
 retained owners in constant work; older snapshots use an allocation-free indexed scan.
 The ordered vector stores only owner, replacement and marker identities; snapshot descriptions
 remain in the retired-owner directory under `_sync`. Replacement identity therefore
@@ -11964,7 +11987,7 @@ script receipt in one storage transaction. Cache publication follows commit. Exi
 registrations and identity counters are keyed by ObjectId and remain valid. Constraint/index
 names remain unchanged. The engine supplies canonical CHECK text and proves its binding before
 publication. The catalog requires a complete CHECK map and remains SQL-agnostic.
-Under `_writer` a stale target raises CS04064. With a current target, a generation
+Under `_writer` a stale target triggers replanning. With a current target, a generation
 mismatch returns null to the executor before opening a bracket. This keeps
 concurrent renames of different tables from overwriting each other's edits to a shared
 view or function. A name collision fails before publication. The engine takes the target
@@ -12244,8 +12267,8 @@ DROP SCHEMA includes contained and external dependent views in its one atomic
 transaction. Engine ownership and DDL admission precede these invariant guards.
 
 View body caches retain immutable catalog images by source-definition identity.
-Equivalent captures share bindings; a snapshot transaction's COLUMNS projection
-binds against its retained tables, views and SQL definitions after later drops.
+Equivalent captures share bindings. A snapshot transaction's COLUMNS projection uses the
+tables, views and SQL definitions in its BEGIN image even after later drops.
 Historical image entries are weak and stay alive with their retained captures;
 ordinary view reads use a DDL-generation fast path. No snapshot generation API or
 friend grant was added for this purpose.
@@ -12542,12 +12565,11 @@ table owner through the explicit SQL path.
 
 `NeedsRetiredBindings` excludes both lookup and publication when the statement
 cannot see the latest serialized replacement marker. The fresh planner can then
-bind the appropriate retired image. For Snapshot (the default and REPEATABLE
-READ), reuse additionally requires the BEGIN catalog capture to remain the
-catalog's shared image. Logical DDL clears that image under the publication
-lock, including changes with no retirement marker. This restriction on reuse
-leaves fresh binding semantics unchanged. Read Committed (also READ UNCOMMITTED)
-uses the new statement snapshot and has no fixed catalog image. A SET before
+bind the appropriate retired image. A statement holding retired definitions also skips reuse.
+For Snapshot (the default and REPEATABLE READ), reuse requires the BEGIN catalog capture to
+remain the catalog's shared image. Logical DDL clears that image under the publication lock,
+including changes with no retirement marker. Read Committed (also READ UNCOMMITTED) uses
+a new statement snapshot and has no fixed catalog image. A SET before
 the first data statement uses the resulting isolation level. Serializable is
 rejected by transaction admission.
 
@@ -12614,7 +12636,7 @@ for this exception.
 
 - Public typed requests expose caller-owned syntax collections. Text cannot
   certify those trees. Provisioning and scripts have private definition or
-  receipt scopes. Private and old catalog images follow the rules above.
+  receipt scopes. Private bindings and retired images bypass the cache.
 - Transaction control, DISCARD, DDL including CTAS, DML including MERGE, COPY,
   locking reads and EXPLAIN keep their own state, mutation, delivery or inspection
   paths. Failed bindings are never published.
@@ -12863,7 +12885,7 @@ reclaiming their pages (BTreeIndexManager.DropIndexAsync); table reclamation wai
 statement/snapshot fences. A retained tree and immutable key shape need no transaction object
 lock. A changed table definition discards optional costing for that plan, including earlier
 seek counts, join direction and hash selection, retaining the original bound access path (#1740).
-Readers keep the shape they bound; mutation execution retains its mandatory CS04006 checks.
+Readers keep the shape they bound. Mutation execution rechecks definitions and can replan.
 A detached or replaced index yields an unknown estimate. Costing does not enter the database-wide lock
 manager or add grants to an MVCC reader.
 Counts are transient. A cached scan-input join retains its old vector solely for comparison
