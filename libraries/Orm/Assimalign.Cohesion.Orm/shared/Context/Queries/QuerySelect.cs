@@ -172,8 +172,10 @@ internal sealed partial class QuerySelect
     /// <summary>
     /// Writes the statement with its columns.
     /// </summary>
+    /// <param name="isNamed">Whether the columns get their names, which only a statement around this one needs.</param>
     /// <returns>The text.</returns>
-    public string ToText() => ToText(Columns.Count == 0 ? "1" : string.Join(", ", Columns.Select((column, index) => $"{column} AS c{index}")));
+    public string ToText(bool isNamed = true) => ToText(Columns.Count == 0 ? "1"
+        : string.Join(", ", Columns.Select((column, index) => isNamed ? $"{column} AS c{index}" : column)));
 
     /// <summary>
     /// Writes the statement.

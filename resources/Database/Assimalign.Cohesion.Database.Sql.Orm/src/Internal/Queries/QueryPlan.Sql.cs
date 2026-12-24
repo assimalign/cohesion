@@ -36,7 +36,7 @@ internal sealed partial class QueryPlan
     {
         if (Parts.Count == 1)
         {
-            return Parts[0].Select.ToText();
+            return Parts[0].Select.ToText(isNamed: false);
         }
 
         Parts.ForEach(part => part.Number());

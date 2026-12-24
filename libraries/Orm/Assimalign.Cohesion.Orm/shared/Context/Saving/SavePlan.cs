@@ -19,16 +19,16 @@ internal sealed partial class SavePlan
     {
         Work = work;
         FindChanges();
-        EntityChange[] saved = [.. Changes.Values.Where(change => change.State != EntityState.Removed)];
-        Array.ForEach(saved, change => change.Settle());
-        Array.ForEach(saved, change => change.SetForeignKeys());
+        EntityChange[] related = [.. Changes.Values.Where(change => change.References.Count > 0 && change.State != EntityState.Removed)];
+        Array.ForEach(related, change => change.Settle());
+        Array.ForEach(related, change => change.SetForeignKeys());
         foreach (EntityChange change in Changes.Values)
         {
             change.Compare();
         }
 
         Complete();
-        foreach (EntityChange change in Changes.Values)
+        foreach (EntityChange change in Changes.Values.Where(change => change.IsChanged))
         {
             change.EnsureRequired();
         }
@@ -64,8 +64,7 @@ internal sealed partial class SavePlan
     public int Accept()
     {
         EntityChange[] removed = [.. Changes.Values.Where(change => change.State == EntityState.Removed)];
-        EntityChange[] saved = [.. Changes.Values.Where(change => change.State is EntityState.Added or EntityState.Updated
-            || change.State == EntityState.Loaded && (change.Written.Count > 0 || change.References.Count > 0))];
+        EntityChange[] saved = [.. Changes.Values.Where(change => change.IsChanged && change.State != EntityState.Removed)];
         lock (Work.Lock)
         {
             Work.Forget(removed.Select(change => change.Entry));
@@ -219,6 +218,11 @@ internal sealed partial class SavePlan
                         ?? (change.Row[slot] is { } key ? Work.Keys.GetValueOrDefault((reference.Target.Root, EntityKey.FromReference(key))) : null);
                 }
             }
+        }
+
+        if (moved.Count == 0 && Pairs.Count == 0 && forgotten.Count == 0 && saved.All(change => change.State == EntityState.Loaded))
+        {
+            return;
         }
 
         var pairs = Pairs.SelectMany(pair => new[]

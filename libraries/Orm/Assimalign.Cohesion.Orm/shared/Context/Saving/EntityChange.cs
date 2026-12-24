@@ -57,6 +57,11 @@ internal sealed partial class EntityChange
     public Dictionary<EntityLink, EntityChange?> References { get; } = [];
 
     /// <summary>
+    /// Gets whether the save has anything to do for the entity. A changed many-to-many list alone does not count.
+    /// </summary>
+    public bool IsChanged => State != EntityState.Loaded || Written.Count > 0 || References.Count > 0;
+
+    /// <summary>
     /// Gets the value that the row has before the save.
     /// </summary>
     /// <param name="slot">The index of the value.</param>

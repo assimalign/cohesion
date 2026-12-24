@@ -26,7 +26,7 @@ internal sealed class SqlRowPlan
     /// <summary>
     /// Finds the rows and their order.
     /// </summary>
-    /// <param name="changes">All entities, also those without a change.</param>
+    /// <param name="changes">The changed entities.</param>
     /// <param name="pairs">The changed pairs of many-to-many relationships.</param>
     /// <returns>The rows in the order to send them.</returns>
     /// <exception cref="InvalidOperationException">Some rows wait for each other.</exception>

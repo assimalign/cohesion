@@ -12,12 +12,12 @@ internal sealed partial class SavePlan
     /// <summary>
     /// Gets the statements in the order to send them.
     /// </summary>
-    public IReadOnlyList<SqlSaveStatement> Statements => field ??= SqlSaveStatement.Create(SqlRowPlan.Create(Changes.Values, Pairs));
+    public IReadOnlyList<SqlSaveStatement> Statements => field ??= SqlSaveStatement.Create(SqlRowPlan.Create([.. Changes.Values.Where(change => change.IsChanged)], Pairs));
 
     // A part goes with the row that it shares, unless it belongs to the entity that gets the row next.
     partial void Complete()
     {
-        HashSet<(EntityState, int, EntityKey)> owners = [.. Changes.Values.Where(change => !change.Map.IsPart)
+        HashSet<(EntityState, int, EntityKey)> owners = [.. Changes.Values.Where(change => change.State is EntityState.Added or EntityState.Removed && !change.Map.IsPart)
             .Select(change => (change.State, change.Map.Table.Place, change.Key))];
         foreach (EntityChange change in Changes.Values.Where(change => change.Map.IsPart && change.State != EntityState.Removed))
         {
