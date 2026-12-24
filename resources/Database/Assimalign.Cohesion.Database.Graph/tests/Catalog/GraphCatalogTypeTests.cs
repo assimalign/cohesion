@@ -111,7 +111,7 @@ public sealed class GraphCatalogTypeTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v11")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v12")]
     [InlineData(6)]
     [InlineData(7)]
     [InlineData(8)]
@@ -131,7 +131,7 @@ public sealed class GraphCatalogTypeTests
         var decoded = GraphCatalogCodec.Decode(bytes);
 
         // Assert
-        bytes[17].ShouldBe((byte)11);
+        bytes[17].ShouldBe((byte)12);
         decoded.Kind.ShouldBe(kind);
         decoded.Id.ShouldBe(GraphCatalog.GraphTypeId);
         decoded.Name.ShouldBe(record.Name);

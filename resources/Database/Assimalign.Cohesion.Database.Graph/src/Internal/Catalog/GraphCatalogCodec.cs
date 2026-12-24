@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 
 using Assimalign.Cohesion.Database.Transactions;
@@ -13,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static class GraphCatalogCodec
 {
-    internal const byte FormatVersion = 11;
+    internal const byte FormatVersion = 12;
     internal const int MaxFullTextProperties = 127;
 
     private static readonly UTF8Encoding _utf8 = new(false, true);
@@ -79,6 +80,10 @@ internal static class GraphCatalogCodec
             WriteString(binary, edge.SourceNodeType);
             WriteString(binary, edge.TargetNodeType);
             WriteProperties(binary, edge.Properties);
+        }
+        else if (record.Script is { } script)
+        {
+            binary.Write(script.Hash);
         }
         if (stream.Length > SlottedPage.MaxRecordSize)
         {
@@ -149,11 +154,15 @@ internal static class GraphCatalogCodec
                 result = new CatalogRecord(constraint: new GraphConstraintMetadata(id, name, property,
                     type == byte.MaxValue ? null : (DatabaseType)type), owner: owner);
             }
-            else if (kind is 6 or 7 or 8)
+            else if (kind is 6 or 7 or 8 or 9)
             {
                 if (id != GraphCatalog.GraphTypeId || kind == 6 && name != "CURRENT")
                 { throw new ArgumentException(ErrorMessages.GraphTypeRecordInvalid); }
-                if (kind == 6)
+                if (kind == 9)
+                {
+                    result = new CatalogRecord(script: new GraphScriptRecord(name, reader.ReadBytes(SHA256.HashSizeInBytes)));
+                }
+                else if (kind == 6)
                 {
                     bool closed = stream.Position < stream.Length;
                     if (closed && reader.ReadByte() != 1) { throw new ArgumentException(ErrorMessages.GraphTypeRecordInvalid); }
@@ -242,6 +251,10 @@ internal static class GraphCatalogCodec
     internal static void Validate(CatalogRecord record)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(record.Name);
+        if (record.Script is { } script && (script.Hash.Length != SHA256.HashSizeInBytes || script.Name.Length > GraphScriptRecord.MaximumNameLength))
+        {
+            throw new ArgumentException(ErrorMessages.GraphCatalogCodecDecodeGraphCatalog7);
+        }
         if (record.Id == Guid.Empty)
         {
             throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument);
@@ -304,6 +317,7 @@ internal static class GraphCatalogCodec
     private static long EncodedSize(CatalogRecord record)
     {
         long size = 34L + StringSize(record.Name);
+        if (record.Script is { } script) { return size + script.Hash.Length; }
         if (HasOwner(record.Kind)) { size++; }
         if (record.Index is { } index)
         {

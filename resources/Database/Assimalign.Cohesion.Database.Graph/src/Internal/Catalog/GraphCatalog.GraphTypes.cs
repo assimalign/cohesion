@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal sealed partial class GraphCatalog
 {
-    // One database-scoped type. This identity is private to kinds 6-8 and is never a token identity.
+    // The graph type and named scripts share a database-scoped identity, private to kinds 6-9.
     internal static readonly Guid GraphTypeId = new("672bf6e9-3491-4306-a153-2a0f4c0370ed");
     internal Action<string>? AfterGraphTypeMutation { get; set; }
     internal Action<string>? BeforeGraphTypeValidation { get; set; }
@@ -137,7 +137,7 @@ internal sealed partial class GraphCatalog
         {
             consume?.Invoke();
             if (Find(8, GraphTypeId, definition.Name, snapshot, reserve) is { } edge)
-            { RequireAuthority(edge.Record, DatabaseObjectOwner.Adhoc, "CREATE CONSTRAINT"); }
+            { RequireAuthority(edge.Record, GraphSchemaActor.Session, "CREATE CONSTRAINT"); }
             return;
         }
         // A constraint on an implied label can also exclude nodes the declaration permits.
@@ -145,7 +145,7 @@ internal sealed partial class GraphCatalog
         {
             consume?.Invoke();
             if (item.Record.Name == definition.Name || item.Record.NodeType!.ImpliedLabels.Contains(definition.Name, StringComparer.Ordinal))
-            { RequireAuthority(item.Record, DatabaseObjectOwner.Adhoc, "CREATE CONSTRAINT"); }
+            { RequireAuthority(item.Record, GraphSchemaActor.Session, "CREATE CONSTRAINT"); }
         }
     }
 
@@ -206,13 +206,18 @@ internal sealed partial class GraphCatalog
         GraphCatalogException InUse() => new("CG03003", relationship ? ErrorMessages.RelationshipTypeInUse : ErrorMessages.LabelInUse) { IsCallerError = true };
     }
 
-    internal readonly record struct GraphTypeChange(DatabaseObjectOwner Actor, bool WasClosed, bool NeedsMarker,
-        List<Found?> Removed, Dictionary<string, GraphNodeTypeDeclaration> Nodes, Dictionary<string, GraphEdgeTypeDeclaration> Edges);
+    internal readonly record struct GraphTypeChange(DatabaseObjectOwner Owner, bool WasClosed, bool NeedsMarker,
+        List<Found?> Removed, Dictionary<string, GraphNodeTypeDeclaration> Nodes, Dictionary<string, GraphEdgeTypeDeclaration> Edges,
+        HashSet<(byte Kind, string Name)>? Retained)
+    {
+        internal DatabaseObjectOwner OwnerOf(byte kind, string name)
+            => Retained?.Contains((kind, name)) == true ? DatabaseObjectOwner.Schema : Owner;
+    }
 
     // Decide ownership before token discovery can write. The autocommit writer refreshed
     // its read-committed snapshot under the writer lock, so previous is also the latest state.
     internal GraphTypeChange PrepareGraphTypeChange(GraphTypeDeclaration type, IReadOnlyList<Found> previous,
-        DatabaseObjectOwner actor, bool alter)
+        GraphSchemaActor actor, bool alter)
     {
         bool wasClosed = previous.Count != 0 && previous[0].Record.GraphType!.IsClosed;
         bool closed = type.IsClosed;
@@ -220,6 +225,7 @@ internal sealed partial class GraphCatalog
         var nodes = type.NodeTypes.ToDictionary(item => item.IdentifyingLabel, StringComparer.Ordinal);
         var edges = type.EdgeTypes.ToDictionary(item => item.RelationshipType, StringComparer.Ordinal);
         var removed = new List<Found?>();
+        HashSet<(byte Kind, string Name)>? retained = null;
         foreach (var old in previous)
         {
             bool unchanged = old.Record.Kind switch
@@ -231,7 +237,7 @@ internal sealed partial class GraphCatalog
             };
             // A selective ALTER reuses the very same declaration objects for unlisted
             // members. Only the listed members can transfer without a content change.
-            if (unchanged && alter && actor == DatabaseObjectOwner.Schema && old.Record.Owner == DatabaseObjectOwner.Adhoc)
+            if (unchanged && alter && actor == GraphSchemaActor.Declaration && old.Record.Owner == DatabaseObjectOwner.Adhoc)
             {
                 if (old.Record.Kind == 7) { unchanged = ReferenceEquals(old.Record.NodeType, nodes[old.Record.Name]); }
                 if (old.Record.Kind == 8) { unchanged = ReferenceEquals(old.Record.EdgeType, edges[old.Record.Name]); }
@@ -244,6 +250,11 @@ internal sealed partial class GraphCatalog
             else
             {
                 RequireAuthority(old.Record, actor, "ALTER CURRENT GRAPH TYPE");
+                // A named script can replace an owned element without taking it out of the declaration.
+                if (actor == GraphSchemaActor.Script && old.Record.Owner == DatabaseObjectOwner.Schema)
+                {
+                    (retained ??= []).Add((old.Record.Kind, old.Record.Name));
+                }
                 removed.Add(old);
             }
         }
@@ -254,7 +265,7 @@ internal sealed partial class GraphCatalog
             needsMarker = true;
             removed.Add(previous[0]);
         }
-        return new(actor, wasClosed, needsMarker, removed, nodes, edges);
+        return new(NewOwner(actor), wasClosed, needsMarker, removed, nodes, edges, retained);
     }
 
     internal async ValueTask SetGraphTypeAsync(GraphTypeDeclaration type, GraphTypeChange change,
@@ -262,24 +273,25 @@ internal sealed partial class GraphCatalog
     {
         System.Diagnostics.Debug.Assert(context.IsolationLevel == IsolationLevel.ReadCommitted);
         EnsureActive(context);
-        var (actor, wasClosed, needsMarker, removed, nodes, edges) = change;
         bool closed = type.IsClosed;
-        if (needsMarker && (wasClosed || closed))
+        if (change.NeedsMarker && (change.WasClosed || closed))
         { TrackGraphTypeMode(context, type, consume, reserve); }
-        if (removed.Count != 0)
+        if (change.Removed.Count != 0)
         {
-            await DeleteAsync(removed, context, token).ConfigureAwait(false);
+            await DeleteAsync(change.Removed, context, token).ConfigureAwait(false);
             AfterGraphTypeMutation?.Invoke("tombstones");
         }
-        if (needsMarker) { await SaveGraphTypeMarkerAsync(closed, context, token).ConfigureAwait(false); }
-        foreach (var node in nodes.Values)
+        if (change.NeedsMarker) { await SaveGraphTypeMarkerAsync(closed, context, token).ConfigureAwait(false); }
+        foreach (var node in change.Nodes.Values)
         {
-            await SaveAsync(new CatalogRecord(nodeType: node, owner: actor), null, context, token).ConfigureAwait(false);
+            var record = new CatalogRecord(nodeType: node, owner: change.OwnerOf(7, node.IdentifyingLabel));
+            await SaveAsync(record, null, context, token).ConfigureAwait(false);
             AfterGraphTypeMutation?.Invoke("node:" + node.IdentifyingLabel);
         }
-        foreach (var edge in edges.Values)
+        foreach (var edge in change.Edges.Values)
         {
-            await SaveAsync(new CatalogRecord(edgeType: edge, owner: actor), null, context, token).ConfigureAwait(false);
+            var record = new CatalogRecord(edgeType: edge, owner: change.OwnerOf(8, edge.RelationshipType));
+            await SaveAsync(record, null, context, token).ConfigureAwait(false);
             AfterGraphTypeMutation?.Invoke("edge:" + edge.RelationshipType);
         }
     }

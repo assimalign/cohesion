@@ -16,8 +16,8 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 /// <remarks>
 /// Mutations join the supplied transaction without committing it. The caller holds the
 /// database's definition lock and handles any graph data affected by a definition change.
-/// Only a declaration can change its graph elements, indexes and constraints. Each definition
-/// must fit in one slotted-page record.
+/// Only provisioning can change schema-owned definitions. Each definition and each named
+/// script record must fit in one slotted-page record.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("GraphCatalog")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphCatalog.DebugView))]
@@ -39,6 +39,7 @@ internal sealed partial class GraphCatalog
     private readonly Dictionary<Reference, IReadOnlyList<Guid>> _multiOwnerVersions = new();
 
     // Per-instance fault/record-visit seam, reached only by this model's tests.
+    internal Action? AfterScriptSaved { get; set; }
     internal Action? BeforeRecordRead { get; set; }
     internal Action? BeforePropertyCheck { get; set; }
     internal Action<string>? BeforePropertyKeyLookup { get; set; }
@@ -147,7 +148,7 @@ internal sealed partial class GraphCatalog
     /// definition blocks it (CG03003).
     /// </summary>
     public ValueTask DeleteLabelAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default,
-        DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
+        GraphSchemaActor actor = GraphSchemaActor.Session)
         => DeleteDefinitionAsync(1, id, context, cancellationToken, actor);
 
     /// <summary>
@@ -155,7 +156,7 @@ internal sealed partial class GraphCatalog
     /// definition blocks it (CG03003).
     /// </summary>
     public ValueTask DeleteRelationshipTypeAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default,
-        DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
+        GraphSchemaActor actor = GraphSchemaActor.Session)
         => DeleteDefinitionAsync(2, id, context, cancellationToken, actor);
 
     internal IReadOnlyList<GraphPropertyKeyMetadata> GetPropertyKeys(Guid definitionId, TransactionSnapshot snapshot)
@@ -282,14 +283,14 @@ internal sealed partial class GraphCatalog
     /// Check the owning definition and competing rules against the writer's snapshot.
     /// </summary>
     internal async ValueTask CreateConstraintAsync(GraphConstraintMetadata constraint, TransactionContext context, CancellationToken cancellationToken,
-        Action? consume, Action<long>? reserve, DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
+        Action? consume, Action<long>? reserve, GraphSchemaActor actor = GraphSchemaActor.Session)
     {
         EnsureActive(context);
         if (constraint.Type is Types.DatabaseType.Geography or Types.DatabaseType.Array) { throw new GraphCatalogException("CG03003", ErrorMessages.PropertyKindUnsupported) { IsCallerError = true }; }
-        var record = new CatalogRecord(constraint: constraint, owner: actor);
+        var record = new CatalogRecord(constraint: constraint, owner: NewOwner(actor));
         GraphCatalogCodec.Validate(record);
         var definition = EnsureParentUnchanged(constraint.DefinitionId, context);
-        if (actor == DatabaseObjectOwner.Adhoc && HasGraphTypeMarker())
+        if (actor == GraphSchemaActor.Session && HasGraphTypeMarker())
         {
             RefuseOwnedElement(definition, context.Snapshot, consume, reserve);
             RefuseOwnedElement(definition, Latest(context), consume, reserve);
@@ -317,7 +318,7 @@ internal sealed partial class GraphCatalog
     /// Tombstones a named constraint without changing other constraints or property metadata.
     /// </summary>
     public ValueTask DeleteConstraintAsync(string name, TransactionContext context, CancellationToken cancellationToken = default,
-        DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
+        GraphSchemaActor actor = GraphSchemaActor.Session)
     {
         EnsureActive(context);
         var prior = FindSchemaRule(name, context.Snapshot);
@@ -336,11 +337,11 @@ internal sealed partial class GraphCatalog
     /// Publishes named index metadata alongside the physical graph-store index.
     /// </summary>
     public ValueTask SaveIndexAsync(GraphIndexMetadata index, TransactionContext context, CancellationToken cancellationToken = default,
-        DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
+        GraphSchemaActor actor = GraphSchemaActor.Session)
     {
         EnsureActive(context);
         ArgumentException.ThrowIfNullOrWhiteSpace(index.Name);
-        var record = new CatalogRecord(index: index, owner: actor);
+        var record = new CatalogRecord(index: index, owner: NewOwner(actor));
         GraphCatalogCodec.Validate(record);
         foreach (Guid id in index.DefinitionIds)
         {
@@ -360,7 +361,7 @@ internal sealed partial class GraphCatalog
     /// Tombstones named index metadata alongside the physical graph-store index.
     /// </summary>
     public ValueTask DeleteIndexAsync(Guid labelId, string name, TransactionContext context, CancellationToken cancellationToken = default,
-        DatabaseObjectOwner actor = DatabaseObjectOwner.Adhoc)
+        GraphSchemaActor actor = GraphSchemaActor.Session)
     {
         EnsureActive(context);
         var found = Find(4, labelId, name, context.Snapshot);
@@ -401,7 +402,7 @@ internal sealed partial class GraphCatalog
         return SaveAsync(record, previous, context, cancellationToken);
     }
 
-    private ValueTask DeleteDefinitionAsync(byte kind, Guid id, TransactionContext context, CancellationToken cancellationToken, DatabaseObjectOwner actor)
+    private ValueTask DeleteDefinitionAsync(byte kind, Guid id, TransactionContext context, CancellationToken cancellationToken, GraphSchemaActor actor)
     {
         EnsureActive(context);
         var previous = FindDefinition(id, context.Snapshot, kind) ?? default;
@@ -490,12 +491,24 @@ internal sealed partial class GraphCatalog
     internal static GraphCatalogException Conflict()
         => new("CG04007", ErrorMessages.GraphCatalogConflictGraphCatalog) { IsConflict = true };
 
-    private void RequireAuthority(CatalogRecord record, DatabaseObjectOwner actor, string operation)
+    private static DatabaseObjectOwner NewOwner(GraphSchemaActor actor)
+        => actor == GraphSchemaActor.Declaration ? DatabaseObjectOwner.Schema : DatabaseObjectOwner.Adhoc;
+
+    private void RequireAuthority(CatalogRecord record, GraphSchemaActor actor, string operation)
     {
-        if (actor == DatabaseObjectOwner.Adhoc && record.Owner == DatabaseObjectOwner.Schema)
+        if (actor == GraphSchemaActor.Session && record.Owner == DatabaseObjectOwner.Schema)
         {
             throw new DatabaseObjectLockedException(record.Name, _databaseName, operation);
         }
+    }
+
+    internal GraphScriptRecord? FindScript(string name, TransactionSnapshot snapshot)
+        => Find(9, GraphTypeId, name, snapshot)?.Record.Script;
+
+    internal async ValueTask SaveScriptAsync(GraphScriptRecord script, TransactionContext context, CancellationToken token)
+    {
+        await SaveAsync(new CatalogRecord(script: script), null, context, token).ConfigureAwait(false);
+        AfterScriptSaved?.Invoke();
     }
 
     private async ValueTask SaveAsync(CatalogRecord record, Found? previous, TransactionContext context, CancellationToken cancellationToken)

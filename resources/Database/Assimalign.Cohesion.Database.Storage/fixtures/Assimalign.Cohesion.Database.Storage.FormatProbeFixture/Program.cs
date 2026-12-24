@@ -355,7 +355,7 @@ internal static class Program
         }
         else if (model != "KeyValuePair")
         {
-            byte current = model == "Graph" ? (byte)11 : (byte)2;
+            byte current = model == "Graph" ? (byte)12 : (byte)2;
             byte[] record = Metadata(legacy ? (model == "Graph" ? (byte)3 : (byte)0) : current);
             using var bracket = storage.BeginTransaction();
             InsertRecord(storage, bracket, record);

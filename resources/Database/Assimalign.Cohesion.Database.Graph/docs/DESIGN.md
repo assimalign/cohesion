@@ -71,7 +71,7 @@ The existing Graph event source reports each successful tightening exactly once:
 
 ## Point indexes
 
-Catalog format 11 assigns method 4 to a named point index on one label or type and
+Catalog format 12 assigns method 4 to a named point index on one label or type and
 one property. The physical kind-3 definition has revision 4, the index name in
 the label field and an empty property key. Its object ID identifies one B-tree
 generation with a kind-4 root registration. Graph entities use format 6 and B-trees use format 3.
@@ -188,7 +188,7 @@ queries without point indexes allocate no point planning or covering state.
 
 ## Vector indexes
 
-Catalog format 11 assigns method 3 to kind 4. One definition names a single label or
+Catalog format 12 assigns method 3 to kind 4. One definition names a single label or
 relationship type, a property, the dimension and the metric. The same owner and
 property can occur under several index names. A separate kind-3 physical definition
 has revision 3, the name in the label field, an empty key and a fresh unsigned owner
@@ -233,7 +233,7 @@ allocation repairs.
 
 Open checks the entity and registration formats and the positive tree, posting and
 vector roots, including the vector reference dictionary. The catalog gate requires
-format 11 (CG06019) before writes, using the recovered read-only view for a dirty
+format 12 (CG06019) before writes, using the recovered read-only view for a dirty
 file. The catalog decoder reports invalid dimension or metric bytes with CG06006.
 On open this diagnostic accompanies CK06003 and CG06018. Recovery scrubs uncommitted
 creators and restores uncommitted deletions, including vector entries through
@@ -349,7 +349,7 @@ including the final dictionary installation. Revision 2 identifies a posting ind
 slot holds its catalog name and the key is empty. The creator stamp of the definition
 and catalog controls first use. A root alone cannot make an index searchable.
 At open Graph checks the entity, registration, B-tree and posting formats and then
-catalog format 11 through the recovered read-only view when replay is needed.
+catalog format 12 through the recovered read-only view when replay is needed.
 Positive posting registrations attach to the same maintenance directory as the
 B-trees. Recovery scrubs uncommitted creators and restores uncommitted deletions.
 A failed publication, cancellation or interrupted build leaves committed owners
@@ -563,7 +563,7 @@ now yields before each candidate/page batch to size/interval checkpoints, pendin
 signals and admission pauses. Maintenance owns the coordinator apply gate already; the shared
 physical freeing helper does not recursively acquire it. The registry/rebuild lock order,
 read-only discriminator/liveness preflight and receipt validation remain unchanged.
-Graph catalog format 11, record format 6 and B-tree format 3 are current. Start/stop events 16/17 carry database, physical
+Graph catalog format 12, record format 6 and B-tree format 3 are current. Start/stop events 16/17 carry database, physical
 objectId and succeeded on stop; PagesReclaimed (18, #1842) reports each committed owner-page
 batch. No indexed value is emitted and no diagnostic identity is added.
 With 8 nodes each contributing 1,022 distinct trigrams (8,176 postings) and a 64 KiB checkpoint trigger, the controlled whole-bracket
@@ -785,7 +785,7 @@ The catalog checks the record version before interpreting the payload.
 The storage adapter captures an owner-zero record before deletion and notifies the catalog only
 after deletion succeeds, including when the last slot frees its page and clears the owner tag.
 Equal entity/catalog version numbers therefore cannot misclassify an entity rollback as a catalog mutation.
-The private fixed GUID 672bf6e9-3491-4306-a153-2a0f4c0370ed routes only these kinds; it is never
+The private fixed GUID 672bf6e9-3491-4306-a153-2a0f4c0370ed routes kinds 6 through 9; it is never
 a graph token identity. Membership remains label-derived and graph entity format stays 6.
 Only changed or removed kind-7/8 records are tombstoned; only new or changed declarations are
 inserted through the existing physical apply brackets in one logical transaction. Structural
@@ -802,14 +802,14 @@ logical commit. Recovery scrubs every abandoned creator and restores its deleter
 replacement publishes the complete type. The marker and all changed declarations share this commit. Crash-image tests interrupt after tombstones, marker and each element publication,
 and check exact state on two successive reopens; the fault-injecting storage also supplies
 images at the logical commit record before flush confirmation and after confirmed replacement
-and selective DROP. The read-only format check refuses any catalog version other than 11 with
+and selective DROP. The read-only format check refuses any catalog version other than 12 with
 CG06019 before writing, including when only the journal contains the version.
 
 GraphTypeTests and GraphTypeDdlTests cover schema statements, node and edge writes,
 rollback state and lease release. GraphTypeTextRecoveryTests interrupts same-name text edge ALTER
 at tombstones, edge publication and logical commit, checks exact state twice after reopen, and
 cancels edge validation. GraphTypeWireTests verifies node and edge refusals and continued session
-use over InMemory and TCP. Catalog-format tests pin v11 for every record kind and byte-preserving
+use over InMemory and TCP. Catalog-format tests pin v12 for every record kind and byte-preserving
 version refusal. The NativeAOT sample exercises graph type statements, canonical SHOW,
 and node and edge enforcement.
 Local Neo4j shapes consulted without copying code: GraphType.scala:277-343 under
@@ -827,16 +827,17 @@ defines identifying and additional labels, property types and endpoint reference
 | CG03014 | A closed data write needs a new token, lacks a declared node or edge type, or leaves a label or property outside its matching declarations |
 | CG03015 | Unknown full-text analyzer |
 | CG03016 | Verify cannot open the declared database because it is missing or creation did not finish |
-| CG03017 | A script returned pending statements in Verify mode |
-| CG03018 | A script returned no list, a null or blank entry, or a statement left a transaction open |
+| CG03017 | Verify found a pending named script or a callback returned statements |
+| CG03018 | A named script controls a transaction or savepoint, a callback returned no list or a null or blank entry, or a statement left a transaction open |
+| CG03019 | A named Graph script already ran with different text. Register the new statement under a new name |
 | CG04025 | A schema mutation is attempted inside an explicit transaction |
 | CG05004 / CG05020 | Schema work / retained-memory budget is exhausted |
-| CG06019 | A catalog record version differs from v11 |
+| CG06019 | A catalog record version differs from v12 |
 
 ## Refused opens preserve every file (#1744)
 
 GraphStore.EnsureIndexFormat and GraphCatalog.EnsureFormat read graph headers, physical index
-definition revisions, signed index registrations and roots, and catalog v11 records including
+definition revisions, signed index registrations and roots, and catalog v12 records including
 index-kind bytes. Receipt checks use read-only lifecycle classification to determine recovered liveness. The engine validates these through Storage's recovered read-only
 view before acquiring writable file handles.
 The graph entity/registration and B-tree gates precede the catalog gate. An image with both
@@ -1008,7 +1009,7 @@ drop, independent identities and named-index drop. An empty catalog has no versi
 | CG03009 | Duplicate constraint kind or incompatible property type rules |
 | CG03010 | Existing data violates a new named constraint |
 | CG04025 | Schema DDL inside an explicit transaction (Cohesion policy) |
-| CG06019 | Unsupported catalog record format; only v11 is admitted |
+| CG06019 | Unsupported catalog record format; only v12 is admitted |
 
 ## Schema text coordination (#1738, GQ-D2; #1249)
 
@@ -1232,7 +1233,7 @@ shared Storage, Transactions and Indexing rather than another pager, journal or 
 | `Database.Graph` | Engine, sessions, typed operations, planning, scalar/path execution, and graph protocol server |
 | `Database.Graph.Client` | NuGet-only scalar and path client over the shared connection pool; references Graph.Protocol and Database.Client |
 | `Database.Graph.Language` | ISO GQL subset, AST and syntax/capability diagnostics |
-| `Internal/Catalog/` in Database.Graph | Snapshot-visible labels, types, property keys, index metadata and ownership |
+| `Internal/Catalog/` in Database.Graph | Snapshot-visible labels, types, property keys, index metadata, ownership and named script records |
 | `Storage/` in Database.Graph | Record encoding, kernel adapter, adjacency and property B+Trees |
 
 The engine references the area root, transport abstraction and its model packages; the protocol
@@ -3859,7 +3860,7 @@ sequenceDiagram
 The configuration callback receives a `GraphDatabaseEngineBuilder` when the application
 builds. Standalone programs obtain the same builder from `GraphDatabaseEngine.CreateBuilder`.
 
-- `Options` holds engine settings. Build checks a copy before creating anything.
+- `Options` holds engine settings. Build checks a copy and parses all named scripts before creating anything.
 - `AddDatabase(name, configure)` reserves a database name before calling the optional
   configuration callback. The call refuses invalid names and duplicates ignoring case.
   A callback failure releases that declaration. The engine refuses to drop declared databases.
@@ -3891,31 +3892,52 @@ operations take `DatabaseName`. Empty and default names are rejected.
 
 ### Provisioning declared databases
 
-[Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/DESIGN.md) registers
-a `Script` callback for a C# declaration. It reads the graph type, indexes and ownership
-and returns the GQL needed at that point in the build.
+The options phase parses every named script of every database. One name identifies
+one GQL statement. Transaction control and savepoints are refused (CG03018).
+After attaching workers and stopped servers, the build opens each database in order.
+Apply creates a missing database and can restart an unfinished creation. Verify
+requires an existing database.
 
-After attaching the workers and stopped servers, the build opens each database in
-declaration order. Apply creates a missing database and can restart an unfinished creation.
-Verify requires an existing database. It refuses pending work with the number of statements
-and the start of the first one.
+The catalog identifies a script by its ordinal, case-sensitive name within the database.
+It stores the SHA-256 of the statement's UTF-8 text. CR LF and lone CR become LF
+before hashing because a C# raw string uses its source file's line endings.
+Spaces and comments count. Before any callback or statement for a database, the
+build checks every registered name against its record. Different text fails the
+build (CG03019). Removing a registration leaves its record in place.
 
-For each `Script` registration the build passes a fresh ordinary session and the build token
-to the callback. The session closes on return. The build copies and checks the whole list
-before it runs any entry. Each entry is one GQL statement. The next callback sees all
-preceding commits. A failure disposes the engine. Earlier commits stand, and another build
-asks each callback again.
+Named scripts and callbacks run in registration order. A recorded script is skipped.
+A pending one runs even on an empty graph. Verify refuses it by name (CG03017).
+The statement takes the writer lock even if it only reads. Immediately before
+autocommit, the engine writes its record in the statement's transaction. One
+statement needs only one commit. Recovery keeps the effects and record together
+or rolls both back. A failed script can be corrected under the same name.
 
-Only the internal session that executes the list acts as the declaration. No request or
-wire option selects it. Its work counter uses the maximum signed 64-bit limit and checks
-the remaining range before addition. The memory limit still applies. Converting many stored
-numbers can exhaust that grant (CG05020). The runner drains and disposes every result set.
-It rolls back and refuses a statement that leaves a transaction open.
+A callback receives a fresh ordinary session and the build token. It sees earlier
+commits and its session closes on return. The build copies and checks its whole
+list before running any entry. Each entry commits independently. Verify refuses
+a nonempty list with its length and the start of its first statement.
+[Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/DESIGN.md)
+uses this callback to compare a C# declaration with the live graph at each start.
 
-Callback exceptions, cancellation, offline and unconfirmed commit failures propagate directly.
-For other database errors the runner preserves the diagnostics and cause, adding the engine,
-database, one-based position across callbacks and the start of the statement. A message quotes
-at most 200 UTF-16 code units and keeps surrogate pairs intact.
+| Session | May change owned objects | New owner | Owner of a changed node or edge type | ALTER takes over unchanged ad hoc elements | Work limit |
+| --- | --- | --- | --- | --- | --- |
+| Ordinary | No | Ad hoc | Ad hoc only | No | Yes |
+| Named script | Yes | Ad hoc | Keeps its owner | No | No |
+| Callback's statements | Yes | Schema | Schema | Yes | No |
+
+Only the build chooses either privileged session. No request or wire option selects one.
+Their work counters check the remaining range before adding to a signed 64-bit count.
+The statement memory budget still applies. For a large repair that exceeds the default
+256 MiB (CG05020), raise `Options.QueryMemoryBudget` for that start. The runner drains
+and disposes result sets. It rolls back and refuses a callback statement that leaves
+a transaction open.
+
+A failed build disposes the engine. Earlier commits stand. A later build asks the
+callbacks again. Callback exceptions, cancellation, offline and unconfirmed commit
+failures propagate directly. Other statement failures retain the diagnostics and cause.
+The message names engine, database and script or one-based statement position.
+The position counts executed named scripts and callback statements together.
+A quotation stops at 200 UTF-16 code units and keeps surrogate pairs intact.
 
 ### Storage strategy
 
@@ -4041,7 +4063,8 @@ four servers.
 | 16 | `IndexBuildBegan` | Informational | — | `database`, `objectId` |
 | 17 | `IndexBuildEnded` | Informational | — | `database`, `objectId`, `succeeded` |
 | 18 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
-| 20 | `DatabaseProvisioned` | Informational | — | `engine`, `database`, `statements`. Once per successful declaration that ran statements. No statement text. |
+| 20 | `DatabaseProvisioned` | Informational | — | `engine`, `database`, `statements`. Once per successful declaration with work. Counts executed named scripts and callback statements. |
+| 21 | `ScriptApplied` | Informational | — | `engine`, `database`, `script`. Once per named script applied. No statement text or hash. |
 
 The source reports `SessionRejected` (2), `HandshakeRefused` (3), `HandshakeTimedOut` (4),
 `SessionProtocolViolation` (6) and `StatementParseFailed` (12)
@@ -4228,7 +4251,11 @@ when an engine opens the database without declaring it.
 - A live session cannot alter or remove an owned element, or drop an owned index or
   constraint. A token named in the graph type is in use. Otherwise a cascading drop
   checks every affected index and constraint before retiring any physical tree.
-- A declaration can change any object. It owns what it creates or changes. SET preserves
+- A named script can change any object. It creates ad hoc definitions. When SET or ALTER
+  changes a node or edge type, its owner stays the same. Kind and name identify the
+  element, so a node type and an edge type with the same name keep separate owners.
+- A callback's statements can change any object. The declaration owns what they create
+  or change. SET preserves
   the owners of unchanged elements. An explicit ALTER by the declaration also takes over
   unchanged elements listed in that ALTER without checking their data again. Taking over
   an index or constraint requires dropping it and creating it again.
@@ -4256,10 +4283,10 @@ The payload begins at byte 16:
 
 | Offset / order | Encoding | Meaning |
 | --- | --- | --- |
-| 16 | byte | Kind: 1 label, 2 relationship type, 3 property key, 4 named index, 5 named constraint, 6 current graph type, 7 node type, 8 edge type |
-| 17 | byte | Format version 11 for every kind. A mismatch reports CG06019 before any write |
-| 18 | 16 bytes | CLR `Guid.ToByteArray()` representation: definition ID for kinds 1/2, parent ID for kinds 3/4/5, private current-type GUID for kinds 6/7/8 |
-| 34 | string | Token, object name or CURRENT |
+| 16 | byte | Kind: 1 label, 2 relationship type, 3 property key, 4 named index, 5 named constraint, 6 current graph type, 7 node type, 8 edge type, 9 applied script |
+| 17 | byte | Format version 12 for every kind. A mismatch reports CG06019 before any write |
+| 18 | 16 bytes | CLR `Guid.ToByteArray()` representation: definition ID for kinds 1/2, parent ID for kinds 3/4/5, private database GUID for kinds 6/7/8/9 |
+| 34 | string | Token, object or script name, or CURRENT |
 | Following name, kinds 1/2/3 | empty | Label, relationship type or property key |
 | Following name, kinds 4/5/7/8 | byte | `DatabaseObjectOwner` (0 Adhoc, 1 Schema). Any other value is corruption (CG06006) |
 | Following owner, kind 4 | string + byte | First property key, then kind (0 exact, 1 text, 2 full-text, 3 vector, 4 point) |
@@ -4270,7 +4297,11 @@ The payload begins at byte 16:
 | Following name, kind 6 | empty or byte 1 | CURRENT with no payload means OPEN. Exactly one byte 1 means CLOSED. An absent marker means no type |
 | Following owner, kind 7 | int32, strings, properties | Implied-label count and labels, then property declarations |
 | Following owner, kind 8 | string, string, properties | Source and target node identifying labels, then property declarations |
+| Following name, kind 9 | 32 bytes | Raw SHA-256 of the normalized UTF-8 statement. There is no owner byte |
 | Properties in kinds 7/8 | int32, repeated (string, byte, byte) | Property count, then name, DatabaseType and NOT NULL flag (0 or 1) |
+
+A script name has at most 128 UTF-16 code units. A missing, short or long digest is
+catalog corruption (CG06006). SHOW statements never list these records.
 
 For kind 4, the parent ID and first key count toward the index totals. Both additional
 counts must fit the remaining payload. The decoder rejects unknown methods, element
@@ -4278,7 +4309,7 @@ kinds or analyzers, empty or repeated owner IDs, blank or repeated keys, and mor
 127 properties as catalog corruption (CG06006). Vector records require a valid element kind, dimension and similarity and have no additional owners or properties.
 
 Point records require one owner, one property and a finite, strictly increasing extent on each axis (CG06006).
-The v11 decoder rejects any other CURRENT payload with CG06006. The recovered read-only gate
+The v12 decoder rejects any other CURRENT payload with CG06006. The recovered read-only gate
 refuses a different format with CG06019 before any write. Graph entity format is 6.
 
 All fixed-width numeric values are little-endian. Strings use a signed 32-bit little-endian
@@ -4504,7 +4535,7 @@ duplicate identities are refused. Reserving identities before insertion lets the
 changes before first publication. Formats 1 through 5 are refused before logical recovery scrub with CG06017
 and the remedy to recreate the database; no legacy reader or upgrade path exists. The existing
 StorageCorruptionException retains the code in its internal format-refusal cause's Diagnostics; the engine retains it in DatabaseCorruptionException.Diagnostics beside CK06003 and CG06018.
-Graph uses record and tree-registration version 6, catalog version 11 and B-tree page format 3.
+Graph uses record and tree-registration version 6, catalog version 12 and B-tree page format 3.
 GraphRecordCodec.FormatVersion is the single fence used by pre-recovery validation and open.
 Format 3 shipped with #1532's typed adjacency and entity revisions. Format 4 (#1534) adds a
 catalog GUID after each node label and a label-postings tree. Format 5 (#1633) requires

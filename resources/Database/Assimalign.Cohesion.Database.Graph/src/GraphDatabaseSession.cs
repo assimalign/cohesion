@@ -59,14 +59,16 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
     // one at a time, so there is at most one.
     private GraphOperation? _operation;
 
-    internal GraphDatabaseSession(GraphDatabase database, DatabaseObjectOwner actingOwner = DatabaseObjectOwner.Adhoc)
+    internal GraphDatabaseSession(GraphDatabase database, GraphSchemaActor actor = GraphSchemaActor.Session, GraphScriptRecord? script = null)
         : base(database)
     {
         _database = database;
-        ActingOwner = actingOwner;
+        Actor = actor;
+        Script = script;
     }
 
-    internal DatabaseObjectOwner ActingOwner { get; }
+    internal GraphSchemaActor Actor { get; }
+    internal GraphScriptRecord? Script { get; }
 
     /// <summary>
     /// Gets the graph database this session is scoped to.
@@ -490,7 +492,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
         if (memory <= 0 || work <= 0 || memory > options.QueryMemoryBudget || work > options.QueryWorkBudget)
         { throw new GraphPlanningException("CG08021", ErrorMessages.QueryLimitsInvalid, location); }
         // The build controls its own work. Conversions still have to fit the memory grant.
-        if (ActingOwner == DatabaseObjectOwner.Schema) { work = long.MaxValue; }
+        if (Actor != GraphSchemaActor.Session) { work = long.MaxValue; }
         return operation.QueryBudget = LastStatementMetrics = new GraphPlanExecutor.ExpansionBudget(work, memory, _queryMemoryPool);
     }
 

@@ -61,6 +61,19 @@ internal sealed class GraphDatabaseEventSource : EventSource
     private void DatabaseProvisioned(string engine, string database, int statements)
         => WriteEvent(20, engine, database, statements);
 
+    [NonEvent]
+    internal void ScriptApplied(string engine, DatabaseName database, string script)
+    {
+        if (IsEnabled(EventLevel.Informational, EventKeywords.None))
+        {
+            ScriptApplied(engine, database.ToString(), Bound(script, maxNameLength));
+        }
+    }
+
+    [Event(21, Level = EventLevel.Informational, Message = "Engine '{0}' applied script '{2}' to database '{1}'.")]
+    private void ScriptApplied(string engine, string database, string script)
+        => WriteEvent(21, engine, database, script);
+
     public static readonly GraphDatabaseEventSource Log = new();
 
     private long _pathExecuteCalls;
