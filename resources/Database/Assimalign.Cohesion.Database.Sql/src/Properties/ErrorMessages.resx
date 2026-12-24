@@ -288,6 +288,8 @@
   <data name="CteRecursiveColumnCount" xml:space="preserve"><value>Recursive query '{0}' must have the same number of anchor, recursive and declared output columns.</value></data>
   <data name="CteRecursiveType" xml:space="preserve"><value>Recursive query '{0}' column {1} has type {2} in its non-recursive term but type {3} in its recursive UNION. Cast the output of the non-recursive term to the correct type.</value></data>
   <data name="ExplicitCollationMismatch" xml:space="preserve"><value>Collation mismatch between explicit collations '{0}' and '{1}' (42P21).</value></data>
+  <data name="JoinColumnCollationConflict" xml:space="preserve"><value>Cannot determine the collation of join column '{0}' between '{1}' and '{2}' (42P22). Write the join condition with ON and use a COLLATE clause on either side to resolve the conflict.</value></data>
+  <data name="NaturalJoinColumnNotComparable" xml:space="preserve"><value>Cannot compare join column '{0}'. {1}</value></data>
   <data name="IndeterminateCollation" xml:space="preserve"><value>Cannot determine collation between '{0}' and '{1}' (42P22). Use a COLLATE clause on either side to resolve the conflict.</value></data>
   <data name="CteRecursiveCollation" xml:space="preserve"><value>Recursive query '{0}' column {1} has collation '{2}' in its non-recursive term, conflicting with recursive UNION collation '{3}'. Use COLLATE to set the collation of the non-recursive term.</value></data>
   <data name="CteForwardReference" xml:space="preserve"><value>Common table expression '{0}' is referenced before its declaration.</value></data>
@@ -847,7 +849,6 @@
   <data name="SqlPlannerPlanInsertSelectSqlPlanning" xml:space="preserve"><value>INSERT SELECT source column {0} of type {1} is incompatible with target column '{2}' of type {3}.</value></data>
   <data name="SqlPlannerBindJoinSqlPlanning" xml:space="preserve"><value>Aggregate functions are not allowed in JOIN ON.</value></data>
   <data name="SqlPlannerBindJoinSqlPlanning2" xml:space="preserve"><value>Column '{0}' appears more than once in USING.</value></data>
-  <data name="ComputedJoinTempUnavailable" xml:space="preserve"><value>The computed hash join requires temporary storage, but no temp directory is configured.</value></data>
   <data name="FullJoinCondition" xml:space="preserve"><value>FULL JOIN requires a hash-compatible mandatory equality between its inputs and a proven non-throwing residual condition.</value></data>
   <data name="RightJoinDmlSource" xml:space="preserve"><value>RIGHT, FULL or parenthesized joins in a joined DML source are not supported; the mutation target must remain the outer input.</value></data>
   <data name="SqlPlannerBindJoinSqlPlanning3" xml:space="preserve"><value>INNER, LEFT and RIGHT JOIN require ON or USING; CROSS JOIN accepts neither.</value></data>
@@ -863,7 +864,7 @@
   <data name="DeclaredDatabaseProvisionAsyncFailure2" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2} Repair the definition through an engine that does not declare the database.</value></data>
   <data name="DeclaredDatabaseProvisionAsyncFailure3" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2}. The engine declares this database, so its build fails before the engine accepts work: register the domain on the engine's builder (SqlDatabaseEngineBuilder.Types), or drop the column through an engine that does not declare the database.</value></data>
   <data name="VerifyOpenFailed" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': {3}</value></data>
-  <data name="VerifyCreationIncomplete" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': creation did not finish. Verify mode cannot finish it. Declare the database in Apply mode, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.</value></data>
+  <data name="VerifyCreationIncomplete" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': creation did not finish. Verify mode cannot finish it. Declare the database in Apply mode to complete creation.</value></data>
   <data name="DatabaseOpenOrCreateAsyncFailure" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': the database does not exist. It is declared in Verify mode, so it is not created; create and migrate it out of band, or declare it in Apply mode.</value></data>
   <data name="ScriptSupplierNullList" xml:space="preserve"><value>Database '{0}', script supplier {1} returned a null list. Return an empty list for no scripts.</value></data>
   <data name="ScriptSupplierInvalidName" xml:space="preserve"><value>Database '{0}', script supplier {1}, entry {2} requires a nonblank name of at most {4} characters.</value></data>
@@ -913,7 +914,7 @@
   <data name="SqlRowCodecDecodeDatabaseType3" xml:space="preserve"><value>A component holds a value outside its type: {0}</value></data>
   <data name="SqlRowCodecAppendValueDatabase" xml:space="preserve"><value>Column type {0} cannot be stored yet.</value></data>
   <data name="SqlRowCodecReadValueDatabaseType" xml:space="preserve"><value>A {0} component is stored for a column of type {1}, which stores only NULL.</value></data>
-  <data name="ThrowIfFormatIsNotCurrentFailure3" xml:space="preserve"><value>This engine does not upgrade databases written in an older format: export its data with the engine that wrote it, drop the database (DropDatabaseAsync) and create it again with this engine, then reload the data (on-disk format upgrades are tracked by assimalign/cohesion#1152).</value></data>
+  <data name="ThrowIfFormatIsNotCurrentFailure3" xml:space="preserve"><value>This engine does not upgrade databases written in an older format: export its data with the engine that wrote it, drop the database (DropDatabaseAsync on an engine that does not declare it) and create it again with this engine, then reload the data (on-disk format upgrades are tracked by assimalign/cohesion#1152).</value></data>
   <data name="ThrowIfFormatIsNotCurrentFailure4" xml:space="preserve"><value>The database was written by a newer engine; open it with that engine.</value></data>
   <data name="SqlValueComparerCompareSqlExecution" xml:space="preserve"><value> Use DATE 'yyyy-mm-dd' for a date literal.</value></data>
   <data name="DomainStorageSuffix" xml:space="preserve"><value> (a domain over {0})</value></data>
@@ -1160,8 +1161,8 @@
   <data name="SpatialIndexExtent" xml:space="preserve"><value>Specify WITH (xmin, ymin, xmax, ymax) for GEOMETRY unless the declared SRID is 4326.</value></data>
   <data name="GeographyIndexExtent" xml:space="preserve"><value>GEOGRAPHY indexes cover the sphere and do not accept extent options.</value></data>
   <data name="DatabaseFilesBusy" xml:space="preserve"><value>Database '{0}' cannot be accessed because another engine or process is using or creating it. Close it there and retry.</value></data>
-  <data name="DatabaseFilesNoExclusiveLocks" xml:space="preserve"><value>Database '{0}' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync, then create the database again with CreateDatabaseAsync.</value></data>
+  <data name="DatabaseFilesNoExclusiveLocks" xml:space="preserve"><value>Database '{0}' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync on an engine that does not declare the database, then start this engine again.</value></data>
   <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>
-  <data name="DatabaseFilesWithoutData" xml:space="preserve"><value>Database '{0}' has files without a data file. If the database was being dropped, finish with DropDatabaseAsync, or otherwise preserve the files and restore the complete set from backup.</value></data>
+  <data name="DatabaseFilesWithoutData" xml:space="preserve"><value>Database '{0}' has files without a data file. If the database was being dropped, finish with DropDatabaseAsync on an engine that does not declare the database. Otherwise preserve the files and restore the complete set from backup.</value></data>
   <data name="DatabaseServerEngineUnavailable" xml:space="preserve"><value>The SQL engine is {0}.</value></data>
 </root>

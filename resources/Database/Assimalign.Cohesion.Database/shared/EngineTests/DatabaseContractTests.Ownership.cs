@@ -491,7 +491,7 @@ public sealed partial class DatabaseContractTests
                 // the header in the held file can overrule a stale first look.
                 DatabaseCreation.InspectFiles("Sales", directory, DataSet, create: true, declared: true,
                     unfinishedGeneration: UnfinishedGeneration, refuse: static (_, _) => throw new InvalidOperationException(),
-                    reportMissingPrimary: false, mayRestart: true);
+                    mayRestart: true);
                 AssertSnapshot(directory, before);
             }
             var builder = CreateBuilder();
@@ -545,7 +545,7 @@ public sealed partial class DatabaseContractTests
             // Act
             DatabaseCreation.InspectFiles("Sales", directory, DataSet, create: true, declared: true,
                 unfinishedGeneration: UnfinishedGeneration, refuse: static (_, _) => throw new InvalidOperationException(),
-                reportMissingPrimary: CreationRefusalCode(true, false) == "CK06004", mayRestart: true);
+                mayRestart: true);
 
             // Assert
             AssertSnapshot(directory, before);

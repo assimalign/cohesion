@@ -518,7 +518,9 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     gets the shared empty-name sentence on instance construction and all engine entry
     points. A `TryGetDatabase` lookup returns false for other invalid names.
   - **The directory.** `GetStorageName` is the invariant lower case of the name, and
-    `GetDirectory(root, name)` is that under the engine's root. The rule admits ASCII only, so
+    `GetDirectory(root, name)` is that under the engine's root. The file strategy resolves the
+    absolute root at engine construction. A change of working directory leaves the database
+    paths fixed. The options retain the caller's spelling. The rule admits ASCII only, so
     lower-case equality is `DatabaseName` equality, with no culture or Unicode folding in play.
     Nothing scans the root to find a database; `IsStorageName` is what a listing accepts as one.
   - **The file set.** `GetFiles(directory, set)` gives `{set}.dat`, `{set}.log` and `{set}.bak`
@@ -542,13 +544,15 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
       second creation sync failed. Starting over writes both pages under a new
       storage id before the model commits anything.
 
-    An ordinary open or create names both remedies, declaration and explicit
-    `DropDatabaseAsync` followed by `CreateDatabaseAsync`. For a declaration, open
-    signals absence to the builder and create rechecks the directory. A restart
-    removes the sidecars first and the primary last. Every subset it leaves after
-    an interruption still meets the rule. With surviving journal or backup bytes
-    and no data file, finish a known drop with `DropDatabaseAsync`, otherwise
-    preserve everything and restore the complete set from backup.
+    To finish creation, declare the database (use Apply mode for SQL and Graph). To start
+    over, call `DropDatabaseAsync` and then `CreateDatabaseAsync` on an engine without that
+    declaration. On a declared restart, open signals absence to the builder and create
+    rechecks the directory. It removes the sidecars first and the primary last. Every subset
+    left by an interruption meets the restart rule.
+
+    With surviving journal or backup bytes and no data file, finish a known drop with
+    `DropDatabaseAsync` on an engine that does not declare the database. Then start the
+    declaring engine again. Otherwise preserve all files and restore a complete backup.
 
     SQL and KeyValuePair resume a valid creation prefix in place only on a
     declaration. Journal bytes or a third page establish that both creation
@@ -625,12 +629,14 @@ if needed, the body of page 1. It shares reading, writing and deletion. A confli
 Other read errors give no grounds for restart. An ordinary open needs only the directory listing to refuse
 an established database with a missing sidecar.
 
-Inspection of an incomplete set, restart and drop refuse linked directories, links inside them and non-file entries.
-On Windows the inspection lease reads with `FileShare.Read | FileShare.Delete`. On Unix it takes an exclusive
-lock and tests each file with the engine's own writer access and sharing. If the probe cannot prove exclusion,
-the engine releases the handles and classifies a fresh listing. Only automatic removal requires that proof.
-Without it, restart keeps all files and reports `CK06004`. After ruling out other users, the caller can use
-`DropDatabaseAsync` and then `CreateDatabaseAsync`. Resuming a creation relies on file locks.
+Inspection of an incomplete set, restart and drop refuse linked directories, links inside
+them and non-file entries. On Windows the inspection lease reads with
+`FileShare.Read | FileShare.Delete`. On Unix it takes an exclusive lock and tests each file
+with the engine's own writer access and sharing. If the probe cannot prove exclusion, the
+engine releases the handles and classifies a fresh listing. Only automatic removal requires
+that proof. Without it, restart keeps all files and reports `CK06004`. After ruling out other
+users, call `DropDatabaseAsync` on an engine that does not declare the database. Then start the
+declaring engine again. Resuming a creation relies on file locks.
 
 The engine rechecks the directory, lengths and [restart conditions](#interrupted-create) under the lease.
 If another creator finished, the complete database opens. Restart deletes the primary last. Explicit drop
@@ -1429,7 +1435,7 @@ forwards, so keywords scope out-of-process tools only.
 | 9 | `DatabaseCreated` | Informational | — | `engineName`, `model`, `database`, `durationMilliseconds` | `CreateDatabaseAsync`, including SQL's collation overload through this same NVI; event 13 follows the same path, with no model-side duplicate writer |
 | 10 | `DatabaseOpened` | Informational | — | `engineName`, `model`, `database`, `waitedForClose`, `durationMilliseconds` | `OpenDatabaseAsync`, once per instance an open made: an open that returns the instance the leaf already held writes nothing, and concurrent first opens of a closed database, which share one instance, write it once |
 | 11 | `DatabaseDropped` | Informational | — | `engineName`, `model`, `database` | `DropDatabaseAsync` |
-| 12 | `DatabaseClosed` | Informational | — | `engineName`, `model`, `database` | `ForgetClosedDatabase`, which every first close reaches: a holder's, a drop's, a reopen's after the database went offline, the engine's disposal, or cleanup when the engine fails to publish the instance |
+| 12 | `DatabaseClosed` | Informational | — | `engineName`, `model`, `database` | First close of an instance handed out by create, open, `TryGetDatabase` or `OpenDatabases`. Cleanup of an unpublished instance emits no close. |
 | 13 | `DatabaseOperationFailed` | Error | — | `engineName`, `model`, `database`, `operation` (`Create`, `Open`, `Drop`), `exceptionType`, `exceptionMessage` | the three members above; never for a cancellation, nor for `DatabaseNotFoundException` on open, which a server's database resolution expects |
 | 14 | `WorkerPassStart` | Verbose | `Workers` | `workerName`, `workerKind`, `pass` | `DatabaseEngineWorker`, every pass |
 | 15 | `WorkerPassStop` | Verbose | `Workers` | `workerName`, `workerKind`, `pass`, `status` (`Success`; `Error` for a pass that threw, reported a failure or escaped; `Cancelled` for a pass the engine's stop cancelled, whether it threw the cancellation or saw the stop and returned, which `SettlePass` reads the same way), `durationMilliseconds` | the same pass, on every path, from a `finally` |
@@ -1757,10 +1763,11 @@ failure's diagnostics and retains the failure as the cause. Shared Engine extens
 internal to each model assembly.
 
 All models attach CK03001 to duplicate logical database/storage creation and CK03002 to ordinary
-logical absence. Without a data file, SQL and KeyValuePair report CS03401 and CV06106
-respectively for an empty directory or only empty sidecars, CK06004 for sidecar
-bytes or foreign entries and CK06005 for a direct open of absent physical storage. Interrupted-creation paths in
-Documents, Graph and Blob remain model-specific. See [file ownership](#file-ownership)
+logical absence. With no data file, sidecar bytes or foreign entries give CK06004 in every
+model. An empty directory or only empty sidecars signal unfinished creation (CS03401 in SQL,
+CV06106 in KeyValuePair, CB06004 in Blob, CD06103 in Documents and CG06018 in Graph).
+A direct open of absent physical storage in SQL or KeyValuePair gives CK06005.
+See [file ownership](#file-ownership)
 for CK06008 and the cleanup uses of CK06004. Code identities belong to the carrier, never a second message prefix. Protocol
 message kinds and layouts, SQLSTATEs, public interface count and on-disk formats do not change.
 Existing statement writers may now deliver these previously missing codes through their existing

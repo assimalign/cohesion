@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database;
 internal static class DatabaseCreation
 {
     internal static void CheckFiles(string name, string directory, string set, bool create, bool declared,
-        long unfinishedGeneration, Func<string, bool, DatabaseException> refuse, bool reportMissingPrimary = false)
+        long unfinishedGeneration, Func<string, bool, DatabaseException> refuse)
     {
         try
         {
@@ -31,7 +31,7 @@ internal static class DatabaseCreation
             bool established = regular && data.Length >= 2L * Page.Size && !mayRestart;
             if (established && journal.Exists && backup.Exists) { return; }
 
-            InspectFiles(name, directory, set, create, declared, unfinishedGeneration, refuse, reportMissingPrimary,
+            InspectFiles(name, directory, set, create, declared, unfinishedGeneration, refuse,
                 mayRestart, listingOnly: !declared && established);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -41,7 +41,7 @@ internal static class DatabaseCreation
     }
 
     internal static void InspectFiles(string name, string directory, string set, bool create, bool declared,
-        long unfinishedGeneration, Func<string, bool, DatabaseException> refuse, bool reportMissingPrimary,
+        long unfinishedGeneration, Func<string, bool, DatabaseException> refuse,
         bool mayRestart, bool listingOnly = false)
     {
         var primary = DatabaseFileNames.GetFiles(string.Empty, set);
@@ -77,12 +77,10 @@ internal static class DatabaseCreation
                 return;
             }
 
-            var failure = refuse(name, !safe);
-            if (!hasData && !safe)
-            {
-                string message = string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseFilesWithoutData, name);
-                failure = DatabaseException.CreateEngineFailure(reportMissingPrimary ? "CK06004" : failure.Diagnostics[0].Code!, message);
-            }
+            var failure = !hasData && !safe
+                ? DatabaseException.CreateEngineFailure("CK06004", string.Format(CultureInfo.CurrentCulture,
+                    EngineErrorMessages.DatabaseFilesWithoutData, name))
+                : refuse(name, !safe);
             if (!create && (!hasData || safe && declared))
             {
                 // The builder retries absence through create, which takes fresh locks and rechecks.

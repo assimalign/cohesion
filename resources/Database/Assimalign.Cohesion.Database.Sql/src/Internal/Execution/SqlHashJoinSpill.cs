@@ -24,7 +24,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
     internal static long DirectoryBytes(int capacity) => 24 + (long)DirectoryEntryBytes * capacity;
     internal static long BitmapBytes(long count) => 24 + (((count + 7) / 8 + 7) & ~7L);
     internal static long CachedRecordBytes(object?[] row) => 32 + SqlTempRowCodec.DecodedBytes(row);
-    internal static bool FitsCache(object?[] row, long budget) => CachedRecordBytes(row) + 152 <= budget / 4;
+    private static bool FitsCache(object?[] row, long budget) => CachedRecordBytes(row) + 152 <= budget / 4;
     internal static long BuildSorterGrant(int bound) => Math.Max(65536, 32768 + 2L * (8192 + bound));
     internal static long SorterCharge(long grant) => grant;
     private readonly SqlHashJoinPath _keys;

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
+using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Connections.InMemory;
@@ -21,6 +22,85 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public DatabaseContractTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - A relative root stays under the directory prepared at build (#2275)")]
+    public async Task CreateDatabaseAsync_CurrentDirectoryChanged_ShouldUseOriginalRoot()
+    {
+        if (!HeapProcess.IsChild)
+        {
+            await HeapProcess.RunAsync(_output, CreateDatabaseAsync_CurrentDirectoryChanged_ShouldUseOriginalRoot);
+            return;
+        }
+
+        // Arrange
+        string original = Directory.GetCurrentDirectory();
+        string first = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string second = Directory.CreateDirectory(Path.Combine(first, "second")).FullName;
+            Directory.SetCurrentDirectory(first);
+            var builder = CreateBuilder();
+            builder.Options.RootPath = "store";
+            await using var engine = await builder.BuildAsync(CancellationToken.None);
+
+            // Act
+            Directory.SetCurrentDirectory(second);
+            await engine.CreateDatabaseAsync("sales", CancellationToken.None);
+
+            // Assert
+            File.Exists(Path.Combine(first, "store", "sales", DataSet + ".dat")).ShouldBeTrue();
+            Directory.Exists(Path.Combine(second, "store")).ShouldBeFalse();
+            builder.Options.RootPath.ToString().ShouldBe("store");
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(original);
+            Directory.Delete(first, recursive: true);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - An undeclared engine can finish a drop before the declaration starts (#2275)")]
+    public async Task BuildAsync_OrphanJournal_ShouldAllowDropThenDeclaredStart()
+    {
+        // Arrange
+        string root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string directory = await CreateFilesAsync(root);
+            Interrupt(directory, "orphan-journal");
+            var builder = CreateBuilder();
+            builder.Options.RootPath = root;
+            builder.AddDatabase("Sales");
+
+            // Act
+            var refusal = await Should.ThrowAsync<DatabaseException>(async () =>
+            {
+                await using var unexpected = await builder.BuildAsync(CancellationToken.None);
+            });
+            var cleanup = CreateBuilder();
+            cleanup.Options.RootPath = root;
+            await using (var engine = await cleanup.BuildAsync(CancellationToken.None))
+            {
+                await engine.DropDatabaseAsync("Sales", CancellationToken.None);
+            }
+            var retry = CreateBuilder();
+            retry.Options.RootPath = root;
+            retry.AddDatabase("Sales");
+            await using var started = await retry.BuildAsync(CancellationToken.None);
+
+            // Assert
+            AssertRemedy(refusal, "orphan-journal");
+            started.TryGetDatabase("Sales", out _).ShouldBeTrue();
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database] - A default database name receives the same refusal as an empty string")]
     public async Task DatabaseOperations_DefaultName_ShouldReportEmptyName()
     {
@@ -245,7 +325,9 @@ public sealed partial class DatabaseContractTests
         }
         else if (absent)
         {
-            refusal.Message.ShouldContain("If the database was being dropped, finish with DropDatabaseAsync, or otherwise preserve the files and restore the complete set from backup.", Case.Sensitive);
+            refusal.Message.ShouldBe("Database 'Sales' has files without a data file. If the database was being dropped, " +
+                "finish with DropDatabaseAsync on an engine that does not declare the database. Otherwise preserve " +
+                "the files and restore the complete set from backup.");
         }
         else
         {

@@ -38,8 +38,14 @@ internal sealed partial class SqlPlanner
         var binding = new ViewBinding();
         var planner = new SqlPlanner(catalog, null, environment.WithViewCalls(binding.Calls), token);
         try { planner.BindQueryBody(body, query, parameters, columns, binding, returnsSet); }
-        catch (SqlPlanningException failure) when (SqlPlanningException.IsCollationMismatch(failure))
-        { throw SqlViewQuery.LocateMismatch(failure, query, body.Select); }
+        catch (DatabaseException failure) when (failure.Diagnostics is [{ Start: not null }, ..])
+        {
+            // Keep the rendered query for edits and locate a refusal in the authored body.
+            var authored = new ViewBinding();
+            planner = new SqlPlanner(catalog, null, environment.WithViewCalls(authored.Calls), token);
+            planner.BindQueryBody(body, body.Select, parameters, columns, authored, returnsSet);
+            throw SqlExecutionException.FromPersisted(failure);
+        }
         var expanded = new StringBuilder(text);
         foreach (var edit in binding.Edits.OrderByDescending(pair => pair.Key))
         { expanded.Remove(edit.Key, edit.Value.Length).Insert(edit.Key, edit.Value.Text); }

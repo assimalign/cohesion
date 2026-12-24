@@ -54,6 +54,7 @@ public abstract class DatabaseInstance : IAsyncDisposable, IDisposable
     // later Dispose or DisposeAsync, and an engine open that found the database closing, wait on it.
     private readonly TaskCompletionSource _closure = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _disposed;
+    private volatile bool _wasExposed;
     private DatabaseProvisioningProgress? _provisioning;
     private TransactionCheckpointInterlock? _journalAdmission;
 
@@ -127,6 +128,11 @@ public abstract class DatabaseInstance : IAsyncDisposable, IDisposable
     /// Gets whether the database's close has started, for the engine base's open and lookup.
     /// </summary>
     internal bool IsClosing => Volatile.Read(ref _disposed) != 0;
+
+    // A lookup can hand out a registered instance before its create or open returns.
+    internal bool WasExposed => _wasExposed;
+
+    internal void MarkExposed() => _wasExposed = true;
 
     /// <summary>
     /// Gets the task that completes once the database's close has ended and its engine was told,

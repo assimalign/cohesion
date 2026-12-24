@@ -47,8 +47,14 @@ internal static class GraphDeclaredDatabase
         {
             if (declaration.Provisioning == GraphProvisioningMode.Verify)
             {
+                string message = missing.Diagnostics switch
+                {
+                    [{ Code: "CK03002" }, ..] => ErrorMessages.VerifyMissing,
+                    [{ Code: "CG06018" }, ..] => ErrorMessages.VerifyCreationIncomplete,
+                    _ => ErrorMessages.VerifyUnavailable
+                };
                 throw DatabaseException.CreateEngineFailure("CG03016", string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.VerifyUnavailable, engine.Name, name, missing.Message), missing);
+                    message, engine.Name, name, missing.Message), missing);
             }
             database = await engine.CreateDatabaseAsync(name, token).ConfigureAwait(false);
         }

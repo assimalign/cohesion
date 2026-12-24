@@ -1161,8 +1161,9 @@ Damage retains located CK05004. Quotas, the free-space floor and I/O retain CK05
 Joins have no repartitioning, depth limit or skew refusal. Aggregation retains its
 eight-level limit.
 
-An eligible computed join without a configured temp directory reports CK05002
-at handoff. A build record too large for the cache still reports CS05067.
+A hash join that exceeds its memory grant without a temp directory reports CS05067
+for both column and computed keys. A build record too large for the cache also gives
+CS05067. Exhausting a configured statement temp quota gives CK05002.
 Correlated/lateral inputs, deferred collations, SQL/JSON,
 joined DML and application binary build cells retain their existing join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool.
 The probe operation itself never encodes payloads. Retained buffers of a normalized join tree,
@@ -6879,16 +6880,17 @@ project reference or InternalsVisibleTo change is required.
   collation record, so a repeated attempt may leave extra commits.
 
   An ordinary open refuses a resumable prefix with `CS03401` without writing.
-  An undeclared create of that occupied set returns `CK03001`. Either declare the database with
-  `AddDatabase` or call `DropDatabaseAsync` followed by `CreateDatabaseAsync`.
-  For a declaration the open signals absence and the builder's create verifies
-  the prefix again before resuming. Resumption relies on file locks for exclusion,
-  as opening does. A contradiction returns `CS03401` with instructions to
-  preserve the files and restore from backup.
+  An undeclared create of that occupied set returns `CK03001`. To finish creation,
+  declare the database in Apply mode. Verify cannot finish it. To start over, call
+  `DropDatabaseAsync` on an engine that does not declare the database. For a declaration
+  the open signals absence and the builder's create verifies the prefix again before
+  resuming. Resumption relies on file locks for exclusion, as opening does. A contradiction
+  returns `CS03401` with instructions to preserve the files and restore from backup.
 
-  Until the first record reaches the journal, the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create)
-  applies: an ordinary open or an undeclared create reports `CS03401`, and a declaration
-  starts over with a new storage id.
+  Until the first record reaches the journal, the
+  [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create)
+  applies. An ordinary open or an undeclared create reports `CS03401`. Apply starts over
+  with a new storage id. With no data file, sidecar bytes or foreign entries give `CK06004`.
 
   **Open order.** A cached open touches no file. After the creation check, a cold
   open acquires the three storage handles once. A resume, an initial header or a journal needing replay requires
@@ -9999,6 +10001,13 @@ GROUP BY, DISTINCT, window keys, extrema, comparisons, pattern matches,
 membership and USING or NATURAL joins all require a determinate collation.
 Each BETWEEN bound and each simple CASE test compares independently. The
 PostgreSQL 16 reference cases for #1660 have no deviations.
+
+For USING, the diagnostic marks the offending name, including its quotes. NATURAL
+has no list and marks the join clause. The message names the column. Resolve a
+collation conflict by writing the comparison with ON and applying COLLATE to either
+side. The planner recovers the USING token from the clause only on failure.
+Views and query functions bind rendered text for edits to the stored definition.
+A located refusal binds the authored query again to report offsets in the user's text.
 
 The planner, bound expressions and deferred terms use the same combination
 rule. A fixed `SqlBoundCollation` retains the resolved comparer. An IN subquery

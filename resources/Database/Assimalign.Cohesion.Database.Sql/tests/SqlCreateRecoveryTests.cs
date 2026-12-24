@@ -141,7 +141,7 @@ public sealed partial class SqlCreateRecoveryTests : IDisposable
 
         // Assert
         refusal.Message.ShouldBe("CS03103: SQL engine 'verify', database 'sales': creation did not finish. Verify mode cannot finish it. " +
-            "Declare the database in Apply mode, or call DropDatabaseAsync and then CreateDatabaseAsync to start again.");
+            "Declare the database in Apply mode to complete creation.");
         refusal.InnerException.ShouldBeOfType<DatabaseNotFoundException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03401");
         FormatProbeCrash.AssertUnchanged(_root, before);
         if (apply)
@@ -185,7 +185,8 @@ public sealed partial class SqlCreateRecoveryTests : IDisposable
         var missing = refusal.InnerException.ShouldBeOfType<DatabaseNotFoundException>();
         missing.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06004");
         missing.Message.ShouldBe("Database 'sales' has files without a data file. If the database was being dropped, " +
-            "finish with DropDatabaseAsync, or otherwise preserve the files and restore the complete set from backup.");
+            "finish with DropDatabaseAsync on an engine that does not declare the database. Otherwise preserve " +
+            "the files and restore the complete set from backup.");
         refusal.Message.ShouldBe($"CS03103: SQL engine 'verify', database 'sales': {missing.Message}");
         FormatProbeCrash.AssertUnchanged(_root, before);
     }

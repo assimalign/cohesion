@@ -34,10 +34,22 @@ internal sealed partial class SqlPlanner
         var declaration = new SqlPlanner(_catalog, null, _functions.WithViewCalls(binding.Calls), _cancellationToken);
         declaration.ViewDefinitionBinding = binding;
         SqlPlan child;
-        try { child = declaration.PlanOnce(query); }
-        catch (SqlPlanningException failure) when (SqlPlanningException.IsCollationMismatch(failure))
-        { throw SqlViewQuery.LocateMismatch(failure, query, create.Query); }
-        var output = declaration.BindDerivedOutput(child, create.View.TableName, create.Columns, query).Columns;
+        IReadOnlyList<SqlCatalogColumn> output;
+        try
+        {
+            child = declaration.PlanOnce(query);
+            output = declaration.BindDerivedOutput(child, create.View.TableName, create.Columns, query).Columns;
+        }
+        catch (DatabaseException failure) when (failure.Diagnostics is [{ Start: not null }, ..])
+        {
+            // Edits address the rendered text. Bind again for the author's offsets.
+            // If the catalog now permits the query, discard the rendered offsets.
+            var authored = new ViewBinding();
+            var planner = new SqlPlanner(_catalog, null, _functions.WithViewCalls(authored.Calls), _cancellationToken);
+            planner.ViewDefinitionBinding = authored;
+            _ = planner.BindDerivedOutput(planner.PlanOnce(create.Query), create.View.TableName, create.Columns, create.Query);
+            throw SqlExecutionException.FromPersisted(failure);
+        }
         if (output.Select(column => column.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != output.Count) { throw ViewError(ErrorMessages.ViewDuplicateColumns); }
         var expanded = new StringBuilder(text);
         foreach (var edit in binding.Edits.OrderByDescending(pair => pair.Key)) { expanded.Remove(edit.Key, edit.Value.Length).Insert(edit.Key, edit.Value.Text); }

@@ -25,9 +25,16 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
     private readonly string _rootPath;
     private readonly StorageCommitDurability? _durability;
 
+    /// <summary>
+    /// Resolves the root once so every operation uses the directory the engine prepared.
+    /// </summary>
+    /// <exception cref="System.ArgumentNullException"><paramref name="rootPath"/> is null.</exception>
+    /// <exception cref="System.ArgumentException">The root is empty, blank or contains an invalid character.</exception>
+    /// <exception cref="PathTooLongException">The absolute path exceeds the system limit.</exception>
+    /// <exception cref="System.NotSupportedException">The path has an unsupported format.</exception>
     internal FileSystemKeyValueStorageStrategy(string rootPath, StorageCommitDurability? durability = null)
     {
-        _rootPath = rootPath;
+        _rootPath = Path.GetFullPath(rootPath);
         _durability = durability;
     }
 
@@ -110,7 +117,7 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
     {
         string directory = DatabaseFileNames.GetDirectory(_rootPath, name);
         DatabaseCreation.CheckFiles(name, directory, DataFileSet, create,
-            DatabaseDeclarations.TryFind(declarations, name, out _), unfinishedGeneration: 1, RefuseInterruptedCreation, reportMissingPrimary: true);
+            DatabaseDeclarations.TryFind(declarations, name, out _), unfinishedGeneration: 1, RefuseInterruptedCreation);
     }
 
     private static DatabaseException RefuseInterruptedCreation(string name, bool preserve)

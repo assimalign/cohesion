@@ -344,6 +344,7 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
         // Assert: the refusal names the database, both formats and the remedy without writing.
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06107");
         failure.Message.ShouldStartWith($"Database 'kv' uses entry-space format {marker}, but this engine supports only format 5.", Case.Sensitive);
+        failure.Message.ShouldContain("drop the database (DropDatabaseAsync on an engine that does not declare it) and create it again with this engine", Case.Sensitive);
         failure.Message.ShouldContain("#1152", Case.Sensitive);
         reopened.TryGetDatabase("kv", out _).ShouldBeFalse();
         await reopened.DisposeAsync();

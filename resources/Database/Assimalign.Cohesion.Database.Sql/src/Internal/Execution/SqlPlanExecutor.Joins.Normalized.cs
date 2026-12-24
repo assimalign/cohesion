@@ -185,7 +185,7 @@ internal sealed partial class SqlPlanExecutor
                         if (hash is not null)
                         {
                             var owner = step.Hash!.OuterExpressions is null ? null :
-                                ProbeSpillOwner(plan, statement, (mode & SqlJoinRowMode.AllowSpill) != 0 ? statement.Session : null);
+                                ProbeSpillOwner(plan, (mode & SqlJoinRowMode.AllowSpill) != 0 ? statement.Session : null);
                             foreach (int entry in hash.ProbeEntries(left, cancellationToken, owner, step)) { yield return (hash.RowAt(entry), entry); }
                             yield break;
                         }
@@ -263,8 +263,6 @@ internal sealed partial class SqlPlanExecutor
                     if (statement.Metrics.IsStageResult || !CanSpillJoinRows(plan, statement.Session)) { SqlOperatorSpillRefusal.Record(statement.Metrics, error); }
                     sink.Spill(statement.Session!, row, cancellationToken, error);
                 }
-                catch (SqlExecutionException error) when (MissingJoinTemp(plan, statement, row, error))
-                { throw JoinTempUnavailable(error); }
                 FullJoinProgress?.Invoke("build", statement.Metrics, cancellationToken);
             }
             else
@@ -292,8 +290,6 @@ internal sealed partial class SqlPlanExecutor
                     }
                     else { SqlJoinInnerSpool.Add(buffer, row, ref buffer.Memory, statement.Metrics, _definitions.StatementMemoryBudget, statement.Session!, error, cancellationToken); }
                 }
-                catch (SqlExecutionException error) when (MissingJoinTemp(plan, statement, row, error))
-                { throw JoinTempUnavailable(error); }
             }
         }
     }

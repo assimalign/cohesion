@@ -39,11 +39,7 @@ internal sealed partial class SqlPlanExecutor
                     (plan is SqlSubqueryPlan or SqlCorrelatedSubqueryPlan || plan.ContainsRecursion &&
                      StatementInput(plan) is SqlRelationPlan && !PlanUsesJson(plan, cancellationToken))
                     ? ExecuteIndexedRootAsync(plan, statement.WithSession(spillOwner), cancellationToken, location)
-                    // Preserve the distinction between an excluded owner and a
-                    // computed join with no temp space. Never grant spill permission.
-                    : ExecuteAsync(plan, spillOwner is { Database.Engine.TempSpace: null } &&
-                        plan is SqlJoinPlan join && HasComputedHash(join)
-                        ? statement.WithSession(spillOwner).WithoutSession() : statement, cancellationToken);
+                    : ExecuteAsync(plan, statement, cancellationToken);
     }
 
     private Task<DatabaseResult> ExecuteIndexedRootAsync(SqlPlan plan, SqlStatementContext statement, CancellationToken token, Location? location)

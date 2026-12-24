@@ -137,7 +137,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         engine.FailedOpens[0].ExceptionType.ShouldBe(refusal.GetType().Name);
         refusal.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format {version}");
         refusal.Message.ShouldContain("this engine supports only format 51");
-        refusal.Message.ShouldContain("drop the database (DropDatabaseAsync) and create it again");
+        refusal.Message.ShouldContain("drop the database (DropDatabaseAsync on an engine that does not declare it) and create it again with this engine");
         refusal.Message.ShouldContain("export its data with the engine that wrote it");
         refusal.Message.ShouldContain("#1152");
 

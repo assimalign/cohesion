@@ -24,7 +24,7 @@ public sealed partial class DatabaseContractTests
     private static long UnfinishedGeneration => 0;
     private static int PagesAtFirstCommit => 0;
     private static string CreationRefusalCode(bool absent, bool restartable)
-        => "CG06018";
+        => absent && !restartable ? "CK06004" : "CG06018";
 
     private static ProtocolMessageFamily Family => GraphProtocol.Family;
     private static GraphDatabaseEngineBuilder CreateBuilder() => GraphDatabaseEngine.CreateBuilder("contracts");

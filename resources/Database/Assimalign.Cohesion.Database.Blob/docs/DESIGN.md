@@ -535,19 +535,20 @@ authentication. An invalid name gets `DatabaseNotFound` with the same reason as
 
 ### Interrupted creation (#1421)
 
-Missing journals and backups are refused with CB06004 in DatabaseException.Diagnostics,
-including the DatabaseNotFoundException for a directory without its data file. A complete
-header proves sidecars existed at creation; their absence can mean an interrupted drop or
-lost acknowledged commits. No sidecar is silently recreated, even beside an empty closed
-database. Preserve ambiguous files and restore a complete backup. This follows Neo4j's
+A missing journal or backup beside an established data file gives `CB06004` in
+`DatabaseException.Diagnostics`. A complete header proves the sidecars existed at creation.
+Their absence can mean an interrupted drop or lost acknowledged commits. The engine never
+silently recreates a sidecar, even beside an empty closed database. Preserve ambiguous
+files and restore a complete backup. This follows Neo4j's
 missing-log refusal (community/configuration/src/main/java/org/neo4j/configuration/GraphDatabaseSettings.java:697-698;
 community/kernel/src/main/java/org/neo4j/kernel/recovery/Recovery.java:1146-1153).
 Before any header slot verifies, only a declared create can start over, subject to
 the [shared restart rule](../../Assimalign.Cohesion.Database/docs/DESIGN.md#interrupted-create).
-Explicit open and create name `DropDatabaseAsync` then `CreateDatabaseAsync`.
-With surviving sidecar bytes and no data file, finish a known drop or preserve all
-files and restore the complete set from backup. A clean-close journal beside a
-truncated header also requires preservation.
+An empty directory or only empty sidecars give `CB06004` on ordinary open or create.
+With no data file, sidecar bytes or foreign entries give `CK06004`. Finish a known drop
+with `DropDatabaseAsync` on an engine that does not declare the database. Otherwise
+preserve all files and restore the complete set from backup. A clean-close journal
+beside a truncated header also requires preservation.
 
 See [file ownership](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership)
 for open conflicts, unrelated entries and the behavior when exclusive locks are unavailable.
@@ -1485,7 +1486,7 @@ transaction; after rollback the in-process session remains usable. Blob sends Di
 | Code | Meaning |
 | --- | --- |
 | `CB06002` | Storage went offline during open or while the database was in use |
-| `CB06004` | Unfinished creation or missing or unrecoverable database files. Follow the remedy in the diagnostic. |
+| `CB06004` | Unfinished creation, a missing sidecar or unrecoverable data. |
 | `CB06005` | Storage operation failure, including denied access, an ordinary index failure during create or open, or storage going offline during creation |
 | `CB06006` | Malformed or unsupported catalog/index metadata |
 | `CB02007` | Upload stream is failed or its transaction is no longer active |

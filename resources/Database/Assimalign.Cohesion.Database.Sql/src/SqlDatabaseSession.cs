@@ -496,6 +496,10 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 // malformed locations supplied by application code, without clipping a foreign span.
                 failure = SqlExecutionException.FromPersisted(failure);
             }
+            else if (failure is SqlPlanningException planning)
+            {
+                failure = planning.LocateUsingColumn(text);
+            }
             else if (failure is SqlExecutionException { InnerException: DatabaseTypeException } execution)
             {
                 failure = execution.LocateCollationName(text);

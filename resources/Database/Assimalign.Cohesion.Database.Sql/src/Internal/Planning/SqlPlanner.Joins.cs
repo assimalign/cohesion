@@ -222,90 +222,104 @@ internal sealed partial class SqlPlanner
                     var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     List<string>? comparisons = ViewDefinitionBinding?.Rename?.ColumnName is { } renamed &&
                         usingColumns.Contains(renamed, StringComparer.OrdinalIgnoreCase) ? [] : null;
-                    foreach (string name in usingColumns)
+                    for (int index = 0; index < usingColumns.Count; index++)
                     {
-                        if (!names.Add(name))
+                        string name = usingColumns[index];
+                        try
                         {
-                            throw new SqlPlanningException("CS01015", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlPlannerBindJoinSqlPlanning2, name), statement.Location);
+                            if (!names.Add(name))
+                            {
+                                throw new SqlPlanningException("CS01015", string.Format(CultureInfo.CurrentCulture,
+                                    ErrorMessages.SqlPlannerBindJoinSqlPlanning2, name));
+                            }
+                            int leftOrdinal = FindUsing(visible, name, "left");
+                            int rightOrdinal = FindUsing(rightPart.Visible, name, "right");
+                            if (ViewDefinitionBinding is not null)
+                            {
+                                var leftSource = bindings.Last(binding => binding.Offset <= leftOrdinal);
+                                RecordViewColumn(leftSource.Source, leftOrdinal - leftSource.Offset);
+                                var rightSource = bindings.Last(binding => binding.Offset <= rightOrdinal);
+                                RecordViewColumn(rightSource.Source, rightOrdinal - rightSource.Offset);
+                            }
+                            if (comparisons is not null)
+                            {
+                                comparisons.Add(RenderViewColumn(leftOrdinal, allColumns, bindings, bindings[start].Reference, scope, merged: true) +
+                                    " = " + RenderViewColumn(rightOrdinal, allColumns, bindings, bindings[rightIndex].Reference, scope, merged: true));
+                            }
+                            var previous = scope.MergedColumn(leftOrdinal);
+                            var leftColumn = previous?.Column ?? allColumns[leftOrdinal];
+                            var previousRight = scope.MergedColumn(rightOrdinal);
+                            var rightColumn = previousRight?.Column ?? allColumns[rightOrdinal];
+                            SqlSpatial.RequireComparable(leftColumn.Type.Type);
+                            SqlSpatial.RequireComparable(rightColumn.Type.Type);
+                            var common = UsingType(leftColumn.Type, rightColumn.Type, name, statement);
+                            bool sameDomain = string.Equals(leftColumn.DomainName, rightColumn.DomainName, StringComparison.OrdinalIgnoreCase);
+                            string? domain = leftColumn.DomainName;
+                            if (!sameDomain)
+                            {
+                                common = new DatabaseTypeInfo(common.Type);
+                                // USING strips a domain, but its base can still be
+                                // an enum. Keep that identity on the merged column.
+                                var enumeration = scope.EnumByName(domain);
+                                if (enumeration != scope.EnumByName(rightColumn.DomainName))
+                                { throw SqlEnumOperations.Mismatch(); }
+                                domain = enumeration?.Name;
+                            }
+                            var leftValue = previous?.Value ?? scope.BindSourceColumn(leftOrdinal);
+                            var rightValue = previousRight?.Value ?? scope.BindSourceColumn(rightOrdinal);
+                            // PostgreSQL parse_clause.c:1676-1709,1718-1733: choose a common type,
+                            // coerce inputs, prefer an unchanged INNER input, and preserve the outer side.
+                            // RIGHT reads the coerced right value (parse_clause.c:1735-1738).
+                            var value = kind == SqlJoinType.RightOuter
+                                ? CoerceUsing(rightValue, rightColumn.Type, common)
+                                : CoerceUsing(leftValue, leftColumn.Type, common);
+                            if (kind == SqlJoinType.FullOuter)
+                            {
+                                // PostgreSQL parse_clause.c:1740-1756: a FULL merged column
+                                // reads the first non-NULL input after both common-type coercions.
+                                value = new SqlBoundCoalesce([value, CoerceUsing(rightValue, rightColumn.Type, common)], common.Type);
+                            }
+                            if (kind == SqlJoinType.Inner && !ReferenceEquals(value, leftValue))
+                            {
+                                // PostgreSQL parse_clause.c:1680-1700 also relabels a typmod
+                                // mismatch; prefer the right input only if it needs no coercion.
+                                var coercedRight = CoerceUsing(rightValue, rightColumn.Type, common);
+                                if (ReferenceEquals(coercedRight, rightValue)) { value = rightValue; }
+                            }
+                            var candidate = SqlCollationCandidate.Combine(
+                                new SqlCollationCandidate(leftColumn.Collation ?? _catalog.DefaultCollation, leftColumn.Collation is null ? 1 : 2),
+                                new SqlCollationCandidate(rightColumn.Collation ?? _catalog.DefaultCollation, rightColumn.Collation is null ? 1 : 2));
+                            if (candidate.IsIndeterminate)
+                            {
+                                throw new SqlPlanningException("CS02101", string.Format(CultureInfo.CurrentCulture,
+                                    ErrorMessages.JoinColumnCollationConflict, name, leftColumn.Collation!.Name, rightColumn.Collation!.Name));
+                            }
+                            var collation = new SqlBoundCollation(candidate.Collation!);
+                            predicates.Add(new SqlBoundBinary(SqlBinaryOperator.Equal, leftValue, rightValue, collation));
+                            if (leftValue is SqlBoundColumn physical && !allColumns[rightOrdinal].IsVirtual)
+                            {
+                                equalities.Add((physical.Ordinal, rightOrdinal, collation.Resolve(null)));
+                            }
+                            var owner = bindings.Last(binding => binding.Offset <= leftOrdinal);
+                            owner.UsingColumns ??= [];
+                            owner.UsingColumns[leftOrdinal] = new SqlUsingColumn(
+                                new SqlCatalogColumn(name, common,
+                                    kind == SqlJoinType.FullOuter ? leftColumn.IsNullable || rightColumn.IsNullable
+                                        : kind == SqlJoinType.RightOuter ? rightColumn.IsNullable : leftColumn.IsNullable,
+                                    collation: kind == SqlJoinType.FullOuter
+                                        ? leftColumn.Collation is not null || rightColumn.Collation is not null ? collation.Resolve(null) : null
+                                        : kind == SqlJoinType.RightOuter ? rightColumn.Collation : leftColumn.Collation,
+                                    // PostgreSQL parse_coerce.c:1360-1387 preserves identical domains.
+                                    domainName: domain)
+                                { HasSynthesizedName = leftColumn.HasSynthesizedName || rightColumn.HasSynthesizedName }, value);
+                            merged.Add(leftOrdinal);
+                            var hiddenOwner = bindings.Last(binding => binding.Offset <= rightOrdinal);
+                            hiddenOwner.HiddenColumns.Add(rightOrdinal - hiddenOwner.Offset);
                         }
-                        int leftOrdinal = FindUsing(visible, name, "left");
-                        int rightOrdinal = FindUsing(rightPart.Visible, name, "right");
-                        if (ViewDefinitionBinding is not null)
+                        catch (SqlPlanningException failure)
                         {
-                            var leftSource = bindings.Last(binding => binding.Offset <= leftOrdinal);
-                            RecordViewColumn(leftSource.Source, leftOrdinal - leftSource.Offset);
-                            var rightSource = bindings.Last(binding => binding.Offset <= rightOrdinal);
-                            RecordViewColumn(rightSource.Source, rightOrdinal - rightSource.Offset);
+                            throw failure.AtJoinColumn(join.Location, join.IsNatural ? null : index, name);
                         }
-                        if (comparisons is not null)
-                        {
-                            comparisons.Add(RenderViewColumn(leftOrdinal, allColumns, bindings, bindings[start].Reference, scope, merged: true) +
-                                " = " + RenderViewColumn(rightOrdinal, allColumns, bindings, bindings[rightIndex].Reference, scope, merged: true));
-                        }
-                        var previous = scope.MergedColumn(leftOrdinal);
-                        var leftColumn = previous?.Column ?? allColumns[leftOrdinal];
-                        var previousRight = scope.MergedColumn(rightOrdinal);
-                        var rightColumn = previousRight?.Column ?? allColumns[rightOrdinal];
-                        SqlSpatial.RequireComparable(leftColumn.Type.Type);
-                        SqlSpatial.RequireComparable(rightColumn.Type.Type);
-                        var common = UsingType(leftColumn.Type, rightColumn.Type, name, statement);
-                        bool sameDomain = string.Equals(leftColumn.DomainName, rightColumn.DomainName, StringComparison.OrdinalIgnoreCase);
-                        string? domain = leftColumn.DomainName;
-                        if (!sameDomain)
-                        {
-                            common = new DatabaseTypeInfo(common.Type);
-                            // USING strips a domain, but its base can still be
-                            // an enum. Keep that identity on the merged column.
-                            var enumeration = scope.EnumByName(domain);
-                            if (enumeration != scope.EnumByName(rightColumn.DomainName))
-                            { throw SqlEnumOperations.Mismatch().At(statement.Location); }
-                            domain = enumeration?.Name;
-                        }
-                        var leftValue = previous?.Value ?? scope.BindSourceColumn(leftOrdinal);
-                        var rightValue = previousRight?.Value ?? scope.BindSourceColumn(rightOrdinal);
-                        // PostgreSQL parse_clause.c:1676-1709,1718-1733: choose a common type,
-                        // coerce inputs, prefer an unchanged INNER input, and preserve the outer side.
-                        // RIGHT reads the coerced right value (parse_clause.c:1735-1738).
-                        var value = kind == SqlJoinType.RightOuter
-                            ? CoerceUsing(rightValue, rightColumn.Type, common)
-                            : CoerceUsing(leftValue, leftColumn.Type, common);
-                        if (kind == SqlJoinType.FullOuter)
-                        {
-                            // PostgreSQL parse_clause.c:1740-1756: a FULL merged column
-                            // reads the first non-NULL input after both common-type coercions.
-                            value = new SqlBoundCoalesce([value, CoerceUsing(rightValue, rightColumn.Type, common)], common.Type);
-                        }
-                        if (kind == SqlJoinType.Inner && !ReferenceEquals(value, leftValue))
-                        {
-                            // PostgreSQL parse_clause.c:1680-1700 also relabels a typmod
-                            // mismatch; prefer the right input only if it needs no coercion.
-                            var coercedRight = CoerceUsing(rightValue, rightColumn.Type, common);
-                            if (ReferenceEquals(coercedRight, rightValue)) { value = rightValue; }
-                        }
-                        var collation = SqlBoundCollation.Of(
-                            new SqlCollationCandidate(leftColumn.Collation ?? _catalog.DefaultCollation, leftColumn.Collation is null ? 1 : 2),
-                            new SqlCollationCandidate(rightColumn.Collation ?? _catalog.DefaultCollation, rightColumn.Collation is null ? 1 : 2, join.Location),
-                            _catalog.DefaultCollation);
-                        predicates.Add(new SqlBoundBinary(SqlBinaryOperator.Equal, leftValue, rightValue, collation));
-                        if (leftValue is SqlBoundColumn physical && !allColumns[rightOrdinal].IsVirtual)
-                        {
-                            equalities.Add((physical.Ordinal, rightOrdinal, collation.Resolve(null)));
-                        }
-                        var owner = bindings.Last(binding => binding.Offset <= leftOrdinal);
-                        owner.UsingColumns ??= [];
-                        owner.UsingColumns[leftOrdinal] = new SqlUsingColumn(
-                            new SqlCatalogColumn(name, common,
-                                kind == SqlJoinType.FullOuter ? leftColumn.IsNullable || rightColumn.IsNullable
-                                    : kind == SqlJoinType.RightOuter ? rightColumn.IsNullable : leftColumn.IsNullable,
-                                collation: kind == SqlJoinType.FullOuter
-                                    ? leftColumn.Collation is not null || rightColumn.Collation is not null ? collation.Resolve(null) : null
-                                    : kind == SqlJoinType.RightOuter ? rightColumn.Collation : leftColumn.Collation,
-                                // PostgreSQL parse_coerce.c:1360-1387 preserves identical domains.
-                                domainName: domain)
-                            { HasSynthesizedName = leftColumn.HasSynthesizedName || rightColumn.HasSynthesizedName }, value);
-                        merged.Add(leftOrdinal);
-                        var hiddenOwner = bindings.Last(binding => binding.Offset <= rightOrdinal);
-                        hiddenOwner.HiddenColumns.Add(rightOrdinal - hiddenOwner.Offset);
                     }
                     condition = predicates.Count == 1 ? predicates[0] : new SqlBoundLogical(false, predicates.ToArray());
                     if (comparisons is not null) { RewriteUsing(ViewDefinitionBinding!, join, comparisons); }

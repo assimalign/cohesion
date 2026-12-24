@@ -271,14 +271,41 @@ public sealed class GraphDatabaseBuilderTests : IDisposable
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03016");
-        error.InnerException.ShouldBeOfType<DatabaseNotFoundException>();
-        error.Message.ShouldContain("Apply");
+        var cause = error.InnerException.ShouldBeOfType<DatabaseNotFoundException>();
+        cause.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(unfinished ? "CG06018" : "CK03002");
+        error.Message.ShouldBe("Graph engine 'inventory' cannot verify database 'shop'. " + (unfinished
+            ? "Creation did not finish. Verify mode cannot finish it. Declare the database in Apply mode to complete creation."
+            : "The database does not exist. Verify mode does not create it. Create it first or declare it in Apply mode."));
         if (unfinished)
         {
             Directory.GetFiles(directory).ShouldBe([primary]);
             File.ReadAllBytes(primary).ShouldBe(new byte[] { 0 });
         }
         else { Directory.Exists(directory).ShouldBeFalse(); }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph] - Verify passes on the remedy for a journal without data (#2275)")]
+    public async Task BuildAsync_VerifyOrphanJournal_ShouldKeepOpenAdvice()
+    {
+        // Arrange
+        string directory = Directory.CreateDirectory(Path.Combine(_root, "shop")).FullName;
+        string journal = Path.Combine(directory, "graph.log");
+        File.WriteAllBytes(journal, [1]);
+        var builder = Builder().AddDatabase("shop", database => database.Provisioning = GraphProvisioningMode.Verify);
+
+        // Act
+        var error = await Should.ThrowAsync<DatabaseException>(async () => await builder.BuildAsync(TestTimeout.Token()));
+
+        // Assert
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03016");
+        var cause = error.InnerException.ShouldBeOfType<DatabaseNotFoundException>();
+        cause.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06004");
+        cause.Message.ShouldBe("Database 'shop' has files without a data file. If the database was being dropped, " +
+            "finish with DropDatabaseAsync on an engine that does not declare the database. Otherwise preserve " +
+            "the files and restore the complete set from backup.");
+        error.Message.ShouldBe("Graph engine 'inventory' cannot verify database 'shop'. " + cause.Message);
+        Directory.GetFiles(directory).ShouldBe([journal]);
+        File.ReadAllBytes(journal).ShouldBe(new byte[] { 1 });
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Verify quotes the start of pending work and accepts an empty result")]
