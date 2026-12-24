@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 using Assimalign.Cohesion.Web.Health;
 
@@ -146,15 +147,29 @@ internal sealed class DatabaseHealthObservations
 
     internal static string DatabasePrefix(string engine) => $"database/{Uri.EscapeDataString(engine)}/";
 
-    // Match the storage fold for ASCII letters without folding distinct custom names such as K and the Kelvin sign.
+    // Uppercase the whole name so surrogate pairs stay together. A character that the name
+    // comparison tells apart from its upper case keeps its spelling, so two databases never share
+    // a component: ſ everywhere, and cased letters outside the BMP where Windows has no ICU. The
+    // component comparer decides identity even when invariant casing leaves equal names with
+    // different spellings.
     internal static string DatabaseName(string engine, string database)
     {
         string folded = string.Create(database.Length, database, static (characters, name) =>
         {
-            for (int index = 0; index < name.Length; index++)
+            name.AsSpan().ToUpperInvariant(characters);
+            for (int index = 0, length; index < name.Length; index += length)
             {
-                char character = name[index];
-                characters[index] = char.IsAsciiLetterUpper(character) ? (char)(character + ('a' - 'A')) : character;
+                Rune.DecodeFromUtf16(name.AsSpan(index), out _, out length);
+                var spelling = name.AsSpan(index, length);
+                var upper = characters.Slice(index, length);
+                if (!MemoryExtensions.Equals(upper, spelling, StringComparison.OrdinalIgnoreCase))
+                {
+                    spelling.CopyTo(upper);
+                }
+                else if (char.IsAsciiLetterUpper(upper[0]))
+                {
+                    upper[0] = char.ToLowerInvariant(upper[0]);
+                }
             }
         });
         return DatabasePrefix(engine) + Uri.EscapeDataString(folded);

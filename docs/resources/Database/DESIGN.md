@@ -564,8 +564,9 @@ The integration architecture, in the order the work items landed:
   one database component. Records need repair and an explicit open; the reopen service does not
   retry them. The integration contributes these observations as
   `engine/<escaped engine>`, `database/<escaped engine>/<escaped database>` and
-  `database.accepting`. Database names lower-case only ASCII letters before URI-escaping, and
-  every inventory uses the same component spelling. Engine registration rejects invalid UTF-16.
+  `database.accepting`. The database segment is the invariant upper case of the name with its
+  ASCII letters lowered, and every inventory uses that spelling. Lookup ignores case as
+  `DatabaseName` does. Engine registration and `DatabaseName` reject invalid UTF-16.
   Engines follow registration order and databases follow component-name order.
   `AddHealthEndpoint(Uri)` enables the private `Web.Health` listener. `/healthz` reports all three
   checks. `/readyz` takes the minimum of `database` (all engine and database contributions) and

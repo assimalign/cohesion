@@ -46,9 +46,10 @@ public sealed class DatabaseHealthObservation
     /// <summary>Gets the stable component name.</summary>
     /// <remarks>
     /// The public forms are <c>engine/&lt;escaped engine&gt;</c>,
-    /// <c>database/&lt;escaped engine&gt;/&lt;escaped lowercase database&gt;</c>, and
-    /// <c>database.accepting</c>. Each segment is URI-escaped separately. Engine identity is ordinal;
-    /// database names use the area's invariant lower-case storage-name fold.
+    /// <c>database/&lt;escaped engine&gt;/&lt;escaped database&gt;</c>, and
+    /// <c>database.accepting</c>. Each segment is URI-escaped separately. Engine names compare
+    /// ordinally. Decoded database names compare ordinally ignoring case, as
+    /// <see cref="DatabaseName"/> does. The built-in engines' database names appear in lower case.
     /// </remarks>
     public string Name { get; }
 
