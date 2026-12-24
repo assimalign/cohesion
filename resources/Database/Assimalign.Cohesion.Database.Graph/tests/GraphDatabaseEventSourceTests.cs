@@ -107,6 +107,9 @@ public sealed class GraphDatabaseEventSourceTests
         // Assert
         manifest.ShouldNotBeNull();
         manifest.ShouldContain("Assimalign.Cohesion.Database.Graph", Case.Sensitive);
+        manifest.ShouldContain("IndexReclamationStarted", Case.Sensitive);
+        manifest.ShouldContain("IndexReclamationCompleted", Case.Sensitive);
+        manifest.ShouldContain("IndexReclamationFailed", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - GraphDatabaseEventSource: Should report an accepted session and its close once each and restore the gauge")]

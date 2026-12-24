@@ -78,6 +78,14 @@ internal sealed class DocumentVersionPurgeWorker : DatabaseVersionPurgeWorker<Do
     protected override void Purge(DocumentDatabase database, CancellationToken cancellationToken)
         => database.Catalog.RunVersionPurgePass(cancellationToken);
 
+    protected override bool ReclaimsDuringPurge => true;
+    protected override bool HasReclamation(DocumentDatabase database) => database.Catalog.Retirement.HasWork;
+
+    // A checkpoint can deny the full pass admission before it reaches the index pruner.
+    protected override void RequestReclamation(DocumentDatabase database) => database.Catalog.Retirement.StartRound();
+    protected override void Reclaim(DocumentDatabase database, CancellationToken cancellationToken)
+        => database.Catalog.Reclaim(cancellationToken);
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Documents.Internal.DocumentVersionPurgeWorker _target;

@@ -61,6 +61,9 @@ public sealed class DocumentDatabaseEventSourceTests
         // Assert
         manifest.ShouldNotBeNull();
         manifest.ShouldContain("Assimalign.Cohesion.Database.Documents", Case.Sensitive);
+        manifest.ShouldContain("IndexReclamationStarted", Case.Sensitive);
+        manifest.ShouldContain("IndexReclamationCompleted", Case.Sensitive);
+        manifest.ShouldContain("IndexReclamationFailed", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Documents] - DocumentDatabaseEventSource: Should report the index recovery of a database reopened with an aborted writer once")]

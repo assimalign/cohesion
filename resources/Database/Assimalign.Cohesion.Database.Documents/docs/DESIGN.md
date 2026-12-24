@@ -3412,12 +3412,25 @@ The model raises its own events through one internal event source, named for the
 | 11 | `SessionsAborted` | Warning | engineName, sessions, drainTimeoutMilliseconds, suppressedCount |
 | 12 | `StatementParseFailed` | Error | sessionId, database, code, exceptionType, suppressedCount |
 | 13 | `StatementCleanupFailed` | Warning | database, exceptionType; snapshot cleanup failed after a successful automatic commit |
+| 14 | `TerminalDrainTimedOut` | Warning | `sessionId`, `drainTimeoutMilliseconds`, `suppressedCount` |
 | 15 | `IndexBuildBegan` | Informational | `database`, `objectId` |
 | 16 | `IndexBuildEnded` | Informational | `database`, `objectId`, `succeeded` |
 | 17 | `PagesReclaimed` | Informational | `database`, `objectId`, `pages` |
+| 18 | `EngineRootPermissionsTightened` | Warning | `path`, `oldMode`, `newMode` |
+| 19 | `IndexReclamationStarted` | Informational | `database`, `objectId` |
+| 20 | `IndexReclamationCompleted` | Informational | `database`, `objectId`, `pages` |
+| 21 | `IndexReclamationFailed` | Warning | `database`, `objectId`, `exceptionType`, `exceptionMessage` |
 
-Every open of an existing database writes both around `DocumentCatalog.RecoverIndexesAsync`,
-from the constructor that recovers it; a create writes neither. The stop is written from a
+`IndexReclamationStarted` marks the first page batch for a tree in this process. A live or pinned
+tree emits nothing. `PagesReclaimed` reports each nonempty committed batch. Once the registration is
+gone, `IndexReclamationCompleted` reports the sum of those batches. The sum can be zero when
+recovery leaves only a receipt. `IndexReclamationFailed` reports each failed attempt with the
+exception type and message. Cancellation, shutdown, offline storage and memory exhaustion are
+excluded. The worker retries a busy page and reports persistent contention separately. A vector
+index and its companion tree have separate object ids and separate events.
+
+The constructor for an existing database writes events 1 and 2 around
+`DocumentCatalog.RecoverIndexesAsync`. A create writes neither. The stop is written from a
 `finally`, so a recovery that throws still closes the activity its start opened on the opening
 flow (event-source.md rule 8): without it, every later event on that flow, the root's failed open
 among them, would be nested under a recovery that never ended. The root's failed open reports the
@@ -3431,10 +3444,11 @@ is not driven by a test yet (no fault-injection seam reaches `RecoverIndexesAsyn
 
 The server maintains current-server-sessions, total-server-sessions and total-rejected-sessions
 polling counters even while events are disabled. Counter objects are created only when enabled.
-Warnings/errors are throttled once per second per event ID; the next emitted event reports the
-suppressed count. Names and diagnostic text are bounded. Parse failures log code and exception
-type, never OQL text or parameter values. Client events and shared connection events are documented
-in Documents.Client DESIGN.md; both sources have strict-manifest and lifecycle coverage.
+The server throttles repeatable warnings and errors once per second per event id. The next event
+reports the suppressed count. Names and diagnostic text from the peer are bounded. A parse failure
+reports its code and exception type. OQL text and parameter values stay private. Documents.Client
+DESIGN.md covers client and shared connection events. Tests check the manifests and lifecycles of
+both sources.
 
 ## Session execution (#1576, 2026-10-16)
 
@@ -3850,23 +3864,39 @@ A receipt with a recovered live definition, including an abandoned DROP deleter,
 checks it again after logical scrub. A physical generation is its own page owner, disjoint
 from metadata/registration owners 0 and 1. Root-owner disagreement is refused.
 
-DROP's definition tombstone is the durable retirement intent. Once every retained definition
-version and the owner id are below the coordinator's safe prune bound, maintenance commits a
-negative-root receipt, frees at most 64 owner pages per pass, then deletes the receipt after
-owner-directory emptiness. The registry monitor serializes failure rebuilds and reclamation;
-lock order is apply gate, registry, catalog monitor. A failed pass preserves its queued owner
-and rebuilds attachment once. Due checkpoints, pending checkpoint signals and admission pauses
-stop further retirement brackets. Open collects allocated index owners without a registration
-or retained definition into receipts after all format/liveness checks pass.
+DROP's definition tombstone records the intent to retire an index. Maintenance waits until every
+retained definition version and the owner id are below the coordinator's safe prune bound. The
+registry monitor serializes failure rebuilds and reclamation. The lock order is apply gate,
+registry, catalog monitor. Detaching trees requires one rebuild at the end of the batch, even on
+failure. Open records receipts for allocated owners without a registration or retained definition
+after checking format and liveness.
+
+Each full maintenance pass starts a round over the trees queued at that point. The first batch runs
+during index pruning. A batch checks at most 64 trees and frees at most 64 pages in total. A live
+tree leaves the queue. A tree pinned by a snapshot waits for the next full pass without waking the
+worker. A tree with pages left goes to the back of the round.
+
+The version purge worker requests another batch every 25 ms while the round has work. It takes
+the apply gate for the release alone. A due checkpoint, a pending checkpoint signal or a pause in
+admission leaves the round open. The worker tries again without waiting for admission. A failed
+tree goes to the back of the queue. The worker retries a busy page on the short interval. Other
+failures schedule a full pass after `FailureBackoff`.
+
+The journal orders three steps. The first commit negates the registered root to detach the tree.
+Each page batch commits separately. A final commit deletes the receipt only when the owner directory
+has no pages left. The commits return without waiting for a flush. After a follow-up batch the
+worker releases the gate before confirming pending commits at 16 MiB. A crash can lose the last
+commits. Open queues every registered tree that is not live, and maintenance repeats any lost work.
 
 Scalar and array builds use the shared 64-posting loop with a durable root/registration bracket, durable chunks
 and one final definition publication. The logical transaction and writer reservation span all
 chunks. An exact-size array snapshots references to existing catalog names (24 + 8 bytes per name), preserving ordinal validation order. Visible versions resolve briefly under the catalog monitor once per source chunk. The build retains only a bounded chunk and one document's extracted keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys without a collection-wide set. It retains the previous entry reference and resolves the two document IDs only on a collision. Build state shares the configured statement memory budget; direct raw catalogs default to 256 MiB.
-The existing CD05018 retained-memory refusal applies. Start/stop events 15/16 carry database,
-physical objectId and succeeded on stop; event 17 reports committed pages reclaimed. No values
-are emitted and no new diagnostic identity or wire layout is added. Crash boundaries are root
-commit, every chunk commit, definition/logical publication, negative receipt, page retyping
-before commit, committed page batch, and receipt deletion before/after commit.
+
+A build that exceeds the retained-memory budget fails with CD05018. Events 15 and 16 identify the
+database and physical object. Event 16 includes the outcome. Event 17 reports committed page counts
+and events 19 to 21 describe the release. No indexed values appear in these events. Crash tests
+cover the root commit, each chunk commit, definition publication, the negative receipt, page
+retyping before commit, the committed page batch and both sides of receipt deletion.
 
 #### Catalog: Mutation, rollback, and recovery
 
@@ -4569,7 +4599,11 @@ For a file with at least 1 GiB of valid allocated pages under an unrelated owner
 
 JSON extraction reserves the pooled metadata and stack capacities used by .NET 10, including growth buffers retained by the pool and trimming overlap. Cold-pool LiveHeap measurements include those retained buffers. A large unindexed string does not imply one metadata row per byte or a growth buffer that parsing never allocates; 4 MiB and 20 MiB padding cases fit the default grant.
 
-IndexBuildBegan and IndexBuildEnded report build lifetimes without EventSource Start/Stop activity semantics. Every begun build emits one end event on success, failure or abandonment; end includes succeeded. PagesReclaimed reports only nonempty committed batches.
+`IndexBuildBegan` and `IndexBuildEnded` report build lifetimes without EventSource Start/Stop
+activity semantics. Every begun build emits one end event on success, failure or abandonment, and
+the end includes `succeeded`. Reclamation events identify the same physical object as
+`PagesReclaimed`. The completion total covers the pages this process freed across all batches and
+retries.
 
 Before direct open records a receipt for an unknown index owner, it loads every page of that owner through checksum verification. Ordinary registered owners incur no extra reads. The reserved owner enters the retirement queue before the root bracket. Its active creator pins the retirement horizon, so early purge passes only requeue it. A failed root bracket with no registration records its receipt during live retirement after the creator ends, so its allocated page does not wait for reopen.
 

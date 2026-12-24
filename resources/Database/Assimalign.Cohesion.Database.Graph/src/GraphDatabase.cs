@@ -93,6 +93,15 @@ public sealed partial class GraphDatabase : DatabaseInstance
         Store.IndexBuildStarted = owner => GraphDatabaseEventSource.Log.IndexBuildBegan(storage, owner);
         Store.IndexBuildStopped = (owner, succeeded) => GraphDatabaseEventSource.Log.IndexBuildEnded(storage, owner, succeeded);
         Store.IndexPagesReclaimed = (owner, pages) => GraphDatabaseEventSource.Log.PagesReclaimed(storage, owner, pages);
+        Store.Retirement.Started = owner => GraphDatabaseEventSource.Log.IndexReclamationStarted(storage, owner);
+        Store.Retirement.Completed = (owner, pages) => GraphDatabaseEventSource.Log.IndexReclamationCompleted(storage, owner, pages);
+        Store.Retirement.Failed = (owner, error) =>
+        {
+            if (!IsClosed && !IsOffline)
+            {
+                GraphDatabaseEventSource.Log.IndexReclamationFailed(storage, owner, error);
+            }
+        };
         Store.ReclamationCheckpointDue = () => engine.CheckpointNeededSignal.IsSet || storage.IsCheckpointDue(engine.EngineOptions.CheckpointInterval);
         if (recovery is not null)
         {

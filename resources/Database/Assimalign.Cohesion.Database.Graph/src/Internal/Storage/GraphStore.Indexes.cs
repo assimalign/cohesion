@@ -309,6 +309,7 @@ internal sealed partial class GraphStore
     {
         ExceptionDispatchInfo? failure = null;
         long pruned = 0;
+        Retirement.StartRound();
         try { ReclaimRetiredIndexes(bound, cancellationToken); }
         catch (Exception error) when (error is not (ObjectDisposedException or OperationCanceledException or OutOfMemoryException)
             && !cancellationToken.IsCancellationRequested)

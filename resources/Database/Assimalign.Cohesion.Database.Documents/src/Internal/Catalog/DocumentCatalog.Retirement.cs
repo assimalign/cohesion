@@ -18,8 +18,7 @@ internal sealed partial class DocumentCatalog
     // take registry/catalog monitors and never wait for apply admission under them.
     private readonly object _indexRegistrySync = new();
     private readonly Dictionary<ulong, Versions> _indexOwners = new();
-    private readonly Queue<ulong> _retiringIndexes = new();
-    private readonly HashSet<ulong> _retiringIndexIds = new();
+    internal IndexRetirement Retirement { get; } = new();
     internal Func<bool>? ReclamationCheckpointDue { get; set; }
     internal Action<string>? AfterIndexRetirementMutation { get; set; }
     internal long IndexOwnerPagesReclaimed { get; private set; }
@@ -75,12 +74,7 @@ internal sealed partial class DocumentCatalog
     }
 
     private void ScheduleIndexRetirement(ulong owner)
-    {
-        lock (_sync)
-        {
-            if (_retiringIndexIds.Add(owner)) { _retiringIndexes.Enqueue(owner); }
-        }
-    }
+        => Retirement.Schedule(owner);
 
     // The companion's upper bit identifies a page owner. It does not
     // participate in sequence comparisons against a reader horizon.
@@ -105,12 +99,14 @@ internal sealed partial class DocumentCatalog
         }
     }
 
+    internal void Reclaim(CancellationToken token)
+        => IndexRetirement.Continue(_storage, token, cancellation => ReclaimIndexes(_coordinator.PruneBound, cancellation));
+
     private void ReclaimIndexes(TransactionSequence bound, CancellationToken token)
     {
         lock (_indexRegistrySync)
         {
-            int checks;
-            lock (_sync) { checks = Math.Min(IndexRetirement.PageBudget, _retiringIndexes.Count); }
+            int checks = Retirement.Checks;
             int remaining = IndexRetirement.PageBudget;
             bool rebuild = false;
             try
@@ -119,8 +115,8 @@ internal sealed partial class DocumentCatalog
                 {
                     token.ThrowIfCancellationRequested();
                     if (IndexRetirement.MustYield(_storage) || ReclamationCheckpointDue?.Invoke() == true) { return; }
-                    ulong owner;
-                    lock (_sync) { owner = _retiringIndexes.Dequeue(); }
+                    var (owner, total) = Retirement.Take();
+                    bool pinned = false;
                     bool finished = false;
                     try
                     {
@@ -128,7 +124,7 @@ internal sealed partial class DocumentCatalog
                         {
                             int unregistered = IndexRetirementStatus(owner, bound, false);
                             if (unregistered == 0) { finished = true; continue; }
-                            if (unregistered == 1) { continue; }
+                            if (unregistered == 1) { pinned = true; continue; }
                             var pages = _storage.GetOwnerIndexPages(owner);
                             if (pages.Count == 0)
                             { lock (_sync) { _indexOwners.Remove(owner); } finished = true; continue; }
@@ -141,7 +137,7 @@ internal sealed partial class DocumentCatalog
                             finished = true; // DROP schedules the owner again.
                             continue;
                         }
-                        if (status == 1) { continue; }
+                        if (status == 1) { pinned = true; continue; }
                         if (registration.Root > 0)
                         {
                             var bytes = _storage.ReadEntry(registration.Page, registration.Slot).ToArray();
@@ -149,14 +145,14 @@ internal sealed partial class DocumentCatalog
                             using (var bracket = _storage.BeginTransaction())
                             {
                                 _storage.UpdateEntry(bracket, registration.Page, registration.Slot, bytes);
-                                bracket.Commit();
+                                bracket.Commit(awaitDurability: false);
                             }
                             _registrations[owner] = (registration.Page, registration.Slot, -registration.Root);
                             rebuild = true;
                             AfterIndexRetirementMutation?.Invoke("retire-registration");
                         }
-                        if (!IndexRetirement.TryFreePages(_storage, owner, remaining, token, out int freed,
-                            () => AfterIndexRetirementMutation?.Invoke("reclaim-pages"))) { return; }
+                        if (!Retirement.TryRelease(_storage, owner, remaining, token, ref total,
+                            out int freed, AfterIndexRetirementMutation)) { return; }
                         remaining -= freed;
                         IndexOwnerPagesReclaimed += freed;
                         IndexPagesReclaimed?.Invoke(owner, freed);
@@ -167,7 +163,7 @@ internal sealed partial class DocumentCatalog
                             {
                                 _storage.DeleteEntry(bracket, registration.Page, registration.Slot);
                                 AfterIndexRetirementMutation?.Invoke("reclaim-registration");
-                                bracket.Commit();
+                                bracket.Commit(awaitDurability: false);
                             }
                             _registrations.Remove(owner);
                             lock (_sync) { _indexOwners.Remove(owner); }
@@ -175,13 +171,14 @@ internal sealed partial class DocumentCatalog
                             AfterIndexRetirementMutation?.Invoke("reclaimed");
                         }
                     }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        Retirement.ReportFailure(owner, error, token);
+                        throw;
+                    }
                     finally
                     {
-                        lock (_sync)
-                        {
-                            if (finished) { _retiringIndexIds.Remove(owner); }
-                            else { _retiringIndexes.Enqueue(owner); }
-                        }
+                        Retirement.Return(owner, total, finished, pinned);
                     }
                 }
             }

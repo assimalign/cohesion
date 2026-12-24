@@ -4,7 +4,9 @@ using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Graph.Client;
 
-/// <summary>A value projection row with ordinal and column-name access.</summary>
+/// <summary>
+/// A value projection row with ordinal and column-name access.
+/// </summary>
 [global::System.Diagnostics.DebuggerDisplay("GraphRow Count={Count}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Client.GraphRow.DebugView))]
 public sealed class GraphRow : IReadOnlyList<object?>
@@ -18,16 +20,30 @@ public sealed class GraphRow : IReadOnlyList<object?>
         _ordinals = ordinals;
     }
 
-    /// <summary>Gets the number of values.</summary>
+    /// <summary>
+    /// Gets the number of values.
+    /// </summary>
     public int Count => _values.Length;
 
-    /// <summary>Gets a value by ordinal.</summary>
+    /// <summary>
+    /// Gets a value by ordinal.
+    /// </summary>
     /// <param name="index">The zero-based column ordinal.</param>
     /// <returns>The scalar, object array, read-only ordinal map, or null.</returns>
-    /// <exception cref="IndexOutOfRangeException">The ordinal is outside the row.</exception>
-    public object? this[int index] => _values[index];
+    /// <exception cref="ArgumentOutOfRangeException">The ordinal is outside the row.</exception>
+    public object? this[int index]
+    {
+        get
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(index);
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);
+            return _values[index];
+        }
+    }
 
-    /// <summary>Gets a value by column name; the first duplicate name wins.</summary>
+    /// <summary>
+    /// Gets a value by column name; the first duplicate name wins.
+    /// </summary>
     /// <param name="name">The exact column name.</param>
     /// <returns>The scalar, object array, read-only ordinal map, or null.</returns>
     /// <exception cref="ArgumentNullException">The name is null.</exception>
