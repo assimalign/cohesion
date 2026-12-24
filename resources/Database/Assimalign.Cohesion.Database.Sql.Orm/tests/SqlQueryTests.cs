@@ -1,0 +1,174 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Shouldly;
+using Xunit;
+
+using Assimalign.Cohesion.Orm;
+
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
+
+public class SqlQueryTests : IClassFixture<ShopFixture>
+{
+    private readonly ShopFixture _shop;
+
+    public SqlQueryTests(ShopFixture shop)
+    {
+        _shop = shop;
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should order by values, relationships and counts")]
+    public async Task OrderBy_ValueRelationshipOrCount_ReturnsTheOrder()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+
+        (await FindAsync(shop.Orders.OrderByDescending(o => o.Status).ThenBy(o => o.Total))).ShouldBe("Order 21, Order 12, Order 20, Order 10, Order 13, Order 11");
+        (await FindAsync(shop.Orders.OrderBy(o => o.Customer!.Name).ThenByDescending(o => o.Id))).ShouldBe("Order 13, Order 21, Order 20, Order 11, Order 10, Order 12");
+        (await FindAsync(shop.Customers.OrderByDescending(c => c.Orders!.Count).ThenBy(c => c.Name))).ShouldBe(" alan , Ada, Grace, ALAN, Linus");
+        (await FindAsync(shop.Customers.OrderBy(c => c.Home!.City == "London").ThenBy(c => c.Id))).ShouldBe("Grace, Linus,  alan , ALAN, Ada");
+        (await FindAsync(shop.Customers.OrderByDescending(c => c.Id))).ShouldBe("ALAN,  alan , Linus, Grace, Ada");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should replace the order with a second OrderBy")]
+    public async Task OrderBy_Twice_KeepsTheLast()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+
+        (await FindAsync(shop.Orders.OrderByDescending(o => o.Status).ThenBy(o => o.Note).OrderBy(o => o.Id))).ShouldBe("Order 10, Order 11, Order 12, Order 13, Order 20, Order 21");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should refuse an order that means nothing in SQL")]
+    public async Task OrderBy_EntityOrNoFirstOrder_Refuses()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+
+        Should.Throw<InvalidOperationException>(() => shop.Orders.ThenBy(o => o.Id)).Message.ShouldBe("ThenBy needs an order to continue. Start with OrderBy.");
+        await Should.ThrowAsync<NotSupportedException>(async () => await shop.Orders.OrderBy(o => o.Customer).ToListAsync());
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should return a page")]
+    public async Task SkipAndTake_InBothOrders_ReturnThePage()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+        IOrmQuery<OrderEntity> orders = shop.Orders.OrderBy(o => o.Id);
+
+        (await FindAsync(orders.Skip(1).Take(2))).ShouldBe("Order 11, Order 12");
+        (await FindAsync(orders.Take(3).Skip(1))).ShouldBe("Order 11, Order 12");
+        (await FindAsync(orders.Take(5).Take(2))).ShouldBe("Order 10, Order 11");
+        (await FindAsync(orders.Take(2).Take(5))).ShouldBe("Order 10, Order 11");
+        (await FindAsync(orders.Skip(2).Skip(2))).ShouldBe("Order 20, Order 21");
+        (await FindAsync(orders.Take(0))).ShouldBeEmpty();
+        Should.Throw<ArgumentOutOfRangeException>(() => orders.Take(-1));
+        Should.Throw<ArgumentOutOfRangeException>(() => orders.Skip(-1));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should apply what follows a page to the page only")]
+    public async Task Take_FollowedByMore_ContinuesWithThePage()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+        IOrmQuery<OrderEntity> page = shop.Orders.OrderBy(o => o.Id).Take(3);
+
+        (await FindAsync(page.Where(o => o.Total > 10))).ShouldBe("Order 10, Order 12");
+        (await FindAsync(page.OrderByDescending(o => o.Total))).ShouldBe("Order 12, Order 10, Order 11");
+        (await FindAsync(page.Where(o => o.Customer!.Name == "Ada").Select(o => o.Customer!.Name + o.Id))).ShouldBe("Ada10, Ada11");
+        (await FindAsync(page.Where(o => o.Total > 1).Take(2).Where(o => o.Lines!.Any(l => l.Quantity == 1)))).ShouldBe("Order 10, Order 11");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should return the first result or the default")]
+    public async Task FirstOrDefaultAsync_ResultOrNone_ReturnsFirstOrDefault()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+
+        OrderEntity? highest = await shop.Orders.OrderByDescending(o => o.Total).FirstOrDefaultAsync();
+        OrderEntity? none = await shop.Orders.Where(o => o.Id < 0).FirstOrDefaultAsync();
+        int noId = await shop.Orders.Where(o => o.Id < 0).Select(o => o.Id).FirstOrDefaultAsync();
+
+        highest!.Id.ShouldBe(12);
+        none.ShouldBeNull();
+        noId.ShouldBe(0);
+        _shop.Database.Statements[^1].ShouldEndWith(" LIMIT @p1");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should let a loop over the results use the context")]
+    public async Task AsAsyncEnumerable_WithQueriesInTheLoop_ReturnsAll()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+        List<string?> names = [];
+
+        await foreach (OrderEntity order in shop.Orders.Where(o => o.Total > 7).OrderBy(o => o.Id).AsAsyncEnumerable())
+        {
+            names.Add(await shop.Orders.Where(o => o.Id == order.Id).Select(o => o.Customer!.Name).FirstOrDefaultAsync());
+        }
+
+        names.ShouldBe(["Ada", "Grace", " alan "]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should accept the query syntax of C#")]
+    public async Task QuerySyntax_WhereOrderBySelect_ReturnsTheResults()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+
+        var orders = await (from order in shop.Orders
+                            where order.Total > 1
+                            orderby order.Total descending, order.Id
+                            select new { order.Id, order.Customer!.Name }).ToListAsync();
+
+        orders.Select(x => $"{x.Id} {x.Name}").ShouldBe(["12 Grace", "10 Ada", "21  alan ", "11 Ada"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should start two queries from one")]
+    public async Task Where_OnSharedQuery_LeavesItAsItIs()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+        IOrmQuery<CustomerEntity> gold = shop.Customers.Where(c => c.Level == CustomerLevel.Gold);
+
+        (await FindAsync(gold.Where(c => c.Orders!.Count(o => o.Total > 10) > 0))).ShouldBe("Ada");
+        (await FindAsync(gold.OrderBy(c => c.Id))).ShouldBe("Ada,  alan ");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should read variables when it is sent, and pass values as parameters")]
+    public async Task ToListAsync_Variables_AreParameters()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+        string name = "Ada";
+        IOrmQuery<CustomerEntity> query = shop.Customers.Where(c => c.Name == name);
+
+        name = "x' OR 1 = 1 --";
+
+        (await FindAsync(query)).ShouldBeEmpty();
+        _shop.Database.Statements[^1].ShouldEndWith("WHERE t0.\"Name\" = @p0");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should refuse missing arguments")]
+    public async Task Query_MissingArgument_Throws()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+
+        Should.Throw<ArgumentNullException>(() => shop.Orders.Where(null!));
+        Should.Throw<ArgumentNullException>(() => shop.Orders.OrderBy<int>(null!));
+        Should.Throw<ArgumentNullException>(() => shop.Orders.OrderBy(o => o.Id).ThenBy<int>(null!));
+        Should.Throw<ArgumentNullException>(() => shop.Orders.Select<int>(null!));
+        Should.Throw<ArgumentNullException>(() => shop.Orders.Include((System.Linq.Expressions.Expression<Func<OrderEntity, CustomerEntity?>>)null!));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should stop when it is cancelled")]
+    public async Task ToListAsync_Cancelled_Throws()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+
+        await Should.ThrowAsync<OperationCanceledException>(async () => await shop.Orders.ToListAsync(new CancellationToken(canceled: true)));
+        await Should.ThrowAsync<OperationCanceledException>(async () =>
+        {
+            using CancellationTokenSource source = new();
+            await foreach (OrderEntity _ in shop.Orders.AsAsyncEnumerable().WithCancellation(source.Token))
+            {
+                await source.CancelAsync();
+            }
+        });
+    }
+
+    private static async Task<string> FindAsync<T>(IOrmQuery<T> query) => ShopFixture.Name(await query.ToListAsync());
+}

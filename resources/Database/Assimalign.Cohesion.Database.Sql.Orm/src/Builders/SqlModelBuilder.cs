@@ -21,6 +21,7 @@ namespace Assimalign.Cohesion.Database.Sql.Orm;
 /// </remarks>
 public sealed class SqlModelBuilder : OrmModelBuilder
 {
+    private readonly Dictionary<Type, EntityAccessor> _accessors = [];
     private readonly Dictionary<IOrmTypeMember, string> _columnTypes = [];
     private readonly List<(IOrmEntityType Entity, SqlSplitTableBuilder Table)> _splitTables = [];
 
@@ -93,7 +94,7 @@ public sealed class SqlModelBuilder : OrmModelBuilder
         }
 
         AddJoins(model, tables, primary);
-        return new SqlModel(model, tables.AsReadOnly());
+        return new SqlModel(model, tables.AsReadOnly(), SqlEntityMap.Create(tables, _accessors));
     }
 
     internal static bool IsManyToMany(IOrmEntityNavigation navigation) => navigation.IsCollection && navigation.Inverse.IsCollection;
@@ -354,6 +355,7 @@ public sealed class SqlModelBuilder : OrmModelBuilder
         where TEntity : class, IOrmEntity<TEntity>
     {
         SqlTableBuilder<TEntity> table = new(this, name);
+        _accessors.Add(typeof(TEntity), new EntityAccessor<TEntity>());
         configure?.Invoke(table);
     }
 }

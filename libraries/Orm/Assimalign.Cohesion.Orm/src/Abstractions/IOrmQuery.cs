@@ -38,6 +38,7 @@ public interface IOrmQuery<T>
     /// more than include further relationships. Filtering, ordering and limiting are available
     /// only in the nested query for a collection.
     /// </exception>
+    /// <exception cref="InvalidOperationException">The query already has a <see cref="Select{TResult}"/>.</exception>
     IOrmQuery<T> Include<TOther>(Expression<Func<T, TOther?>> relationship, Func<IOrmQuery<TOther>, IOrmQuery<TOther>>? query = null)
         where TOther : class, IOrmEntity<TOther>;
 
@@ -52,6 +53,7 @@ public interface IOrmQuery<T>
     /// The selector does not name a relationship property of the entity. Put filtering, ordering
     /// and limiting in the nested query and keep the selector to the property itself.
     /// </exception>
+    /// <exception cref="InvalidOperationException">The query already has a <see cref="Select{TResult}"/>.</exception>
     IOrmQuery<T> Include<TOther>(Expression<Func<T, IEnumerable<TOther>?>> relationship, Func<IOrmQuery<TOther>, IOrmQuery<TOther>>? query = null)
         where TOther : class, IOrmEntity<TOther>;
 

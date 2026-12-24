@@ -28,4 +28,22 @@
   <data name="RowColumnRepeated" xml:space="preserve"><value>{0} and {1} are both stored in {3} and both use the column {2}. Give one of the columns another name, or leave the property out of one class.</value></data>
   <data name="RowWithoutOwner" xml:space="preserve"><value>{0} and {1} are both stored in {2}, and the key of each is the foreign key to the other. Give one of these relationships a foreign key of its own.</value></data>
   <data name="SplitTableShared" xml:space="preserve"><value>{0} has the values of a second table in {1}, and so {2} cannot use that table. Give one of them another table.</value></data>
+  <data name="TypeNotStored" xml:space="preserve"><value>{0}.{1} is stored as {2}, and SQL has no type for it. Store it as a text, a number, a date, a GUID or binary data.</value></data>
+  <data name="EntityNotMapped" xml:space="preserve"><value>{0} is not in the model of {1}. Declare its table in ConfigureModel.</value></data>
+  <data name="KeyMissing" xml:space="preserve"><value>The key of {0} has no value.</value></data>
+  <data name="KeyCountDiffers" xml:space="preserve"><value>The key of {0} has {1} part(s), not {2}.</value></data>
+  <data name="KeyTypeDiffers" xml:space="preserve"><value>Part {0} of the key of {1} is a {2}, not a {3}.</value></data>
+  <data name="ExpressionNotSupported" xml:space="preserve"><value>SQL cannot evaluate {0}. Load the entities first, and evaluate it on the results.</value></data>
+  <data name="SelectedObjectUsed" xml:space="preserve"><value>Select creates {0}, and SQL has no such object. Filter and order by the entity before Select.</value></data>
+  <data name="CollectionSelected" xml:space="preserve"><value>Select cannot return the collection {0}. Load it with Include, or select a value of it such as its count.</value></data>
+  <data name="EnumNameCompared" xml:space="preserve"><value>{0} orders an enum that is stored by its name, and SQL would compare the names. Store the enum as a number, or compare it with ==.</value></data>
+  <data name="SelectedValueMissing" xml:space="preserve"><value>{0} has no value in a result, and its type does not allow null. Select it as a type that does.</value></data>
+  <data name="RequiredValueNotStored" xml:space="preserve"><value>{0} does not allow null, but the column {1} of {2} has no value in a row. Make the property nullable.</value></data>
+  <data name="StoredValueInvalid" xml:space="preserve"><value>{0} cannot be read as {1}, because the column has the {2} {3}.</value></data>
+  <data name="RelatedRowRepeated" xml:space="preserve"><value>{0} leads to one entity, but {2} has {1} rows for it.</value></data>
+  <data name="OrderMissing" xml:space="preserve"><value>ThenBy needs an order to continue. Start with OrderBy.</value></data>
+  <data name="IncludeAfterSelect" xml:space="preserve"><value>Include({0}) has to come before Select.</value></data>
+  <data name="IncludeNotRelationship" xml:space="preserve"><value>{0} is not a relationship of {1}. Name the property alone, and filter in the nested query.</value></data>
+  <data name="IncludeQueryInvalid" xml:space="preserve"><value>The nested query of {0} has to continue the query that it receives, and it cannot use Select.</value></data>
+  <data name="IncludeQueryNotNeeded" xml:space="preserve"><value>{0} leads to one entity, so its nested query can only use Include.</value></data>
 </root>

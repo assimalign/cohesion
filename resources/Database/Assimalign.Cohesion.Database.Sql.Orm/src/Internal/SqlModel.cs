@@ -5,7 +5,7 @@ using Assimalign.Cohesion.Orm;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
-internal sealed record SqlModel(IOrmModel Model, IReadOnlyList<SqlTable> Tables) : IOrmModel
+internal sealed record SqlModel(IOrmModel Model, IReadOnlyList<SqlTable> Tables, IReadOnlyDictionary<Type, SqlEntityMap> Maps) : IOrmModel
 {
     public IReadOnlyList<IOrmType> Types => Model.Types;
 
