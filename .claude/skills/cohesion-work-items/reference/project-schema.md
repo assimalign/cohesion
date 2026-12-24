@@ -88,12 +88,13 @@ rule), and an epic at 100 sub-issues refuses another child.
 | #317 | L01.01.16 | OpenTelemetry | yes |
 | #318 | L01.01.17 | Resilience | yes |
 | #325 | L01.01.18 | Security | yes |
+| #1006 | L03.02.07 | Orm | yes: it left the Data Platform on 2026-12-24 and keeps its code |
 
 (Re-list with: `gh issue list --repo assimalign/cohesion --state all --search '"Foundation -" in:title' --json number,title,state`)
 
 ### Data Platform epics and categories
 
-Root `[L03.02.00] Cohesion - Data Platform` (#1067). The 42 categories, their definitions and the
+Root `[L03.02.00] Cohesion - Data Platform` (#1067). The 41 categories, their definitions and the
 item → category mapping are carried in the roadmap skill's
 [`taxonomy.json`](../../cohesion-roadmap/data/taxonomy.json); the category issues exist once the realignment
 has created them (windows W1B and W2).
@@ -106,7 +107,6 @@ has created them (windows W1B and W2).
 | L03.02.04 KV, Blob, Cache | #57 | C01–C03 (3) |
 | L03.02.05 GraphDB | #50 | C01–C05 (5) |
 | L03.02.06 Developer Tooling | #856 | C01–C02 (2) |
-| L03.02.07 Object Mapping | #1006 | C01 (1) |
 | L03.02.09 Program and Roadmap | created in W2 | C01–C02 (2) |
 | L03.02.08 Hardening | #1511 | none: **the Hardening program gate**, not an epic (see below) |
 
@@ -128,9 +128,9 @@ The script resolves these **by name**; the ids are for the manual path.
 | **Kind** | `PVTSSF_lADOA9eCcc4AwTRyzhWf6Os` | Program=`2fe515c1`, Area Epic=`50b6b808`, Feature=`5e827738`, Task=`9d3e180d`, **Bug** (added by Stage 0) |
 | **Area** | `PVTSSF_lADOA9eCcc4AwTRyzhWf6Jc` | one per Foundation area (Amqp…Security, e.g. Http=`50bb65d8`), plus `Database`, `Database.Sql`, `Database.Documents`, `Database.Graph`, `Database.KeyValue`, `Database.Blob`, `Database.Cache` (added by Stage 0) |
 | **Origin** | `PVTSSF_lADOA9eCcc4AwTRyzhWf6JY` | Planned=`19e7b7e6`, DiscoveredTask=`89001270`, DiscoveredFeature=`9d353cbc`, **Defect** (added by Stage 0) |
-| **Category** | created by Stage 0 | 42 options, one per category: the category issue's title minus its `[code] ` |
+| **Category** | created by Stage 0 | one option per category: the category issue's title minus its `[code] ` |
 | **Tier** | created by Stage 0 | `T1`, `T2`, `T3`, `Fix-first`, `Prerequisite`, `Done-pre-plan`, `Out-of-scope` (the roadmap skill's `tiers.json` `tierBoardOptions`) |
-| **Program** | created by Stage 0 | `Hardening`, `Engine Extensibility`, `Concrete-First API`, `EventSource Tracing`, `Storage Journal`, `Object Mapping` (the roadmap skill's `programs.json`) |
+| **Program** | created by Stage 0 | `Hardening`, `Engine Extensibility`, `Concrete-First API`, `EventSource Tracing`, `Storage Journal` (the roadmap skill's `programs.json`) |
 | **Codebase** | — | cohesion, cohesion-platforms (not set by the script) |
 
 ### What the script sets on every create, and from where
