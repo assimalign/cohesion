@@ -15,10 +15,12 @@ public readonly struct DatabaseName : IEquatable<DatabaseName>
     /// Initializes a new <see cref="DatabaseName"/> with the specified string value.
     /// </summary>
     /// <param name="value">The database name string.</param>
-    /// <exception cref="ArgumentException">Thrown when the value is null or empty.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="value"/> is null or empty, contains only white space, or is invalid UTF-16.
+    /// </exception>
     public DatabaseName(string value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value) || HasUnpairedSurrogate(value))
         {
             throw new ArgumentException(DatabaseFileNames.GetRefusalMessage(value), nameof(value));
         }
@@ -56,6 +58,11 @@ public readonly struct DatabaseName : IEquatable<DatabaseName>
     /// <summary>
     /// Implicitly converts a <see cref="string"/> to a <see cref="DatabaseName"/>.
     /// </summary>
+    /// <param name="value">The database name string.</param>
+    /// <returns>The database name with its original spelling.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="value"/> is null or empty, contains only white space, or is invalid UTF-16.
+    /// </exception>
     public static implicit operator DatabaseName(string value) => new(value);
 
     /// <summary>Equality operator.</summary>
@@ -63,6 +70,22 @@ public readonly struct DatabaseName : IEquatable<DatabaseName>
 
     /// <summary>Inequality operator.</summary>
     public static bool operator !=(DatabaseName left, DatabaseName right) => !left.Equals(right);
+
+    private static bool HasUnpairedSurrogate(ReadOnlySpan<char> value)
+    {
+        int index;
+        while ((index = value.IndexOfAnyInRange('\uD800', '\uDFFF')) >= 0)
+        {
+            if (index + 1 == value.Length || !char.IsSurrogatePair(value[index], value[index + 1]))
+            {
+                return true;
+            }
+
+            value = value[(index + 2)..];
+        }
+
+        return false;
+    }
 
     private sealed class DebugView
     {

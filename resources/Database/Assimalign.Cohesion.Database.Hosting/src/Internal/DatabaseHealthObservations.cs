@@ -146,15 +146,22 @@ internal sealed class DatabaseHealthObservations
 
     internal static string DatabasePrefix(string engine) => $"database/{Uri.EscapeDataString(engine)}/";
 
-    // Match the storage fold for ASCII letters without folding distinct custom names such as K and the Kelvin sign.
+    // Uppercase the whole name so surrogate pairs stay together. Keep ſ when it maps to S
+    // because OrdinalIgnoreCase distinguishes them. The component comparer decides identity
+    // even when invariant casing leaves equal names with different spellings.
     internal static string DatabaseName(string engine, string database)
     {
         string folded = string.Create(database.Length, database, static (characters, name) =>
         {
+            name.AsSpan().ToUpperInvariant(characters);
             for (int index = 0; index < name.Length; index++)
             {
-                char character = name[index];
-                characters[index] = char.IsAsciiLetterUpper(character) ? (char)(character + ('a' - 'A')) : character;
+                char upper = characters[index];
+                if (char.IsAsciiLetterUpper(upper))
+                {
+                    characters[index] = char.IsAscii(name[index])
+                        ? char.ToLowerInvariant(upper) : name[index];
+                }
             }
         });
         return DatabasePrefix(engine) + Uri.EscapeDataString(folded);

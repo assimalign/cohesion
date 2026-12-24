@@ -102,9 +102,10 @@ a failed stored open, including manual reopen with ReopenOfflineDatabases=false,
 Each record supplies reason, failureCode when present, reopenFault (exception type only), failedAt
 (invariant UTC round-trip string) and reopenAttempts (consecutive failures). Exception messages
 never enter health detail. Successful open/create/drop, absence or disposal clears the record.
-A component key uses ordinal comparison for the engine segment and ordinal ignore-case
-comparison for the decoded database name, matching `DatabaseName`. Thus a declaration of
-`Sales` answers both `database/Store/sales` and `database/Store/SALES` for engine `Store`.
+Component lookup compares the engine segment ordinally. It decodes the database segment and
+compares it ordinally ignoring case, just as `DatabaseName` does. This comparison decides identity
+even when the runtime's case mapping gives equal names different spellings. For engine `Store`,
+`Sales` answers both `database/Store/sales` and `database/Store/SALES`.
 Open instances outrank pending reopens, which outrank failed-open records: one component per name.
 An offline instance keeps its cause and merges pending reopen attempts and fault; an online
 instance stays Healthy despite a stale pending entry.
@@ -126,12 +127,12 @@ Consumers re-read membership to follow opens and drops. A retained database comp
 no longer open, pending or recorded answers Unhealthy, "not open".
 
 The public names are `engine/<escaped engine>`,
-`database/<escaped engine>/<escaped lowercase database>`, and `database.accepting`.
-Each segment is URI-escaped separately; engine identity is ordinal and engine registration
-rejects invalid UTF-16. Only ASCII database letters are lower-cased, matching the storage-name
-fold on the built-in models' ASCII names while preserving custom names such as K and the Kelvin
-sign as distinct components. Open snapshots, offline entries and pending reopens use this same
-component spelling. Single-component lookup compares the complete component name ordinally.
+`database/<escaped engine>/<escaped database>`, and `database.accepting`.
+Each segment is URI-escaped separately. Engine registration rejects invalid UTF-16.
+For open, offline, failed-open and pending databases, the component uses the invariant upper
+case of the whole database name, then lowers ASCII letters. If a non-ASCII character would
+become an ASCII letter, it keeps its original spelling. This keeps `ſ` distinct from `s` and
+gives the built-in engines' ASCII names their lower-case storage spelling.
 Engine observations retain engine-scoped state, workers and counts, excluding provisioning.*,
 offline.* and failedOpen.* database detail. Running is Healthy, Faulted is Degraded, and Disposed or unknown
 is Unhealthy. Database status preserves Offline over journal admission pause over provisioning

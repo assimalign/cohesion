@@ -494,6 +494,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   `shared/Engine/DatabaseFileNames`, compiled into each model assembly beside `DatabaseMemoryFiles`.
   `DatabaseName` compares ordinally ignoring case, so the mapping has to give every spelling the
   same files on a case-sensitive file system too.
+  `DatabaseName` rejects null, empty or white-space names and names with invalid UTF-16.
   - **The rule.** 1 to 128 ASCII letters, digits, `_`, `-` and `.`; no leading, trailing or
     doubled dot; no Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`,
     `LPT0`–`LPT9`) before the first dot. It is a fixed set, not `Path.GetInvalidFileNameChars`,
