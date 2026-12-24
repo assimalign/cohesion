@@ -197,11 +197,11 @@ public sealed class GraphIndexSecondFixTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Exact build validation retains scan-first errors and refuses before allocating pages (#1644)")]
-    [InlineData(true, 9, "CG05004", 10, 10)]
+    [InlineData(true, 9, "CG05004", 10, 9)]
     [InlineData(true, 10, "CG02009", 10, 10)]
     [InlineData(true, 11, "CG02009", 10, 10)]
     [InlineData(true, 20, "CG02009", 10, 10)]
-    [InlineData(false, 9, "CG05004", 10, 10)]
+    [InlineData(false, 9, "CG05004", 10, 9)]
     [InlineData(false, 10, "CG05004", 11, 10)]
     [InlineData(false, 11, "CG05004", 12, 10)]
     [InlineData(false, 19, "CG05004", 20, 10)]

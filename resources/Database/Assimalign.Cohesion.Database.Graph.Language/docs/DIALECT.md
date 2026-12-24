@@ -1557,7 +1557,7 @@ an exact equality seek, then node candidates in source order, then relationship 
 in source order. A text index never changes the anchor position: it only replaces the label
 scan at the node and label selected without text indexes. It cannot take another node's tie.
 Text estimates use label cardinality alone. Estimates include
-history and affect plan cost only.
+uncommitted work and affect plan cost only.
 Any node position can anchor, including `(a)->(b) WHERE b:Keep`; EXPLAIN shows the chosen label
 and node ordinal. The complete predicate still filters candidates. MVCC label postings limit
 decoding to matching visible nodes, including a statement's pending additions and replacements.
@@ -1577,13 +1577,14 @@ orientations, with one orientation for a self-loop. Quantified edges, wildcard/n
 type expressions and WHERE-only relationship type predicates retain their existing safe paths.
 EXPLAIN reports RelationshipTypeScan with selected names, edge ordinal, direction and
 postings=(type_id,relationship). Its posting edge has no Expand row. Available anchor estimates
-populate estimated_rows; actual_rows stays NULL. Type estimates sum retained publications,
-reconciled during maintenance after purge or rollback without reopening or scanning during
-planning, and double for unconstrained direction; property seeks use a count bounded to 512 physical entries
+populate estimated_rows; actual_rows stays NULL. Label and type estimates count the postings that
+no writer has deleted, without reading them during planning. Type estimates double for
+unconstrained direction; property seeks use a count bounded to 512 physical entries
 and 32 page visits, falling back conservatively to the label population when incomplete.
-One posting head consumes one physical work unit, including union priming and resumed reads,
-shared by both undirected orientations. A work refusal occurs before inspecting an unadmitted
-head; LIMIT does not read ahead to the following posting, and cancellation stops at the current head.
+One label or type posting consumes one physical work unit, including the first one of every label
+or type of a union, and both undirected orientations share it. A work refusal occurs before
+inspecting the refused posting; LIMIT does not read ahead to the following posting, and
+cancellation stops at the current one.
 Each accepted hop consumes one viable unit. Statement-local additions/replacements and MVCC
 snapshots follow the same semantics as other access paths. The engine's GqlProfileExecutionTests
 EXPLAIN corpus and GraphRelationshipTypeAnchorTests cover this behavior.

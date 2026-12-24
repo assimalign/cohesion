@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -15,7 +14,6 @@ internal sealed partial class GraphStore
 {
     private const ulong labelsId = GraphLockNamespaces.Labels;
     private readonly Dictionary<string, HashSet<Guid>> _labelTokens = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, long> _labelCardinalities = new(StringComparer.Ordinal);
     private long _nodeRecordsDecoded;
     private long _labelEntriesVisited;
     internal long NodeRecordsDecoded => Interlocked.Read(ref _nodeRecordsDecoded);
@@ -23,11 +21,11 @@ internal sealed partial class GraphStore
     internal Action? OnLabelEntryRead { get; set; }
     internal Action? OnLabelIndexChanged { get; set; }
 
-    // An advisory estimate of retained postings, including historical and rolled-back versions.
-    // It affects plan cost only. Snapshot visibility and the full predicate remain authoritative.
+    // The live postings of a label. The number affects plan cost only: snapshot visibility and
+    // the full predicate remain authoritative.
     internal long EstimateLabelCount(string label)
     {
-        lock (_sync) { return _labelCardinalities.GetValueOrDefault(label); }
+        lock (_sync) { return _labelTokens.TryGetValue(label, out var tokens) ? _labelPostings.Sum(tokens) : 0; }
     }
 
     private static Guid[] ResolveLabelIds(IReadOnlyList<string> labels, IReadOnlyDictionary<string, Guid> ids)
@@ -51,7 +49,6 @@ internal sealed partial class GraphStore
             string label = node.Labels[i];
             if (!_labelTokens.TryGetValue(label, out var tokens)) { _labelTokens.Add(label, tokens = []); }
             tokens.Add(record.LabelIds![i]);
-            _labelCardinalities[label] = _labelCardinalities.GetValueOrDefault(label) + 1;
         }
     }
 
@@ -68,19 +65,12 @@ internal sealed partial class GraphStore
         { await _indexes.CreateIndexAsync(context, labelsId, new IndexDefinition(treeName), token).ConfigureAwait(false); }
     }
 
-    private static IndexKey LabelKey(Guid label, ulong node)
-    {
-        var bytes = new byte[24];
-        label.TryWriteBytes(bytes.AsSpan(0, 16), bigEndian: true, out _);
-        BinaryPrimitives.WriteUInt64BigEndian(bytes.AsSpan(16), node);
-        return new IndexKey(bytes);
-    }
-
     private async ValueTask InsertLabelsAsync(GraphRecord record, ulong location, TransactionContext context, CancellationToken token)
     {
         foreach (Guid label in record.LabelIds!)
         {
-            await InsertIndexAsync(labelsId, LabelKey(label, record.Id), location, context, token).ConfigureAwait(false);
+            await InsertIndexAsync(labelsId, PostingKey(label, record.Id), location, context, token).ConfigureAwait(false);
+            _labelPostings.Add(label, 1);
             OnLabelIndexChanged?.Invoke();
             token.ThrowIfCancellationRequested();
         }
@@ -90,7 +80,8 @@ internal sealed partial class GraphStore
     {
         foreach (Guid label in record.LabelIds!)
         {
-            await DeleteIndexEntryAsync(labelsId, LabelKey(label, record.Id), location, context, token).ConfigureAwait(false);
+            await DeleteIndexEntryAsync(labelsId, PostingKey(label, record.Id), location, context, token).ConfigureAwait(false);
+            _labelPostings.Add(label, -1);
             OnLabelIndexChanged?.Invoke();
             token.ThrowIfCancellationRequested();
         }
@@ -116,53 +107,17 @@ internal sealed partial class GraphStore
         // Lock order is established in EnterMutationAsync. Release directory _sync before any
         // tree latch; readers acquire only tree -> page latches, never the writer/apply gates.
         if (tokens.Length == 0) { yield break; }
-        var index = ResolveIndex(labelsId);
-        var cursors = new List<BTreeCursor>(tokens.Length);
-        var pending = new PriorityQueue<(BTreeCursor Cursor, Guid Label), ulong>();
+        using var postings = new PostingUnion(this, labelsId, tokens, snapshot, visit, reserve, token);
         ulong? returned = null;
-        try
+        while (postings.MoveNext(out ulong id))
         {
-            foreach (Guid label in tokens)
-            {
-                token.ThrowIfCancellationRequested();
-                // 64 owned 24-byte keys plus cursor, heap heads and entry-array overhead.
-                reserve?.Invoke(8192);
-                var cursor = index.OpenCursor(snapshot, new IndexKeyRange(LabelKey(label, 0), LabelKey(label, ulong.MaxValue), true, true), cancellationToken: token);
-                cursors.Add(cursor);
-                Advance(cursor, label);
-            }
-            while (pending.TryDequeue(out var entry, out ulong id))
-            {
-                token.ThrowIfCancellationRequested();
-                ulong location = entry.Cursor.CurrentEntryReference;
-                Advance(entry.Cursor, entry.Label);
-                OnLabelEntryRead?.Invoke();
-                token.ThrowIfCancellationRequested();
-                if (returned == id) { continue; }
-                visit?.Invoke();
-                var found = ReadAt(location, snapshot);
-                if (found?.Record.Node is not { } node || node.Id != id ||
-                    !found.Value.Record.LabelIds!.Contains(entry.Label) ||
-                    !node.Labels.Any(label => labels.Contains(label, StringComparer.Ordinal))) { continue; }
-                returned = id;
-                yield return node;
-            }
-        }
-        finally
-        {
-            foreach (var cursor in cursors) { cursor.DisposeAsync().GetAwaiter().GetResult(); }
-        }
-
-        void Advance(BTreeCursor cursor, Guid label)
-        {
-            // BTreeCursor moves complete synchronously and copy bounded batches. No page or latch
-            // survives a move; disposal releases the owned keys on every exit.
-            if (!cursor.MoveNextAsync(token).GetAwaiter().GetResult()) { return; }
-            var key = cursor.CurrentKey.Encoded.Span;
-            if (key.Length != 24 || new Guid(key.Slice(0, 16), bigEndian: true) != label)
-            { throw new StorageCorruptionException(ErrorMessages.LabelPostingInvalid); }
-            Interlocked.Increment(ref _labelEntriesVisited);
-            pending.Enqueue((cursor, label), BinaryPrimitives.ReadUInt64BigEndian(key.Slice(16)));
+            if (returned == id) { continue; }
+            var found = ReadAt(postings.Location, snapshot);
+            if (found?.Record.Node is not { } node || node.Id != id ||
+                !found.Value.Record.LabelIds!.Contains(postings.Token) ||
+                !node.Labels.Any(label => labels.Contains(label, StringComparer.Ordinal))) { continue; }
+            returned = id;
+            yield return node;
         }
     }
 }

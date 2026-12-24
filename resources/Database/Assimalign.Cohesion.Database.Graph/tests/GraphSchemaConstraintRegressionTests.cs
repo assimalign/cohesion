@@ -156,8 +156,7 @@ public sealed class GraphSchemaConstraintRegressionTests
         // Assert: early refusal reads one entity, proving validation does not first materialize its owner.
         long expected = invalidFirst ? 1 : 4;
         (database.Store.NodeRecordsDecoded - decoded).ShouldBe(relationship ? 0 : expected);
-        // The label stream stages one next posting before yielding the current node.
-        (database.Store.LabelEntriesVisited - labels).ShouldBe(relationship ? 0 : invalidFirst ? 2 : expected);
+        (database.Store.LabelEntriesVisited - labels).ShouldBe(relationship ? 0 : expected);
         (database.Store.RelationshipTypeEntriesVisited - types).ShouldBe(relationship ? expected : 0);
     }
 }
