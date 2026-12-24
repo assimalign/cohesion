@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
@@ -18,7 +19,7 @@ namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 /// </remarks>
 internal sealed class SqlQueryPlan
 {
-    public SqlQueryPlan(SqlEntityMap map, IReadOnlyList<SqlQueryStep> steps)
+    public SqlQueryPlan(EntityMap map, IReadOnlyList<QueryStep> steps)
     {
         Add(new SqlQueryPart(Statement, map, steps));
         if (Parts.Count == 1)
@@ -73,13 +74,13 @@ internal sealed class SqlQueryPlan
     /// </summary>
     /// <typeparam name="T">The type of a result.</typeparam>
     /// <param name="rows">The rows.</param>
-    /// <param name="tracker">The entities of the context.</param>
+    /// <param name="work">The entities of the context.</param>
     /// <returns>The results in their order.</returns>
-    public List<T> Read<T>(IReadOnlyList<SqlRow> rows, SqlTracker tracker)
+    public List<T> Read<T>(IReadOnlyList<SqlRow> rows, UnitOfWork work)
     {
         if (Parts.Count == 1)
         {
-            return [.. rows.Select(row => (T)Parts[0].Read(row, tracker)!)];
+            return [.. rows.Select(row => (T)Parts[0].Read(row, work)!)];
         }
 
         List<T> results = [];
@@ -90,7 +91,7 @@ internal sealed class SqlQueryPlan
             Dictionary<EntityKey, List<object>> groups = [];
             foreach (SqlRow row in parts[i + 1].OrderBy(row => (long)row[1]!))
             {
-                object? result = part.Read(row, tracker);
+                object? result = part.Read(row, work);
                 if (part.Link is null)
                 {
                     results.Add((T)result!);
@@ -108,17 +109,16 @@ internal sealed class SqlQueryPlan
 
             if (part.Link is { } link)
             {
-                Relate(link, part.Parent!, groups, tracker);
+                Relate(link, part.Parent!, groups, work);
             }
         }
 
         return results;
     }
 
-    private static void Relate(SqlLink link, SqlQueryPart parents, Dictionary<EntityKey, List<object>> groups, SqlTracker tracker)
+    private static void Relate(EntityLink link, SqlQueryPart parents, Dictionary<EntityKey, List<object>> groups, UnitOfWork work)
     {
-        SqlLink inverse = link.Inverse;
-        foreach ((SqlEntry parent, object?[] row) in parents.Loaded)
+        foreach ((EntityEntry parent, object?[] row) in parents.Loaded)
         {
             List<object> related = EntityKey.Create(row, link.SourceSlots) is { } key ? groups.GetValueOrDefault(key, []) : [];
             if (!link.IsCollection && related.Count > 1)
@@ -127,13 +127,13 @@ internal sealed class SqlQueryPlan
                     link, related.Count, link.Target.Table.Name));
             }
 
-            tracker.Relate(parent, link, related);
-            if (!inverse.IsCollection)
+            work.Relate(parent, link.Navigation, related);
+            if (!link.Navigation.Inverse.IsCollection)
             {
                 object[] parentOnly = [parent.Entity];
                 foreach (object item in related)
                 {
-                    tracker.Relate(tracker.Entries[item], inverse, parentOnly);
+                    work.Relate(work.Entries[item], link.Navigation.Inverse, parentOnly);
                 }
             }
         }
@@ -151,7 +151,7 @@ internal sealed class SqlQueryPlan
             part.Number();
         }
 
-        foreach (SqlQueryStep.Include include in includes ? part.Includes : [])
+        foreach (QueryStep.Include include in includes ? part.Includes : [])
         {
             Add(new SqlQueryPart(part, $"n{index}", include));
         }

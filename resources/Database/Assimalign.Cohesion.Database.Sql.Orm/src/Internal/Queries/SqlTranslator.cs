@@ -5,6 +5,8 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
+using Assimalign.Cohesion.Orm.Internal;
+
 namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
 /// <summary>
@@ -81,7 +83,7 @@ internal sealed partial class SqlTranslator
     /// <param name="expression">The expression.</param>
     /// <param name="mapping">The conversion for a constant, or <see langword="null"/> when its type decides.</param>
     /// <returns>The value.</returns>
-    public SqlValue TranslateValue(Expression expression, SqlMapping? mapping = null) => ToValue(Translate(expression), mapping, expression);
+    public SqlValue TranslateValue(Expression expression, ValueMapping? mapping = null) => ToValue(Translate(expression), mapping, expression);
 
     public SqlNode Translate(Expression expression)
     {
@@ -118,7 +120,7 @@ internal sealed partial class SqlTranslator
     };
 
     private static SqlValue Condition(string text, bool canBeNull)
-        => new(text, SqlMapping.Boolean) { CanBeNull = canBeNull, IsCondition = true, IsOperation = true };
+        => new(text, ValueMapping.Boolean) { CanBeNull = canBeNull, IsCondition = true, IsOperation = true };
 
     /// <summary>
     /// Makes a value of what an expression was translated to, and a parameter of a constant.
@@ -127,7 +129,7 @@ internal sealed partial class SqlTranslator
     /// <param name="mapping">The conversion for a constant, or <see langword="null"/> when its type decides.</param>
     /// <param name="expression">The expression.</param>
     /// <returns>The value.</returns>
-    public SqlValue ToValue(SqlNode node, SqlMapping? mapping, Expression expression)
+    public SqlValue ToValue(SqlNode node, ValueMapping? mapping, Expression expression)
     {
         switch (node)
         {
@@ -137,7 +139,7 @@ internal sealed partial class SqlTranslator
             case SqlValue value:
                 return value;
 
-            case SqlConstant constant when (mapping ?? SqlMapping.Find(constant.Type)) is { } found:
+            case SqlConstant constant when (mapping ?? ValueMapping.Find(constant.Type)) is { } found:
                 if (constant.Value is not null && !found.Type.IsInstanceOfType(constant.Value))
                 {
                     break;
@@ -171,7 +173,7 @@ internal sealed partial class SqlTranslator
 
     private static SqlNode GetMember(EntitySource source, string path, MemberExpression member)
     {
-        SqlEntityMap map = source.Map;
+        EntityMap map = source.Map;
         if (map.FindValue(path) is { } slot)
         {
             return source.GetValue(slot);
@@ -216,8 +218,8 @@ internal sealed partial class SqlTranslator
             return conversion.Method is null ? node : throw NotSupported(conversion);
         }
 
-        SqlMapping mapping = value.Mapping;
-        SqlStoredType stored = mapping.Stored;
+        ValueMapping mapping = value.Mapping;
+        StoredType stored = mapping.Stored;
         if (type.IsAssignableFrom(mapping.Type))
         {
             return value;
@@ -228,7 +230,7 @@ internal sealed partial class SqlTranslator
             return value with { Mapping = mapping.Inner };
         }
 
-        if (mapping.ToStored is null && SqlMapping.Find(type) is { Stored: var target } found)
+        if (mapping.ToStored is null && ValueMapping.Find(type) is { Stored: var target } found)
         {
             // C# compares enums and characters as numbers.
             if (target.IsInteger && !type.IsEnum && (stored.Element.IsEnum || stored.Element == typeof(char)))
@@ -259,7 +261,7 @@ internal sealed partial class SqlTranslator
     {
         SqlConstant { Value: bool value } => new SqlConstant(!value, typeof(bool)),
         SqlValue { IsCondition: true, CanBeNull: true } value => Condition($"{value.Operand} IS NOT TRUE", canBeNull: false),
-        SqlValue value => new SqlValue($"NOT {value.Operand}", SqlMapping.Boolean)
+        SqlValue value => new SqlValue($"NOT {value.Operand}", ValueMapping.Boolean)
         {
             CanBeNull = value.CanBeNull,
             IsCondition = value.IsCondition,
@@ -314,7 +316,7 @@ internal sealed partial class SqlTranslator
                 };
                 SqlValue a = TranslateNumber(binary.Left);
                 SqlValue b = TranslateNumber(binary.Right);
-                return new SqlValue($"{a.Operand} {sign} {b.Operand}", SqlMapping.Find(binary.Type)!)
+                return new SqlValue($"{a.Operand} {sign} {b.Operand}", ValueMapping.Find(binary.Type)!)
                 {
                     CanBeNull = a.CanBeNull || b.CanBeNull,
                     IsOperation = true
@@ -332,7 +334,7 @@ internal sealed partial class SqlTranslator
 
         SqlNode first = Translate(choice.IfTrue);
         SqlNode second = Translate(choice.IfFalse);
-        SqlMapping? mapping = (first as SqlValue ?? second as SqlValue)?.Mapping;
+        ValueMapping? mapping = (first as SqlValue ?? second as SqlValue)?.Mapping;
         SqlValue a = ToValue(first, mapping, choice.IfTrue);
         SqlValue b = ToValue(second, mapping, choice.IfFalse);
         EnsureSameForm(a, b, choice);
@@ -430,7 +432,7 @@ internal sealed partial class SqlTranslator
 
     private SqlValue CompareKeys(EntitySource source, SqlNode other, Expression whole)
     {
-        SqlEntityMap map = source.Map;
+        EntityMap map = source.Map;
         IEnumerable<string> values = other switch
         {
             SqlEntity { Source: var second } when second.Map == map => map.Key.Select(second.GetColumn),

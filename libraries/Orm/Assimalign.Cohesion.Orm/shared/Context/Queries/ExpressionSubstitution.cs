@@ -2,7 +2,9 @@ using System;
 using System.Linq;
 using System.Linq.Expressions;
 
-namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
+// Deviates from the repo RootNamespace rule per design decision: the ORM of each database compiles this file into its own
+// assembly, and the type keeps the namespace of the library that owns it.
+namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
 /// Puts an expression in the place of a lambda's parameter. A property of an object that the expression creates becomes

@@ -5,6 +5,8 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Text.RegularExpressions;
 
+using Assimalign.Cohesion.Orm.Internal;
+
 namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
 internal sealed partial class SqlTranslator
@@ -33,7 +35,7 @@ internal sealed partial class SqlTranslator
                 SqlValue printed = TranslateValue(operands[0]);
                 return IsText(printed) ? printed
                     : printed.Mapping is { ToStored: null, Stored: { IsName: true } or { IsInteger: true, Element.IsEnum: false } }
-                        ? Function($"CAST({printed.Text} AS TEXT)", SqlMapping.Text, printed) : throw NotSupported(call);
+                        ? Function($"CAST({printed.Text} AS TEXT)", ValueMapping.Text, printed) : throw NotSupported(call);
 
             case "GetValueOrDefault":
                 SqlValue optional = TranslateValue(operands[0]);
@@ -71,7 +73,7 @@ internal sealed partial class SqlTranslator
 
     private static SqlNode TranslateProperty(SqlValue value, string name, Expression whole)
     {
-        SqlMapping mapping = value.Mapping;
+        ValueMapping mapping = value.Mapping;
         if (mapping.StoredPath is { } path && (path == name || path.StartsWith(name + ".", StringComparison.Ordinal)))
         {
             return value with { Mapping = path == name ? mapping.Inner : mapping with { StoredPath = path[(name.Length + 1)..] } };
@@ -89,7 +91,7 @@ internal sealed partial class SqlTranslator
             "Date" => $"DATE_TRUNC('day', {value.Text})",
             _ => null
         };
-        return text is null ? throw NotSupported(whole) : Function(text, SqlMapping.Find(whole.Type)!, value);
+        return text is null ? throw NotSupported(whole) : Function(text, ValueMapping.Find(whole.Type)!, value);
     }
 
     private SqlNode TranslateText(MethodCallExpression call, Expression[] operands, bool ignoresCase)
@@ -127,28 +129,28 @@ internal sealed partial class SqlTranslator
 
             case "Trim" or "TrimStart" or "TrimEnd" when operands.Length == 1:
                 string function = name switch { "TrimStart" => "LTRIM", "TrimEnd" => "RTRIM", _ => "TRIM" };
-                return Function($"{function}({text.Text}, {Select.Statement.AddParameter(_whiteSpace)})", SqlMapping.Text, text);
+                return Function($"{function}({text.Text}, {Select.Statement.AddParameter(_whiteSpace)})", ValueMapping.Text, text);
 
             case "ToLower" or "ToLowerInvariant" when operands.Length == 1:
-                return Function($"LOWER({text.Text})", SqlMapping.Text, text);
+                return Function($"LOWER({text.Text})", ValueMapping.Text, text);
 
             case "ToUpper" or "ToUpperInvariant" when operands.Length == 1:
-                return Function($"UPPER({text.Text})", SqlMapping.Text, text);
+                return Function($"UPPER({text.Text})", ValueMapping.Text, text);
 
             case "Replace" when operands.Length == 3 && !ignoresCase:
                 SqlValue old = TranslateString(operands[1]);
                 SqlValue replacement = TranslateString(operands[2]);
-                return Function($"REPLACE({text.Text}, {old.Text}, {replacement.Text})", SqlMapping.Text, text, old, replacement);
+                return Function($"REPLACE({text.Text}, {old.Text}, {replacement.Text})", ValueMapping.Text, text, old, replacement);
 
             case "IndexOf" when operands.Length == 2 && !ignoresCase:
                 SqlValue wanted = TranslateString(operands[1]);
-                return Function($"STRPOS({text.Text}, {wanted.Text}) - 1", SqlMapping.Integer, text, wanted) with { IsOperation = true };
+                return Function($"STRPOS({text.Text}, {wanted.Text}) - 1", ValueMapping.Integer, text, wanted) with { IsOperation = true };
 
             case "Substring":
                 // SQL counts from one.
                 SqlValue start = TranslateNumber(Expression.Add(operands[1], Expression.Constant(1)));
                 SqlValue? length = operands.Length > 2 ? TranslateNumber(operands[2]) : null;
-                return Function($"SUBSTRING({text.Text}, {start.Text}{(length is null ? "" : ", " + length.Text)})", SqlMapping.Text, text, start, length ?? start);
+                return Function($"SUBSTRING({text.Text}, {start.Text}{(length is null ? "" : ", " + length.Text)})", ValueMapping.Text, text, start, length ?? start);
 
             default:
                 throw NotSupported(call);
@@ -171,7 +173,7 @@ internal sealed partial class SqlTranslator
             _ => throw NotSupported(call)
         };
         SqlValue[] values = [.. (roundsAway ? operands[..^1] : operands).Select(TranslateNumber)];
-        return Function($"{function}({string.Join(", ", values.Select(value => value.Text))})", SqlMapping.Find(call.Type)!, values);
+        return Function($"{function}({string.Join(", ", values.Select(value => value.Text))})", ValueMapping.Find(call.Type)!, values);
     }
 
     private SqlValue CompareText(string format, Expression[] operands, bool ignoresCase)
@@ -195,7 +197,7 @@ internal sealed partial class SqlTranslator
             return IsText(value) || value.Mapping is { ToStored: null, Stored: { IsInteger: true, Element.IsEnum: false } }
                 ? value.Text : throw NotSupported(part);
         });
-        return new SqlValue($"CONCAT({string.Join(", ", parts)})", SqlMapping.Text);
+        return new SqlValue($"CONCAT({string.Join(", ", parts)})", ValueMapping.Text);
     }
 
     private IEnumerable<Expression> GetParts(Expression expression)
@@ -245,15 +247,15 @@ internal sealed partial class SqlTranslator
         if (!TryEvaluate(source, out object? list))
         {
             SqlValue array = TranslateValue(source);
-            SqlStoredType items = array.Mapping.Stored;
-            SqlValue one = TranslateValue(item, new SqlMapping(items.Element, items.Item));
+            StoredType items = array.Mapping.Stored;
+            SqlValue one = TranslateValue(item, new ValueMapping(items.Element, items.Item));
             return items.IsArray && one.Mapping.ToStored is null
                 ? Condition($"{one.Operand} = ANY({array.Text})", one.CanBeNull || array.CanBeNull) : throw NotSupported(whole);
         }
 
         SqlValue value = TranslateValue(item);
-        SqlMapping mapping = value.Mapping;
-        SqlStoredType stored = mapping.Stored;
+        ValueMapping mapping = value.Mapping;
+        StoredType stored = mapping.Stored;
         object?[] all = [.. ((IEnumerable)list!).Cast<object?>().Select(one => one is null || mapping.Type.IsInstanceOfType(one)
             ? mapping.ToSent(one) : throw NotSupported(whole)).Distinct()];
         object[] known = [.. all.OfType<object>()];
@@ -312,7 +314,7 @@ internal sealed partial class SqlTranslator
 
     private SqlValue Aggregate(SqlCollection collection, string name, Expression? argument, Expression whole)
     {
-        SqlLink link = collection.Link;
+        EntityLink link = collection.Link;
         bool isFilter = name is "Any" or "All" or "Count" or "LongCount";
         argument ??= isFilter ? null : collection.Selector ?? throw NotSupported(whole);
 
@@ -378,13 +380,13 @@ internal sealed partial class SqlTranslator
         });
         string result = $"{Select.AddDerived(items.Select, outer)}.c{column}";
         return name is "Min" or "Max" or "Average"
-            ? new SqlValue(result, name == "Average" ? SqlMapping.Find(whole.Type)! : value!.Mapping) { CanBeNull = true }
-            : new SqlValue($"COALESCE({result}, 0)", SqlMapping.Find(whole.Type)!);
+            ? new SqlValue(result, name == "Average" ? ValueMapping.Find(whole.Type)! : value!.Mapping) { CanBeNull = true }
+            : new SqlValue($"COALESCE({result}, 0)", ValueMapping.Find(whole.Type)!);
     }
 
     private IReadOnlyList<string> GetKeys() => [.. Rows.SelectMany(row => row.Source.Map.Key.Select(row.Source.GetColumn))];
 
-    private static SqlValue Function(string text, SqlMapping mapping, params SqlValue[] inputs)
+    private static SqlValue Function(string text, ValueMapping mapping, params SqlValue[] inputs)
         => new(text, mapping) { CanBeNull = inputs.Any(input => input.CanBeNull) };
 
     private static bool IsText(SqlValue value) => value.Mapping is { ToStored: null, Stored: { IsName: false, IsArray: false } stored } && stored.Sent == typeof(string);

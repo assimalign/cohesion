@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Assimalign.Cohesion.Orm.Internal;
+
 namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
 /// <summary>
@@ -9,7 +11,7 @@ namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 /// </summary>
 internal sealed class EntitySource
 {
-    public EntitySource(SqlSelect select, SqlEntityMap map, Func<int, string> getColumn, bool isOptional = false)
+    public EntitySource(SqlSelect select, EntityMap map, Func<int, string> getColumn, bool isOptional = false)
     {
         Select = select;
         Map = map;
@@ -19,7 +21,7 @@ internal sealed class EntitySource
 
     public SqlSelect Select { get; }
 
-    public SqlEntityMap Map { get; }
+    public EntityMap Map { get; }
 
     /// <summary>
     /// Gets the text for the value with an index.
@@ -31,7 +33,7 @@ internal sealed class EntitySource
     /// </summary>
     public bool IsOptional { get; }
 
-    public Dictionary<SqlLink, EntitySource> References { get; } = [];
+    public Dictionary<EntityLink, EntitySource> References { get; } = [];
 
     /// <summary>
     /// Adds the table of an entity.
@@ -41,7 +43,7 @@ internal sealed class EntitySource
     /// <param name="join">The kind of join when it is not the first source.</param>
     /// <param name="values">The values to find the rows by when it is not the first source.</param>
     /// <returns>The rows of the entity.</returns>
-    public static EntitySource Create(SqlSelect select, SqlEntityMap map, string join = "JOIN", IReadOnlyList<(int Slot, string Value)>? values = null)
+    public static EntitySource Create(SqlSelect select, EntityMap map, string join = "JOIN", IReadOnlyList<(int Slot, string Value)>? values = null)
     {
         Dictionary<SqlTable, string> names = [];
         bool isFirst = select.Sources.Count == 0;
@@ -82,7 +84,7 @@ internal sealed class EntitySource
     /// <param name="link">The relationship.</param>
     /// <param name="keys">The values that lead to them, or <see langword="null"/> when they are the first source.</param>
     /// <returns>The rows, and for each of them the values that lead to it.</returns>
-    public static (EntitySource Rows, IReadOnlyList<string> Keys) Create(SqlSelect select, SqlLink link, IReadOnlyList<string>? keys)
+    public static (EntitySource Rows, IReadOnlyList<string> Keys) Create(SqlSelect select, EntityLink link, IReadOnlyList<string>? keys)
     {
         if (link.Join is not { } join)
         {
@@ -105,7 +107,7 @@ internal sealed class EntitySource
     /// </summary>
     /// <param name="link">The relationship.</param>
     /// <returns>The related entity. Its table is joined when a value other than the foreign key is used.</returns>
-    public EntitySource GetReference(SqlLink link)
+    public EntitySource GetReference(EntityLink link)
     {
         if (!References.TryGetValue(link, out EntitySource? reference))
         {

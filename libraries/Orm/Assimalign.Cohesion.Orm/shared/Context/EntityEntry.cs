@@ -2,14 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
+// Deviates from the repo RootNamespace rule per design decision: the ORM of each database compiles this file into its own
+// assembly, and the type keeps the namespace of the library that owns it.
+namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
 /// Remembers an entity and what the database has for it.
 /// </summary>
-internal sealed class SqlEntry
+internal sealed class EntityEntry
 {
-    public SqlEntry(SqlEntityMap map, object entity, SqlEntryState state)
+    public EntityEntry(EntityMap map, object entity, EntityState state)
     {
         Map = map;
         Entity = entity;
@@ -21,11 +23,11 @@ internal sealed class SqlEntry
     /// </summary>
     public static object Unknown { get; } = new();
 
-    public SqlEntityMap Map { get; }
+    public EntityMap Map { get; }
 
     public object Entity { get; }
 
-    public SqlEntryState State { get; set; }
+    public EntityState State { get; set; }
 
     /// <summary>
     /// Gets the key of the stored row, or <see langword="null"/> when the entity is not stored.
@@ -41,12 +43,12 @@ internal sealed class SqlEntry
     /// Gets the relationships as they are stored: the related entity or a list of the related entities. One that was not
     /// loaded is missing here.
     /// </summary>
-    public Dictionary<SqlLink, IReadOnlyList<object>> Related { get; } = [];
+    public Dictionary<EntityLink, IReadOnlyList<object>> Related { get; } = [];
 
     /// <summary>
     /// Takes back a removal, so that the entity is what it was before.
     /// </summary>
-    public void Restore() => State = Key is null ? SqlEntryState.Added : Row is null ? SqlEntryState.Updated : SqlEntryState.Loaded;
+    public void Restore() => State = Key is null ? EntityState.Added : Row is null ? EntityState.Updated : EntityState.Loaded;
 
     /// <summary>
     /// Takes over what the database has.

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Linq.Expressions;
 
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
@@ -95,7 +96,7 @@ internal sealed class SqlProjection
         _ => false
     };
 
-    private Func<SqlRow, SqlTracker, object?> GetReader(SqlNode node, Expression expression)
+    private Func<SqlRow, UnitOfWork, object?> GetReader(SqlNode node, Expression expression)
     {
         switch (node)
         {
@@ -104,7 +105,7 @@ internal sealed class SqlProjection
 
             case SqlValueObject { Source: var source, Path: var path }:
                 Func<object?, object?> create = source.Map.Accessor.Members.First(member => member.Path == path).FromStored!;
-                (int Column, SqlStoredType Type)[] columns = [.. source.Map.GetValues(path)
+                (int Column, StoredType Type)[] columns = [.. source.Map.GetValues(path)
                     .Select(slot => (Part.Select.AddColumn(source.GetColumn(slot)), source.Map.Slots[slot].Mapping.Stored))];
                 return (row, _) =>
                 {
@@ -118,7 +119,7 @@ internal sealed class SqlProjection
             default:
                 SqlValue value = Part.Items.ToValue(node, null, expression);
                 int index = Part.Select.AddColumn(value.Text);
-                SqlMapping mapping = value.Mapping;
+                ValueMapping mapping = value.Mapping;
                 string text = expression.ToString();
                 return (row, _) => Part.ReadValue(row, index, mapping.Stored, text) is { } stored
                     ? mapping.FromStored is null ? stored : mapping.FromStored(stored) : null;

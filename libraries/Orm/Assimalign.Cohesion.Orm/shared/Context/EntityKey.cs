@@ -2,7 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 
-namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
+// Deviates from the repo RootNamespace rule per design decision: the ORM of each database compiles this file into its own
+// assembly, and the type keeps the namespace of the library that owns it.
+namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
 /// Identifies an entity by its stored key values.
@@ -15,6 +17,11 @@ internal readonly struct EntityKey : IEquatable<EntityKey>
     }
 
     public object[] Parts { get; }
+
+    /// <summary>
+    /// Gets the value that a foreign key has for this key: its only part, or the key itself.
+    /// </summary>
+    public object Reference => Parts is [var part] ? part : this;
 
     /// <summary>
     /// Takes a key from the stored values of a row.
@@ -37,6 +44,13 @@ internal readonly struct EntityKey : IEquatable<EntityKey>
 
         return new EntityKey(parts);
     }
+
+    /// <summary>
+    /// Takes a key from the value of a foreign key.
+    /// </summary>
+    /// <param name="reference">The value.</param>
+    /// <returns>The key that it leads to.</returns>
+    public static EntityKey FromReference(object reference) => reference is EntityKey key ? key : new EntityKey(reference);
 
     public bool Equals(EntityKey other) => StructuralComparisons.StructuralEqualityComparer.Equals(Parts, other.Parts);
 

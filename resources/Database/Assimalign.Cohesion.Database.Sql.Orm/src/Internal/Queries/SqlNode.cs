@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq.Expressions;
 
+using Assimalign.Cohesion.Orm.Internal;
+
 namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
 /// <summary>
@@ -30,7 +32,7 @@ internal sealed record SqlValueObject(EntitySource Source, string Path) : SqlNod
 /// <param name="Owner">The expression for the entity that has it.</param>
 /// <param name="Source">The entity that has it.</param>
 /// <param name="Link">The relationship.</param>
-internal sealed record SqlCollection(Expression Owner, EntitySource Source, SqlLink Link) : SqlNode
+internal sealed record SqlCollection(Expression Owner, EntitySource Source, EntityLink Link) : SqlNode
 {
     /// <summary>
     /// Gets the parameter for an item, which all filters and the selector share.
@@ -45,7 +47,7 @@ internal sealed record SqlCollection(Expression Owner, EntitySource Source, SqlL
 /// <summary>
 /// Is one value.
 /// </summary>
-internal sealed record SqlValue(string Text, SqlMapping Mapping) : SqlNode
+internal sealed record SqlValue(string Text, ValueMapping Mapping) : SqlNode
 {
     public bool CanBeNull { get; init; }
 

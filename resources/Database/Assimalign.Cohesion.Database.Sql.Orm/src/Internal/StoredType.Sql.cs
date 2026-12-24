@@ -1,15 +1,13 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
-namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
+// Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which
+// keeps the namespace of the library that owns it.
+namespace Assimalign.Cohesion.Orm.Internal;
 
-/// <summary>
-/// Converts the stored values of one type to values that the SQL client sends, and back.
-/// </summary>
-internal sealed class SqlStoredType
+internal sealed partial class StoredType
 {
     // The client takes an array only with one of these element types.
     private static readonly Dictionary<Type, Func<int, Array>> _arrays = new()
@@ -37,53 +35,22 @@ internal sealed class SqlStoredType
         "TINYINT", "SMALLINT", "INT", "INTEGER", "BIGINT", "DEC", "DECIMAL", "NUMERIC", "REAL", "FLOAT", "DOUBLE"
     ];
 
-    private SqlStoredType(Type type, Type element, Type sent, string? columnType, bool isName)
-    {
-        Type = type;
-        Element = element;
-        Sent = sent;
-        ColumnType = columnType;
-        IsName = isName;
-    }
-
-    /// <summary>
-    /// Gets the stored type. A collection is an array.
-    /// </summary>
-    public Type Type { get; }
-
-    /// <summary>
-    /// Gets the type of one item without the <see cref="Nullable{T}"/> wrapper. Without a collection it is the stored type.
-    /// </summary>
-    public Type Element { get; }
-
     /// <summary>
     /// Gets the type that the client sends for one item.
     /// </summary>
-    public Type Sent { get; }
+    public required Type Sent { get; init; }
 
     /// <summary>
     /// Gets the SQL type that the model declares for the column.
     /// </summary>
-    public string? ColumnType { get; }
-
-    /// <summary>
-    /// Gets whether an enum is stored by its name instead of its number.
-    /// </summary>
-    public bool IsName { get; }
-
-    /// <summary>
-    /// Gets whether this is a collection, and not only a value that can be null.
-    /// </summary>
-    public bool IsArray => Type.IsArray && Type != Element;
+    public string? ColumnType { get; private init; }
 
     /// <summary>
     /// Gets the conversion of one item.
     /// </summary>
-    public SqlStoredType Item => IsArray ? Find(Element, ColumnType)! : this;
+    public StoredType Item => IsArray ? Find(Element, ColumnType)! : this;
 
-    public bool IsInteger => IsIntegerType(Element) && !IsName;
-
-    public bool IsNumber => IsInteger || Element == typeof(decimal) || Element == typeof(double) || Element == typeof(float);
+    public static partial StoredType? Find(Type type) => Find(type, columnType: null);
 
     /// <summary>
     /// Finds how a type is sent.
@@ -91,25 +58,17 @@ internal sealed class SqlStoredType
     /// <param name="type">The stored type.</param>
     /// <param name="columnType">The declared SQL type. An enum is stored as a number unless this is the type of a text or of an SQL enum.</param>
     /// <returns>The conversion, or <see langword="null"/> when SQL has no such type.</returns>
-    public static SqlStoredType? Find(Type type, string? columnType = null)
+    public static StoredType? Find(Type type, string? columnType)
     {
         Type element = type.IsArray && type != typeof(byte[]) ? type.GetElementType()! : type;
         element = Nullable.GetUnderlyingType(element) ?? element;
         bool isName = element.IsEnum && columnType is not null
             && !_numbers.Contains(string.Concat(columnType.TrimStart().TakeWhile(char.IsAsciiLetterOrDigit)), StringComparer.OrdinalIgnoreCase);
-        return FindSent(isName ? typeof(string) : element) is { } sent ? new SqlStoredType(type, element, sent, columnType, isName) : null;
+        return FindSent(isName ? typeof(string) : element) is { } sent
+            ? new StoredType(type, element) { Sent = sent, ColumnType = columnType, IsName = isName } : null;
     }
 
-    /// <summary>
-    /// Compares two stored values, and the items of two arrays.
-    /// </summary>
-    /// <param name="left">A stored value.</param>
-    /// <param name="right">Another stored value of the same type.</param>
-    /// <returns>Whether they are the same value.</returns>
-    public static bool AreEqual(object? left, object? right) => left is byte[] bytes && right is byte[] others
-        ? bytes.AsSpan().SequenceEqual(others) : StructuralComparisons.StructuralEqualityComparer.Equals(left, right);
-
-    public object? ToSent(object? value) => value switch
+    public partial object? ToSent(object? value) => value switch
     {
         null => null,
         Array items when IsArray => CreateArray([.. items.Cast<object?>().Select(item => item is null ? null : ToItem(item))]),
@@ -162,8 +121,6 @@ internal sealed class SqlStoredType
         _ when type.IsEnum => Enum.GetUnderlyingType(type),
         _ => _arrays.ContainsKey(type) ? type : null
     };
-
-    private static bool IsIntegerType(Type type) => Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.UInt64;
 
     private object ToItem(object value)
         => IsName ? value.ToString()! : value.GetType() == Sent ? value : Convert.ChangeType(value, Sent, CultureInfo.InvariantCulture);

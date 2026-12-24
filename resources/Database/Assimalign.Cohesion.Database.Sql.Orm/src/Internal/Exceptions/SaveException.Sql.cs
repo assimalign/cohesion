@@ -1,23 +1,15 @@
-using System;
 using System.Globalization;
 
 using Assimalign.Cohesion.Database.Sql.Client;
-using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
-namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
+// Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which
+// keeps the namespace of the library that owns it.
+namespace Assimalign.Cohesion.Orm.Internal;
 
-/// <summary>
-/// Reports that a SQL database did not store the changes of a context.
-/// </summary>
-internal sealed class SqlSaveException : OrmException
+internal sealed partial class SaveException
 {
-    public SqlSaveException(OrmErrorCode code, string message, Exception? innerException = null)
-        : base(message, innerException)
-    {
-        Code = code;
-    }
-
-    public static SqlSaveException CreateNotFound(SqlSaveStatement statement)
+    public static SaveException CreateNotFound(SqlSaveStatement statement)
         => new(OrmErrorCode.NotFound, string.Format(CultureInfo.CurrentCulture, ErrorMessages.EntityNotFound, statement.Row.Subject));
 
     /// <summary>
@@ -27,7 +19,7 @@ internal sealed class SqlSaveException : OrmException
     /// <param name="statement">The statement that failed, or <see langword="null"/> when it was not one for a row.</param>
     /// <param name="isLast">Whether success would have stored the changes.</param>
     /// <returns>The exception for the application.</returns>
-    public static SqlSaveException Create(SqlClientException error, SqlSaveStatement? statement, bool isLast)
+    public static SaveException Create(SqlClientException error, SqlSaveStatement? statement, bool isLast)
     {
         OrmErrorCode code = error.Diagnostics is [{ Code: var name }, ..] ? name switch
         {
@@ -60,6 +52,6 @@ internal sealed class SqlSaveException : OrmException
             OrmErrorCode.ValueMissing => ErrorMessages.ColumnValueMissing,
             _ => ErrorMessages.SaveRefused
         };
-        return new SqlSaveException(code, string.Format(CultureInfo.CurrentCulture, message, statement?.Row.Subject), error);
+        return new SaveException(code, string.Format(CultureInfo.CurrentCulture, message, statement?.Row.Subject), error);
     }
 }

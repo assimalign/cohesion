@@ -260,6 +260,19 @@ start of it, and a `Where` on anything else would read every entry. `IOrmContext
 smaller one, and the context class of a database with queries returns the larger one from a method of its own, as
 `SqlContext` does.
 
+### What the contexts share is source, and not a base class
+
+Every context remembers its entities, compares them with what is stored, and settles a relationship that was changed on
+both sides. None of that depends on the database. It is in `shared/Context` of this project, and the package of each
+database compiles these files into its own assembly.
+
+- **Why not a public `OrmContext` in this package.** Everything behind it would have to be public as well, because
+  another assembly calls it, and no application needs it. An application sees `SqlContext` with the members of
+  `IOrmContext`.
+- **The classes are partial.** `EntityMap` knows the values of an entity, and the part in the SQL package knows their
+  tables. `UnitOfWork` decides when a query or a save may run, and the part in the package sends it. The compiler asks
+  for what a database left out.
+
 ## The neutral model
 
 An entity describes what it holds in four lists:
@@ -413,9 +426,11 @@ model to its entity and back. A database with a context has a sample of its own,
    property that is the reference.
 3. Refuse there what the database cannot hold, with a message that says what to do.
 4. Let `ToString()` write one line for each thing the database stores. The tests compare it.
-5. Link `tests/Shared/*.cs` into the tests, so that the same entity classes are mapped to every database.
+5. For a context, link `shared/Context` and complete its partial classes in `src/Internal`. The texts of its errors come
+   from the `ErrorMessages.resx` of the package.
+6. Link `tests/Shared/*.cs` into the tests, so that the same entity classes are mapped to every database.
    The test project names the generator with `CohesionAnalyzerReference`.
-6. Map the entities of the AOT sample to it as well.
+7. Map the entities of the AOT sample to it as well.
 
 ## Not here yet
 

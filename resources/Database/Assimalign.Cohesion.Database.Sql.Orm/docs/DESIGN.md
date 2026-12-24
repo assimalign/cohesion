@@ -166,8 +166,9 @@ tables in `ConfigureModel`, and offers its sets as properties. The rest of the a
   them, which a trimmed application cannot do.
 - **The model is built once for each class of context**, when it is first needed. So the declarations cannot depend on
   the object.
-- **The class is not in the base.** A context for documents declares collections and sends other requests. What both
-  would share is internal here, and can become shared source when there is a second context.
+- **The class is not in the base.** A context for documents declares collections and sends other requests. What both do
+  in the same way is [source that each package
+  compiles](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-source-and-not-a-base-class).
 
 ### No factory, and no pool of contexts
 

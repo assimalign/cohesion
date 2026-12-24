@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
+using Assimalign.Cohesion.Orm.Internal;
+
 namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
 
 /// <summary>
@@ -28,12 +30,12 @@ internal sealed class SqlRowPlan
     /// <param name="pairs">The changed pairs of many-to-many relationships between entities that are not removed.</param>
     /// <returns>The rows in the order to send them.</returns>
     /// <exception cref="InvalidOperationException">Some rows wait for each other.</exception>
-    public static IReadOnlyList<SqlRowChange> Create(IReadOnlyCollection<SqlEntityChange> changes,
-        IReadOnlyDictionary<(SqlLink Link, SqlEntityChange Source, SqlEntityChange Target), (bool IsAdded, SqlEntityChange Owner)> pairs)
+    public static IReadOnlyList<SqlRowChange> Create(IReadOnlyCollection<EntityChange> changes,
+        IReadOnlyDictionary<(EntityLink Link, EntityChange Source, EntityChange Target), (bool IsAdded, EntityChange Owner)> pairs)
     {
         SqlRowPlan plan = new();
         // The entity that owns a row comes before its parts, and a removed part before the one that takes its place.
-        foreach (SqlEntityChange change in changes.OrderBy(change => !change.Map.IsPart ? 0 : change.State == SqlEntryState.Removed ? 1 : 2))
+        foreach (EntityChange change in changes.OrderBy(change => !change.Map.IsPart ? 0 : change.State == EntityState.Removed ? 1 : 2))
         {
             plan.AddMainRow(change);
             foreach (SqlTable table in change.Map.SecondTables)
@@ -47,7 +49,7 @@ internal sealed class SqlRowPlan
             plan.AddPair(link, source, target, isAdded);
         }
 
-        foreach (SqlEntityChange change in changes)
+        foreach (EntityChange change in changes)
         {
             plan.AddPairsOfRemoved(change);
         }
@@ -69,15 +71,15 @@ internal sealed class SqlRowPlan
         return row;
     }
 
-    private SqlRowChange GetRow(SqlRowAction action, SqlTable table, SqlEntityChange change, bool isExpected = true)
+    private SqlRowChange GetRow(SqlRowAction action, SqlTable table, EntityChange change, bool isExpected = true)
         => GetRow(action, table, change.Key, table.Key.Zip(change.Map.Key, (column, slot) => (column, change.GetSent(slot))),
             change.Map.Accessor.Type.Name, isExpected);
 
-    private void AddMainRow(SqlEntityChange change)
+    private void AddMainRow(EntityChange change)
     {
-        SqlEntityMap map = change.Map;
+        EntityMap map = change.Map;
         IEnumerable<int> slots = Enumerable.Range(0, map.Slots.Count).Where(slot => map.Slots[slot].Table == map.Table && !map.Key.Contains(slot));
-        if (change.State == SqlEntryState.Removed)
+        if (change.State == EntityState.Removed)
         {
             if (change.Entry.Key is not null)
             {
@@ -95,7 +97,7 @@ internal sealed class SqlRowPlan
 
         // A part joins the row of its owner when both are new.
         change.MainRow = map.IsPart ? Keys.GetValueOrDefault((SqlRowAction.Insert, map.Table.Place, change.Key))
-            : change.State == SqlEntryState.Added ? GetRow(SqlRowAction.Insert, map.Table, change) : null;
+            : change.State == EntityState.Added ? GetRow(SqlRowAction.Insert, map.Table, change) : null;
         int[] written = [.. change.MainRow is null ? slots.Intersect(change.Written) : slots];
         if (written.Length > 0)
         {
@@ -108,25 +110,25 @@ internal sealed class SqlRowPlan
     }
 
     // A second table has a row only for an entity with a value in it.
-    private void AddSecondRow(SqlEntityChange change, SqlTable table)
+    private void AddSecondRow(EntityChange change, SqlTable table)
     {
-        SqlEntityMap map = change.Map;
+        EntityMap map = change.Map;
         int[] slots = [.. Enumerable.Range(0, map.Slots.Count).Where(slot => map.Slots[slot].Table == table)];
         int[] written = [.. slots.Intersect(change.Written)];
-        if (change.State == SqlEntryState.Removed ? change.Entry.Key is null : written.Length == 0)
+        if (change.State == EntityState.Removed ? change.Entry.Key is null : written.Length == 0)
         {
             return;
         }
 
-        bool isLoaded = change.State == SqlEntryState.Loaded;
-        bool hasValue = change.State != SqlEntryState.Removed && (isLoaded ? slots : written).Any(slot => change.Row[slot] is not null);
+        bool isLoaded = change.State == EntityState.Loaded;
+        bool hasValue = change.State != EntityState.Removed && (isLoaded ? slots : written).Any(slot => change.Row[slot] is not null);
         bool hadValue = isLoaded && slots.Any(slot => change.Entry.Row![slot] is not null);
         SqlRowAction? action = change.State switch
         {
-            SqlEntryState.Added => hasValue ? SqlRowAction.Insert : null,
+            EntityState.Added => hasValue ? SqlRowAction.Insert : null,
             _ when hasValue => hadValue ? SqlRowAction.Update : SqlRowAction.Merge,
             // Other values can be stored that an entity noted for an update does not have.
-            SqlEntryState.Updated when written.Length < slots.Length => SqlRowAction.Update,
+            EntityState.Updated when written.Length < slots.Length => SqlRowAction.Update,
             _ => SqlRowAction.Delete
         };
         if (action is { } kind)
@@ -148,22 +150,22 @@ internal sealed class SqlRowPlan
         }
     }
 
-    private void AddPair(SqlLink link, SqlEntityChange source, SqlEntityChange target, bool isAdded)
+    private void AddPair(EntityLink link, EntityChange source, EntityChange target, bool isAdded)
     {
         SqlRowChange row = GetRow(isAdded ? SqlRowAction.Insert : SqlRowAction.Delete, link.Join!, new EntityKey([.. source.Key.Parts, .. target.Key.Parts]),
             GetColumns(link, source).Concat(GetColumns(link.Inverse, target)), link.ToString(), isExpected: isAdded);
-        foreach (SqlEntityChange end in isAdded ? [source, target] : Array.Empty<SqlEntityChange>())
+        foreach (EntityChange end in isAdded ? [source, target] : Array.Empty<EntityChange>())
         {
             Keys.GetValueOrDefault((SqlRowAction.Insert, end.Map.Table.Place, end.Key))?.Precede(row);
         }
     }
 
     // The entity can have pairs that were never loaded, and a list of the other entity can have them.
-    private void AddPairsOfRemoved(SqlEntityChange change)
+    private void AddPairsOfRemoved(EntityChange change)
     {
-        if (change.State == SqlEntryState.Removed && change.Entry.Key is not null)
+        if (change.State == EntityState.Removed && change.Entry.Key is not null)
         {
-            foreach (SqlLink link in change.Map.Links.Where(link => link.Join is not null))
+            foreach (EntityLink link in change.Map.Links.Where(link => link.Join is not null))
             {
                 SqlRowChange row = new(SqlRowAction.Delete, link.Join!, GetColumns(link, change), link.ToString(), isExpected: false);
                 Rows.Add(row);
@@ -172,19 +174,19 @@ internal sealed class SqlRowPlan
         }
     }
 
-    private static IEnumerable<(string Column, object? Value)> GetColumns(SqlLink link, SqlEntityChange source)
+    private static IEnumerable<(string Column, object? Value)> GetColumns(EntityLink link, EntityChange source)
         => link.SourceColumns.Zip(link.SourceSlots, (column, slot) => (column, source.GetSent(slot)));
 
-    private void SetOrder(IReadOnlyCollection<SqlEntityChange> changes)
+    private void SetOrder(IReadOnlyCollection<EntityChange> changes)
     {
-        Dictionary<(SqlLink, EntityKey), SqlRowChange> freed = [];
+        Dictionary<(EntityLink, EntityKey), SqlRowChange> freed = [];
         var foreignKeys = changes.Where(change => change.MainRow is not null)
             .SelectMany(change => change.Map.Links.Where(link => link.IsOnSource).Select(link => (Change: change, Link: link, Slot: link.SourceSlots[0])))
-            .Where(key => key.Change.State == SqlEntryState.Removed || key.Change.Written.Contains(key.Slot)).ToArray();
+            .Where(key => key.Change.State == EntityState.Removed || key.Change.Written.Contains(key.Slot)).ToArray();
         foreach (var (change, link, slot) in foreignKeys)
         {
             // The stored value of an entity that was not loaded is only known from its property.
-            object? stored = change.State == SqlEntryState.Removed && change.Entry.Row is null ? change.Row[slot] : change.GetStored(slot);
+            object? stored = change.State == EntityState.Removed && change.Entry.Row is null ? change.Row[slot] : change.GetStored(slot);
             if (stored is not null)
             {
                 EntityKey key = new(stored);
@@ -193,7 +195,7 @@ internal sealed class SqlRowPlan
             }
         }
 
-        foreach (var (change, link, slot) in foreignKeys.Where(key => key.Change.State != SqlEntryState.Removed))
+        foreach (var (change, link, slot) in foreignKeys.Where(key => key.Change.State != EntityState.Removed))
         {
             if (change.Row[slot] is { } value)
             {

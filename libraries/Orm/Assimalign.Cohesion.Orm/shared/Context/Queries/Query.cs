@@ -7,34 +7,33 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Orm;
-using Assimalign.Cohesion.Orm.Internal;
-
-namespace Assimalign.Cohesion.Database.Sql.Orm.Internal;
+// Deviates from the repo RootNamespace rule per design decision: the ORM of each database compiles this file into its own
+// assembly, and the type keeps the namespace of the library that owns it.
+namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
 /// Collects the calls on a query until it is sent.
 /// </summary>
 /// <typeparam name="T">The type of each result.</typeparam>
-internal class SqlQuery<T> : IOrmQuery<T>
+internal class Query<T> : IOrmQuery<T>
 {
-    public SqlQuery(SqlContext context, SqlEntityMap map, IReadOnlyList<SqlQueryStep> steps)
+    public Query(UnitOfWork work, EntityMap map, IReadOnlyList<QueryStep> steps)
     {
-        Context = context;
+        Work = work;
         Map = map;
         Steps = steps;
     }
 
-    public SqlContext Context { get; }
+    public UnitOfWork Work { get; }
 
-    public SqlEntityMap Map { get; }
+    public EntityMap Map { get; }
 
-    public IReadOnlyList<SqlQueryStep> Steps { get; }
+    public IReadOnlyList<QueryStep> Steps { get; }
 
     public IOrmQuery<T> Where(Expression<Func<T, bool>> predicate)
     {
         ArgumentNullException.ThrowIfNull(predicate);
-        return Add<T>(new SqlQueryStep.Where(predicate));
+        return Add<T>(new QueryStep.Where(predicate));
     }
 
     public IOrmQuery<T> Include<TOther>(Expression<Func<T, TOther?>> relationship, Func<IOrmQuery<TOther>, IOrmQuery<TOther>>? query = null)
@@ -56,26 +55,26 @@ internal class SqlQuery<T> : IOrmQuery<T>
     public IOrmQuery<T> Skip(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        return Add<T>(new SqlQueryStep.Skip(count));
+        return Add<T>(new QueryStep.Skip(count));
     }
 
     public IOrmQuery<T> Take(int count)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        return Add<T>(new SqlQueryStep.Take(count));
+        return Add<T>(new QueryStep.Take(count));
     }
 
     public IOrmQuery<TResult> Select<TResult>(Expression<Func<T, TResult>> selector)
     {
         ArgumentNullException.ThrowIfNull(selector);
-        return Add<TResult>(new SqlQueryStep.Select(selector));
+        return Add<TResult>(new QueryStep.Select(selector));
     }
 
     public async ValueTask<List<T>> ToListAsync(CancellationToken cancellationToken = default)
-        => await Context.QueryAsync<T>(new SqlQueryPlan(Map, Steps), cancellationToken).ConfigureAwait(false);
+        => await Work.QueryAsync<T>(Map, Steps, cancellationToken).ConfigureAwait(false);
 
     public async ValueTask<T?> FirstOrDefaultAsync(CancellationToken cancellationToken = default)
-        => (await Context.QueryAsync<T>(new SqlQueryPlan(Map, [.. Steps, new SqlQueryStep.Take(1)]), cancellationToken).ConfigureAwait(false)).FirstOrDefault();
+        => (await Work.QueryAsync<T>(Map, [.. Steps, new QueryStep.Take(1)], cancellationToken).ConfigureAwait(false)).FirstOrDefault();
 
     public IAsyncEnumerable<T> AsAsyncEnumerable() => EnumerateAsync();
 
@@ -89,12 +88,12 @@ internal class SqlQuery<T> : IOrmQuery<T>
         }
     }
 
-    private SqlQuery<TResult> Add<TResult>(SqlQueryStep step) => new(Context, Map, [.. Steps, step]);
+    private Query<TResult> Add<TResult>(QueryStep step) => new(Work, Map, [.. Steps, step]);
 
     private IOrmQuery<T> AddOrder(LambdaExpression key, bool isDescending, bool isFirst)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return isFirst || Steps.Any(step => step is SqlQueryStep.OrderBy) ? Add<T>(new SqlQueryStep.OrderBy(key, isDescending, isFirst))
+        return isFirst || Steps.Any(step => step is QueryStep.OrderBy) ? Add<T>(new QueryStep.OrderBy(key, isDescending, isFirst))
             : throw new InvalidOperationException(ErrorMessages.OrderMissing);
     }
 
@@ -102,21 +101,21 @@ internal class SqlQuery<T> : IOrmQuery<T>
         where TOther : class, IOrmEntity<TOther>
     {
         ArgumentNullException.ThrowIfNull(relationship);
-        if (Steps.Any(step => step is SqlQueryStep.Select))
+        if (Steps.Any(step => step is QueryStep.Select))
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.IncludeAfterSelect, relationship.Body));
         }
 
         string? name = PropertySelector.GetName(relationship);
-        SqlLink link = Map.Links.FirstOrDefault(link => link.Index >= 0 && link.Navigation.Name == name)
+        EntityLink link = Map.Links.FirstOrDefault(link => link.Index >= 0 && link.Navigation.Name == name)
             ?? throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.IncludeNotRelationship,
                 relationship.Body, Map.Accessor.Type.Name), nameof(relationship));
-        IReadOnlyList<SqlQueryStep> steps = [];
+        IReadOnlyList<QueryStep> steps = [];
         if (query is not null)
         {
-            SqlQuery<TOther>? nested = query(new SqlQuery<TOther>(Context, link.Target, [])) as SqlQuery<TOther>;
+            Query<TOther>? nested = query(new Query<TOther>(Work, link.Target, [])) as Query<TOther>;
             if (nested is null || nested.Map != link.Target
-                || nested.Steps.Any(step => step is SqlQueryStep.Select || !link.IsCollection && step is not SqlQueryStep.Include))
+                || nested.Steps.Any(step => step is QueryStep.Select || !link.IsCollection && step is not QueryStep.Include))
             {
                 throw new ArgumentException(string.Format(CultureInfo.CurrentCulture,
                     link.IsCollection ? ErrorMessages.IncludeQueryInvalid : ErrorMessages.IncludeQueryNotNeeded, link), nameof(query));
@@ -125,6 +124,6 @@ internal class SqlQuery<T> : IOrmQuery<T>
             steps = nested.Steps;
         }
 
-        return Add<T>(new SqlQueryStep.Include(link, steps));
+        return Add<T>(new QueryStep.Include(link, steps));
     }
 }
