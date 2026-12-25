@@ -366,6 +366,9 @@ internal sealed partial class QueryTranslator
                 EnsureSameForm(left, right, binary);
                 return left.CanBeNull ? Coalesce(left, right) : left;
 
+            case ExpressionType.And or ExpressionType.Or:
+                return TranslateBits(binary.NodeType.ToString(), binary.Left, binary.Right, binary) with { IsOperation = true };
+
             default:
                 ValueMapping? result = ValueMapping.Find(binary.Type);
                 string format = binary.NodeType switch
@@ -375,8 +378,6 @@ internal sealed partial class QueryTranslator
                     ExpressionType.Multiply or ExpressionType.MultiplyChecked => "{0} * {1}",
                     ExpressionType.Modulo => "{0} % {1}",
                     ExpressionType.Divide => GetFormat(result is { Stored.IsInteger: true } ? "DivideWhole" : "Divide", 2),
-                    ExpressionType.And => GetFormat("And", 2),
-                    ExpressionType.Or => GetFormat("Or", 2),
                     _ => null
                 } ?? throw NotSupported(binary);
                 ValueNode a = TranslateNumber(binary.Left);
@@ -415,6 +416,20 @@ internal sealed partial class QueryTranslator
     {
         ValueNode value = TranslateValue(expression);
         return value.Mapping is { ToStored: null, Stored.IsNumber: true } ? value : throw NotSupported(expression);
+    }
+
+    // Only SQL has operators for bits. A ulong is a decimal there, and they do not widen the smallest integer as all others do.
+    private ValueNode TranslateBits(string name, Expression left, Expression right, Expression whole)
+    {
+        ValueNode a = TranslateValue(left);
+        ValueNode b = TranslateValue(right, a.Mapping);
+        return Call(name, whole, a.Mapping, Widen(a, left), Widen(b, right));
+
+        ValueNode Widen(ValueNode number, Expression expression)
+            => number.Mapping is not { ToStored: null, Stored.IsInteger: true } || HasCode(number.Mapping.Type, TypeCode.UInt64) ? throw NotSupported(whole)
+                : ExpressionFinder.Contains(expression, part => HasCode(part.Type, TypeCode.SByte)) ? Call("Widen", whole, number.Mapping, number) : number;
+
+        static bool HasCode(Type type, TypeCode code) => Type.GetTypeCode(Nullable.GetUnderlyingType(type) ?? type) == code;
     }
 
     // C# leaves out the right side when the left one decides, and a variable there may be null then.

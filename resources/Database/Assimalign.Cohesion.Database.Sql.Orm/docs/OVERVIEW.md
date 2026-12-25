@@ -71,7 +71,7 @@ These parts of C# work in a `Where`, an `OrderBy` and for the values in a `Selec
 | What | Which |
 | --- | --- |
 | Comparisons and logic | `==`, `!=`, `<`, `<=`, `>`, `>=`, `Equals`, `CompareTo`, `&&`, <code>&#124;&#124;</code>, `!`, `? :`, `??` |
-| Numbers | `+`, `-`, `*`, `/`, `%`, `Math.Abs`, `Floor`, `Ceiling`, `Min`, `Max`, and `Round` with `MidpointRounding.AwayFromZero` |
+| Numbers | `+`, `-`, `*`, `/`, `%`, `&` and <code>&#124;</code> (not for a `ulong`), `Math.Abs`, `Floor`, `Ceiling`, `Min`, `Max`, and `Round` with `MidpointRounding.AwayFromZero` |
 | Texts | `+`, interpolation, `Length`, `Contains`, `StartsWith`, `EndsWith`, `IndexOf`, `Substring`, `Replace`, `Trim`, `TrimStart`, `TrimEnd`, `ToLower`, `ToUpper`, `IsNullOrEmpty`, `IsNullOrWhiteSpace`, `StringComparison.Ordinal` and `OrdinalIgnoreCase` |
 | Dates and times | `Year`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `Date`, `DayOfWeek`, `DayOfYear` |
 | Enums | `==`, `HasFlag`, `&`, and `<` or `>` when the number is stored |

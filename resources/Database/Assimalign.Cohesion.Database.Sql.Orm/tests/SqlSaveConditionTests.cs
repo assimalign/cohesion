@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -28,5 +29,23 @@ public sealed class SqlSaveConditionTests : SaveListConditionTests<SaveFixture>
 
         found!.Name.ShouldBe("Edsger");
         (await shop.Customers.Where(c => c.Id == new CustomerId(7)).Select(c => c.Orders!.Average(o => o.Id)).ToListAsync()).ShouldBe([average]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Values: Should combine the bits of whole numbers as C# does")]
+    public async Task Where_BitsOfWholeNumbers_FindsWhatCSharpFinds()
+    {
+        await CompareAsync([SampleData.Create(1), SampleData.CreateSmallest(2), SampleData.CreateLargest(3), SampleData.CreateSpace(4)],
+            s => (s.SByte & 4) != 0, s => (s.SByte | 1) == s.SByte, s => (s.Byte & s.SByte) == 0, s => ((s.SByte + s.UInt32) & 1) == 1, s => (s.Int64 & 1) == 0,
+            s => (s.Maybe & 1) == 0, s => ((Small)s.SByte).HasFlag(Small.Two), s => (s.Flags & Permissions.Read) == Permissions.Read);
+        await using IOrmContext context = Data.CreateSamples();
+
+        NotSupportedException error = await Should.ThrowAsync<NotSupportedException>(async () => await context.Query<SampleEntity>().Where(s => (s.UInt64 & 1) == 1).ToListAsync());
+
+        error.Message.ShouldStartWith("SQL cannot evaluate (entity.UInt64 & 1).");
+    }
+
+    private enum Small : sbyte
+    {
+        Two = 2
     }
 }

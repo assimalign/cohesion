@@ -45,10 +45,8 @@ internal sealed partial class QueryTranslator
                 return Coalesce(optional, ToValue(new ConstantNode(Evaluate(Expression.Default(call.Type)), call.Type), optional.Mapping, call));
 
             case "HasFlag":
-                ValueNode flags = TranslateValue(operands[0]);
-                ValueNode flag = TranslateValue(operands[1], flags.Mapping);
-                return flags.Mapping.Stored.IsInteger && Format("HasFlag", flags.Operand, flag.Operand) is { } condition
-                    ? Condition(condition, flags.CanBeNull || flag.CanBeNull) : throw NotSupported(call);
+                ValueNode flags = TranslateBits("HasFlag", operands[0], operands[1], call);
+                return Condition(flags.Text, flags.CanBeNull);
         }
 
         return owner == typeof(string) ? TranslateText(call, operands, ignoresCase)

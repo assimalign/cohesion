@@ -27,6 +27,7 @@ internal sealed partial class QueryTranslator
         "And" => "{0} & {1}",
         "Or" => "{0} | {1}",
         "HasFlag" => "({0} & {1}) = {1}",
+        "Widen" => "CAST({0} AS BIGINT)",
         "ToDecimal" => "CAST({0} AS DECIMAL)",
         "ToDouble" => "CAST({0} AS DOUBLE PRECISION)",
         "ToSingle" => "CAST({0} AS REAL)",
