@@ -2067,13 +2067,21 @@ Structured diagnostics keep their code outside the message. Compiler diagnostic 
 standard .NET argument guards retain their own contracts.
 
 
-## Reusable conflict throw member (#1470)
+## Write conflicts (#1470)
 
-Catalog conflict callers use the internal static extension member
-`DatabaseTransactionAbortedException.ThrowBlobConflict()`. The root Database assembly owns the
-exception; Blob retains its existing resource and failure translation. This placement preserves
-exception identity and text, with no public API, diagnostic code, wire, storage-format, event or
-counter change. Existing snapshot-conflict and transaction-failure tests cover the behavior.
+A write that finds a change another transaction committed after the write's own snapshot is refused
+with `DatabaseTransactionAbortedException` and `CB04002`. The message names what changed, so a
+caller that retries knows what it competes for:
+
+| Changed after the snapshot | Refused with `CB04002` |
+| --- | --- |
+| A blob | Writing or deleting that blob |
+| The container: created, dropped or given another owner | Writing or deleting a blob in it, creating it, dropping it |
+| Any blob of the container | Dropping the container |
+| Any container of the database | The declaration of the builder's containers |
+
+The four throws are internal static extension members of the exception, whose defining assembly is
+Database. Blob owns the messages and the failure conditions.
 
 
 ## Shared validation message completion (#1470)
@@ -2122,7 +2130,7 @@ retains the original abort cause.
 | `CB01002` | Blob does not exist, including the wire download metadata check |
 | `CB03001` | Container already exists |
 | `CB03002` | Blob already exists and overwrite is disabled |
-| `CB04002` | Catalog changed since the transaction snapshot; DatabaseTransactionAbortedException |
+| `CB04002` | Write conflict: the message names the blob, the container, its blobs or the database's containers ([Write conflicts](#write-conflicts-1470)); DatabaseTransactionAbortedException |
 | `CB09001` | Container handle no longer identifies the snapshot-visible container |
 | `CB09002` | The engine refuses server start because it is disposed or failed as a whole |
 | `CK04001` | Unsupported transaction isolation |

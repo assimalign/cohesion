@@ -276,15 +276,13 @@ Structured diagnostics keep their code outside the message. Compiler diagnostic 
 standard .NET argument guards retain their own contracts.
 
 
-## Reusable conflict throw member (#1470)
+## Write conflicts (#1470)
 
-The model-specific snapshot-conflict throw is an internal static extension member of
-`DatabaseTransactionAbortedException`, whose defining assembly is Database. Documents owns the
-resource and the failure condition; a separate public exception/helper is unnecessary.
-`ThrowDocumentConflict()` preserves the exception type, existing message and diagnostic
-translation. Database/collection/executor callers share this member. There is no public API,
-SQLSTATE, wire, storage-format, event or counter change. Local validation predicates remain
-with the objects whose validity they check.
+A write that finds a change another transaction committed after the write's own snapshot is refused
+with `DatabaseTransactionAbortedException` and `CD04102`. The message names what changed: the
+document, the collection, its indexes or its documents. Run the transaction again, after a rollback
+when it is explicit: the new attempt reads the new state.
+[DESIGN.md](DESIGN.md#write-conflicts-1470) lists which change refuses which write.
 
 
 ## Shared validation message completion (#1470)

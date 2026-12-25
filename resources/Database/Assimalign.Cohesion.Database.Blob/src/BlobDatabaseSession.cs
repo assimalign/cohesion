@@ -167,7 +167,7 @@ public sealed class BlobDatabaseSession : DatabaseSession
     /// holds it, or its transaction refuses operations (<c>CB04001</c>).
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CB06002</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">The blob catalog changed since the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">Another transaction created, dropped or changed the container after the transaction's snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit operation's commit record could not be confirmed durable.</exception>
     public ValueTask<BlobContainer> CreateContainerAsync(string name, CancellationToken cancellationToken = default)
         => _database.CreateContainerAsync(name, this, cancellationToken);

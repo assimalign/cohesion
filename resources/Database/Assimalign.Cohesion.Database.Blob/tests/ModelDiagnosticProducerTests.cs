@@ -130,7 +130,7 @@ public sealed class ModelDiagnosticProducerTests
         var error = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () =>
             await container.OpenWriteAsync("one", cancellationToken: CancellationToken.None));
         error.ShouldBeOfType<DatabaseTransactionAbortedException>();
-        Diagnostic(error, "CB04002", "The blob catalog changed since this transaction's snapshot. Retry the transaction.");
+        Diagnostic(error, "CB04002", "Container 'items' changed after this transaction's snapshot: another transaction created, dropped or changed it. Retry the transaction.");
     }
 
     [Fact(DisplayName = "Cohesion Test [Blob] - Diagnostics: server start refusals retain engine state and identity")]

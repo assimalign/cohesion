@@ -4425,15 +4425,23 @@ Structured diagnostics keep their code outside the message. Compiler diagnostic 
 standard .NET argument guards retain their own contracts.
 
 
-## Reusable conflict throw member (#1470)
+## Write conflicts (#1470)
 
-The model-specific snapshot-conflict throw is an internal static extension member of
-`DatabaseTransactionAbortedException`, whose defining assembly is Database. Documents owns the
-resource and the failure condition; a separate public exception/helper is unnecessary.
-`ThrowDocumentConflict()` preserves the exception type, existing message and diagnostic
-translation. Database/collection/executor callers share this member. There is no public API,
-SQLSTATE, wire, storage-format, event or counter change. Local validation predicates remain
-with the objects whose validity they check.
+A write that finds a change another transaction committed after the write's own snapshot is refused
+with `DatabaseTransactionAbortedException` and `CD04102`. The message names what changed, so a
+caller that retries knows what it competes for:
+
+| Changed after the snapshot | Refused with `CD04102` |
+| --- | --- |
+| A document | Every write of that document, by an API call or a statement |
+| The collection: created, dropped or given another owner | Every write into it, CREATE and DROP COLLECTION, CREATE and DROP INDEX |
+| An index of the collection: created or dropped | Every write into the collection, DROP COLLECTION, CREATE and DROP INDEX |
+| Any document of the collection | DROP COLLECTION, CREATE and DROP INDEX |
+
+The four throws are internal static extension members of the exception, whose defining assembly is
+Database. Documents owns the messages and the failure conditions; a separate public
+exception/helper is unnecessary. The database, the collection and the plan executor share the
+members. Local validation predicates remain with the objects whose validity they check.
 
 
 ## Shared validation message completion (#1470)
@@ -4474,7 +4482,7 @@ retains the original abort cause.
 | --- | --- |
 | `CD01002` | Absent collection, including direct GetCollectionAsync |
 | `CD01009` | Duplicate wire parameter names; the existing normalized-key collision identity |
-| `CD04102` | Catalog changed since the transaction snapshot; DatabaseTransactionAbortedException |
+| `CD04102` | Write conflict: the message names the document, the collection, its indexes or its documents ([Write conflicts](#write-conflicts-1470)); DatabaseTransactionAbortedException |
 | `CD04103` | Expected document version does not match |
 | `CD05016` | Document result exceeds the committed frame or bounded JSON scratch limit |
 | `CD07001` | Collection and session are not bound to the same database and session |

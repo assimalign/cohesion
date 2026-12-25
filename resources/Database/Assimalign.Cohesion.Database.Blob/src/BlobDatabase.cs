@@ -318,7 +318,7 @@ public sealed class BlobDatabase : DatabaseInstance
             var previous = Catalog.FindContainer(name, operation.Context.Snapshot);
             if (previous != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
             {
-                DatabaseTransactionAbortedException.ThrowBlobConflict();
+                DatabaseTransactionAbortedException.ThrowContainerChanged(name);
             }
 
             if (previous is not null)
@@ -370,7 +370,7 @@ public sealed class BlobDatabase : DatabaseInstance
             var existing = Catalog.GetContainers(context.Snapshot);
             if (!existing.SequenceEqual(Catalog.GetContainers(LatestSnapshot(context))))
             {
-                DatabaseTransactionAbortedException.ThrowBlobConflict();
+                DatabaseTransactionAbortedException.ThrowContainersChanged(Name);
             }
 
             var remaining = new HashSet<string>(declared, StringComparer.Ordinal);
@@ -413,7 +413,7 @@ public sealed class BlobDatabase : DatabaseInstance
             var container = RequireContainer(name, operation.Context.Snapshot);
             if (container != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
             {
-                DatabaseTransactionAbortedException.ThrowBlobConflict();
+                DatabaseTransactionAbortedException.ThrowContainerChanged(name);
             }
             // Builder provisioning owns schema containers. Session operations may drop ad hoc containers.
             if (container.Owner == DatabaseObjectOwner.Schema)
@@ -424,7 +424,7 @@ public sealed class BlobDatabase : DatabaseInstance
             var visible = Catalog.GetBlobs(container.Id, null, operation.Context.Snapshot);
             if (!visible.SequenceEqual(Catalog.GetBlobs(container.Id, null, LatestSnapshot(operation.Context))))
             {
-                DatabaseTransactionAbortedException.ThrowBlobConflict();
+                DatabaseTransactionAbortedException.ThrowBlobsChanged(name);
             }
 
             foreach (var blob in visible)

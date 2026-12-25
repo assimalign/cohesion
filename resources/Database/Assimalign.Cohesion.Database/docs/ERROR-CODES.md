@@ -761,7 +761,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CS06061 | Sequence catalog definition, reservation or ownership is malformed | XX001 |
 | CS07001 | A full COPY window waited 30 seconds without delivery progress | — |
 | CS07002 | A COPY acknowledgment is malformed, decreases, exceeds the frames sent or arrives out of order | — |
-| CD04102 | Catalog snapshot conflict | — |
+| CD04102 | Write conflict with a change committed after the snapshot; the message names the document, the collection, its indexes or its documents | — |
 | CD04103 | Expected document version differs | — |
 | CD04104 | No explicit document transaction is open for COMMIT or ROLLBACK (#1725) | — |
 | CD04105 | OQL collection/index DDL inside an explicit transaction (#1725) | — |
@@ -779,7 +779,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CB01002 | Blob is absent | — |
 | CB03001 | Container already exists | — |
 | CB03002 | Blob exists while overwrite is disabled | — |
-| CB04002 | Catalog snapshot conflict | — |
+| CB04002 | Write conflict with a change committed after the snapshot; the message names the blob, the container, its blobs or the database's containers | — |
 | CB09001 | Container handle is stale | — |
 | CB09002 | Engine cannot start the requested server | — |
 | CV05001 | Put execution produced no outcome row | — |

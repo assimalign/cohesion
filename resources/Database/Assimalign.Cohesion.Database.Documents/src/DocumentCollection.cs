@@ -212,7 +212,7 @@ public sealed class DocumentCollection
 
     private void EnsureCurrent(TransactionContext context, DocumentId id, DocumentCatalogEntry? previous, DocumentVersion? expectedVersion)
     {
-        if (previous != _database.Catalog.FindDocument(_collection.Id, id.Value, _database.LatestSnapshot(context))) { DatabaseTransactionAbortedException.ThrowDocumentConflict(); }
+        if (previous != _database.Catalog.FindDocument(_collection.Id, id.Value, _database.LatestSnapshot(context))) { DatabaseTransactionAbortedException.ThrowDocumentConflict(Name, id); }
         if (expectedVersion is not null && previous?.Version != expectedVersion.Value.Value)
         {
             throw DatabaseException.CreateDocumentsFailure("CD04103", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CollectionEnsureCurrentDatabase, id, expectedVersion));
@@ -223,10 +223,11 @@ public sealed class DocumentCollection
     {
         var current = _database.Catalog.FindCollection(Name, context.Snapshot);
         if (current?.Id != _collection.Id) { throw DatabaseException.CreateDocumentsFailure("CD09001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CollectionEnsureCollectionDatabase, Name)); }
-        if (writing && (current != _database.Catalog.FindCollection(Name, _database.LatestSnapshot(context)) ||
-            !_database.Catalog.GetIndexes(_collection.Id, context.Snapshot).SequenceEqual(_database.Catalog.GetIndexes(_collection.Id, _database.LatestSnapshot(context)))))
+        if (!writing) { return; }
+        if (current != _database.Catalog.FindCollection(Name, _database.LatestSnapshot(context))) { DatabaseTransactionAbortedException.ThrowCollectionChanged(Name); }
+        if (!_database.Catalog.GetIndexes(_collection.Id, context.Snapshot).SequenceEqual(_database.Catalog.GetIndexes(_collection.Id, _database.LatestSnapshot(context))))
         {
-            DatabaseTransactionAbortedException.ThrowDocumentConflict();
+            DatabaseTransactionAbortedException.ThrowIndexesChanged(Name);
         }
     }
 
