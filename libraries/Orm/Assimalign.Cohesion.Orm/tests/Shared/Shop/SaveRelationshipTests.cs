@@ -143,6 +143,31 @@ public abstract class SaveRelationshipTests<TData> : SaveTestBase<TData> where T
         (await shop.Lines.FindAsync([10, 1])).ShouldBeNull();
     }
 
+    [Theory(DisplayName = "Cohesion Test [Orm] - Save: Should not save a new entity that only a removed one leads to")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveChangesAsync_NewEntityOfRemovedOne_DoesNotStoreIt(bool isTakenAway)
+    {
+        await using IOrmContext shop = Data.CreateShop();
+        OrderEntity order = (await shop.Orders.Where(o => o.Id == 10).Include(o => o.Lines).FirstOrDefaultAsync())!;
+        OrderLineEntity line = order.Lines!.Single(l => l.Number == 1);
+        line.Product = new ProductEntity { Sku = "INK", Name = "Ink" };
+        if (isTakenAway)
+        {
+            order.Lines!.Remove(line);
+        }
+        else
+        {
+            shop.Lines.Remove(line);
+        }
+
+        (await shop.SaveChangesAsync()).ShouldBe(1);
+
+        (await ReadLinesAsync(10)).ShouldBe(["2 3 PEN"]);
+        await using IOrmContext other = Data.CreateShop();
+        (await other.Products.FindAsync(["INK"])).ShouldBeNull();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Save: Should add and remove pairs of a many-to-many relationship from both sides")]
     public async Task SaveChangesAsync_ChangedPairs_StoresThem()
     {

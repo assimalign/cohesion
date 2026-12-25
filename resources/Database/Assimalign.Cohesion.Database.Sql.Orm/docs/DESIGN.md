@@ -285,6 +285,8 @@ that name different entities are refused.
 - **What leaves a relationship** loses its foreign key. If that is part of its key, as with the lines of an order, the
   entity is removed. If it is required, the save is refused. Entity Framework 6 had this rule. Entity Framework Core
   removes the entity in both cases, and nothing in the code says so.
+- **A removed entity adds nothing.** A new product that only a removed line refers to is not stored, whether the line left
+  its order or `Remove` named it.
 - **A list that was not loaded cannot be compared.** A changed many-to-many list of an entity from `Update` is refused,
   because the save would not know which rows to delete.
 
