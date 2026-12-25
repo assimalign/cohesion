@@ -122,6 +122,13 @@ internal sealed partial class EntityMap
     public partial IReadOnlyList<object?> GetSentKey(EntityKey key);
 
     /// <summary>
+    /// Takes a key of this class from the value of a foreign key.
+    /// </summary>
+    /// <param name="reference">The value, which can itself be a key with several parts when it is the only part here.</param>
+    /// <returns>The key that it leads to.</returns>
+    public EntityKey ReadReference(object reference) => Key.Count > 1 ? (EntityKey)reference : new EntityKey(reference);
+
+    /// <summary>
     /// Gets the map for an object, which can have a derived class.
     /// </summary>
     /// <param name="entity">The entity.</param>

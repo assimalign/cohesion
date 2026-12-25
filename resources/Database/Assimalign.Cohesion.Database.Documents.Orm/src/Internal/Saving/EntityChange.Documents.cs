@@ -17,9 +17,11 @@ internal sealed partial class EntityChange
     /// <summary>
     /// Reads the keys from the property for a many-to-many relationship.
     /// </summary>
+    /// <param name="link">The relationship.</param>
     /// <param name="value">The stored value of the property.</param>
     /// <returns>The keys of the related entities.</returns>
-    public static IReadOnlyList<EntityKey> GetKeys(object? value) => value is Array items ? [.. items.OfType<object>().Select(EntityKey.FromReference)] : [];
+    public static IReadOnlyList<EntityKey> GetKeys(EntityLink link, object? value)
+        => value is Array items ? [.. items.OfType<object>().Select(link.Target.ReadReference)] : [];
 
     /// <summary>
     /// Gets a value of the document as the client sends it.
@@ -49,12 +51,13 @@ internal sealed partial class EntityChange
     /// <summary>
     /// Changes the keys in the property for a many-to-many relationship.
     /// </summary>
-    /// <param name="slot">The index of the property.</param>
+    /// <param name="link">The relationship, for which this document has the ids.</param>
     /// <param name="added">The keys that come to it.</param>
     /// <param name="dropped">The keys that leave it.</param>
-    public void SetKeys(int slot, IEnumerable<EntityKey> added, IEnumerable<EntityKey> dropped)
+    public void SetKeys(EntityLink link, IEnumerable<EntityKey> added, IEnumerable<EntityKey> dropped)
     {
-        IReadOnlyList<EntityKey> current = GetKeys(Row[slot]);
+        int slot = link.FieldSlot;
+        IReadOnlyList<EntityKey> current = GetKeys(link, Row[slot]);
         EntityKey[] next = [.. current.Where(key => !dropped.Contains(key)), .. added.Except(current)];
         if (!next.SequenceEqual(current))
         {

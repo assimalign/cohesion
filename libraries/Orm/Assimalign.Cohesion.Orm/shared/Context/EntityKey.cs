@@ -45,13 +45,6 @@ internal readonly struct EntityKey : IEquatable<EntityKey>
         return new EntityKey(parts);
     }
 
-    /// <summary>
-    /// Takes a key from the value of a foreign key.
-    /// </summary>
-    /// <param name="reference">The value.</param>
-    /// <returns>The key that it leads to.</returns>
-    public static EntityKey FromReference(object reference) => reference is EntityKey key ? key : new EntityKey(reference);
-
     public bool Equals(EntityKey other) => StructuralComparisons.StructuralEqualityComparer.Equals(Parts, other.Parts);
 
     public override bool Equals(object? obj) => obj is EntityKey other && Equals(other);

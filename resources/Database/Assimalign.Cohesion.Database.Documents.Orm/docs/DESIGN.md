@@ -69,7 +69,8 @@ document holds its field once, whatever `HasName` calls it. `HasField` with the 
 property makes that one the reference. In a one-to-one relationship it takes the class whose document has the field.
 
 The keys of a many-to-many relationship are never found by name. `HasField` names the stored list that has them. It
-needs elements of the type of the key, or of the type that key is stored as.
+needs elements of the type of the key, or of the type that key is stored as. No property can be the reference to an
+entity whose key has several values.
 
 ### Several classes in one collection need a discriminator
 
@@ -102,8 +103,8 @@ own](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#every-clas
 - Two values of one collection with the same field name, and a key with one field twice. Case counts.
 - Two relationships of one entity that would use the same field. The message asks for `HasField`.
 - A stored value in the field of a reference that cannot hold the key: it has another type, it is a list of another
-  type, it is inside a value object, or it is itself the key that the reference leads to. A property that is named after
-  the relationship is refused for its type also when `HasName` gave it another field.
+  type, it is inside a value object, the key has several values, or it is itself the key that the reference leads to. A
+  property that is named after the relationship is refused for its type also when `HasName` gave it another field.
 - `HasField` without a class in a one-to-one relationship between two classes, and with a class that cannot have the
   field.
 - A field that is also an object, such as `HasField("info")` beside a value object `Info`.
