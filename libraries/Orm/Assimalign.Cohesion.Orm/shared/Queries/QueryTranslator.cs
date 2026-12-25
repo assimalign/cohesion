@@ -221,6 +221,7 @@ internal sealed partial class QueryTranslator
             EntityNode { Source: var source } => GetMember(source, name, member),
             ValueObjectNode part => GetMember(part.Source, $"{part.Path}.{name}", member),
             CollectionNode collection when name == "Count" => Aggregate(collection, name, null, member),
+            ConstantNode known => Continue(known, member, member.Expression, member.Update),
             ValueNode value => TranslateProperty(value, name, member),
             _ => throw NotSupported(member)
         };
@@ -241,6 +242,10 @@ internal sealed partial class QueryTranslator
 
         return map.GetValues(path).Any() ? new ValueObjectNode(source, path) : throw NotSupported(member);
     }
+
+    // The model can decide a choice, such as one that asks for a required reference. Then C# evaluates the rest as well.
+    private static ConstantNode Continue(ConstantNode known, Expression whole, Expression operand, Func<Expression, Expression> update)
+        => new(known.Value is { } value ? Evaluate(update(Expression.Constant(value, operand.Type))) : null, whole.Type);
 
     private QueryNode TranslateUnary(UnaryExpression unary)
     {
@@ -266,6 +271,11 @@ internal sealed partial class QueryTranslator
 
     private static QueryNode ConvertTo(QueryNode node, UnaryExpression conversion)
     {
+        if (node is ConstantNode known)
+        {
+            return Continue(known, conversion, conversion.Operand, conversion.Update);
+        }
+
         Type type = Nullable.GetUnderlyingType(conversion.Type) ?? conversion.Type;
         if (node is not ValueNode value)
         {

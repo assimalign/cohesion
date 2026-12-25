@@ -85,6 +85,11 @@ internal sealed class QueryProjection
             case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } conversion:
                 return ConvertTo(conversion, type);
 
+            // The test of number ?? 1.5, which is a choice here, can have such a conversion as well. An entity as its base class has none.
+            case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual, Left: UnaryExpression { NodeType: ExpressionType.Convert } converted, Right: ConstantExpression { Value: null } } comparison
+                when converted.Method is not null || converted.Type.IsValueType:
+                return Expression.MakeBinary(comparison.NodeType, Translate(converted, typeof(object)), Expression.Constant(null));
+
             // C# can write every value as a text, and in any format.
             case BinaryExpression { NodeType: ExpressionType.Add } text when text.Type == typeof(string):
                 return text.Update(Translate(text.Left), text.Conversion, Translate(text.Right));

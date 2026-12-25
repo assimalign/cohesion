@@ -73,6 +73,31 @@ public abstract class ShopSelectTests
         _shop.Statements[1].ShouldNotContain("Note", Case.Insensitive);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Orm] - Select: Should return what C# returns, whether a variable decides a choice or the entity")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Select_VariableInAChoice_ReturnsWhatCSharpReturns(bool isKnown)
+    {
+        OrderStatus? status = isKnown ? OrderStatus.Paid : null;
+        CustomerLevel? level = isKnown ? CustomerLevel.Gold : null;
+        DateTime? day = isKnown ? new(2026, 2, 1) : null;
+        int? number = isKnown ? 3 : null;
+
+        await CompareOrdersAsync(o => (int)(isKnown ? status : o.Status)!.Value, o => (day ?? o.PlacedAt).Day);
+        await CompareOrdersAsync(o => (double)(isKnown ? 3 : o.Id) / (isKnown ? 2 : 4));
+        await CompareCustomersAsync(c => level.GetValueOrDefault(c.Level));
+        await CompareCustomersAsync(c => number ?? c.Orders!.Sum(o => o.Total));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should return what C# returns when the value for null has another type")]
+    public async Task Select_ValueOfAnotherTypeForNull_ReturnsWhatCSharpReturns()
+    {
+        await CompareCustomersAsync(c => c.Orders!.Max(o => (int?)o.Id) ?? 1.5m, c => (c.Orders!.Max(o => (int?)o.Id) ?? 1.5m) + 1);
+        await CompareCustomersAsync(c => c.Orders!.Max(o => (int?)o.Id) ?? 1.5, c => (int?)c.Orders!.Max(o => (decimal?)o.Total) ?? 1.5);
+        await CompareCustomersAsync(c => c.Orders!.Max(o => (int?)o.Id).GetValueOrDefault(c.Id.Value));
+        await CompareCustomersAsync(c => (int?)c.Orders!.Max(o => (decimal?)o.Total) != null, c => (int?)c.Orders!.Max(o => (decimal?)o.Total) == null);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Orm] - Select: Should convert the values as C# does, also when the database has no such conversion")]
     [InlineData(true)]
     [InlineData(false)]

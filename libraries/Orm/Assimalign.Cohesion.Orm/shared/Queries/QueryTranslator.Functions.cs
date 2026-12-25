@@ -37,11 +37,9 @@ internal sealed partial class QueryTranslator
             case "ToString" when operands.Length == 1:
                 return Print(operands[0], call);
 
-            case "GetValueOrDefault":
+            case "GetValueOrDefault" when operands.Length == 1:
                 ValueNode optional = TranslateValue(operands[0]);
-                ValueNode otherwise = operands.Length > 1 ? TranslateValue(operands[1], optional.Mapping)
-                    : ToValue(new ConstantNode(Evaluate(Expression.Default(call.Type)), call.Type), optional.Mapping, call);
-                return Coalesce(optional, otherwise);
+                return Coalesce(optional, ToValue(new ConstantNode(Evaluate(Expression.Default(call.Type)), call.Type), optional.Mapping, call));
 
             case "HasFlag":
                 ValueNode flags = TranslateValue(operands[0]);

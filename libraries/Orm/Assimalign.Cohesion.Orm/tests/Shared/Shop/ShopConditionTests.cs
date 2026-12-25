@@ -208,6 +208,75 @@ public abstract class ShopConditionTests
             c => c.Id.Value * 1.5 > 4.6,
             c => c.Id.Value * 1.5m > 4.6m);
 
+    [Theory(DisplayName = "Cohesion Test [Orm] - Condition: Should find what C# finds, whether a variable decides a choice or the entity")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Where_VariableInAChoice_FindsWhatCSharpFinds(bool isKnown)
+    {
+        OrderStatus? status = isKnown ? OrderStatus.Paid : null;
+        CustomerLevel? level = isKnown ? CustomerLevel.Gold : null;
+        DateTime? day = isKnown ? _day : null;
+        string? name = isKnown ? "Ada" : null;
+        EmailAddress? email = isKnown ? (EmailAddress?)"ada@example.org" : null;
+        int? number = isKnown ? 3 : null;
+
+        await _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
+            o => o.Status == (status ?? o.Status),
+            o => (status ?? o.Status) == OrderStatus.Paid,
+            o => (isKnown ? OrderStatus.Shipped : o.Status) > OrderStatus.Open,
+            o => (day ?? o.PlacedAt).Day == 1,
+            o => o.Total > (number ?? 5.5m),
+            o => o.Total >= (number ?? o.Total),
+            o => (number ?? (long)o.Id) < 12);
+        await _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
+            c => (name ?? c.Name).Length == 3,
+            c => (email ?? c.Email) == "ada@example.org",
+            c => level.GetValueOrDefault(c.Level) == CustomerLevel.Gold,
+            c => c.Level == level.GetValueOrDefault(c.Level),
+            c => (isKnown || c.Id.Value > 2 ? "Ada" : c.Name).Length == 3,
+            c => (c.Id.Value > 2 || isKnown ? "Ada" : c.Name).Length == 3,
+            c => (c.Id.Value > 2 && !isKnown ? c.Name : "Ada").Length == 3,
+            c => (double)(number ?? c.Id.Value) / (isKnown ? 2 : 4) > 1.2);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should find what C# finds when the value for null has another type")]
+    public Task Where_ValueOfAnotherTypeForNull_FindsWhatCSharpFinds()
+        => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
+            c => (c.Orders!.Max(o => (int?)o.Id) ?? 11.5m) > 11,
+            c => (c.Orders!.Max(o => (int?)o.Id) ?? 11.5) > 11,
+            c => (c.Orders!.Max(o => (int?)o.Id) ?? 11L) > 11,
+            c => c.Orders!.Max(o => (int?)o.Id).GetValueOrDefault(c.Id.Value) < 12);
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should find what C# finds when the model decides a choice")]
+    public Task Where_RequiredReferenceInAChoice_FindsWhatCSharpFinds()
+        => _shop.CompareAsync(shop => shop.Lines.OrderBy(l => l.Order!.Id).ThenBy(l => l.Number), _shop.Lines,
+            l => (l.Order != null ? OrderStatus.Paid : OrderStatus.Open) == OrderStatus.Paid,
+            l => (l.Order != null ? "Ada" : l.ProductSku).Length == 3,
+            l => (double)(l.Order != null ? 3 : l.Quantity) / (l.Order != null ? 2 : l.Number) > 1.2);
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should not need the part of a choice that a variable excludes")]
+    public async Task Where_PartExcludedByAVariable_FindsWhatCSharpFinds()
+    {
+        // No database rounds a half to the even number, and not every one can use the product in the list of a list.
+        await _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
+            o => _two > 1 || Math.Round(o.Total) == 8,
+            o => Math.Round(o.Total) == 8 || _two > 1,
+            o => (_two > 1 ? o.Total : Math.Round(o.Total)) == 5);
+        await _shop.CompareAsync(shop => shop.Products.OrderBy(p => p.Sku), _shop.Products,
+            p => p.Topics!.Any(t => t.Products!.Any(q => (_two > 1 ? q.Sku : p.Sku) == "MUG")));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should decide with the operators of a type that has its own")]
+    public Task Where_VariablesWithTheirOwnOperators_FindsWhatCSharpFinds()
+    {
+        Switch on = new(true);
+        Switch off = new(false);
+
+        return _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
+            o => on && off ? o.Id > 12 : o.Id > 20,
+            o => on || off ? o.Id > 12 : o.Id > 20);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should compare the number of an enum, and decimals as C# does")]
     public Task Where_EnumNumberAndDecimal_FindsWhatCSharpFinds()
         => _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
@@ -354,6 +423,7 @@ public abstract class ShopConditionTests
             (c => c.Profile!.Age == _nothing, "Grace,  alan "),
             (c => c.Profile!.Age.GetValueOrDefault() == 0, "Grace,  alan , ALAN"),
             (c => (c.Profile!.Age ?? -1) == -1, "Grace,  alan "),
+            (c => (c.Profile!.Age ?? -1.5m) == -1.5m, "Grace,  alan "),
             (c => c.Email == _none, "Linus"),
             (c => (string?)c.Email != "ada@example.org", "Grace, Linus,  alan , ALAN"),
             (c => _mixed.Contains((string?)c.Email), "Ada, Linus"),
@@ -400,5 +470,16 @@ public abstract class ShopConditionTests
             error.Message.ShouldStartWith($"{_language} cannot evaluate {message}");
             _shop.Statements.ShouldBeEmpty();
         }
+    }
+
+    private readonly record struct Switch(bool IsOn)
+    {
+        public static Switch operator &(Switch a, Switch b) => new(a.IsOn && b.IsOn);
+
+        public static Switch operator |(Switch a, Switch b) => new(a.IsOn || b.IsOn);
+
+        public static bool operator true(Switch value) => value.IsOn;
+
+        public static bool operator false(Switch value) => !value.IsOn;
     }
 }

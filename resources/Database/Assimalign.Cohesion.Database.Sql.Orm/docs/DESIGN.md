@@ -246,6 +246,10 @@ some of the conversions of C#. So `(int)o.Total` works in a `Select`, and is ref
 What does not use the entity is evaluated before, and its result is sent as a parameter. No value ever becomes part of
 the text of a statement.
 
+A variable can also decide a choice, as in the optional filter `o.Status == (status ?? o.Status)`. Then only the part
+that C# takes is translated. With a status, the query compares with this status, and SQL does not have to be able to
+evaluate the other part.
+
 ### A condition finds what it would find in a list
 
 The tests evaluate each condition in SQL and in C#, and compare the entities that both find.
