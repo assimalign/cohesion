@@ -309,15 +309,16 @@ Measured on 2026-12-24 with NativeAOT and the engine in the same process, so wit
 
 | Work | With the client | With a context |
 | --- | --- | --- |
-| Find a row by its key | 0.07 ms | 0.12 ms |
-| Insert a row | 0.06 ms | 0.12 ms |
-| A page of 20 out of 3,000, with three conditions, a join and an order | 8.6 ms | 9.2 ms |
-| Read 1,000 rows | 4.5 ms | 6.0 ms |
-| Read 10,000 rows of three tables | 33 ms in three queries | 96 ms in one |
+| Find a row by its key | 0.12 ms | 0.24 ms |
+| Insert a row | 0.11 ms | 0.21 ms |
+| Find a row, change a column and save | | 0.6 ms |
+| A page of 20 out of 3,000, with three conditions, a join and an order | 9.5 ms | 9.7 ms |
+| Read 1,000 rows | 5.7 ms | 7.9 ms |
+| Read 10,000 rows of three tables | 38 ms in three queries | 134 ms in one |
 
-Translating a query is part of these numbers, and it takes less than 0.1 ms. That is why translated queries are not kept.
+A context adds about 0.15 ms to a small query, and that includes the translation. So translated queries are not kept.
 
-- **A save compares about 300 entities in a millisecond.** With 10,000 loaded entities a single change takes 35 ms, so a
+- **A save compares about 800 entities in a millisecond.** With 10,000 loaded entities a single change takes 12 ms, so a
   long job should create a new context now and then.
 - **The schema should have an index on every foreign key**, and on the second column of a join table. With 20,000 orders,
   a customer with its orders took 1.7 ms instead of 24 ms, and removing a customer 0.5 ms instead of 15 ms.

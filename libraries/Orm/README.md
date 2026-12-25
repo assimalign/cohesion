@@ -35,7 +35,7 @@ an analyzer.
 | [`Assimalign.Cohesion.Orm`](./Assimalign.Cohesion.Orm/) | `[OrmEntity]`, the neutral model `IOrmModel`, the base of every model builder, and the contracts `IOrmContext`, `IOrmEntitySet<T>` and `IOrmQuery<T>` | | |
 | [`Assimalign.Cohesion.Database.Sql.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/) | `SqlModelBuilder`, and `SqlContext`, which reads and saves | a table, or several | a foreign key, or a join table |
 | [`Assimalign.Cohesion.Database.Graph.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Graph.Orm/) | `GraphModelBuilder` | a node, or an edge that carries data | an edge |
-| [`Assimalign.Cohesion.Database.Documents.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/) | `DocumentModelBuilder` | a collection | a field with the key of the related document |
+| [`Assimalign.Cohesion.Database.Documents.Orm`](../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/) | `DocumentModelBuilder`, and `DocumentContext`, which reads and saves | a collection | a field with the id of the related document |
 | [`Assimalign.Cohesion.Database.KeyValuePair.Orm`](../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/) | `KeyValueModelBuilder` | an entry | a key under the key of the parent |
 
 The Blob and Cache databases have no package, because neither stores entities.
@@ -63,10 +63,10 @@ full reference graph of the repository is in [docs/DEPENDENCIES.md](../../docs/D
 
 ## Status
 
-The model builders and the source generator are done for all four databases. SQL also has a context that reads and
-saves. Documents, Graph and Key-Value follow, and until then their packages only have the model. An application that
-uses the family can be compiled ahead of time. What is missing is in the "Not here yet" list of each `DESIGN.md`. No
-package of the family is released yet.
+The model builders and the source generator are done for all four databases. SQL and Documents also have a context that
+reads and saves. Graph and Key-Value follow, and until then their packages only have the model. An application that uses
+the family can be compiled ahead of time. What is missing is in the "Not here yet" list of each `DESIGN.md`. No package
+of the family is released yet.
 
 | Project | Documents |
 | --- | --- |
