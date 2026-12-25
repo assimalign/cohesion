@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 
 // Deviates from the repo RootNamespace rule per design decision: the ORM of each database compiles this file into its own
@@ -67,30 +66,11 @@ internal sealed partial class QueryPlan
 
             foreach ((EntityEntry parent, EntityKey? key) in parents)
             {
-                Relate(link, parent, key is { } known ? groups[known] : [], work);
+                work.Relate(parent, link, key is { } known ? groups[known] : []);
             }
         }
 
         return results;
-    }
-
-    private static void Relate(EntityLink link, EntityEntry parent, List<object> related, UnitOfWork work)
-    {
-        if (!link.IsCollection && related.Count > 1)
-        {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RelatedRowRepeated,
-                link, related.Count, link.Target.Place));
-        }
-
-        work.Relate(parent, link.Navigation, related);
-        if (!link.Navigation.Inverse.IsCollection)
-        {
-            object[] parentOnly = [parent.Entity];
-            foreach (object item in related)
-            {
-                work.Relate(work.Entries[item], link.Navigation.Inverse, parentOnly);
-            }
-        }
     }
 
     private void Add(QueryPart part)

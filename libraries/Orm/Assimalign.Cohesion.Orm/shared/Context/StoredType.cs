@@ -28,11 +28,6 @@ internal sealed partial class StoredType
     public Type Element { get; }
 
     /// <summary>
-    /// Gets whether a text is stored for a value that C# orders in another way, such as the name of an enum or a number in a key.
-    /// </summary>
-    public bool IsName { get; private init; }
-
-    /// <summary>
     /// Gets whether this is a collection, and not only a value that can be null.
     /// </summary>
     public bool IsArray => Type.IsArray && Type != Element;
@@ -41,15 +36,6 @@ internal sealed partial class StoredType
     /// Gets whether this is a collection with items that can be null.
     /// </summary>
     public bool HasOptionalItems => IsArray && (!Element.IsValueType || Type.GetElementType() != Element);
-
-    /// <summary>
-    /// Gets the description of one item. Without a collection it is this one.
-    /// </summary>
-    public partial StoredType Item { get; }
-
-    public bool IsInteger => IsIntegerType(Element) && !IsName;
-
-    public bool IsNumber => !IsName && (IsInteger || Element == typeof(decimal) || Element == typeof(double) || Element == typeof(float));
 
     /// <summary>
     /// Finds how the database stores a type.

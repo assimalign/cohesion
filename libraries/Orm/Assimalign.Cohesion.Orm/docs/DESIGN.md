@@ -295,8 +295,10 @@ database compiles these files into its own assembly.
   another assembly calls it, and no application needs it. An application sees the context class of its database, with the
   members of `IOrmContext`.
 - **The classes are partial.** `EntityMap` knows the values of an entity, and the part in the package of a database knows
-  their columns or fields. `UnitOfWork` decides when a query or a save may run, and the part in the package sends it. The
+  their columns or fields. `UnitOfWork` decides when a read or a save may run, and the part in the package sends it. The
   compiler asks for what a database left out.
+- **Queries are a module of their own.** `shared/Queries` has the sets with `Where` and `Include`, and what turns their
+  lambdas into one statement. SQL, Graph and Documents link it. Key-Value has no queries and does not.
 - **The meaning of a condition is shared, and its words are not.** `QueryTranslator` settles what C# means: how `null`
   compares, where a relationship leads, and what is evaluated before the query is sent. Each database has one table with
   its text for the operators and members of C#. What has no text there is refused.
@@ -459,9 +461,9 @@ model to its entity and back. A database with a context has a sample of its own,
    property that is the reference.
 3. Refuse there what the database cannot hold, with a message that says what to do.
 4. Let `ToString()` write one line for each thing the database stores. The tests compare it.
-5. For a context, link `shared/Context` and complete its partial classes in `src/Internal`. Link `shared/Select` as well
-   when the queries of the database are `SELECT` statements, and `shared/Texts` when it has no types for dates and
-   GUIDs. The texts of the errors come from the `ErrorMessages.resx` of the package.
+5. For a context, link `shared/Context` and complete its partial classes in `src/Internal`. Link `shared/Queries` as well
+   when the database has a query language, `shared/Select` when its queries are `SELECT` statements, and `shared/Texts`
+   when it has no types for dates and GUIDs. The texts of the errors come from the `ErrorMessages.resx` of the package.
 6. Link `tests/Shared/*.cs` into the tests, so that the same entity classes are mapped to every database. For a context,
    link `tests/Shared/Shop/*.cs` as well, so that the same queries and saves run on every database, and
    `tests/Shared/Shop/Lists/*.cs` when it can store a list of values. The test project names the generator with
