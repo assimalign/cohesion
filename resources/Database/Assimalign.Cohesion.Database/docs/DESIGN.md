@@ -324,7 +324,7 @@ application composition under [O34a](../../../../docs/DEVELOPER_EXPERIENCE_DESIG
 | `DatabaseLanguageSession<TRequest>` | Added 2026-10-16 (#1578) | the text execute core; Sql, Documents and Graph variants | text execution validation and tracing, plus a typed forwarder through the public NVI |
 | `DatabaseTransaction` | `IDatabaseTransaction` | the kernel state, commit and rollback cores with their own exception translation, the offline refusal, the coded aborted error | identity and isolation level, the end gate and the whole end state machine |
 | `DatabaseServer` | `IDatabaseServer`, `IDatabaseServerContext` | start and stop cores, and `Sessions` | the engine (the context's `Engine`), the bound `EndPoint`, the lifecycle state machine |
-| `DatabaseServerSession` | `IDatabaseServerSession` | the engine session and disposal | the session's ID, the negotiated version, the authenticated principal with its identity and role, the check of the role before a request |
+| `DatabaseServerSession` | `IDatabaseServerSession` | the engine session and disposal | the session's ID, the negotiated version, the authenticated principal with its role, the check of the role before a request |
 | `DatabaseEngineWorker` | `IDatabaseEngineWorker` | the per-pass work and, when signal-driven, the trigger wait | name, kind and interval (since phase 3), the pump loop and failure record (#1268), the escalation to the owning engine once a database's failures last its window across its minimum of passes (owner decisions 25 and 42) |
 
 The engine builders' `IDatabaseEngineBuilder` went in phase 6 too; each model's sealed builder
@@ -572,7 +572,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   stop. Blob's server differed on one path until its phase-4 PR moved it onto the base (below).
 - **Server session identity.** The base creates the ID on accept. Protected one-shot setters
   record the version negotiated during the handshake and the principal authenticated by the
-  server (owner decision 30, 2026-10-06), together with its identity and role
+  server (owner decision 30, 2026-10-06), together with its role
   ([Principals and roles](#principals-and-roles)). Each session visible in
   `DatabaseServer.Sessions` already exposes its own pump's completion to the model. Disposing the
   session waits for the pump to finish teardown, including removal from the registry and the
@@ -1446,7 +1446,7 @@ forwards, so keywords scope out-of-process tools only.
 | 19 | `ServerStartFailed` | Error | — | `engineName`, `model`, `serverType`, `exceptionType`, `exceptionMessage` | the terminal failed start: a bind failure, Blob's engine-wide refusal; never for a canceled start, which leaves the server stopped as well |
 | 20 | `ServerStopped` | Informational | — | `engineName`, `model`, `serverType`, `durationMilliseconds` | `DatabaseServer.StopAsync` of a server that ran; one that never started stops silently |
 | 21 | `ServerSessionNegotiated` | Verbose | `Sessions` | `sessionId`, `protocolVersion` | `DatabaseServerSession.SetNegotiatedVersion` |
-| 22 | `ServerSessionAuthenticated` | Informational | — | `sessionId`, `principal` (cut to 256 characters and marked `...`: it is what the peer sent, which an accepting authenticator need not bound, and the servers cut it the same way), `role` (`DatabaseRole` name) | `DatabaseServerSession.SetAuthenticatedPrincipal` |
+| 22 | `ServerSessionAuthenticated` | Informational | — | `sessionId`, `principal` (the name of the caller's identity, or the name from the startup frame when it has none; cut to 256 characters and marked `...`, because an accepting authenticator need not bound it, and the servers cut the claimed name the same way), `role` (`DatabaseRole` name) | `DatabaseServerSession.SetAuthenticatedPrincipal` |
 | 23 | `SessionOpened` | Verbose | `Sessions` | `engineName`, `database`, `sessionNumber` | the `DatabaseSession` constructor |
 | 24 | `SessionClosed` | Verbose | `Sessions` | `database`, `sessionNumber`, `failed` | `DatabaseSession.DisposeAsync`, its first call |
 | 25 | `StatementStart` | Verbose | `Statements` | `database`, `sessionNumber`, `requestKind` (the request type's name, or `Text`) | `DatabaseExecutionSession<TRequest>.ExecuteAsync` and `DatabaseLanguageSession<TRequest>.ExecuteAsync`, outermost call only; KeyValuePair wire requests use the parsed verb request type |
@@ -1724,9 +1724,9 @@ literal-only bind policy instead of copying hostname resolution. No reference-en
 
 ## Principals and roles
 
-The handshake gives a server session three values, set together and once: the principal, which is
-the name from the startup frame, the `DatabaseIdentity` that the authenticator returned for it, and
-the principal's `DatabaseRole` in the session's database. Until then the role is `None`.
+The handshake gives a server session two values, set together and once: the caller, which is the
+`ClaimsPrincipal` that the authenticator returned, and the caller's `DatabaseRole` in the session's
+database. Until then the role is `None`.
 
 - **One check before every request.** The server session of each model calls `ThrowIfNotPermitted`
   with the role that the request needs before it executes anything. A lower role is refused with
@@ -1734,16 +1734,19 @@ the principal's `DatabaseRole` in the session's database. Until then the role is
   request: an `ExecutionFailure` with that diagnostic. The session can send the next request, except
   a Blob session, which ends after every failed request. A ping and the end of a session need no
   role.
+- **The role comes from the database, never from the claims.** A role claim is what the issuer says
+  about the caller, so nothing here asks `ClaimsPrincipal.IsInRole`. The role is set at the login. A
+  `ClaimsPrincipal` can be changed after that, and the role stays.
 - **Every model admits owners only.** No model says yet which of its requests a reader or a writer
   may send, so each request needs `Owner`. A request whose role nobody has decided is refused too
   much, never too little.
-- **Every accepted identity is an owner.** A database stores no principals, so nothing gives an
-  identity a lower role. A server without an authenticator on loopback therefore keeps full access
+- **Every accepted caller is an owner.** A database stores no principals, so nothing gives a
+  caller a lower role. A server without an authenticator on loopback therefore keeps full access
   for every caller.
 - **A session in the engine's own process has no principal and no check.** Code that runs there can
   already reach the engine's memory and files.
 
-These parts are not there: principals stored in the database, with identities and groups mapped to
+These parts are not there: principals stored in the database, with subjects and groups mapped to
 them; the role that each request of a model needs; rights on single objects; an event for a refused
 request.
 

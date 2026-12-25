@@ -538,7 +538,7 @@ internal sealed class DatabaseEventSource : EventSource
 
     /// <summary>
     /// Writes the principal a server session's authentication accepted. The principal's name is an
-    /// identifier (rule 11); the evidence is never written. The name is what the peer sent, which an
+    /// identifier (rule 11); the evidence is never written. The name can be what the peer sent, which an
     /// accepting authenticator (the built-in one accepts every principal) need not bound, so it is cut
     /// to <see cref="MaxNameLength"/> characters.
     /// </summary>

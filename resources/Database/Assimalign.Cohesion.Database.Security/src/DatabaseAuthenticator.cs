@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -17,7 +18,7 @@ namespace Assimalign.Cohesion.Database.Security;
 /// decides what the evidence bytes mean (password, token, certificate proof) in
 /// <see cref="AuthenticateCoreAsync(string, string, ReadOnlyMemory{byte}, CancellationToken)"/>.
 /// It says who the caller is, and not what the caller may do: the database decides that by the
-/// caller's <see cref="DatabaseRole"/>.
+/// caller's <see cref="DatabaseRole"/>. Role claims have no meaning to it.
 /// </para>
 /// <para>
 /// The model servers call it and the application supplies it through the server options, so the
@@ -37,8 +38,8 @@ public abstract class DatabaseAuthenticator
 
     /// <summary>
     /// Gets an authenticator that accepts every principal without verifying any
-    /// evidence — the MVP development posture. The identity has the claimed name as its subject and
-    /// no issuer, and only a blank name is refused. Production deployments supply a
+    /// evidence — the MVP development posture. The caller's identity has the claimed name and no
+    /// other claim, and only a blank name is refused. Production deployments supply a
     /// real implementation through the server options.
     /// </summary>
     public static DatabaseAuthenticator AllowAll { get; } = new AllowAllDatabaseAuthenticator();
@@ -54,23 +55,23 @@ public abstract class DatabaseAuthenticator
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="database"/> or <paramref name="principal"/> is null.</exception>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> is already canceled; the core is not called.</exception>
     /// <remarks>
+    /// <para>
+    /// A principal whose <see cref="ClaimsPrincipal.Identity"/> is not authenticated proves nobody,
+    /// so the attempt is refused.
+    /// </para>
+    /// <para>
     /// While a listener takes the <c>Assimalign.Cohesion.Database.Security</c> event source, the
     /// verdict, or the core's failure, is written to it with the database and the principal; the
     /// evidence never is. A core that throws is not caught: the exception reaches the caller unchanged.
+    /// </para>
     /// </remarks>
-    public ValueTask<DatabaseIdentity?> AuthenticateAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken = default)
+    public ValueTask<ClaimsPrincipal?> AuthenticateAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentNullException.ThrowIfNull(principal);
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Disabled: the core's task is returned as it is, so the trace costs one check.
-        if (!DatabaseSecurityEventSource.Log.IsVerdictTraceEnabled())
-        {
-            return AuthenticateCoreAsync(database, principal, evidence, cancellationToken);
-        }
-
-        ValueTask<DatabaseIdentity?> pending;
+        ValueTask<ClaimsPrincipal?> pending;
         Exception? thrown = null;
         try
         {
@@ -92,14 +93,9 @@ public abstract class DatabaseAuthenticator
             }
         }
 
-        if (pending.IsCompletedSuccessfully)
-        {
-            var identity = pending.Result;
-            DatabaseSecurityEventSource.Log.AuthenticationCompleted(this, database, principal, identity);
-            return new ValueTask<DatabaseIdentity?>(identity);
-        }
-
-        return AuthenticateTracedAsync(pending, database, principal);
+        return pending.IsCompletedSuccessfully
+            ? new ValueTask<ClaimsPrincipal?>(Complete(pending.Result, database, principal))
+            : CompleteAsync(pending, database, principal);
     }
 
     /// <summary>
@@ -113,22 +109,35 @@ public abstract class DatabaseAuthenticator
     /// <returns>Who the caller is, or null when the attempt is refused.</returns>
     /// <remarks>
     /// Return null for a failed attempt; the server maps it to the wire's
-    /// <c>AuthenticationFailed</c> error. Throw only for an infrastructure failure.
+    /// <c>AuthenticationFailed</c> error. Throw only for an infrastructure failure. Create the
+    /// identity of an accepted caller with an authentication type, as in
+    /// <c>new ClaimsIdentity(claims, "Password")</c>: without one it is not authenticated, and the
+    /// attempt is refused.
     /// </remarks>
-    protected abstract ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken);
+    protected abstract ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Awaits a verdict that did not complete synchronously and writes it, or the core's failure, to
-    /// the event source. Entered only while a listener takes the source.
+    /// Refuses a principal that is not authenticated and writes the verdict to the event source.
+    /// </summary>
+    private ClaimsPrincipal? Complete(ClaimsPrincipal? caller, string database, string principal)
+    {
+        var accepted = caller is { Identity.IsAuthenticated: true } ? caller : null;
+        DatabaseSecurityEventSource.Log.AuthenticationCompleted(this, database, principal, accepted);
+        return accepted;
+    }
+
+    /// <summary>
+    /// Awaits a verdict that did not complete synchronously and completes it, or writes the core's
+    /// failure to the event source.
     /// </summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-    private async ValueTask<DatabaseIdentity?> AuthenticateTracedAsync(ValueTask<DatabaseIdentity?> pending, string database, string principal)
+    private async ValueTask<ClaimsPrincipal?> CompleteAsync(ValueTask<ClaimsPrincipal?> pending, string database, string principal)
     {
-        DatabaseIdentity? identity;
+        ClaimsPrincipal? caller;
         Exception? thrown = null;
         try
         {
-            identity = await pending.ConfigureAwait(false);
+            caller = await pending.ConfigureAwait(false);
         }
         catch (Exception exception) when (DatabaseSecurityEventSource.CaptureFailure(exception, out thrown))
         {
@@ -143,8 +152,7 @@ public abstract class DatabaseAuthenticator
             }
         }
 
-        DatabaseSecurityEventSource.Log.AuthenticationCompleted(this, database, principal, identity);
-        return identity;
+        return Complete(caller, database, principal);
     }
 
     /// <summary>

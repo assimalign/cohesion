@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -18,7 +19,7 @@ namespace Assimalign.Cohesion.Database;
 /// A server session exists from the moment its server accepts the connection, before the
 /// handshake. Its <see cref="Id"/> is fixed then; the protocol version is negotiated during the
 /// handshake (<see cref="SetNegotiatedVersion"/>) and the principal becomes known, with its
-/// identity and its role, once authentication succeeds (<see cref="SetAuthenticatedPrincipal"/>),
+/// role, once authentication succeeds (<see cref="SetAuthenticatedPrincipal"/>),
 /// each set once through a protected, non-virtual method. The engine session is the leaf's
 /// (<see cref="DatabaseSession"/>, the one abstract public member, which a leaf may override
 /// covariantly).
@@ -70,16 +71,14 @@ public abstract class DatabaseServerSession : IAsyncDisposable
     }
 
     /// <summary>
-    /// Gets the name of the authenticated principal, or null while authentication is still in
-    /// progress.
-    /// </summary>
-    public string? Principal => Volatile.Read(ref _caller)?.Principal;
-
-    /// <summary>
     /// Gets who the caller is, as the server's authenticator proved it, or null while
     /// authentication is still in progress.
     /// </summary>
-    public DatabaseIdentity? Identity => Volatile.Read(ref _caller)?.Identity;
+    /// <remarks>
+    /// <see cref="Role"/> says what the caller may do. The database does not read role claims, so
+    /// <see cref="ClaimsPrincipal.IsInRole(string)"/> says nothing about its rights here.
+    /// </remarks>
+    public ClaimsPrincipal? Principal => Volatile.Read(ref _caller)?.Principal;
 
     /// <summary>
     /// Gets the role of the principal in the session's database, or
@@ -121,23 +120,26 @@ public abstract class DatabaseServerSession : IAsyncDisposable
     }
 
     /// <summary>
-    /// Records the principal authentication accepted, together with its identity and its role.
+    /// Records the principal authentication accepted, together with its role.
     /// </summary>
-    /// <param name="principal">The authenticated principal's name.</param>
-    /// <param name="identity">Who the caller is.</param>
+    /// <param name="claimedName">
+    /// The name the client claimed. Messages and events show it for a principal without a name.
+    /// </param>
+    /// <param name="principal">Who the caller is.</param>
     /// <param name="role">The role of the principal in the session's database.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="principal"/> or <paramref name="identity"/> is null.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="claimedName"/> or <paramref name="principal"/> is null.</exception>
     /// <exception cref="InvalidOperationException">A principal was already authenticated.</exception>
-    protected void SetAuthenticatedPrincipal(string principal, DatabaseIdentity identity, DatabaseRole role)
+    protected void SetAuthenticatedPrincipal(string claimedName, ClaimsPrincipal principal, DatabaseRole role)
     {
+        ArgumentNullException.ThrowIfNull(claimedName);
         ArgumentNullException.ThrowIfNull(principal);
-        ArgumentNullException.ThrowIfNull(identity);
-        if (Interlocked.CompareExchange(ref _caller, new Caller(principal, identity, role), null) is not null)
+        var caller = new Caller(principal.Identity?.Name ?? claimedName, principal, role);
+        if (Interlocked.CompareExchange(ref _caller, caller, null) is not null)
         {
             throw new InvalidOperationException(ErrorMessages.SetAuthenticatedPrincipalFailure);
         }
 
-        DatabaseEventSource.Log.ServerSessionAuthenticated(this, principal, role);
+        DatabaseEventSource.Log.ServerSessionAuthenticated(this, caller.Name, role);
     }
 
     /// <summary>
@@ -150,7 +152,7 @@ public abstract class DatabaseServerSession : IAsyncDisposable
         if (Role < required)
         {
             throw DatabaseException.CreateRootFailure("CK07106",
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.RoleInsufficient, required, Principal, Role));
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.RoleInsufficient, required, Volatile.Read(ref _caller)?.Name, Role));
         }
     }
 
@@ -161,6 +163,6 @@ public abstract class DatabaseServerSession : IAsyncDisposable
     /// <returns>A task that completes once the session has wound down.</returns>
     protected abstract ValueTask DisposeAsyncCore();
 
-    // One object, set once, so nobody sees a principal without its identity and its role.
-    private sealed record Caller(string Principal, DatabaseIdentity Identity, DatabaseRole Role);
+    // One object, set once, so nobody sees a principal without its role.
+    private sealed record Caller(string Name, ClaimsPrincipal Principal, DatabaseRole Role);
 }

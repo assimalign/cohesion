@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.Tracing;
 using System.IO;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -304,7 +305,7 @@ public sealed partial class DatabaseContractTests
 
     private sealed class RefusingAuthenticator : DatabaseAuthenticator
     {
-        protected override ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal,
-            ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken) => ValueTask.FromResult<DatabaseIdentity?>(null);
+        protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal,
+            ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken) => ValueTask.FromResult<ClaimsPrincipal?>(null);
     }
 }

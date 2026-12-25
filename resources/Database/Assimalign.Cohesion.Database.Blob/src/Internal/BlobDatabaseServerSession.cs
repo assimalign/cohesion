@@ -3,6 +3,7 @@ using System.Diagnostics.Tracing;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -353,9 +354,9 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            DatabaseIdentity? identity = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
+            ClaimsPrincipal? principal = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
 
-            if (identity is null)
+            if (principal is null)
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.AuthenticationFailed, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AuthenticationFailed, startup.Principal), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -391,7 +392,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            SetAuthenticatedPrincipal(startup.Principal, identity, _server.AcceptedRole);
+            SetAuthenticatedPrincipal(startup.Principal, principal, _server.AcceptedRole);
 
             await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiated, startup.Capabilities).Encode(), handshakeSource.Token).ConfigureAwait(false);
             return true;

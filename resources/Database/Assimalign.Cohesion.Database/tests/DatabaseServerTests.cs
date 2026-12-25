@@ -1,5 +1,7 @@
 using System;
 using System.Net;
+using System.Security.Claims;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -164,28 +166,27 @@ public class DatabaseServerTests
         // Arrange
         var session = new TestServerSession();
         var other = new TestServerSession();
-        var identity = new DatabaseIdentity("0b1c") { Issuer = "https://hub.example" };
+        var principal = new ClaimsPrincipal(new GenericIdentity("svc-user"));
         var id = session.Id;
 
         // Act
         var versionBefore = session.ProtocolVersion;
-        var callerBefore = (session.Principal, session.Identity, session.Role);
+        var callerBefore = (session.Principal, session.Role);
         session.Negotiate(new ProtocolVersion(1, 0));
-        session.Authenticate("svc-user", identity, DatabaseRole.Writer);
+        session.Authenticate("svc-user", principal, DatabaseRole.Writer);
 
         // Assert
         id.ShouldNotBe(Guid.Empty);
         session.Id.ShouldBe(id);
         other.Id.ShouldNotBe(id);
         versionBefore.ShouldBe(default(ProtocolVersion));
-        callerBefore.ShouldBe((null, null, DatabaseRole.None));
+        callerBefore.ShouldBe((null, DatabaseRole.None));
         session.ProtocolVersion.ShouldBe(new ProtocolVersion(1, 0));
         Should.Throw<InvalidOperationException>(() => session.Negotiate(new ProtocolVersion(1, 0)));
-        Should.Throw<InvalidOperationException>(() => session.Authenticate("other-user", new DatabaseIdentity("other"), DatabaseRole.Owner));
-        Should.Throw<ArgumentNullException>(() => other.Authenticate(null!, identity, DatabaseRole.Owner)).ParamName.ShouldBe("principal");
-        Should.Throw<ArgumentNullException>(() => other.Authenticate("svc-user", null!, DatabaseRole.Owner)).ParamName.ShouldBe("identity");
-        session.Principal.ShouldBe("svc-user");
-        session.Identity.ShouldBeSameAs(identity);
+        Should.Throw<InvalidOperationException>(() => session.Authenticate("other-user", new ClaimsPrincipal(new GenericIdentity("other")), DatabaseRole.Owner));
+        Should.Throw<ArgumentNullException>(() => other.Authenticate(null!, principal, DatabaseRole.Owner)).ParamName.ShouldBe("claimedName");
+        Should.Throw<ArgumentNullException>(() => other.Authenticate("svc-user", null!, DatabaseRole.Owner)).ParamName.ShouldBe("principal");
+        session.Principal.ShouldBeSameAs(principal);
         session.Role.ShouldBe(DatabaseRole.Writer);
         other.Role.ShouldBe(DatabaseRole.None);
     }
@@ -200,9 +201,10 @@ public class DatabaseServerTests
     [InlineData(DatabaseRole.Owner, DatabaseRole.Owner, true)]
     public void ThrowIfNotPermitted_Role_ShouldRefuseALowerOne(DatabaseRole role, DatabaseRole required, bool admitted)
     {
-        // Arrange
+        // Arrange: a role claim says that the caller is an owner, which is for the database to say.
         var session = new TestServerSession();
-        session.Authenticate("svc-user", new DatabaseIdentity("0b1c"), role);
+        var identity = new ClaimsIdentity([new Claim(ClaimTypes.Role, nameof(DatabaseRole.Owner))], "Test");
+        session.Authenticate("svc-user", new ClaimsPrincipal(identity), role);
 
         // Act
         var refused = Record.Exception(() => session.Require(required));

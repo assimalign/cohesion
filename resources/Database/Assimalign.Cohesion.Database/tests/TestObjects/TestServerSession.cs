@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -22,8 +23,8 @@ internal sealed class TestServerSession : DatabaseServerSession
 
     public void Negotiate(ProtocolVersion version) => SetNegotiatedVersion(version);
 
-    public void Authenticate(string principal, DatabaseIdentity identity, DatabaseRole role)
-        => SetAuthenticatedPrincipal(principal, identity, role);
+    public void Authenticate(string claimedName, ClaimsPrincipal principal, DatabaseRole role)
+        => SetAuthenticatedPrincipal(claimedName, principal, role);
 
     public void Require(DatabaseRole role) => ThrowIfNotPermitted(role);
 

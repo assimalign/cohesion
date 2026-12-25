@@ -1,4 +1,6 @@
 using System;
+using System.Security.Claims;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -22,9 +24,9 @@ internal sealed class BlockingAuthenticator : DatabaseAuthenticator
     /// <param name="authenticated">The verdict it returns.</param>
     public void Release(bool authenticated) => _release.TrySetResult(authenticated);
 
-    protected override async ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+    protected override async ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
     {
         _entered.TrySetResult();
-        return await _release.Task.ConfigureAwait(false) ? new DatabaseIdentity(principal) : null;
+        return await _release.Task.ConfigureAwait(false) ? new ClaimsPrincipal(new GenericIdentity(principal)) : null;
     }
 }

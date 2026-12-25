@@ -1,4 +1,5 @@
 using System;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,13 +11,13 @@ namespace Assimalign.Cohesion.Database.Security.Tests;
 /// </summary>
 internal sealed class RecordingAuthenticator : DatabaseAuthenticator
 {
-    private readonly DatabaseIdentity? _result;
+    private readonly ClaimsPrincipal? _result;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="RecordingAuthenticator"/> class.
     /// </summary>
     /// <param name="result">Who every caller is, or null to refuse every attempt.</param>
-    public RecordingAuthenticator(DatabaseIdentity? result)
+    public RecordingAuthenticator(ClaimsPrincipal? result)
     {
         _result = result;
     }
@@ -47,7 +48,7 @@ internal sealed class RecordingAuthenticator : DatabaseAuthenticator
     public CancellationToken Token { get; private set; }
 
     /// <inheritdoc />
-    protected override ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+    protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
     {
         Calls++;
         Database = database;

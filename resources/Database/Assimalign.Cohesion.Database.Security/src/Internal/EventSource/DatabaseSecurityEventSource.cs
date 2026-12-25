@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics.Tracing;
+using System.Security.Claims;
 
 namespace Assimalign.Cohesion.Database.Security.Internal;
 
@@ -19,11 +20,12 @@ namespace Assimalign.Cohesion.Database.Security.Internal;
 /// one source covers the built-in authenticator and every application's. A verdict is Verbose: the
 /// server's own <c>HandshakeRefused</c> warning is the operator-facing record of a rejection. An
 /// authenticator that throws is an infrastructure failure and an Error. Each event names the
-/// authenticator by its type name, the database and the claimed principal, and a success also who the
-/// caller is; the evidence is never written. The database and principal are what an unauthenticated
-/// peer sent in its startup frame, which bounds neither, so each is cut to <see cref="MaxNameLength"/>
-/// characters, marked with an ellipsis, as the model servers cut the same values in their
-/// <c>HandshakeRefused</c>. The issuer and the subject are cut in the same way. No counters.
+/// authenticator by its type name, the database and the claimed principal, and a success also the
+/// subject that the caller is at its issuer; the evidence is never written. The database and
+/// principal are what an unauthenticated peer sent in its startup frame, which bounds neither, so
+/// each is cut to <see cref="MaxNameLength"/> characters, marked with an ellipsis, as the model
+/// servers cut the same values in their <c>HandshakeRefused</c>. The issuer and the subject are cut
+/// in the same way. No counters.
 /// </para>
 /// </remarks>
 [EventSource(Name = "Assimalign.Cohesion.Database.Security")]
@@ -36,6 +38,8 @@ internal sealed class DatabaseSecurityEventSource : EventSource
     /// </summary>
     internal const int MaxNameLength = 256;
 
+    private const string subjectClaimType = "sub";
+
     public static readonly DatabaseSecurityEventSource Log = new();
 
     private DatabaseSecurityEventSource()
@@ -43,34 +47,26 @@ internal sealed class DatabaseSecurityEventSource : EventSource
     }
 
     /// <summary>
-    /// Gets a value indicating whether any of the source's events may be written, so
-    /// <see cref="DatabaseAuthenticator.AuthenticateAsync"/> observes the verdict.
-    /// </summary>
-    /// <returns>True when a listener takes the source at <see cref="EventLevel.Error"/> or more verbose.</returns>
-    [NonEvent]
-    public bool IsVerdictTraceEnabled()
-        => IsEnabled(EventLevel.Error, EventKeywords.None);
-
-    /// <summary>
     /// Writes the verdict of an authentication attempt.
     /// </summary>
     /// <param name="authenticator">The authenticator that decided.</param>
     /// <param name="database">The database the session wants to bind to.</param>
     /// <param name="principal">The principal the client claims.</param>
-    /// <param name="identity">Who the caller is, or null when the attempt is refused.</param>
+    /// <param name="caller">Who the caller is, or null when the attempt is refused.</param>
     [NonEvent]
-    public void AuthenticationCompleted(DatabaseAuthenticator authenticator, string database, string principal, DatabaseIdentity? identity)
+    public void AuthenticationCompleted(DatabaseAuthenticator authenticator, string database, string principal, ClaimsPrincipal? caller)
     {
         if (IsEnabled(EventLevel.Verbose, EventKeywords.None))
         {
-            if (identity is not null)
+            if (caller is not null)
             {
+                Claim? named = FindSubject(caller);
                 AuthenticationSucceeded(
                     authenticator.GetType().Name,
                     Bound(database, MaxNameLength),
                     Bound(principal, MaxNameLength),
-                    Bound(identity.Issuer ?? string.Empty, MaxNameLength),
-                    Bound(identity.Subject, MaxNameLength));
+                    Bound(named?.Issuer ?? string.Empty, MaxNameLength),
+                    Bound(named?.Value ?? string.Empty, MaxNameLength));
             }
             else
             {
@@ -114,6 +110,15 @@ internal sealed class DatabaseSecurityEventSource : EventSource
         captured = exception;
         return false;
     }
+
+    /// <summary>
+    /// Finds the claim that names a caller at its issuer: <c>sub</c>, as a token writes it, or the
+    /// runtime's own <see cref="ClaimTypes.NameIdentifier"/>.
+    /// </summary>
+    private static Claim? FindSubject(ClaimsPrincipal caller)
+        => caller.Identity is ClaimsIdentity identity
+            ? identity.FindFirst(subjectClaimType) ?? identity.FindFirst(ClaimTypes.NameIdentifier)
+            : null;
 
     /// <summary>
     /// Cuts a name to <paramref name="maxLength"/> characters and marks the cut with an ellipsis,

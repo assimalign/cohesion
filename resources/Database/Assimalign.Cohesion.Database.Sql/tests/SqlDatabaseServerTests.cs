@@ -37,7 +37,7 @@ public class SqlDatabaseServerTests
 
         // Assert
         var session = harness.Server.Sessions.ShouldHaveSingleItem();
-        session.Principal.ShouldBe("ada");
+        session.Principal.ShouldNotBeNull().Identity.ShouldNotBeNull().Name.ShouldBe("ada");
         session.ProtocolVersion.ShouldBe(ProtocolVersion.Current);
         session.DatabaseSession.ShouldNotBeNull();
     }

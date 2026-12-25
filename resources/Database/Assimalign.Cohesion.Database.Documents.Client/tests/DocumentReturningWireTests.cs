@@ -72,7 +72,7 @@ public sealed class DocumentReturningWireTests
             Family = DocumentProtocol.Family,
         });
         await using var connection = await requester.RentAsync(harness.Token);
-        var serverSession = harness.Server.Sessions.Single(session => session.Principal == "requester");
+        var serverSession = harness.Server.Sessions.Single(session => session.Principal?.Identity?.Name == "requester");
         if (explicitTransaction) { await connection.ExecuteAsync(new Internal.DocumentExchange("BEGIN", null), harness.Token); }
 
         // Act

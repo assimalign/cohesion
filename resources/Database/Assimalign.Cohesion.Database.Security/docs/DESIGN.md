@@ -43,15 +43,25 @@ implementation's core runs.
   `options.Authenticator = DatabaseAuthenticator.AllowAll` explicitly accepts
   every caller on that address.
 - **An authenticator returns who the caller is, not a yes or no.** The principal in
-  the startup frame is only a name that the client claims. `DatabaseIdentity` says
-  whom the evidence proved. `Issuer` and `Subject` together name one caller, as the
-  `iss` and `sub` of a token do, because names for people change and repeat. `Name`
-  is such a name and proves nothing. `Groups` are the groups that the issuer put the
-  caller in. A null result refuses the attempt.
+  the startup frame is only a name that the client claims. The authenticator answers
+  with the caller that the evidence proved. A null result refuses the attempt.
+- **The caller is the runtime's `ClaimsPrincipal`, not a type of this project.** Its claims
+  carry what a mapping to principals of the database needs: the subject, the issuer
+  that vouches for it (`Claim.Issuer`) and the groups. `Web.Authentication` describes its
+  callers in the same way, so code that turns a token or a certificate into claims can
+  serve both. An `IPrincipal` alone says nothing about the issuer or the groups.
+- **A principal that is not authenticated is a refusal.** The runtime also has principals
+  that prove nobody: one without an identity, and one whose `ClaimsIdentity` was created
+  without an authentication type. `AuthenticateAsync` returns null for them, so a server
+  has one case to refuse. Of several identities, the one that `ClaimsPrincipal.Identity`
+  returns decides.
 - **Authentication and authorization stay separate.** The authenticator runs once per
-  session and never returns a role: what an identity may do is decided by the
-  database that it opens, so one identity can have different roles in two databases.
-  The server session holds the `DatabaseRole` and checks it before every request
+  session and never decides a role: what a caller may do is decided by the
+  database that it opens, so one caller can have different roles in two databases.
+  A role claim is what the issuer says about the caller, also when it is spelled like
+  a role of this enum. The database does not read role claims, and nothing asks
+  `ClaimsPrincipal.IsInRole`. The server session holds the `DatabaseRole` and checks
+  it before every request
   ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
 - **Three fixed roles, the same in all five models.** `Reader` reads data, `Writer`
   also changes it, and `Owner` has all rights in the database. Each includes the
@@ -65,8 +75,7 @@ None of its own yet: authenticators return null rather than throw for a failed
 attempt (the server maps null to the wire's `AuthenticationFailed` error);
 throwing is reserved for infrastructure failures, which surface as the
 implementation's own exceptions. The base throws only `ArgumentNullException` and
-`OperationCanceledException`, before the core runs. `DatabaseIdentity` refuses a blank
-subject, issuer or name with an `ArgumentException`.
+`OperationCanceledException`, before the core runs.
 
 ## Diagnostics
 
@@ -77,7 +86,7 @@ authenticator and every application's.
 
 | Id | Event | Level | Payload |
 | --- | --- | --- | --- |
-| 1 | `AuthenticationSucceeded` | Verbose | `authenticator` (the leaf's type name), `database`, `principal`, `issuer` (empty when the identity has none), `subject` |
+| 1 | `AuthenticationSucceeded` | Verbose | `authenticator` (the leaf's type name), `database`, `principal`, `issuer`, `subject` |
 | 2 | `AuthenticationRejected` | Verbose | `authenticator`, `database`, `principal` |
 | 3 | `AuthenticationFailed` | Error | `authenticator`, `database`, `principal`, `exceptionType` (full name), `exceptionMessage` |
 
@@ -88,15 +97,16 @@ Authentication events identify the principal and omit the evidence (#1343 Q4). T
 principal come from the peer's startup frame, so each is cut to 256
 characters and marked with `...`, as the model servers cut the same names in `HandshakeRefused`
 and the root cuts the principal in `ServerSessionAuthenticated`. The issuer and the subject are cut
-in the same way. An authenticator's failure is an
+in the same way. The subject is the caller's claim `sub`, or `ClaimTypes.NameIdentifier` when it has
+no such claim, and the issuer is the one of that claim. Both are empty for a caller without either,
+such as one that `AllowAll` accepted. An authenticator's failure is an
 infrastructure failure, so event 3 keeps the exception's `Message` (the area's failure rule in
 [`docs/resources/Database/DESIGN.md`](../../../../docs/resources/Database/DESIGN.md#diagnostics-one-event-source-per-assembly)).
 No counters.
 
-**Nothing changes for the caller, and nothing is paid while nobody listens.** While the source is
-off, `AuthenticateAsync` returns the core's task unchanged. While it is on, a verdict that completed
-synchronously is reported at once and returned as a new completed task; otherwise a wrapper on a
-pooling builder awaits it. A failure is captured by an exception filter that declines it, so it
+**Nothing changes for the caller, and the trace costs nothing while nobody listens.** A verdict that
+completed synchronously is reported at once and returned as a completed task; otherwise a wrapper on
+a pooling builder awaits it. A failure is captured by an exception filter that declines it, so it
 reaches the caller unchanged, and is written from the `finally` of the same `try`, once the core's
 own `finally` blocks released what they held: an application's core that throws synchronously
 inside its own lock no longer runs every listener under that lock (the root's capture pattern). A
@@ -106,15 +116,17 @@ core that throws before it returns a task still throws from the call itself.
 failure with its payload, the synchronous throw, a synchronous throw inside the core's lock written
 after the lock is released, 300-character names written at 259 characters, the silent cancellation,
 and that the trace allocates nothing while nobody listens (measured with an authenticator that
-returns one and the same identity, without an await, so the per-thread count sees all of it).
+refuses, because the runtime allocates when it is asked for the identity of a principal, and without
+an await, so the per-thread count sees all of it).
 
 ## AOT posture
 
-One abstract base, one internal implementation, an enum and a plain class: nothing to trim.
+One abstract base, one internal implementation and an enum: nothing to trim. `ClaimsPrincipal`
+needs no reflection.
 
 ## Non-goals
 
-- No store of principals yet. Every identity that the authenticator accepts is an owner
+- No store of principals yet. Every caller that the authenticator accepts is an owner
   of the database that it opens.
 - No model-specific rules. Which role a statement needs, and grants on single objects,
   belong to each model's engine project (`Database.{Model}`), not to separate security

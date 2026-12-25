@@ -7,6 +7,8 @@ using System.Diagnostics.Tracing;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Security.Claims;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -1266,13 +1268,13 @@ public sealed class DatabaseEventSourceTests
     [Fact(DisplayName = "Cohesion Test [Database] - DatabaseEventSource: Should bound a principal the peer sent at 256 characters")]
     public void Authenticate_LongPrincipal_ShouldWriteItBounded()
     {
-        // Arrange: a principal no authenticator bounded, longer than any event writes.
+        // Arrange: a name no authenticator bounded, longer than any event writes.
         var session = new TestServerSession();
-        string principal = new('p', 300);
+        string name = new('p', 300);
         using var recorder = new DatabaseEventRecorder(EventLevel.Informational);
 
         // Act
-        session.Authenticate(principal, new DatabaseIdentity("0b1c"), DatabaseRole.Owner);
+        session.Authenticate(name, new ClaimsPrincipal(new GenericIdentity(name)), DatabaseRole.Owner);
 
         // Assert
         var authenticated = recorder.Events.Where(e => e.EventId == 22 && Equals(e.Payload?[0], session.Id)).ShouldHaveSingleItem();
@@ -1280,16 +1282,24 @@ public sealed class DatabaseEventSourceTests
         ((string)authenticated.Payload![1]!).Length.ShouldBe(259);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - DatabaseEventSource: Should report a server session's negotiated version, principal and role")]
-    public void SetNegotiatedVersion_Handshake_ShouldReportVersionAndPrincipal()
+    [Theory(DisplayName = "Cohesion Test [Database] - DatabaseEventSource: Should report a server session's negotiated version, principal and role")]
+    [InlineData("Ada", "Ada")]
+    [InlineData(null, "alice")]
+    public void SetNegotiatedVersion_Handshake_ShouldReportVersionAndPrincipal(string? name, string reported)
     {
-        // Arrange
+        // Arrange: the client claims the name alice, and the proven identity can have another or none.
         var session = new TestServerSession();
+        var identity = new ClaimsIdentity("Test");
+        if (name is not null)
+        {
+            identity.AddClaim(new Claim(ClaimTypes.Name, name));
+        }
+
         using var recorder = new DatabaseEventRecorder(EventLevel.Verbose);
 
         // Act
         session.Negotiate(new ProtocolVersion(1, 2));
-        session.Authenticate("alice", new DatabaseIdentity("0b1c"), DatabaseRole.Writer);
+        session.Authenticate("alice", new ClaimsPrincipal(identity), DatabaseRole.Writer);
 
         // Assert
         recorder.Events.ShouldNotContain(e => e.EventId == 0, "EventSource reported an instrumentation error.");
@@ -1302,7 +1312,7 @@ public sealed class DatabaseEventSourceTests
         events[1].EventId.ShouldBe(22);
         events[1].Level.ShouldBe(EventLevel.Informational);
         events[1].PayloadNames.ShouldBe(["sessionId", "principal", "role"]);
-        events[1].Payload.ShouldBe([session.Id, "alice", "Writer"]);
+        events[1].Payload.ShouldBe([session.Id, reported, "Writer"]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - DatabaseEventSource: Should report an engine disposal whose components failed to close")]

@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Tracing;
 using System.Linq;
+using System.Security.Claims;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -58,8 +60,10 @@ public sealed class DatabaseSecurityEventSourceTests
     {
         // Arrange
         string database = "db-" + Guid.NewGuid().ToString("N");
-        var ada = new DatabaseIdentity("0b1c") { Issuer = "https://hub.example", Name = "Ada" };
-        var lin = new DatabaseIdentity("lin");
+        var ada = CreatePrincipal(new Claim(ClaimTypes.NameIdentifier, "other"), new Claim("sub", "0b1c", null, "https://hub.example", "https://first.example"));
+        var lin = CreatePrincipal(new Claim(ClaimTypes.NameIdentifier, "lin", null, "https://hub.example"));
+        var max = new ClaimsPrincipal([new GenericIdentity("max"), new ClaimsIdentity([new Claim("sub", "0b1c")], "Test")]);
+        var unproven = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "0b1c")]));
         var failure = new InvalidOperationException("the directory is unreachable");
         using var recorder = new SecurityEventRecorder(EventLevel.Verbose);
 
@@ -67,6 +71,8 @@ public sealed class DatabaseSecurityEventSourceTests
         var accepted = await new RecordingAuthenticator(ada).AuthenticateAsync(database, "ada", new byte[] { 1, 2, 3 });
         var rejected = await new RecordingAuthenticator(null).AuthenticateAsync(database, "eve", new byte[] { 4, 5, 6 });
         var deferred = await new DeferredAuthenticator(lin).AuthenticateAsync(database, "lin", ReadOnlyMemory<byte>.Empty);
+        await new RecordingAuthenticator(max).AuthenticateAsync(database, "max", ReadOnlyMemory<byte>.Empty);
+        await new DeferredAuthenticator(unproven).AuthenticateAsync(database, "eve", ReadOnlyMemory<byte>.Empty);
         var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
             await new FaultedAuthenticator(failure).AuthenticateAsync(database, "mal", ReadOnlyMemory<byte>.Empty));
 
@@ -83,6 +89,8 @@ public sealed class DatabaseSecurityEventSourceTests
             ("AuthenticationSucceeded", "ada"),
             ("AuthenticationRejected", "eve"),
             ("AuthenticationSucceeded", "lin"),
+            ("AuthenticationSucceeded", "max"),
+            ("AuthenticationRejected", "eve"),
             ("AuthenticationFailed", "mal"),
         ]);
 
@@ -95,12 +103,16 @@ public sealed class DatabaseSecurityEventSourceTests
         events[1].Level.ShouldBe(EventLevel.Verbose);
         events[1].PayloadNames.ShouldBe(["authenticator", "database", "principal"]);
 
-        events[2].Payload.ShouldBe([nameof(DeferredAuthenticator), database, "lin", "", "lin"]);
+        // The subject is the claim `sub`, else the runtime's own. The event names none when the
+        // primary identity has neither, and it names the issuer that wrote the claim.
+        events[2].Payload.ShouldBe([nameof(DeferredAuthenticator), database, "lin", "https://hub.example", "lin"]);
+        events[3].Payload.ShouldBe([nameof(RecordingAuthenticator), database, "max", "", ""]);
+        events[4].Payload.ShouldBe([nameof(DeferredAuthenticator), database, "eve"]);
 
-        events[3].EventId.ShouldBe(3);
-        events[3].Level.ShouldBe(EventLevel.Error);
-        events[3].PayloadNames.ShouldBe(["authenticator", "database", "principal", "exceptionType", "exceptionMessage"]);
-        events[3].Payload.ShouldBe([nameof(FaultedAuthenticator), database, "mal", typeof(InvalidOperationException).FullName, "the directory is unreachable"]);
+        events[5].EventId.ShouldBe(3);
+        events[5].Level.ShouldBe(EventLevel.Error);
+        events[5].PayloadNames.ShouldBe(["authenticator", "database", "principal", "exceptionType", "exceptionMessage"]);
+        events[5].Payload.ShouldBe([nameof(FaultedAuthenticator), database, "mal", typeof(InvalidOperationException).FullName, "the directory is unreachable"]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Security] - DatabaseSecurityEventSource: A core that throws synchronously still throws from the call itself, once reported")]
@@ -158,12 +170,12 @@ public sealed class DatabaseSecurityEventSourceTests
         // Arrange: names an unauthenticated peer may send, longer than any event writes.
         string database = new('d', 300);
         string principal = new('p', 300);
-        var identity = new DatabaseIdentity(new string('s', 300)) { Issuer = new string('i', 300) };
+        var caller = CreatePrincipal(new Claim("sub", new string('s', 300), null, new string('i', 300)));
         using var recorder = new SecurityEventRecorder(EventLevel.Verbose);
 
         // Act
         await new RecordingAuthenticator(null).AuthenticateAsync(database, principal, ReadOnlyMemory<byte>.Empty);
-        await new RecordingAuthenticator(identity).AuthenticateAsync(database, principal, ReadOnlyMemory<byte>.Empty);
+        await new RecordingAuthenticator(caller).AuthenticateAsync(database, principal, ReadOnlyMemory<byte>.Empty);
 
         // Assert
         var events = recorder.Events.Where(e => Equals(e.Payload?[1], Bounded('d'))).ToArray();
@@ -177,16 +189,16 @@ public sealed class DatabaseSecurityEventSourceTests
     [Fact(DisplayName = "Cohesion Test [Database.Security] - DatabaseSecurityEventSource: AuthenticateAsync allocates nothing while nobody listens")]
     public void AuthenticateAsync_NoListener_ShouldNotAllocate()
     {
-        // Arrange: the core completes synchronously and returns one and the same identity, so any
-        // allocation would be the trace's. Every call is measured without an await, and a call
-        // that did not complete synchronously fails the test, so no work can move to a thread the
-        // per-thread count does not see.
+        // Arrange: the core completes synchronously and refuses, so any allocation would be the
+        // trace's: the runtime allocates when it is asked for the identity of an accepted principal.
+        // Every call is measured without an await, and a call that did not complete synchronously
+        // fails the test, so no work can move to a thread the per-thread count does not see.
         const int attempts = 1_000;
         DatabaseSecurityEventSource.Log.IsEnabled().ShouldBeFalse("A listener from another test is still attached.");
-        var authenticator = new RecordingAuthenticator(new DatabaseIdentity("ada"));
+        var authenticator = new RecordingAuthenticator(null);
         for (int index = 0; index < 100; index++)
         {
-            Completed(authenticator.AuthenticateAsync("app", "ada", ReadOnlyMemory<byte>.Empty)).ShouldNotBeNull();
+            Completed(authenticator.AuthenticateAsync("app", "ada", ReadOnlyMemory<byte>.Empty)).ShouldBeNull();
         }
 
         // Act: the fewest bytes of three rounds. A trace that allocates does so in every round, while
@@ -208,6 +220,8 @@ public sealed class DatabaseSecurityEventSourceTests
         // Assert
         allocated.ShouldBe(0L);
     }
+
+    private static ClaimsPrincipal CreatePrincipal(params Claim[] claims) => new(new ClaimsIdentity(claims, "Test"));
 
     /// <summary>
     /// Returns the result of a call that completed synchronously, and throws when it did not.
@@ -231,31 +245,12 @@ public sealed class DatabaseSecurityEventSourceTests
 
         public bool? LockHeldWhileWriting { get; set; }
 
-        protected override ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+        protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
         {
             lock (Gate)
             {
                 throw new InvalidOperationException("the directory is unreachable");
             }
-        }
-    }
-
-    /// <summary>
-    /// An authenticator whose verdict completes asynchronously.
-    /// </summary>
-    private sealed class DeferredAuthenticator : DatabaseAuthenticator
-    {
-        private readonly DatabaseIdentity? _result;
-
-        public DeferredAuthenticator(DatabaseIdentity? result)
-        {
-            _result = result;
-        }
-
-        protected override async ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
-        {
-            await Task.Yield();
-            return _result;
         }
     }
 
@@ -271,7 +266,7 @@ public sealed class DatabaseSecurityEventSourceTests
             _failure = failure;
         }
 
-        protected override async ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+        protected override async ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
         {
             await Task.Yield();
             throw _failure;
@@ -290,7 +285,7 @@ public sealed class DatabaseSecurityEventSourceTests
             _failure = failure;
         }
 
-        protected override ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+        protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
             => throw _failure;
     }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -14,6 +15,6 @@ internal sealed class FaultingAuthenticator : DatabaseAuthenticator
 {
     public const string FaultMessage = "The authenticator's backing store is unreachable.";
 
-    protected override ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+    protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
         => throw new InvalidOperationException(FaultMessage);
 }
