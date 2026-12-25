@@ -11,7 +11,8 @@
   <data name="ValueConnectionPutAsyncKeyValueClient" xml:space="preserve"><value>an applied write must carry its new etag</value></data>
   <data name="ConnectionExistsAsyncKeyValueClient" xml:space="preserve"><value>expected one boolean row</value></data>
   <data name="ConnectionDecodeEntryKeyValueClient" xml:space="preserve"><value>expected [key, value, etag] rows</value></data>
-  <data name="DecodeWriteOutcomeKeyValueClient" xml:space="preserve"><value>expected one [applied, etag] outcome row</value></data>
+  <data name="DecodeWriteOutcomeKeyValueClient" xml:space="preserve"><value>expected one [applied, etag] row for each write</value></data>
+  <data name="WritesRequired" xml:space="preserve"><value>At least one put or delete is required.</value></data>
   <data name="ExecuteCoreAsyncDatabaseClient" xml:space="preserve"><value>The server closed the connection mid-exchange.</value></data>
   <data name="ExecuteCoreAsyncDatabaseClient2" xml:space="preserve"><value>Unexpected {0} frame in a KeyValue execute exchange.</value></data>
   <data name="FunctionNameRequired" xml:space="preserve"><value>A function name must be initialized.</value></data>

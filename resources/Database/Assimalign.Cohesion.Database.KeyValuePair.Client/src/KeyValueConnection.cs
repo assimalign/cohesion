@@ -16,8 +16,9 @@ using Assimalign.Cohesion.Database.Types;
 namespace Assimalign.Cohesion.Database.KeyValuePair.Client;
 
 /// <summary>
-/// One typed key-value connection: point operations (get/put/delete/exists) and ordered, bounded
-/// scans against the bound database, with per-entry etags for conditional writes.
+/// One typed key-value connection: point operations (get/put/delete/exists), several writes that
+/// apply together, and ordered, bounded scans against the bound database, with per-entry etags for
+/// conditional writes.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -114,7 +115,7 @@ public sealed class KeyValueConnection : IAsyncDisposable
             new Dictionary<string, object?> { ["k"] = key.ToArray(), ["v"] = value.ToArray() },
             cancellationToken).ConfigureAwait(false);
 
-        KeyValueWriteResult outcome = DecodeWriteOutcome(command, result);
+        KeyValueWriteResult outcome = DecodeWriteOutcomes(command, result, count: 1)[0];
 
         // An unconditional put always applies (a concurrent conflict surfaces as
         // an ExecutionFailure exception, never as a miss).
@@ -151,7 +152,7 @@ public sealed class KeyValueConnection : IAsyncDisposable
         }
 
         KeyValueProtocolResult result = await ExecuteCoreAsync(command, parameters, cancellationToken).ConfigureAwait(false);
-        return DecodeWriteOutcome(command, result);
+        return DecodeWriteOutcomes(command, result, count: 1)[0];
     }
 
     /// <summary>
@@ -194,6 +195,68 @@ public sealed class KeyValueConnection : IAsyncDisposable
             cancellationToken).ConfigureAwait(false);
 
         return result.AffectedCount > 0;
+    }
+
+    /// <summary>
+    /// Puts and deletes the entries of several keys together. When the condition of one write does
+    /// not hold, none of them changes anything. That is a first-class outcome, never an exception.
+    /// </summary>
+    /// <param name="writes">The puts and deletes, at most one for each key.</param>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>
+    /// One outcome for each write, in the same order. <see cref="KeyValueWriteResult.Applied"/> is the
+    /// same in all of them. When the writes applied, a put has the new etag of its entry and a delete has
+    /// none. When they did not, each outcome has the current etag of the key, or none when the key has
+    /// no visible entry.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when the returned task is awaited if <paramref name="writes"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when the returned task is awaited if <paramref name="writes"/> is empty.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the connection is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when another command is active on the connection.</exception>
+    /// <exception cref="OperationCanceledException">Thrown when the command is canceled, which marks the connection broken.</exception>
+    /// <exception cref="KeyValueClientException">Thrown when the server reports an error (including two writes for one key and a retryable write-write conflict) or the connection breaks mid-exchange.</exception>
+    public async ValueTask<IReadOnlyList<KeyValueWriteResult>> WriteAsync(IReadOnlyList<KeyValueWrite> writes, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(writes);
+
+        if (writes.Count == 0)
+        {
+            throw new ArgumentException(ErrorMessages.WritesRequired, nameof(writes));
+        }
+
+        var command = new StringBuilder("WRITE");
+        var parameters = new Dictionary<string, object?>();
+        int count = 0;
+
+        foreach (KeyValueWrite write in writes)
+        {
+            parameters[$"k{count}"] = write.Key.ToArray();
+
+            if (write.Value is { } value)
+            {
+                parameters[$"v{count}"] = value.ToArray();
+                command.Append($" PUT @k{count} @v{count}");
+            }
+            else
+            {
+                command.Append($" DELETE @k{count}");
+            }
+
+            if (write.Condition is { OnlyIfAbsent: true })
+            {
+                command.Append(" IF ABSENT");
+            }
+            else if (write.Condition is { } condition)
+            {
+                parameters[$"e{count}"] = condition.ExpectedETag;
+                command.Append($" IF @e{count}");
+            }
+
+            count++;
+        }
+
+        KeyValueProtocolResult result = await ExecuteCoreAsync(command.ToString(), parameters, cancellationToken).ConfigureAwait(false);
+        return DecodeWriteOutcomes("WRITE", result, count);
     }
 
     /// <summary>
@@ -535,17 +598,29 @@ public sealed class KeyValueConnection : IAsyncDisposable
     }
 
     /// <summary>
-    /// Decodes the model's write outcome shape: one row of
+    /// Decodes the model's write outcome shape: for each write one row of
     /// <c>[applied (bool), etag (long or null)]</c>.
     /// </summary>
-    private static KeyValueWriteResult DecodeWriteOutcome(string command, KeyValueProtocolResult result)
+    private static KeyValueWriteResult[] DecodeWriteOutcomes(string command, KeyValueProtocolResult result, int count)
     {
-        if (result.Rows.Count != 1 || result.Rows[0] is not [bool applied, var etag] || etag is not (null or long))
+        if (result.Rows.Count != count)
         {
             throw MalformedResult(command, ErrorMessages.DecodeWriteOutcomeKeyValueClient);
         }
 
-        return new KeyValueWriteResult(applied, (long?)etag);
+        var outcomes = new KeyValueWriteResult[count];
+
+        for (int index = 0; index < count; index++)
+        {
+            if (result.Rows[index] is not [bool applied, var etag] || etag is not (null or long))
+            {
+                throw MalformedResult(command, ErrorMessages.DecodeWriteOutcomeKeyValueClient);
+            }
+
+            outcomes[index] = new KeyValueWriteResult(applied, (long?)etag);
+        }
+
+        return outcomes;
     }
 
     private static KeyValueClientException MalformedResult(string command, string detail)

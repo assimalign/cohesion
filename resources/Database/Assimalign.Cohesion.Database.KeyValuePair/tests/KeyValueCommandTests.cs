@@ -147,6 +147,57 @@ public class KeyValueCommandTests
         missingDelete.AffectedCount.ShouldBe(0);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Commands: WRITE applies its puts and deletes together or not at all")]
+    public async Task Execute_Write_ShouldApplyTogether()
+    {
+        // Arrange: a parameter may have the name of a verb.
+        var (engine, database) = await CreateAsync();
+        await using var _ = engine;
+        await using var session = await database.CreateSessionAsync();
+        var parameters = Parameters(("put", Bytes("new")), ("delete", Bytes("value")), ("old", Bytes("old")), ("etag", 0L));
+        long etag = (long)(await MaterializeAsync(await session.ExecuteCommandTextAsync("PUT @old @delete", parameters, TestTimeout.Token())))[0][1]!;
+
+        // Act
+        var missed = await session.ExecuteCommandTextAsync("WRITE PUT @put @delete IF ABSENT DELETE @old IF @etag", parameters, TestTimeout.Token());
+        parameters["etag"] = etag;
+        var applied = await session.ExecuteCommandTextAsync("write\r\n  delete @old if @etag\r\n  put @put @delete if absent", parameters, TestTimeout.Token());
+
+        // Assert
+        missed.AffectedCount.ShouldBe(0);
+        (await MaterializeAsync(missed)).ShouldBe([[false, null], [false, etag]]);
+        applied.AffectedCount.ShouldBe(2);
+        long written = (await database.GetAsync(session, Bytes("new"), TestTimeout.Token()))!.Value.ETag;
+        (await MaterializeAsync(applied)).ShouldBe([[true, null], [true, written]]);
+        (await database.ExistsAsync(session, Bytes("old"), TestTimeout.Token())).ShouldBeFalse();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Commands: WRITE fails as a parse error for anything but puts and deletes of different keys")]
+    [InlineData("WRITE", "CV00020")]
+    [InlineData("WRITE @k @v", "CV00020")]
+    [InlineData("WRITE GET @k", "CV00020")]
+    [InlineData("WRITE PUT @k PUT @w @v", "CV00005")]
+    [InlineData("WRITE PUT @k @v GET @w", "CV00006")]
+    [InlineData("WRITE DELETE @k IF", "CV00007")]
+    [InlineData("WRITE PUT @k @v IF @v", "CV02013")]
+    [InlineData("WRITE PUT @k @v DELETE @k", "CV00004")]
+    [InlineData("WRITE PUT @w @v DELETE @unbound", "CV01017")]
+    public async Task Execute_InvalidWrite_ShouldChangeNothing(string command, string code)
+    {
+        // Arrange
+        var (engine, database) = await CreateAsync();
+        await using var _ = engine;
+        await using var session = await database.CreateSessionAsync();
+        var parameters = Parameters(("k", Bytes("k")), ("w", Bytes("w")), ("v", Bytes("v")));
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseParseException>(async () =>
+            await session.ExecuteCommandTextAsync(command, parameters, TestTimeout.Token()));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+        (await MaterializeAsync(await session.ExecuteCommandTextAsync("SCAN", null, TestTimeout.Token()))).ShouldBeEmpty();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Commands: SCAN supports FROM/TO, PREFIX, and LIMIT clauses")]
     public async Task Execute_ScanClauses_ShouldBoundTheScan()
     {

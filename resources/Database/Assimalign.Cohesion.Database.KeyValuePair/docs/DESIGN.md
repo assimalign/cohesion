@@ -397,6 +397,26 @@ and explicit-transaction cases are regression guards, not proof of that session 
     per-location locks entirely. Key-grain locks are the model's whole
     user-visible conflict surface; deadlocks (multi-key transactions) surface
     through the shared lock manager's requester-closes-cycle detection.
+  - **`WRITE` puts several keys through the same two phases.** `PUT` and `DELETE`
+    run on the path of `WRITE`, as a command with one write. Phase one takes the
+    lock of every key, resolves every key and decides every condition; phase two
+    applies all changes in one bracket, with one update of the statistics. So a
+    failure in the middle leaves nothing behind, and a missed condition changes
+    nothing. The locks are taken in the order of the key's hash and not of the
+    command: two auto-committed commands over the same keys wait for each other
+    and never deadlock. Commands of explicit transactions still can, because such
+    a transaction keeps the locks of its earlier commands.
+  - **Why a command and not a transaction over the wire.** The protocol has no
+    transaction frames. One command is one round trip, holds its locks only while
+    it runs, and leaves no state on the connection. What it cannot do is decide a
+    write by what another entry holds. The caller reads first, puts the etags into
+    the conditions, and starts over when one of them misses. An entry that was
+    only read is not checked.
+  - **Why one row for each write.** On a miss the caller has to read again only
+    the entries whose etag differs from the one it expected, so the current etag
+    of every key comes back with the refusal.
+  - **Why one write for a key at most.** Every condition is decided before
+    anything changes, so a second write for a key could not see the first one.
 - **Etags = writer sequences.** An entry's etag is the `TransactionSequence`
   that wrote its visible version — R1's "key/etag uniqueness" for free: the
   sequence namespace is unique per database, every applied write produces a new
@@ -426,7 +446,8 @@ and explicit-transaction cases are regression guards, not proof of that session 
   leaves an explicit transaction active; see
   [Failed commands in explicit transactions](#failed-commands-in-explicit-transactions-1225).
 - **Result shapes.** `GET`/`SCAN` return result sets (`key`, `value`, `etag`);
-  `PUT` a one-row outcome set (`applied`, `etag`); `EXISTS` a one-row boolean
+  `PUT` a one-row outcome set (`applied`, `etag`); `WRITE` the same set with a row
+  for each put or delete; `EXISTS` a one-row boolean
   set; `DELETE` a plain result with its affected count. These shapes ride the
   wire's generic ResultHeader/Row/Complete framing untouched — a deliberate
   constraint so the model needs no protocol surface of its own.
@@ -593,9 +614,10 @@ Before splitting the command, the parser counts the same white-space-delimited w
 `String.Split`. Each word costs two strings for the word and a temporary parameter name,
 plus two references for the split array and bound arguments. A one-character word costs
 64 bytes. Longer words cost less per character, so the scan can be skipped when even
-64 bytes per character fits. Exceeding 64 MiB gives `CV05005`. Argument count has no separate
-limit. The decoder checks that the frame has room for both lengths of every parameter
-before reserving its dictionary.
+64 bytes per character fits. In a `WRITE` each `PUT` and `DELETE` costs 144 bytes more, for its
+request, a slot in two lists and an entry in the set of keys. Exceeding 64 MiB gives `CV05005`.
+Argument count has no separate limit. The decoder checks that the frame has room for both lengths
+of every parameter before reserving its dictionary.
 
 ## Typed execution and the wire command grammar
 
@@ -619,7 +641,7 @@ frames, command grammar, result framing and error codes are unchanged. Root stat
 events name the parsed verb request type; parse failures use this model's event 10, and
 pre-parse refusals produce no root statement event.
 
-`Execute` accepts `GET`, `PUT`, `DELETE`, `EXISTS`, `SCAN`, `KEYSPACES` and `CALL`.
+`Execute` accepts `GET`, `PUT`, `DELETE`, `WRITE`, `EXISTS`, `SCAN`, `KEYSPACES` and `CALL`.
 `ListFunctions` and `Statistics` have their own request frames. The parser,
 [command grammar](COMMANDS.md#grammar) and corpus tests change together.
 
@@ -662,8 +684,8 @@ flowchart LR
     Executor --> Snapshot["KeyValueCatalogSnapshot"]
 ```
 
-`KEYSPACES` is read-only. Both supported mutation verbs reject the reserved
-target (`PUT KEYSPACES ...`, `DELETE KEYSPACES ...`) before execution with
+`KEYSPACES` is read-only. A put and a delete, on their own or in a `WRITE`, reject the
+reserved target (`PUT KEYSPACES ...`, `DELETE KEYSPACES ...`) before execution with
 `DatabaseParseException`, mapped to `ParseFailure` on the wire, and the stable
 diagnostic `The KEYSPACES catalog surface is read-only.` Keys passed as byte
 parameters remain data, including the bytes `KEYSPACES`. Scope, fresh captures,
@@ -1227,8 +1249,8 @@ start only after the database is ready.
   [#919](https://github.com/assimalign/cohesion/issues/919).
 - Named key spaces (multiple ordered key spaces per database) — the catalog
   reserves the concept; the engine currently owns one implicit key space.
-- Multi-key atomic batches, `Serializable` isolation, secondary value indexes
-  and index merges. Safe dead entries are pruned (#1195).
+- `Serializable` isolation, secondary value indexes and index merges. Safe dead
+  entries are pruned (#1195).
 
 ## Database scope conformance (A5)
 

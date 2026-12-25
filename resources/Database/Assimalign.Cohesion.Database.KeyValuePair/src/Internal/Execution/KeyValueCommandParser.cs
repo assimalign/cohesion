@@ -11,8 +11,8 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 /// <summary>
 /// Parses the key-value command grammar (the contract in <c>docs/COMMANDS.md</c>)
 /// into typed requests: <c>GET @k</c>, <c>PUT @k @v [IF ABSENT | IF @etag]</c>,
-/// <c>DELETE @k [IF @etag]</c>, <c>EXISTS @k</c>,
-/// <c>SCAN [FROM @start] [TO @end] [PREFIX @p] [LIMIT n|@n]</c>, and
+/// <c>DELETE @k [IF @etag]</c>, <c>WRITE</c> with several puts and deletes,
+/// <c>EXISTS @k</c>, <c>SCAN [FROM @start] [TO @end] [PREFIX @p] [LIMIT n|@n]</c>, and
 /// <c>KEYSPACES</c> and <c>CALL name @arg ...</c>. Keywords are
 /// case-insensitive; every data operand is a named parameter (<c>@name</c>)
 /// riding the session's parameter map — the grammar itself never carries values,
@@ -59,14 +59,6 @@ internal static class KeyValueCommandParser
             throw Error("CV00001", ErrorMessages.CommandEmpty);
         }
 
-        // KEYSPACES is a virtual command result, never an entry address. A
-        // parameter-bound key containing those bytes remains ordinary data.
-        if (tokens.Length > 1 && IsKeyword(tokens[1], "KEYSPACES") &&
-            (IsKeyword(tokens[0], "PUT") || IsKeyword(tokens[0], "DELETE")))
-        {
-            throw Error("CV03002", ErrorMessages.CatalogReadOnly);
-        }
-
         try
         {
             return tokens[0].ToUpperInvariant() switch
@@ -74,6 +66,7 @@ internal static class KeyValueCommandParser
                 "GET" => ParseGet(tokens, parameters),
                 "PUT" => ParsePut(tokens, parameters),
                 "DELETE" => ParseDelete(tokens, parameters),
+                "WRITE" => ParseWrite(tokens, parameters),
                 "EXISTS" => ParseExists(tokens, parameters),
                 "SCAN" => ParseScan(tokens, parameters),
                 "KEYSPACES" => ParseKeySpaces(tokens),
@@ -92,6 +85,7 @@ internal static class KeyValueCommandParser
     private static void CheckMemory(string statement, long limit)
     {
         var memory = new ParseMemory(limit);
+        bool isWrite = statement.AsSpan().TrimStart().StartsWith("WRITE", StringComparison.OrdinalIgnoreCase);
         int line = 1;
         int position = 0;
         while (position < statement.Length)
@@ -107,8 +101,10 @@ internal static class KeyValueCommandParser
 
             int start = position++;
             while (position < statement.Length && !char.IsWhiteSpace(statement[position])) { position++; }
-            // Split word, temporary parameter name, word slot and argument slot.
-            if (!memory.TryCharge(2 * ParseMemory.StringBytes(position - start) + 16))
+            // Split word, temporary parameter name, word slot and argument slot. Each put or
+            // delete of a WRITE becomes a request, with a slot in two lists and in the set of keys.
+            bool isRequest = isWrite && IsPutOrDelete(statement.AsSpan(start, position - start));
+            if (!memory.TryCharge(2 * ParseMemory.StringBytes(position - start) + 16 + (isRequest ? 144 : 0)))
             {
                 string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParseMemoryLimit, limit);
                 throw new DatabaseParseException(message, [new Diagnostic
@@ -152,6 +148,8 @@ internal static class KeyValueCommandParser
 
     private static KeyValuePutRequest ParsePut(string[] tokens, IReadOnlyDictionary<string, object?>? parameters)
     {
+        RefuseCatalogKey(tokens);
+
         if (tokens.Length is not (3 or 5))
         {
             throw Error("CV00005", ErrorMessages.PutFormInvalid);
@@ -178,6 +176,8 @@ internal static class KeyValueCommandParser
 
     private static KeyValueDeleteRequest ParseDelete(string[] tokens, IReadOnlyDictionary<string, object?>? parameters)
     {
+        RefuseCatalogKey(tokens);
+
         if (tokens.Length is not (2 or 4))
         {
             throw Error("CV00007", ErrorMessages.DeleteFormInvalid);
@@ -197,6 +197,29 @@ internal static class KeyValueCommandParser
         }
 
         return new KeyValueDeleteRequest(key, expectedETag);
+    }
+
+    private static KeyValueWriteRequest ParseWrite(string[] tokens, IReadOnlyDictionary<string, object?>? parameters)
+    {
+        var writes = new List<KeyValueRequest>();
+        int start = 1;
+
+        while (start < tokens.Length && IsPutOrDelete(tokens[start]))
+        {
+            // The next verb ends this write. An operand starts with @, so it is never taken for one.
+            int end = start + 1;
+            while (end < tokens.Length && !IsPutOrDelete(tokens[end]))
+            {
+                end++;
+            }
+
+            string[] write = tokens[start..end];
+            writes.Add(IsKeyword(write[0], "PUT") ? ParsePut(write, parameters) : ParseDelete(write, parameters));
+            start = end;
+        }
+
+        // Only the first word can be another one. Every later write starts at a verb.
+        return writes.Count > 0 ? new KeyValueWriteRequest(writes) : throw Error("CV00020", ErrorMessages.WriteFormInvalid);
     }
 
     private static KeyValueScanRequest ParseScan(string[] tokens, IReadOnlyDictionary<string, object?>? parameters)
@@ -315,8 +338,20 @@ internal static class KeyValueCommandParser
     private static DatabaseParseException Error(string code, string message)
         => new(message, [new Diagnostic { Code = code, Message = message, Severity = DiagnosticSeverity.Error }]);
 
-    private static bool IsKeyword(string token, string keyword)
-        => string.Equals(token, keyword, StringComparison.OrdinalIgnoreCase);
+    private static bool IsKeyword(ReadOnlySpan<char> token, string keyword)
+        => token.Equals(keyword, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsPutOrDelete(ReadOnlySpan<char> token) => IsKeyword(token, "PUT") || IsKeyword(token, "DELETE");
+
+    private static void RefuseCatalogKey(string[] tokens)
+    {
+        // KEYSPACES is a virtual command result, never an entry address. A
+        // parameter-bound key containing those bytes remains ordinary data.
+        if (tokens.Length > 1 && IsKeyword(tokens[1], "KEYSPACES"))
+        {
+            throw Error("CV03002", ErrorMessages.CatalogReadOnly);
+        }
+    }
 
     private static void RequireTokenCount(string[] tokens, int count, string form)
     {

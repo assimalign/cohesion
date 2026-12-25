@@ -1,14 +1,14 @@
 # Assimalign.Cohesion.Database.KeyValuePair.Client — Overview
 
 The typed key-value client: the sealed `KeyValueClient` and `KeyValueConnection`, a
-point/range surface (get/put/delete/exists/scan with etag-conditional writes)
-over the shared `Database.Client` pooling core.
+point/range surface (get/put/delete/exists/scan with etag-conditional writes, and several
+writes that apply together) over the shared `Database.Client` pooling core.
 
 ## Purpose
 
 Gives key-value consumers a typed wire client using the model-owned codecs:
 the connection builds the model's command grammar
-(`GET @k`, `PUT @k @v [IF …]`, `DELETE @k [IF @etag]`, `EXISTS @k`,
+(`GET @k`, `PUT @k @v [IF …]`, `DELETE @k [IF @etag]`, `WRITE …`, `EXISTS @k`,
 `SCAN [FROM/TO/PREFIX/LIMIT]` — the contract in the engine package's
 `docs/COMMANDS.md`) with byte parameters, sends it over the shared core, and
 decodes the model's result shapes back into typed entries and outcomes.
@@ -21,7 +21,8 @@ the stable `KeyValueClientErrorKind` taxonomy with the wire code preserved.
 - `KeyValueClient.Create(options)` → the sealed, pooling `KeyValueClient`; rented
   `KeyValueConnection`s return to the pool on dispose.
 - `KeyValueClientEntry` (key/value/etag), `KeyValueWriteResult` (applied/etag),
-  `KeyValueWriteCondition` (IfAbsent / IfETagMatches), `KeyValueScanRange`.
+  `KeyValueWriteCondition` (IfAbsent / IfETagMatches), `KeyValueWrite` (one put or delete of
+  `WriteAsync`), `KeyValueScanRange`.
 - `KeyValueClientObserver` — the abstract per-command telemetry hook (grammar text and
   counts only; key/value bytes never reach the observer).
 - `KeyValueClientException` + `KeyValueClientErrorKind` — the error surface,
@@ -54,6 +55,15 @@ long etag = await connection.PutAsync(key, value);
 var entry = await connection.GetAsync(key);
 var swap = await connection.PutAsync(key, updated, KeyValueWriteCondition.IfETagMatches(entry!.Value.ETag));
 var page = await connection.ScanAsync(new KeyValueScanRange { Prefix = prefix, Limit = 100 });
+
+// All of these writes apply, or none of them does.
+var written = await connection.WriteAsync(
+[
+    KeyValueWrite.Put(orderKey, order, KeyValueWriteCondition.IfAbsent),
+    KeyValueWrite.Put(stockKey, stock, KeyValueWriteCondition.IfETagMatches(stockETag)),
+    KeyValueWrite.Delete(cartKey, cartETag),
+]);
+bool applied = written[0].Applied; // the same in every outcome
 ```
 
 Supply an `IDuplexConnectionFactory` through `KeyValueClientOptions.ConnectionFactory`; the shared pool owns the duplex connections it establishes.
@@ -94,5 +104,4 @@ storage, transaction or dynamic/reflection dependency is added. No new message o
 An already-canceled CALL token is observed after disposed/name/list guards and before command
 construction, binary copying, telemetry or exchange admission. Its OperationCanceledException
 retains the caller's token and leaves the rental healthy. Once an exchange is admitted,
-existing linked-token, cancellation and pool policy applies. The six existing client command
-methods and the shared client core are unchanged.
+existing linked-token, cancellation and pool policy applies.

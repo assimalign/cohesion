@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -29,22 +30,22 @@ using Assimalign.Cohesion.Database.Types;
 /// this filter contains rather than surfaces).
 /// </para>
 /// <para>
-/// <b>Writes</b> (put/delete) execute in two phases. Phase one — no physical
-/// bracket: acquire the key's exclusive lock through the lock manager
-/// (<c>LockResource.Entry(keySpace, key.Hash())</c>, the same identity the
-/// B+Tree's unique enforcement locks internally, so its in-gate acquisition is a
-/// same-owner re-grant), then resolve the key's visible version and re-validate
-/// it against its <em>current</em> stamps — the latest-state check under the
-/// lock: a version tombstoned by a concurrently committed transaction fails the
-/// command with the retryable first-updater-wins conflict. Key-grain locks are
-/// the model's <em>only</em> user-visible conflict surface: every mutation is
-/// keyed by exactly one key, so the key lock subsumes the SQL engine's separate
-/// per-row location locks (a genuine composition difference, recorded in
+/// <b>Writes</b> (put, delete, and several of them in one command) execute in two
+/// phases. Phase one — no physical bracket: acquire each key's exclusive lock
+/// through the lock manager (<c>LockResource.Entry(keySpace, key.Hash())</c>, the
+/// same identity the B+Tree's unique enforcement locks internally, so its in-gate
+/// acquisition is a same-owner re-grant), then resolve the key's visible version
+/// and re-validate it against its <em>current</em> stamps — the latest-state check
+/// under the lock: a version tombstoned by a concurrently committed transaction
+/// fails the command with the retryable first-updater-wins conflict. Key-grain
+/// locks are the model's <em>only</em> user-visible conflict surface: every
+/// mutation is keyed by exactly one key, so the key lock subsumes the SQL engine's
+/// separate per-row location locks (a genuine composition difference, recorded in
 /// docs/DESIGN.md). Phase two — the coordinator's gated apply bracket: tombstone
 /// the old version in place, insert the new one, mirror both in the primary
 /// index, and record every effect in the version-store ledger so rollback can
 /// undo it logically. Conditional misses (compare-and-swap) are decided under
-/// the lock <em>before</em> the apply phase and return first-class not-applied
+/// the locks <em>before</em> the apply phase and return first-class not-applied
 /// outcomes — no mutation, no exception.
 /// </para>
 /// </remarks>
@@ -60,8 +61,8 @@ internal sealed class KeyValueOperationExecutor
 
     private static readonly string _errorExecutorExecutePutAsyncFailure = ErrorMessages.ExecutorExecutePutAsyncFailure;
 
-    // Test seam: after the final PUT effect, while its statement apply is still admitted.
-    internal static Action? AfterPutApplied { get; set; }
+    // Test seam: after the last effect of a write command, while its statement apply is still admitted.
+    internal static Action? AfterWritesApplied { get; set; }
 
     /// <summary>
     /// The object id of the (single, implicit) key space: the owner tag of the
@@ -153,8 +154,10 @@ internal sealed class KeyValueOperationExecutor
             KeyValueGetRequest get => await ExecuteGetAsync(get, context, cancellationToken).ConfigureAwait(false),
             KeyValueExistsRequest exists => await ExecuteExistsAsync(exists, context, cancellationToken).ConfigureAwait(false),
             KeyValueScanRequest scan => await ExecuteScanAsync(scan, context, cancellationToken).ConfigureAwait(false),
-            KeyValuePutRequest put => await ExecutePutAsync(put, context, cancellationToken).ConfigureAwait(false),
-            KeyValueDeleteRequest delete => await ExecuteDeleteAsync(delete, context, cancellationToken).ConfigureAwait(false),
+            KeyValuePutRequest => await ExecuteWritesAsync([request], context, cancellationToken).ConfigureAwait(false),
+            KeyValueDeleteRequest => new KeyValueResult(DatabaseResultStatus.Success,
+                (await ExecuteWritesAsync([request], context, cancellationToken).ConfigureAwait(false)).AffectedCount),
+            KeyValueWriteRequest write => await ExecuteWritesAsync(write.Writes, context, cancellationToken).ConfigureAwait(false),
             _ => throw DatabaseException.CreateKeyValuePairFailure("CV05002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.OperationExecutorExecuteAsyncDatabase, request.GetType().Name)),
         };
     }
@@ -281,108 +284,90 @@ internal sealed class KeyValueOperationExecutor
 
     // ── Writes ─────────────────────────────────────────────────────────
 
-    private async ValueTask<DatabaseResult> ExecutePutAsync(KeyValuePutRequest request, KeyValueStatementContext context, CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs the puts and deletes of one command. They apply together, or none of them does: when
+    /// one condition does not hold, and when one of them fails.
+    /// </summary>
+    /// <returns>One row for each write, in the order of the requests.</returns>
+    private async ValueTask<KeyValueMaterializedResultSet> ExecuteWritesAsync(IReadOnlyList<KeyValueRequest> requests, KeyValueStatementContext context, CancellationToken cancellationToken)
     {
-        var indexKey = new IndexKey(request.Key);
+        KeyWrite[] writes = [.. requests.Select(request => new KeyWrite(request, new IndexKey(request is KeyValuePutRequest put ? put.Key : ((KeyValueDeleteRequest)request).Key)))];
 
-        // Phase one: the key's exclusive lock — the model's single conflict
-        // arbiter — acquired before the gate, per the lock-ordering rule.
-        await AcquireKeyLockAsync(context, indexKey, cancellationToken).ConfigureAwait(false);
-
-        // Resolve the visible version and re-validate it as latest under the
-        // lock: a set deleter from another transaction is a concurrently
-        // committed change our snapshot cannot see — first-updater-wins.
-        var current = await ResolveCurrentAsync(request.Key, context, cancellationToken).ConfigureAwait(false);
-
-        if (current is not null)
+        // Phase one: each key's exclusive lock — the model's single conflict
+        // arbiter — acquired before the gate, per the lock-ordering rule. Every
+        // command takes its locks in the same order, so two auto-committed ones
+        // that share several keys wait for each other and never deadlock.
+        IEnumerable<KeyWrite> ordered = writes.Length == 1 ? writes : writes.OrderBy(write => write.Key.Hash());
+        foreach (KeyWrite write in ordered)
         {
-            EnsureLatestVersion(current.Value.Location, context.Transaction.Sequence);
+            await AcquireKeyLockAsync(context, write.Key, cancellationToken).ConfigureAwait(false);
         }
 
-        // Conditional decisions happen under the lock, before any mutation: a
+        // Conditional decisions happen under the locks, before any mutation: a
         // miss is a first-class not-applied outcome, never an exception.
-        if (request.OnlyIfAbsent && current is not null)
+        bool isApplied = true;
+        for (int index = 0; index < writes.Length; index++)
         {
-            return NotApplied((long)current.Value.Writer.Value);
-        }
+            var current = await ResolveCurrentAsync(writes[index].Key.Encoded, context, cancellationToken).ConfigureAwait(false);
 
-        if (request.ExpectedETag is { } expected
-            && (current is null || expected != (long)current.Value.Writer.Value))
-        {
-            return NotApplied(current is null ? null : (long)current.Value.Writer.Value);
-        }
-
-        try
-        {
-            await context.Coordinator.ApplyStatementAsync<bool>(context.Transaction, async bracket =>
+            // Re-validate the visible version as latest under the lock: a set
+            // deleter from another transaction is a concurrently committed
+            // change our snapshot cannot see — first-updater-wins.
+            if (current is not null)
             {
-                if (current is not null)
-                {
-                    TombstoneVersion(context, bracket, current.Value.Location);
-                    await TombstoneIndexEntryAsync(context, indexKey, current.Value.Location, cancellationToken).ConfigureAwait(false);
-                }
+                EnsureLatestVersion(current.Value.Location, context.Transaction.Sequence);
+            }
 
-                byte[] record = KeyValueRecordCodec.Encode(request.Key.Span, request.Value.Span, context.Transaction.Sequence);
-                var (pageId, slotIndex) = _storage.InsertEntry(bracket, KeySpaceObjectId, record);
-                context.Coordinator.VersionStore.RecordCreated(context.Transaction.Sequence, pageId, slotIndex);
-
-                ulong reference = KeyValueRecordLocation.Pack(pageId, slotIndex);
-                await _primaryIndex.InsertAsync(context.Transaction, indexKey, reference, cancellationToken).ConfigureAwait(false);
-                context.Coordinator.VersionStore.RecordIndexEntryCreated(context.Transaction.Sequence, _primaryIndexVersions, indexKey.Encoded, reference);
-
-                long entries = current is null ? 1 : 0;
-                long bytes = request.Value.Length + (current is null ? request.Key.Length : -current.Value.Value.Length);
-                KeyValueStatisticsRecord.Add(_storage, bracket, entries, bytes);
-                context.StatisticsDelta!.Add(context, entries, bytes);
-                AfterPutApplied?.Invoke();
-                return true;
-            }, durable: false, cancellationToken).ConfigureAwait(false);
+            writes[index] = writes[index] with { Current = current };
+            isApplied &= writes[index].IsConditionMet;
         }
-        catch (IndexUniqueViolationException exception)
+
+        int changes = isApplied ? writes.Count(write => write.HasEffect) : 0;
+        if (changes > 0)
         {
-            // The unique primary index found a live entry our snapshot cannot
-            // see: a concurrently committed writer beat this command to the key.
-            // The bracket has rolled back; the conflict is retryable.
-            throw new TransactionAbortedException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorExecutorExecutePutAsyncFailure, Convert.ToHexString(request.Key.Span)),
-                exception);
+            await ApplyWritesAsync(writes, context, cancellationToken).ConfigureAwait(false);
         }
 
-        return new KeyValueMaterializedResultSet(_putColumns, [[true, (long)context.Transaction.Sequence.Value]], affectedCount: 1);
+        return new KeyValueMaterializedResultSet(_putColumns, [.. writes.Select(write => new object?[]
+        {
+            isApplied,
+            !isApplied ? (long?)write.Current?.Writer.Value : write.Request is KeyValuePutRequest ? (long)context.Transaction.Sequence.Value : null,
+        })], changes);
     }
 
-    private async ValueTask<DatabaseResult> ExecuteDeleteAsync(KeyValueDeleteRequest request, KeyValueStatementContext context, CancellationToken cancellationToken)
+    /// <summary>
+    /// Phase two: the changes of all writes in one bracket, with one update of the statistics.
+    /// </summary>
+    private async ValueTask ApplyWritesAsync(KeyWrite[] writes, KeyValueStatementContext context, CancellationToken cancellationToken)
     {
-        var indexKey = new IndexKey(request.Key);
-
-        await AcquireKeyLockAsync(context, indexKey, cancellationToken).ConfigureAwait(false);
-
-        var current = await ResolveCurrentAsync(request.Key, context, cancellationToken).ConfigureAwait(false);
-
-        if (current is null)
-        {
-            return new KeyValueResult(DatabaseResultStatus.Success, affectedCount: 0);
-        }
-
-        EnsureLatestVersion(current.Value.Location, context.Transaction.Sequence);
-
-        if (request.ExpectedETag is { } expected && expected != (long)current.Value.Writer.Value)
-        {
-            // Compare-and-swap miss: a first-class no-delete outcome.
-            return new KeyValueResult(DatabaseResultStatus.Success, affectedCount: 0);
-        }
-
         await context.Coordinator.ApplyStatementAsync<bool>(context.Transaction, async bracket =>
         {
-            TombstoneVersion(context, bracket, current.Value.Location);
-            await TombstoneIndexEntryAsync(context, indexKey, current.Value.Location, cancellationToken).ConfigureAwait(false);
-            long bytes = -(current.Value.Key.Length + current.Value.Value.Length);
-            KeyValueStatisticsRecord.Add(_storage, bracket, -1, bytes);
-            context.StatisticsDelta!.Add(context, -1, bytes);
+            long entries = 0;
+            long bytes = 0;
+
+            foreach (KeyWrite write in writes)
+            {
+                if (write.Current is { } current)
+                {
+                    TombstoneVersion(context, bracket, current.Location);
+                    await TombstoneIndexEntryAsync(context, write.Key, current.Location, cancellationToken).ConfigureAwait(false);
+                    entries--;
+                    bytes -= current.Key.Length + current.Value.Length;
+                }
+
+                if (write.Request is KeyValuePutRequest put)
+                {
+                    await InsertVersionAsync(context, bracket, write.Key, put.Value, cancellationToken).ConfigureAwait(false);
+                    entries++;
+                    bytes += put.Key.Length + put.Value.Length;
+                }
+            }
+
+            KeyValueStatisticsRecord.Add(_storage, bracket, entries, bytes);
+            context.StatisticsDelta!.Add(context, entries, bytes);
+            AfterWritesApplied?.Invoke();
             return true;
         }, durable: false, cancellationToken).ConfigureAwait(false);
-
-        return new KeyValueResult(DatabaseResultStatus.Success, affectedCount: 1);
     }
 
     /// <summary>
@@ -566,8 +551,36 @@ internal sealed class KeyValueOperationExecutor
         context.Coordinator.VersionStore.RecordIndexEntryTombstoned(context.Transaction.Sequence, _primaryIndexVersions, indexKey.Encoded, entryReference);
     }
 
-    private static KeyValueMaterializedResultSet NotApplied(long? currentETag)
-        => new(_putColumns, [[false, currentETag]], affectedCount: 0);
+    /// <summary>
+    /// Inserts the version that the command writes for a key: the record with its
+    /// writer stamp and the entry for it in the primary index, each recorded in the
+    /// ledger so a logical rollback removes it.
+    /// </summary>
+    /// <exception cref="TransactionAbortedException">
+    /// The key has a live entry our snapshot cannot see: a concurrently committed
+    /// writer beat this command to it. The bracket rolls back, and the conflict is retryable.
+    /// </exception>
+    private async ValueTask InsertVersionAsync(KeyValueStatementContext context, StorageTransaction bracket, IndexKey indexKey, ReadOnlyMemory<byte> value, CancellationToken cancellationToken)
+    {
+        byte[] record = KeyValueRecordCodec.Encode(indexKey.Encoded.Span, value.Span, context.Transaction.Sequence);
+        var (pageId, slotIndex) = _storage.InsertEntry(bracket, KeySpaceObjectId, record);
+        context.Coordinator.VersionStore.RecordCreated(context.Transaction.Sequence, pageId, slotIndex);
+
+        ulong reference = KeyValueRecordLocation.Pack(pageId, slotIndex);
+
+        try
+        {
+            await _primaryIndex.InsertAsync(context.Transaction, indexKey, reference, cancellationToken).ConfigureAwait(false);
+        }
+        catch (IndexUniqueViolationException exception)
+        {
+            throw new TransactionAbortedException(
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorExecutorExecutePutAsyncFailure, indexKey),
+                exception);
+        }
+
+        context.Coordinator.VersionStore.RecordIndexEntryCreated(context.Transaction.Sequence, _primaryIndexVersions, indexKey.Encoded, reference);
+    }
 
     /// <summary>
     /// Builds the index key range for a scan: an explicit [start, end) range, or
@@ -610,6 +623,22 @@ internal sealed class KeyValueOperationExecutor
     }
 
     private readonly record struct ResolvedVersion(byte[] Key, byte[] Value, TransactionSequence Writer, ulong Location);
+
+    /// <summary>
+    /// One put or delete of a command, with the key's visible version once that is resolved.
+    /// </summary>
+    private readonly record struct KeyWrite(KeyValueRequest Request, IndexKey Key, ResolvedVersion? Current = null)
+    {
+        internal bool HasEffect => Request is KeyValuePutRequest || Current is not null;
+
+        internal bool IsConditionMet => Request switch
+        {
+            KeyValuePutRequest { OnlyIfAbsent: true } => Current is null,
+            KeyValuePutRequest { ExpectedETag: { } expected } => expected == (long?)Current?.Writer.Value,
+            KeyValueDeleteRequest { ExpectedETag: { } expected } => expected == (long?)Current?.Writer.Value,
+            _ => true,
+        };
+    }
 
     private sealed class DebugView
     {

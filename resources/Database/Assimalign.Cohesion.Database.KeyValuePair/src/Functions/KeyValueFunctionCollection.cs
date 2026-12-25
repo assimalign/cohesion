@@ -36,7 +36,7 @@ public sealed class KeyValueFunctionCollection : IReadOnlyCollection<KeyValueFun
         ArgumentNullException.ThrowIfNull(function);
         _ensureMutable();
         string name = function.Name.ToString();
-        if (name.ToUpperInvariant() is "GET" or "PUT" or "DELETE" or "EXISTS" or "SCAN" or "KEYSPACES" or "CALL")
+        if (name.ToUpperInvariant() is "GET" or "PUT" or "DELETE" or "WRITE" or "EXISTS" or "SCAN" or "KEYSPACES" or "CALL")
         {
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.FunctionNameReserved, name), nameof(function));

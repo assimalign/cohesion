@@ -21,6 +21,7 @@ public sealed class KeyValueParseHeapTests
 
     [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - A full frame gives a coded refusal and leaves the connection usable")]
     [InlineData("CALL f ", "@a ", "", 16, "CV05005")]
+    [InlineData("WRITE ", "DELETE @a ", "", 16, "CV05005")]
     [InlineData("", "a", "", 16, "CV05005")]
     [InlineData("", "a", "", 15, "CV00003")]
     [InlineData("GET @", "a", "", 16, "CV05005")]

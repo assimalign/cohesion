@@ -142,7 +142,7 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
 
     /// <summary>
     /// Runs one command of the key-value command grammar (<c>docs/COMMANDS.md</c>:
-    /// <c>GET</c>/<c>PUT</c>/<c>DELETE</c>/<c>EXISTS</c>/<c>SCAN</c> with parameter operands, and
+    /// <c>GET</c>/<c>PUT</c>/<c>DELETE</c>/<c>WRITE</c>/<c>EXISTS</c>/<c>SCAN</c> with parameter operands, and
     /// <c>KEYSPACES</c>/<c>CALL</c>), the wire encoding of the typed requests: the wire server's entry, which
     /// lets it carry key-value commands in the protocol's existing Execute message.
     /// </summary>
@@ -296,7 +296,7 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
 
         try
         {
-            var delta = request is KeyValuePutRequest or KeyValueDeleteRequest
+            var delta = request is KeyValuePutRequest or KeyValueDeleteRequest or KeyValueWriteRequest
                 ? new KeyValueStatisticsDelta(explicitTransaction: false) : null;
             var scope = new KeyValueStatementContext(context, _coordinator, delta);
             var result = await _executor.ExecuteAsync(request, scope, cancellationToken).ConfigureAwait(false);

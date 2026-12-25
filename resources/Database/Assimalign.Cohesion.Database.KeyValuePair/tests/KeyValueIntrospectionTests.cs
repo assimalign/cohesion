@@ -95,6 +95,8 @@ public sealed class KeyValueIntrospectionTests
     [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Introspection: Mutations receive the stable read-only diagnostic")]
     [InlineData("PUT KEYSPACES @value")]
     [InlineData("delete keyspaces")]
+    [InlineData("WRITE PUT KEYSPACES @value")]
+    [InlineData("write delete keyspaces")]
     public async Task KeySpaces_Write_ShouldRefuseMutation(string command)
     {
         var (engine, database) = await KeyValueTestHarness.CreateAsync();

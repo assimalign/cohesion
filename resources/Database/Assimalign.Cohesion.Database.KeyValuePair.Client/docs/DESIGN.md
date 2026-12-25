@@ -28,9 +28,9 @@ Direct references are Database.Client, KeyValuePair.Protocol, Database.Types, Da
 ## Client exception ownership
 
 `KeyValueClientException` derives directly from `System.Exception`. It preserves constructors, wire codes,
-inner exception and connection-usability behavior. Its locally declared `Diagnostics` is always an
-empty, read-only collection: this model does not populate structured diagnostics or copy them from
-an inner exception. Engine-side `DatabaseException` remains in the area root; catching it no longer
+inner exception and connection-usability behavior. Its locally declared `Diagnostics` has the
+read-only collection that the server sent, such as `CV06105` for an entry that is too large, and it is
+empty when there is none. Engine-side `DatabaseException` remains in the area root; catching it no longer
 catches remote client failures.
 
 The key-value client owns command construction, parameter encoding, result
@@ -115,6 +115,18 @@ delete returns a boolean. Staleness calls for rereading, while a concurrently
 committed write conflict reports `ExecutionFailure` for contention retry.
 Unconditional put returns its new etag directly.
 
+`WriteAsync` sends any number of puts and deletes as one
+[`WRITE`](../../Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md#semantics-and-result-shapes)
+command. All of them apply, or none of them does.
+
+- **The list goes out as it is.** The client refuses only an empty list. That a key has one write at
+  most is the server's rule, and its refusal (`CV00004`) keeps the connection usable.
+- **It returns one `KeyValueWriteResult` for each write**, and `Applied` is the same in all of them. A
+  type for the whole outcome would have to carry the same list of etags. On a miss these are the
+  current ones, so the caller knows which entries it has to read again.
+- **One command is one frame**, so a request holds at most 16 MiB with its keys, values and command
+  text. A larger one is never sent, and it breaks the connection as a too large `PutAsync` does.
+
 ## Errors, lifecycle, and telemetry
 
 The typed connection captures its immutable database name when it receives the shared lease
@@ -191,7 +203,8 @@ non-empty bounds and omits empty clauses and their parameters from the command.
 
 Encoding and materialization use no reflection or runtime code generation.
 Wire transactions, typed serialization, caching, retry policy, and rent-time
-liveness pings remain outside this surface.
+liveness pings remain outside this surface. `WriteAsync` covers the writes that belong
+together without holding locks between two requests.
 
 ## Phase 29 composition migration
 
@@ -288,8 +301,7 @@ storage, transaction or dynamic/reflection dependency is added. No new message o
 An already-canceled CALL token is observed after disposed/name/list guards and before command
 construction, binary copying, telemetry or exchange admission. Its OperationCanceledException
 retains the caller's token and leaves the rental healthy. Once an exchange is admitted,
-existing linked-token, cancellation and pool policy applies. The six existing client command
-methods and the shared client core are unchanged.
+existing linked-token, cancellation and pool policy applies.
 
 Application callback timeouts and I/O failures are CV05003/ExecutionFailure and retain the
 exact reusable server session. They are not transport or engine-storage failures.

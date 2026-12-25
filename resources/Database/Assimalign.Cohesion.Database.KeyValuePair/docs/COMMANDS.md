@@ -20,7 +20,8 @@ corpus tests together whenever the grammar changes.
 
 A command has 64 MiB of estimated memory for splitting and binding its words. The first word
 that would exceed it gets `CV05005`. The server returns `ParseFailure` and the connection stays
-ready. There is no argument-count limit. The number that fits depends on the word lengths.
+ready. There is no limit on the number of arguments, or of the puts and deletes in a `WRITE`. The
+number that fits depends on the word lengths.
 
 ## Validation and reporting order
 
@@ -42,12 +43,13 @@ events and failures with no listener. See [DESIGN.md](DESIGN.md) for event paylo
 ## Grammar
 
 ```
-command  :=  get | put | delete | exists | scan | keyspaces | call
+command  :=  get | put | delete | write | exists | scan | keyspaces | call
 
 get      :=  GET @key
 exists   :=  EXISTS @key
 put      :=  PUT @key @value [ IF ABSENT | IF @etag ]
 delete   :=  DELETE @key [ IF @etag ]
+write    :=  WRITE ( put | delete ) { put | delete }
 scan     :=  SCAN [ FROM @start ] [ TO @end ] [ PREFIX @prefix ] [ LIMIT limit ]
 keyspaces := KEYSPACES
 call     := CALL function-name { @argument }
@@ -55,8 +57,8 @@ function-name := ASCII-letter-or-underscore { ASCII-letter-or-digit-or-underscor
 limit    :=  <non-negative integer literal> | @limit
 ```
 
-- **Keywords** (`GET`, `PUT`, `DELETE`, `EXISTS`, `SCAN`, `KEYSPACES`, `CALL`, `IF`, `ABSENT`,
-  `FROM`, `TO`, `PREFIX`, `LIMIT`) are case-insensitive. Tokens separate on
+- **Keywords** (`GET`, `PUT`, `DELETE`, `WRITE`, `EXISTS`, `SCAN`, `KEYSPACES`, `CALL`, `IF`,
+  `ABSENT`, `FROM`, `TO`, `PREFIX`, `LIMIT`) are case-insensitive. Tokens separate on
   whitespace.
 - **Operands are parameter references** (`@name`), bound by bare name from the
   execute call's parameter map (the wire's named tuple-codec parameters). The
@@ -99,7 +101,7 @@ for execution errors without a model code.
 | `CV00001` | Empty command |
 | `CV03002` | Attempted catalog mutation |
 | `CV00003` | Unknown command verb |
-| `CV00004` | Request-constructor validation failed |
+| `CV00004` | Request-constructor validation failed, for example two writes for one key in a `WRITE` |
 | `CV00005` | Invalid PUT arity |
 | `CV00006` | PUT requires IF |
 | `CV00007` | Invalid DELETE arity |
@@ -115,6 +117,7 @@ for execution errors without a model code.
 | `CV01017` | Parameter value missing |
 | `CV00018` | Command arity mismatch |
 | `CV00019` | CALL function name missing |
+| `CV00020` | WRITE without a put or delete |
 | `CV04019` | Execution failure without an engine diagnostic |
 
 Storage reads fail with structured CV06105 for StorageIOException/IOException (SQLSTATE
@@ -132,15 +135,23 @@ command. Other command errors retain their existing statement-atomic behavior (#
 | `PUT @k @v IF ABSENT` | same | `applied=false` with the key's current etag when the key exists |
 | `PUT @k @v IF @etag` | same | compare-and-swap: `applied=false` with the current etag (null when the key has no visible entry) on a mismatch |
 | `DELETE @k [IF @etag]` | plain result; affected count 1/0 | 0 = no visible entry, or the condition missed |
+| `WRITE …` | result set `applied` (boolean), `etag` (int64, nullable) — one row for each put or delete, in the order of the command; affected count = entries written or deleted | all or nothing, see below |
 | `SCAN …` | result set `key`, `value`, `etag` — n rows in ascending key order | `FROM` inclusive, `TO` exclusive; `PREFIX p` = `[p, successor(p))` |
 | `KEYSPACES` | key-space metadata result set — one row for the implicit space | current database only; columns below |
 | `CALL name @p0 ...` | one nullable `value` column of the declared primitive type, exactly one row, affected count -1 | zero arguments allowed; catalog resolution precedes invocation |
 
+- **`WRITE` applies all of its puts and deletes, or none of them.** For example
+  `WRITE PUT @k0 @v0 IF ABSENT PUT @k1 @v1 IF @e1 DELETE @k2 IF @e2`. When one condition misses,
+  nothing changes. `applied` is the same in every row. When it is true, `etag` is the new etag of a
+  put, the same one for every put of the command, and null for a delete. When it is false, `etag` is
+  the key's current etag, or null when the key has no visible entry, so the rows tell which
+  conditions missed. A delete without a condition of a key without an entry holds nothing back and
+  is not counted. A key can have only one write in a command.
 - **Etag** = the sequence of the transaction that wrote the entry's visible
   version; every applied write produces a new one. A conditional miss is a
   first-class outcome (`applied=false` / affected 0), never an error.
 - **Concurrency conflicts are not conditional misses:** a concurrently
-  *committed* change to the same key aborts the command's transaction with the
+  *committed* change to a key of the command aborts its transaction with the
   retryable first-updater-wins conflict (`ExecutionFailure` on the wire; the
   session stays usable).
 - Commands execute under the session's current explicit transaction when one is
@@ -170,8 +181,8 @@ and are separate from entry MVCC visibility. No metadata entries are stored in
 the user key space; index page locations are not exposed. Schema ownership does
 not exist in this model, so there are no invented owner/schema columns.
 
-The surface is read-only. `PUT KEYSPACES ...` and `DELETE KEYSPACES ...` fail
-with `DatabaseParseException` (`ParseFailure` over the wire) and diagnostic
+The surface is read-only. `PUT KEYSPACES ...` and `DELETE KEYSPACES ...`, on their own
+or in a `WRITE`, fail with `DatabaseParseException` (`ParseFailure` over the wire) and diagnostic
 `CV03002` with the text `The KEYSPACES catalog surface is read-only.` A parameter-bound key
 whose bytes spell `KEYSPACES` remains ordinary user data. A session executes the
 same read through `KeyValueKeySpacesRequest`. `KeyValueConnection.GetKeySpacesAsync`
@@ -220,8 +231,6 @@ contribute no bytes. Entries have no expiration time.
 - No `BEGIN`/`COMMIT`/`ROLLBACK` verbs — explicit transaction control over the
   wire is the protocol's documented deferral (transaction frames), not a model
   grammar concern.
-- No multi-key commands (batch/atomic multi-put) — a future grammar revision,
-  gated on the model roadmap.
 - No database-management verbs — the wire carries none by area principle
   (code-first provisioning, DESIGN §2.4).
 
@@ -253,9 +262,9 @@ and nonvirtual `Invoke` contract. `KeyValueConnection.InvokeFunctionAsync(name, 
 constructs that command with invariant ordinal names `p0`, `p1`, and so on. Values stay in
 parameters; names use the shared `KeyValueFunctionName` identifier validation.
 
-Names and signature collisions compare ordinally ignoring case. GET, PUT, DELETE, EXISTS,
-SCAN, KEYSPACES and CALL are reserved. Overloads match arity and exact non-NULL native types,
-with no numeric widening or SQL casts. NULL is compatible with every parameter type;
+Names and signature collisions compare ordinally ignoring case. GET, PUT, DELETE, WRITE,
+EXISTS, SCAN, KEYSPACES and CALL are reserved. Overloads match arity and exact non-NULL native
+types, with no numeric widening or SQL casts. NULL is compatible with every parameter type;
 multiple compatible overloads are ambiguous even for strict functions. Strict NULL input
 returns NULL without invoking the body; `CalledOnNullInput` invokes it once. Otherwise the
 body executes once per CALL. Typed called-on-NULL delegates require nullable argument types.
@@ -278,7 +287,7 @@ storage classification, even with an I/O inner cause. Commands attempted during 
 are refused with CK07003 before the nested command executes. External callback effects are not rolled
 back. Callbacks are trusted application code, not sandboxed, and must be stateless or thread-safe.
 The context supplies only database identity and statement cancellation, with no storage handle.
-The six existing CRUD/discovery commands remain commands, with unchanged semantics; this model
+The other seven commands are not functions and keep their semantics; this model
 has no built-in scalar library and no aggregates. No frame, wire version or disk format changes.
 
 Binary argument snapshots are deduplicated per request by original backing-buffer and range
