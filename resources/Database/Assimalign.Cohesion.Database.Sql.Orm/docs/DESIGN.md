@@ -239,8 +239,9 @@ ORDER BY t0."Name"
 ### SQL evaluates an expression, or the query is refused
 
 Nothing in a `Where` or an `OrderBy` is evaluated in memory, which would load more rows than the query asks for. The
-exception says which part SQL cannot evaluate. In a `Select`, SQL provides every value, and C# creates the objects and
-chooses between them, because SQL has no objects.
+exception says which part SQL cannot evaluate. In a `Select`, SQL provides the values, and C# makes the result from them:
+it creates the objects, chooses between them, converts the values and writes them as texts. SQL has no objects, and only
+some of the conversions of C#. So `(int)o.Total` works in a `Select`, and is refused in a `Where`.
 
 What does not use the entity is evaluated before, and its result is sent as a parameter. No value ever becomes part of
 the text of a statement.

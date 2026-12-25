@@ -169,6 +169,9 @@ internal static class Program
             string.Join(", ", await shop.Customers.OrderBy(c => c.Name).Select(c => c.Email).ToListAsync()),
             string.Join(", ", await shop.Orders.OrderByDescending(o => o.Id).Skip(1).Take(2).Select(o => o.Delivery).ToListAsync()),
             string.Join(", ", await (from order in shop.Orders where order.Total > 1 orderby order.Total descending select order.Customer!.Name).ToListAsync()),
+            string.Join(", ", await shop.Orders.OrderBy(o => o.Id).Select(o => (int)o.Total).ToListAsync()),
+            string.Join(", ", await shop.Orders.OrderBy(o => o.Id).Select(o => (double?)o.Lines!.Max(l => l.Quantity)).ToListAsync()),
+            string.Join(", ", await shop.Customers.OrderBy(c => c.Name).Select(c => (Email)c.Name).ToListAsync()),
             string.Join(", ", await shop.Products.OrderBy(p => p.Sku).Select(p => p.Barcode).ToListAsync()),
             string.Join(", ", await shop.Categories.OrderBy(c => c.Name).Select(c => (Category)c).ToListAsync())
         ],
@@ -177,6 +180,9 @@ internal static class Program
             "ada@example.org, ",
             ", 1.06:00:00",
             "Grace, Ada, Ada",
+            "20, 5, 99",
+            "3, , ",
+            "Ada, Grace",
             "9789900000017, 0, 18446744073709551615",
             "Category { Id = 1, Name = Reading }, Category { Id = 2, Name = Writing }"
         ]);
