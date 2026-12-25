@@ -96,10 +96,12 @@ public sealed class DatabaseConnection : IAsyncDisposable
         }
     }
 
-    /// <summary>Gets whether this lease is undisposed and its session is open and usable.</summary>
+    /// <summary>Gets whether this lease is undisposed and its session still reports open.</summary>
     /// <remarks>A complete statement failure preserves health. An unfinished response, transport
-    /// failure, cancellation or abort breaks the session. This is the one state or metadata member
-    /// that does not throw after disposal; a disposed lease always reports false.</remarks>
+    /// failure, cancellation or abort breaks the session. The server can also end a session between
+    /// two requests. The next request then fails, with the server's reason when it gave one. This
+    /// is the one state or metadata member that does not throw after disposal; a disposed lease
+    /// always reports false.</remarks>
     public bool IsOpen
     {
         get
