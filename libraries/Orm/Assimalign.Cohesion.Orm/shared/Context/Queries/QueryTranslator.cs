@@ -10,7 +10,7 @@ using System.Reflection;
 namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
-/// Turns C# expressions into the conditions and values of one <c>SELECT</c>. Each database adds its words for them.
+/// Turns C# expressions into the conditions and values of one query. Each database adds its words for them.
 /// </summary>
 internal sealed partial class QueryTranslator
 {
@@ -22,7 +22,7 @@ internal sealed partial class QueryTranslator
     public QuerySelect Select { get; }
 
     /// <summary>
-    /// Gets the entities that an expression can use. Each knows how to find the same entity in another <c>SELECT</c>.
+    /// Gets the entities that an expression can use. Each knows how to find the same entity in another query.
     /// </summary>
     public List<(ParameterExpression Item, EntitySource Source, Func<QueryTranslator, EntitySource> Copy)> Rows { get; } = [];
 
@@ -525,9 +525,12 @@ internal sealed partial class QueryTranslator
                 with { IsCombination = values.Length > 1 };
     }
 
+    // C# compares enums and characters as numbers, and a database can have a text for them.
     private static void EnsureSameForm(ValueNode a, ValueNode b, Expression whole)
     {
-        if (a.Mapping.Stored.IsName != b.Mapping.Stored.IsName)
+        StoredType first = a.Mapping.Stored;
+        StoredType second = b.Mapping.Stored;
+        if (first.IsName != second.IsName || first.Element == typeof(char) != (second.Element == typeof(char)))
         {
             throw NotSupported(whole);
         }

@@ -78,8 +78,6 @@ internal class Customer
     public Address? Address { get; set; }
 
     public CustomerStatus Status { get; private set; }
-
-    public List<string> Labels { get; set; } = [];
 }
 
 [OrmEntity]
@@ -123,6 +121,15 @@ internal sealed partial class ReferralEntity
     public CustomerEntity? Referred { get; set; }
 
     public DateTimeOffset Since { get; set; }
+}
+
+// SQL and Documents store a list of values. A node in Graph has no property for one.
+[OrmEntity]
+internal sealed partial class SurveyEntity
+{
+    public int Id { get; set; }
+
+    public List<string> Answers { get; set; } = [];
 }
 
 [OrmEntity]

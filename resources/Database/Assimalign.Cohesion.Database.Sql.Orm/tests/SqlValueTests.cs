@@ -20,7 +20,7 @@ public sealed class SqlValueTests : SaveValueTests<SaveFixture>
         await using SampleContext context = Data.CreateSamples();
         foreach (var (index, (single, number)) in numbers.Index())
         {
-            SampleEntity sample = CreateSample(index);
+            SampleEntity sample = SampleData.Create(index);
             (sample.Single, sample.Double) = (single, number);
             context.Samples.Add(sample);
         }
@@ -34,23 +34,24 @@ public sealed class SqlValueTests : SaveValueTests<SaveFixture>
     public async Task Where_ItemInAnotherForm_Refuses()
     {
         await using SampleContext context = Data.CreateSamples();
-        SampleEntity sample = CreateSample(1);
+        SampleEntity sample = SampleData.Create(1);
+        sample.Levels = [CustomerLevel.Gold];
         context.Samples.Add(sample);
         await context.SaveChangesAsync();
 
-        NotSupportedException error = await Should.ThrowAsync<NotSupportedException>(async () => await context.Samples.Where(s => s.Levels.Contains(s.Number)).ToListAsync());
+        NotSupportedException error = await Should.ThrowAsync<NotSupportedException>(async () => await context.Query<SampleEntity>().Where(s => s.Levels.Contains(s.Number)).ToListAsync());
 
         error.Message.ShouldStartWith("SQL cannot evaluate");
         sample.Levels[0] = CustomerLevel.Silver;
         await context.SaveChangesAsync();
-        (await context.Samples.Where(s => s.Levels.Contains(s.Name)).ToListAsync()).ShouldBe([sample], "both have the name");
+        (await context.Query<SampleEntity>().Where(s => s.Levels.Contains(s.Name)).ToListAsync()).ShouldBe([sample], "both have the name");
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Values: Should name the property that cannot hold what is stored, but not the value")]
     public async Task ToListAsync_ValueOfAnotherType_NamesTheProperty()
     {
         await using SampleContext context = Data.CreateSamples();
-        context.Samples.Add(CreateSample(1));
+        context.Samples.Add(SampleData.Create(1));
         await context.SaveChangesAsync();
 
         (await RefuseAsync("\"Name\" = 'Platinum'")).ShouldBe(

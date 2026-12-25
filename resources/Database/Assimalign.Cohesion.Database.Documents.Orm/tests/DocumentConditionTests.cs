@@ -21,6 +21,13 @@ public class DocumentConditionTests : ShopConditionTests, IClassFixture<ShopFixt
         _shop = shop;
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Condition: Should trim a text and find a place in it as C# does")]
+    public async Task Where_TrimAndIndexOf_FindsWhatCSharpFinds()
+    {
+        await _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers, c => c.Name.Trim() == "alan", c => c.Name.IndexOf("a") == 1);
+        await _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders, o => o.Note!.Trim() == "x");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Condition: Should refuse what other databases can evaluate and OQL cannot")]
     public async Task Where_ConditionThatOqlLacks_Refuses()
     {

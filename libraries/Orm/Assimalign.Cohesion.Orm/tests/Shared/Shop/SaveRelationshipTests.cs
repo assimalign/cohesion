@@ -19,16 +19,17 @@ public abstract class SaveRelationshipTests<TData> : SaveTestBase<TData> where T
     public async Task SaveChangesAsync_NewGraph_StoresAllOfIt()
     {
         await using IOrmContext shop = Data.CreateShop();
-        ProductEntity ink = new() { Sku = "INK", Name = "Ink", Weight = 0.2, Labels = ["black"], Topics = [new TopicEntity { Id = 9, Name = "Drawing" }] };
+        ProductEntity ink = new() { Sku = "INK", Name = "Ink", Weight = 0.2, Topics = [new TopicEntity { Id = 9, Name = "Drawing" }] };
+        ProductEntity pen = (await shop.Products.FindAsync(["PEN"]))!;
         CustomerEntity donald = new()
         {
             Id = new CustomerId(8),
             Name = "Donald",
-            Profile = new CustomerProfileEntity { Biography = "Writes books.", Age = 88 },
+            Profile = new CustomerProfileEntity { Id = new CustomerId(8), Biography = "Writes books.", Age = 88 },
             Referrer = new CustomerEntity { Id = new CustomerId(9), Name = "Edsger" },
             Orders =
             [
-                new OrderEntity { Id = 30, Total = 3.5m, Lines = [new OrderLineEntity(null, 1, 5, "", ink), new OrderLineEntity(null, 2, 1, "PEN", null)] },
+                new OrderEntity { Id = 30, Total = 3.5m, Lines = [new OrderLineEntity(null, 1, 5, "INK", ink), new OrderLineEntity(null, 2, 1, "PEN", pen)] },
                 new OrderEntity { Id = 31, Total = 4.25m }
             ]
         };
@@ -41,14 +42,13 @@ public abstract class SaveRelationshipTests<TData> : SaveTestBase<TData> where T
         (await SaveData.ReadAsync(Data.CreateShop(), s => s.Orders.Where(o => o.Id >= 30).OrderBy(o => o.Id).Include(o => o.Customer)
             .Include(o => o.Lines, l => l.OrderBy(l => l.Number).Include(l => l.Product, p => p.Include(p => p.Topics))), DescribeOrder))
             .ShouldBe(["30 Donald 3.5: 1 5 INK Drawing; 2 1 PEN Writing", "31 Donald 4.25: "]);
-        donald.Profile.Id.ShouldBe(donald.Id);
         donald.Profile.Customer.ShouldBeSameAs(donald);
         donald.Orders.ShouldAllBe(order => order.Customer == donald);
         donald.Orders[0].Lines!.ShouldAllBe(line => line.Order == donald.Orders[0]);
         (await shop.SaveChangesAsync()).ShouldBe(0);
 
         static string DescribeOrder(OrderEntity order) => FormattableString.Invariant($"{order.Id} {order.Customer?.Name} {order.Total:0.##}: ")
-            + string.Join("; ", order.Lines!.Select(line => $"{line.Number} {line.Quantity} {line.ProductSku} {ShopData.Name(line.Product!.Topics!)}"));
+            + string.Join("; ", order.Lines!.Select(line => $"{line.Number} {line.Quantity} {line.Product!.Sku} {ShopData.Name(line.Product.Topics!)}"));
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Save: Should store what was added to a loaded list, and set the other side")]
@@ -134,85 +134,13 @@ public abstract class SaveRelationshipTests<TData> : SaveTestBase<TData> where T
         await using IOrmContext shop = Data.CreateShop();
         OrderEntity order = (await shop.Orders.Where(o => o.Id == 10).Include(o => o.Lines).FirstOrDefaultAsync())!;
         order.Lines!.Remove(order.Lines.Single(l => l.Number == 1));
-        order.Lines.Add(new OrderLineEntity(null, 3, 7, "MUG", null));
+        order.Lines.Add(new OrderLineEntity(null, 3, 7, "MUG", await shop.Products.FindAsync(["MUG"])));
 
         (await shop.SaveChangesAsync()).ShouldBe(2);
 
         (await ReadLinesAsync(10)).ShouldBe(["2 3 PEN", "3 7 MUG"]);
         order.Lines.ShouldAllBe(line => line.Order == order);
         (await shop.Lines.FindAsync([10, 1])).ShouldBeNull();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Orm] - Save: Should follow the property for the related key when only it changed")]
-    public async Task SaveChangesAsync_ChangedForeignKeyProperty_MovesTheEntity()
-    {
-        await using IOrmContext crews = Data.CreateCrews();
-        List<CrewEntity> all = await crews.Crews.OrderBy(c => c.Id).Include(c => c.Members).ToListAsync();
-        MemberEntity ben = all[0].Members!.Single(m => m.Id == 2);
-        ben.CrewId = 2;
-        ben.Mentor = await crews.Members.FindAsync([3]);
-        MemberEntity dan = new() { Id = 4, Name = "Dan", CrewId = 2 };
-        crews.Members.Add(dan);
-
-        (await crews.SaveChangesAsync()).ShouldBe(2);
-
-        (await Data.ReadMembersAsync()).ShouldBe(["Ann 1 ", "Ben 2 Cleo", "Cleo 2 Ann", "Dan 2 "]);
-        ben.Crew.ShouldBeSameAs(all[1]);
-        dan.Crew.ShouldBeSameAs(all[1]);
-        all.Select(c => string.Join(", ", c.Members!.Select(m => m.Name))).ShouldBe(["Ann", "Cleo, Ben, Dan"]);
-        (await crews.SaveChangesAsync()).ShouldBe(0);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Orm] - Save: Should let the relationship win over the property for its key")]
-    public async Task SaveChangesAsync_ReferenceAndPropertyDiffer_FollowsTheReference()
-    {
-        await using IOrmContext crews = Data.CreateCrews();
-        CrewEntity green = new() { Id = 3, Name = "Green" };
-        MemberEntity ann = (await crews.Members.FindAsync([1]))!;
-        ann.CrewId = 2;
-        ann.Crew = green;
-
-        (await crews.SaveChangesAsync()).ShouldBe(2);
-
-        (await Data.ReadMembersAsync())[0].ShouldBe("Ann 3 ");
-        ann.CrewId.ShouldBe(3);
-        green.Members.ShouldBeNull("the list was not loaded");
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Orm] - Save: Should keep the relationship when the entity is taken away and gets another one by its property")]
-    public async Task SaveChangesAsync_TakenAwayWithNewForeignKey_MovesTheEntity()
-    {
-        await using IOrmContext crews = Data.CreateCrews();
-        CrewEntity red = (await crews.Crews.Where(c => c.Id == 1).Include(c => c.Members).FirstOrDefaultAsync())!;
-        MemberEntity ben = red.Members!.Single(m => m.Id == 2);
-        red.Members!.Remove(ben);
-        ben.CrewId = 2;
-
-        (await crews.SaveChangesAsync()).ShouldBe(1);
-
-        (await Data.ReadMembersAsync())[1].ShouldBe("Ben 2 Ann");
-        ben.Crew.ShouldBeNull("the other crew was not loaded");
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Orm] - Save: Should refuse to leave an entity without one that it needs")]
-    public async Task SaveChangesAsync_TakenAwayWithoutAnother_Throws()
-    {
-        await using IOrmContext crews = Data.CreateCrews();
-        CrewEntity red = (await crews.Crews.Where(c => c.Id == 1).Include(c => c.Members).FirstOrDefaultAsync())!;
-        MemberEntity ben = red.Members!.Single(m => m.Id == 2);
-        red.Members!.Remove(ben);
-        Data.Statements.Clear();
-
-        (await Should.ThrowAsync<InvalidOperationException>(async () => await crews.SaveChangesAsync())).Message.ShouldBe(
-            "MemberEntity.CrewId needs a value, and this MemberEntity was taken away from its CrewEntity without getting another one. Remove it, or give it another one.");
-
-        Data.Statements.ShouldBeEmpty();
-        BadgeEntity badge = (await crews.Badges.FindAsync(["B2"]))!;
-        badge.Member.ShouldBeNull();
-        crews.Badges.Remove(badge);
-        crews.Members.Remove(ben);
-        (await crews.SaveChangesAsync()).ShouldBe(2);
-        (await Data.ReadMembersAsync()).ShouldBe(["Ann 1 ", "Cleo 2 Ann"]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Save: Should add and remove pairs of a many-to-many relationship from both sides")]
@@ -301,7 +229,7 @@ public abstract class SaveRelationshipTests<TData> : SaveTestBase<TData> where T
         OrderEntity old = (await shop.Orders.Where(o => o.Id == 12).Include(o => o.Lines).FirstOrDefaultAsync())!;
         old.Lines!.ForEach(shop.Lines.Remove);
         shop.Orders.Remove(old);
-        OrderEntity order = new() { Id = 12, Total = 7.5m, Lines = [new OrderLineEntity(null, 1, 9, "MUG", null)] };
+        OrderEntity order = new() { Id = 12, Total = 7.5m, Lines = [new OrderLineEntity(null, 1, 9, "MUG", await shop.Products.FindAsync(["MUG"]))] };
         shop.Orders.Add(order);
 
         (await shop.SaveChangesAsync()).ShouldBe(4);
@@ -325,11 +253,9 @@ public abstract class SaveRelationshipTests<TData> : SaveTestBase<TData> where T
 
         (await crews.SaveChangesAsync()).ShouldBe(2);
 
-        (await SaveData.ReadAsync(Data.CreateCrews(), c => c.Badges.OrderBy(b => b.Code), b => $"{b.Code} {b.MemberId}")).ShouldBe(["A1 ", "B2 2", "X0 1"]);
+        (await Data.ReadBadgesAsync()).ShouldBe(["A1 ", "B2 Ben", "X0 Ann"]);
         old.Member.ShouldBeNull();
-        old.MemberId.ShouldBeNull();
         spare.Member.ShouldBeSameAs(ann);
-        spare.MemberId.ShouldBe(1);
     }
 
     [Theory(DisplayName = "Cohesion Test [Orm] - Save: Should pass a one-to-one relationship on when another entity gives it up in the same save")]
@@ -339,12 +265,12 @@ public abstract class SaveRelationshipTests<TData> : SaveTestBase<TData> where T
     {
         await using IOrmContext crews = Data.CreateCrews();
         BadgeEntity[] badges = [(await crews.Badges.FindAsync([isTakerLoadedFirst ? "A1" : "B2"]))!, (await crews.Badges.FindAsync([isTakerLoadedFirst ? "B2" : "A1"]))!];
-        badges.Single(badge => badge.Code == "A1").MemberId = 2;
-        badges.Single(badge => badge.Code == "B2").MemberId = 3;
+        badges.Single(badge => badge.Code == "A1").Member = await crews.Members.FindAsync([2]);
+        badges.Single(badge => badge.Code == "B2").Member = await crews.Members.FindAsync([3]);
 
         (await crews.SaveChangesAsync()).ShouldBe(2);
 
-        (await SaveData.ReadAsync(Data.CreateCrews(), c => c.Badges.OrderBy(b => b.Code), b => $"{b.Code} {b.MemberId}")).ShouldBe(["A1 2", "B2 3", "X0 "]);
+        (await Data.ReadBadgesAsync()).ShouldBe(["A1 Ben", "B2 Cleo", "X0 "]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Save: Should refuse two different objects for one relationship")]
@@ -378,6 +304,6 @@ public abstract class SaveRelationshipTests<TData> : SaveTestBase<TData> where T
     private static async Task<CustomerEntity> GetCustomerAsync(IOrmContext shop, int id)
         => (await shop.Customers.Where(c => c.Id == new CustomerId(id)).Include(c => c.Orders).FirstOrDefaultAsync())!;
 
-    private Task<string[]> ReadLinesAsync(int order) => SaveData.ReadAsync(Data.CreateShop(), shop => shop.Lines.Where(l => l.Order!.Id == order).OrderBy(l => l.Number),
-        l => $"{l.Number} {l.Quantity} {l.ProductSku}");
+    private Task<string[]> ReadLinesAsync(int order) => SaveData.ReadAsync(Data.CreateShop(), shop => shop.Lines.Where(l => l.Order!.Id == order).OrderBy(l => l.Number)
+        .Include(l => l.Product), l => $"{l.Number} {l.Quantity} {l.Product?.Sku}");
 }

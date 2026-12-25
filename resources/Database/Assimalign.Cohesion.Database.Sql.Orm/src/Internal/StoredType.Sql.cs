@@ -126,11 +126,10 @@ internal sealed partial class StoredType
     {
         Array items = (Array)cell;
         Array result = Array.CreateInstanceFromArrayType(Type, items.Length);
-        bool canBeNull = !Element.IsValueType || Type.GetElementType() != Element;
         for (int i = 0; i < items.Length; i++)
         {
             object? item = items.GetValue(i);
-            if (item is null && !canBeNull)
+            if (item is null && !HasOptionalItems)
             {
                 throw new InvalidCastException();
             }
@@ -160,19 +159,5 @@ internal sealed partial class StoredType
             string text when Element == typeof(char) && text.Length > 0 && text.AsSpan(1).Trim(' ').IsEmpty => text[0],
             _ => ReadNumber(cell, Element)
         };
-    }
-
-    private static object ReadNumber(object cell, Type type)
-    {
-        // ChangeType would also read a number from a text, and round a fraction.
-        if (Type.GetTypeCode(cell.GetType()) is < TypeCode.SByte or > TypeCode.Decimal
-            || Type.GetTypeCode(type) is < TypeCode.SByte or > TypeCode.Decimal)
-        {
-            throw new InvalidCastException();
-        }
-
-        object number = Convert.ChangeType(cell, type, CultureInfo.InvariantCulture);
-        return !IsIntegerType(type) || Convert.ToDecimal(cell, CultureInfo.InvariantCulture) == Convert.ToDecimal(number, CultureInfo.InvariantCulture)
-            ? number : throw new InvalidCastException();
     }
 }

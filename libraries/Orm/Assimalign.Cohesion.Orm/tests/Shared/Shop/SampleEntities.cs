@@ -1,10 +1,9 @@
 using System;
-using System.Collections.Generic;
 
 // Deviates from the repo RootNamespace rule per design decision: database tests share the same entity declarations.
 namespace Assimalign.Cohesion.Orm.Tests.Shop;
 
-// One property for each type that a database can store.
+// One property for each type that a database can store. Its lists are in a file of their own.
 [OrmEntity]
 internal sealed partial class SampleEntity
 {
@@ -62,27 +61,11 @@ internal sealed partial class SampleEntity
 
     public Permissions Flags { get; set; }
 
-    public List<int> Numbers { get; set; } = [];
-
-    public string?[] Texts { get; set; } = [];
-
-    public List<CustomerId> Customers { get; set; } = [];
-
-    public HashSet<char> Letters { get; set; } = [];
-
-    public CustomerLevel[] Levels { get; set; } = [];
-
-    public List<byte[]> Parts { get; set; } = [];
-
-    public List<ulong?> Counts { get; set; } = [];
-
     public int? Maybe { get; set; }
 
     public byte[]? MaybeBytes { get; set; }
 
     public CustomerLevel? MaybeName { get; set; }
-
-    public List<DateOnly>? MaybeDates { get; set; }
 }
 
 [Flags]

@@ -20,7 +20,7 @@ internal sealed partial class EntitySource
     public bool IsOptional { get; }
 
     /// <summary>
-    /// Gets the related entities that an expression used, so that each of them is joined only once.
+    /// Gets the related entities that an expression used, so that the query has each of them only once.
     /// </summary>
     public Dictionary<EntityLink, EntitySource> References { get; } = [];
 
@@ -48,13 +48,6 @@ internal sealed partial class EntitySource
     /// Follows a relationship to one entity.
     /// </summary>
     /// <param name="link">The relationship.</param>
-    /// <returns>The related entity. It is joined when a value is used that this one does not have itself.</returns>
+    /// <returns>The related entity. The query keeps the rows of this one that have none.</returns>
     public partial EntitySource GetReference(EntityLink link);
-
-    /// <summary>
-    /// Finds the same entity in a <c>SELECT</c> that continues on this one.
-    /// </summary>
-    /// <param name="select">The other <c>SELECT</c>.</param>
-    /// <returns>The entity there.</returns>
-    public partial EntitySource Import(QuerySelect select);
 }
