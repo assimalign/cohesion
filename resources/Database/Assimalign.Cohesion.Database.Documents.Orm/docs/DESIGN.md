@@ -152,8 +152,8 @@ customers with their orders:
 - **A related list is grouped once.** For `Any`, `Count` and the other functions of `c.Orders`, the orders are grouped
   by their reference, and the groups lead to the customers. When each customer looked for its own group instead, the
   engine gave up at 5,000 customers (`CD05020`).
-- **A known key starts the query.** `FROM [@p0] AS k JOIN "customers" AS t0 ON META(t0).id = k` reads one document. A
-  condition on the id would read all of them.
+- **A known key is a condition on the id.** `WHERE META(t0).id = @p0` reads one document, and `IN @p0` only those of the
+  list. The same ids find what belongs to them, so an `Include` does not read the customers a second time.
 
 ### What is missing counts as `null`
 

@@ -19,15 +19,15 @@ public class DocumentQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
         _shop = shop;
     }
 
-    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Query: Should start from a known key, because a condition would read every document")]
-    public async Task ToListAsync_KnownKey_StartsFromIt()
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Query: Should find a known key by the id of the document, so that nothing else is read")]
+    public async Task ToListAsync_KnownKey_ComparesTheId()
     {
         CustomerId[] ids = [new(1), new(3)];
 
         await CheckAsync(shop => shop.Customers.Where(c => c.Id == new CustomerId(1)),
-            """SELECT RAW [META(t0).id, t0] FROM [@p0] AS k JOIN "customers" AS t0 ON META(t0).id = k""");
+            """SELECT RAW [META(t0).id, t0] FROM "customers" AS t0 WHERE META(t0).id = @p0""");
         await CheckAsync(shop => shop.Customers.Where(c => c.Name != "Ada" && ids.Contains(c.Id)),
-            """SELECT RAW [META(t0).id, t0] FROM @p1 AS k JOIN "customers" AS t0 ON META(t0).id = k WHERE t0."name" <> @p0""");
+            """SELECT RAW [META(t0).id, t0] FROM "customers" AS t0 WHERE t0."name" <> @p0 AND META(t0).id IN @p1""");
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Query: Should compare the field of a reference, so that an index on it can be used")]
@@ -48,6 +48,15 @@ public class DocumentQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
              JOIN "customers" AS t0 ON META(t0).id = g.k WHERE COALESCE(g.a0, 0) > @p0
             """);
 
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Query: Should count only what belongs to the known keys")]
+    public Task ToListAsync_CountOfKnownKey_ReadsOnlyItsDocuments()
+        => CheckAsync(shop => shop.Customers.Where(c => c.Id == new CustomerId(1) && c.Orders!.Count > 1),
+            """
+            SELECT RAW [META(t0).id, t0] FROM (SELECT x.k AS k, MAX(x.a0) AS a0 FROM ((SELECT k AS k FROM [@p0] AS k) UNION ALL
+             (SELECT t0."customerId" AS k, COUNT(*) AS a0 FROM "orders" AS t0 WHERE t0."customerId" = @p0 GROUP BY t0."customerId")) AS x GROUP BY x.k) AS g
+             JOIN "customers" AS t0 ON META(t0).id = g.k WHERE META(t0).id = @p0 AND COALESCE(g.a0, 0) > @p1
+            """);
+
     [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Query: Should load relationships in one statement")]
     public async Task ToListAsync_Include_JoinsTheParts()
     {
@@ -59,7 +68,7 @@ public class DocumentQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
             """);
         await CheckAsync(shop => shop.Customers.Where(c => c.Id == new CustomerId(1)).Include(c => c.Orders),
             """
-            (SELECT RAW [0, META(t0).id, t0] FROM [@p0] AS k JOIN "customers" AS t0 ON META(t0).id = k) UNION ALL
+            (SELECT RAW [0, META(t0).id, t0] FROM "customers" AS t0 WHERE META(t0).id = @p0) UNION ALL
              (SELECT RAW [1, t0."customerId", META(t0).id, t0] FROM "orders" AS t0 WHERE t0."customerId" = @p0)
             """);
         await CheckAsync(shop => shop.Orders.Include(o => o.Customer),

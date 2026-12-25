@@ -14,16 +14,15 @@ internal sealed partial class QuerySelect
 
     private bool IsCollection => Inner is null && Sources[0].StartsWith('"');
 
-    // A condition would read all documents. The database finds a document only by a join with its id.
+    // The database reads only the documents that a condition on the id names. What belongs to them can use the same ids.
     public partial bool TryStartFrom(string list, string value)
     {
-        if (!IsCollection || value != firstId || _list is not null && _list != list)
+        if (IsCollection && value == firstId)
         {
-            return false;
+            _list ??= list;
         }
 
-        _list = list;
-        return true;
+        return false;
     }
 
     /// <summary>
@@ -33,7 +32,6 @@ internal sealed partial class QuerySelect
     /// <param name="list">The text of the list.</param>
     public void Restrict(string value, string list)
     {
-        // Only a comparison with one value can use an index.
         string condition = list.StartsWith('[') ? $"{value} = {list[1..^1]}" : $"{value} IN {list}";
         if (!TryStartFrom(list, value) && !Conditions.Contains(condition))
         {
@@ -89,7 +87,7 @@ internal sealed partial class QuerySelect
 
         if (_groups.Count == 0)
         {
-            return _list is null ? Sources[0] : $"{_list} AS k JOIN {Sources[0]} ON {firstId} = k";
+            return Sources[0];
         }
 
         List<string> parts = [_list is null ? $"SELECT {firstId} AS k FROM {Sources[0]}" : $"SELECT k AS k FROM {_list} AS k"];
