@@ -69,7 +69,7 @@ public sealed partial class DocumentCatalogTests
         }), CancellationToken.None);
         var purgeTask = DedicatedTestTask.Run(() => LoopAsync(() =>
         {
-            Interlocked.Add(ref purged, f.Catalog.RunVersionPurgePass(stop.Token));
+            Interlocked.Add(ref purged, f.Coordinator.RunVersionPurgePass(stop.Token));
             Interlocked.Increment(ref passes);
             return Task.CompletedTask;
         }), CancellationToken.None);

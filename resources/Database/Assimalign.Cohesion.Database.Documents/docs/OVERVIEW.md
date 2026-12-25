@@ -179,8 +179,9 @@ ownership, versioned document identities/content references, and secondary index
 Its B+Trees come from `Database.Indexing`, and every data/index mutation joins the caller's
 `TransactionContext` through `TransactionCoordinator`.
 
-`DocumentCatalog.Open(storage, coordinator)` opens the metadata directory and persisted physical
-trees. `DocumentCatalog.EnsureIndexFormat(storage)` checks, before the coordinator's recovery
+`DocumentCatalog.Open(storage, coordinator)` reads all metadata into memory and opens the persisted
+physical trees. Lookups and listings answer from memory and read no page. A listing is in the order
+of the ids. `DocumentCatalog.EnsureIndexFormat(storage)` checks, before the coordinator's recovery
 scrub and without writing, that every persisted tree is in the B-tree page format this engine
 reads, and throws `IndexFormatException` (`CK06101`) when one is not (#1194). Read methods
 accept an explicit visibility snapshot. Mutation methods neither begin nor
@@ -354,4 +355,7 @@ statement cancellation and transaction clock. Callback faults carry CD05017 with
 cause; native arithmetic codes, query planning, rollback, formats and wire layouts are preserved.
 See [DESIGN.md](DESIGN.md#engine-registered-document-functions) for contracts and reference anchors.
 
-Index backfill retains existing name references, a bounded chunk and one document's extracted keys under StatementMemoryBudget. UNIQUE validation walks the completed tree. DROP schedules exact owner reclamation after old snapshots end; open discovers orphan owners from the recovered storage directory without another full-page scan.
+Index backfill retains a bounded chunk and one document's extracted keys under
+StatementMemoryBudget. UNIQUE validation walks the completed tree. DROP schedules exact owner
+reclamation after old snapshots end; open discovers orphan owners from the recovered storage
+directory without another full-page scan.

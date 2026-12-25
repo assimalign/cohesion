@@ -25,8 +25,7 @@ internal static class DocumentFieldSamples
     {
         var snapshot = operation.Context.Snapshot;
         var memory = operation.GetStatementMemory(cancellationToken);
-        using var collectionMemory = memory.Reserve();
-        IEnumerable<string> names = filter is null ? database.Catalog.GetCollectionNamesForSampling(collectionMemory.Charge) : filter;
+        var names = filter ?? database.Catalog.GetCollectionNames();
         string catalog = database.Name.ToString();
         long work = 0;
         foreach (string name in names)
@@ -42,7 +41,7 @@ internal static class DocumentFieldSamples
             {
                 var sample = database.Catalog.GetDocumentSample(collection.Id, snapshot, SampleDocumentLimit,
                     entriesMemory.Charge, cancellationToken);
-                sampled = sample.Entries.Length;
+                sampled = sample.Entries.Count;
                 complete = sample.Complete;
                 entriesMemory.Charge(864);
                 var buffer = new PathBuffer(entriesMemory);

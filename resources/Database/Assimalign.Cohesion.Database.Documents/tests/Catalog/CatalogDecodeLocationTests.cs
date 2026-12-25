@@ -216,27 +216,34 @@ public sealed class CatalogDecodeLocationTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task Read_MalformedMetadata_ShouldRetainCatalogErrorAndReportLocation(bool cached, bool fence)
+    public async Task Read_MalformedMetadata_ShouldRetainCatalogErrorAndReportLocation(bool purge, bool fence)
     {
-        await CheckMalformedMetadataAsync(cached, fence, invalidUtf8: false);
-        // The format fence only reads collection headers. Open and FindCollection read names.
-        if (!fence) { await CheckMalformedMetadataAsync(cached, fence, invalidUtf8: true); }
+        await CheckMalformedMetadataAsync(purge, fence, invalidUtf8: false);
+        // The format fence only reads collection headers. Open and the purge read names.
+        if (!fence) { await CheckMalformedMetadataAsync(purge, fence, invalidUtf8: true); }
     }
 
-    private static async Task CheckMalformedMetadataAsync(bool cached, bool fence, bool invalidUtf8)
+    private static async Task CheckMalformedMetadataAsync(bool purge, bool fence, bool invalidUtf8)
     {
         using var storage = DocumentStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "decode");
         await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
         var id = Guid.NewGuid();
-        byte[] original = DocumentCatalogCodec.Encode(new CatalogRecord(
-            new DocumentCollectionMetadata(id, "items", DatabaseObjectOwner.Adhoc, null), null), TransactionSequence.None);
+        var collection = new DocumentCollectionMetadata(id, "items", DatabaseObjectOwner.Adhoc, null);
+        byte[] original = DocumentCatalogCodec.Encode(new CatalogRecord(collection, null), TransactionSequence.None);
         (PageId PageId, int SlotIndex) location;
         using (var bracket = storage.BeginTransaction())
         {
             location = storage.InsertEntry(bracket, original);
             bracket.Commit();
         }
-        var catalog = cached ? DocumentCatalog.Open(storage, coordinator) : null;
+        var catalog = purge ? DocumentCatalog.Open(storage, coordinator) : null;
+        if (catalog is not null)
+        {
+            var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+            await catalog.SaveCollectionAsync(collection, writer);
+            await coordinator.CommitAsync(writer);
+            original = storage.ReadEntry(location.PageId, location.SlotIndex).ToArray();
+        }
         var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         byte[] malformed = original.AsSpan().ToArray();
         if (invalidUtf8) { malformed[38] = 0x80; } // First byte of the collection name.
@@ -251,7 +258,7 @@ public sealed class CatalogDecodeLocationTests
             var failure = Should.Throw<DocumentCatalogException>(() =>
             {
                 if (fence) { DocumentCatalog.EnsureIndexFormat(storage); }
-                else if (cached) { catalog!.FindCollection("items", reader.Snapshot); }
+                else if (purge) { coordinator.RunVersionPurgePass(default); }
                 else { DocumentCatalog.Open(storage, coordinator); }
             });
             failure.Message.ShouldContain($"page {(long)location.PageId}", Case.Sensitive);
@@ -274,6 +281,7 @@ public sealed class CatalogDecodeLocationTests
             storage.UpdateEntry(repair, location.PageId, location.SlotIndex, original);
             repair.Commit();
         }
+        if (purge) { coordinator.RunVersionPurgePass(default).ShouldBe(1); }
         (catalog ?? DocumentCatalog.Open(storage, coordinator)).FindCollection("items", reader.Snapshot)
             .ShouldNotBeNull().Id.ShouldBe(id);
         await coordinator.RollbackAsync(reader);

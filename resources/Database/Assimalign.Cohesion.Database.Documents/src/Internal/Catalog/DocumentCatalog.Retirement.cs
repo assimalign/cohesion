@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -14,10 +15,12 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed partial class DocumentCatalog
 {
-    // Apply gate -> registry -> catalog monitor, as in Graph. Failure rebuilds only
-    // take registry/catalog monitors and never wait for apply admission under them.
+    // Apply gate -> registry. A rebuild after a failure takes the registry alone and never waits
+    // for the apply gate under it.
     private readonly object _indexRegistrySync = new();
-    private readonly Dictionary<ulong, Versions> _indexOwners = new();
+
+    // The index definition that each owner of index pages belongs to, until its pages are returned.
+    private readonly ConcurrentDictionary<ulong, (Guid CollectionId, string Name)> _indexOwners = new();
     internal IndexRetirement Retirement { get; } = new();
     internal Func<bool>? ReclamationCheckpointDue { get; set; }
     internal Action<string>? AfterIndexRetirementMutation { get; set; }
@@ -76,6 +79,12 @@ internal sealed partial class DocumentCatalog
     private void ScheduleIndexRetirement(ulong owner)
         => Retirement.Schedule(owner);
 
+    private void NoteOwners(DocumentIndexMetadata index)
+    {
+        _indexOwners[index.ObjectId] = (index.CollectionId, index.Name);
+        if (index.Dimension != 0) { _indexOwners[index.NullOwner] = (index.CollectionId, index.Name); }
+    }
+
     // The companion's upper bit identifies a page owner. It does not
     // participate in sequence comparisons against a reader horizon.
     private static ulong Generation(ulong owner) => owner & long.MaxValue;
@@ -83,20 +92,18 @@ internal sealed partial class DocumentCatalog
     // 0 live, 1 pinned, 2 unreachable. A receipt cannot override recovered liveness.
     private int IndexRetirementStatus(ulong owner, TransactionSequence bound, bool receipt)
     {
-        lock (_sync)
+        if (Generation(owner) >= bound.Value) { return 1; }
+        if (!_indexOwners.TryGetValue(owner, out var index) || _indexDefinitions.FindHistory(index.CollectionId, index.Name) is not { } history) { return 2; }
+        int status = 2;
+        for (var version = history.Newest; version is not null; version = version.Previous)
         {
-            if (Generation(owner) >= bound.Value) { return 1; }
-            if (!_indexOwners.TryGetValue(owner, out var versions)) { return 2; }
-            int status = 2;
-            for (var reference = versions.First; reference is not null; reference = reference.Next)
-            {
-                if (Read(reference, versions.Matches) is not { } found || found.Record.Index?.ObjectId != Generation(owner)) { continue; }
-                if (receipt && found.Deleter == TransactionSequence.None) { return 0; }
-                if (reference.Writer >= bound || found.Deleter >= bound) { status = Math.Min(status, 1); }
-                else if (found.Deleter == TransactionSequence.None) { return 0; }
-            }
-            return status;
+            if (version.Record.ObjectId != Generation(owner)) { continue; }
+            var deleter = version.Deleter;
+            if (receipt && deleter == TransactionSequence.None) { return 0; }
+            if (version.Writer >= bound || deleter >= bound) { status = 1; }
+            else if (deleter == TransactionSequence.None) { return 0; }
         }
+        return status;
     }
 
     internal void Reclaim(CancellationToken token)
@@ -127,7 +134,7 @@ internal sealed partial class DocumentCatalog
                             if (unregistered == 1) { pinned = true; continue; }
                             var pages = _storage.GetOwnerIndexPages(owner);
                             if (pages.Count == 0)
-                            { lock (_sync) { _indexOwners.Remove(owner); } finished = true; continue; }
+                            { _indexOwners.TryRemove(owner, out _); finished = true; continue; }
                             registration = RecordIndexRetirementReceipt(owner, pages[0]);
                         }
                         int status = IndexRetirementStatus(owner, bound, registration.Root < 0);
@@ -166,7 +173,7 @@ internal sealed partial class DocumentCatalog
                                 bracket.Commit(awaitDurability: false);
                             }
                             _registrations.Remove(owner);
-                            lock (_sync) { _indexOwners.Remove(owner); }
+                            _indexOwners.TryRemove(owner, out _);
                             finished = true;
                             AfterIndexRetirementMutation?.Invoke("reclaimed");
                         }

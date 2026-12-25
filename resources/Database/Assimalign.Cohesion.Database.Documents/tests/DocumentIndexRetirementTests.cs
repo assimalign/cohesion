@@ -93,6 +93,44 @@ public sealed class DocumentIndexRetirementTests
         events.Events.Where(item => item.EventId == 17).Sum(item => (int)item.Payload![2]!).ShouldBe(pages.Length);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Documents] - An index created again under its name does not keep the pages of the dropped one (#1529)")]
+    public async Task Reclaim_IndexCreatedAgainUnderItsName_ShouldFreeOnlyTheDroppedTree()
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("index-again", new()
+        { MaintenanceInterval = TimeSpan.FromHours(1), CheckpointInterval = TimeSpan.FromHours(1) });
+        var database = await engine.CreateDatabaseAsync("test");
+        await using var session = await database.CreateSessionAsync();
+        var collection = await session.CreateCollectionAsync("items");
+        for (int row = 0; row < 130; row++)
+        { await collection.PutAsync(session, row.ToString(), Encoding.UTF8.GetBytes($"{{\"v\":{row}}}")); }
+        await session.ExecuteAsync("CREATE INDEX ix ON items(v)");
+        ulong dropped = await OwnerAsync();
+
+        // Act
+        await session.ExecuteAsync("DROP INDEX ix ON items");
+        await session.ExecuteAsync("CREATE INDEX ix ON items(v)");
+        ulong kept = await OwnerAsync();
+        int pages = database.DataStorage.GetOwnerIndexPageCount(kept);
+        for (int pass = 0; pass < 32 && database.DataStorage.GetOwnerIndexPageCount(dropped) != 0; pass++)
+        { database.Coordinator.RunVersionPurgePass(CancellationToken.None); }
+
+        // Assert
+        dropped.ShouldNotBe(kept);
+        database.DataStorage.GetOwnerIndexPageCount(dropped).ShouldBe(0);
+        pages.ShouldBeGreaterThan(0);
+        database.DataStorage.GetOwnerIndexPageCount(kept).ShouldBe(pages);
+
+        async Task<ulong> OwnerAsync()
+        {
+            var pin = await database.Coordinator.BeginSnapshotPinAsync();
+            var items = database.Catalog.FindCollection("items", pin.Snapshot)!.Value;
+            ulong owner = database.Catalog.GetIndexes(items.Id, pin.Snapshot).Single().ObjectId;
+            await database.Coordinator.RollbackAsync(pin);
+            return owner;
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Documents] - Every durable build and retirement boundary converges after two reopens (#1808)")]
     [InlineData("build-root")]
     [InlineData("build-chunk")]

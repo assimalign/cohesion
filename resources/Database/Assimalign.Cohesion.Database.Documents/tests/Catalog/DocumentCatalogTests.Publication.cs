@@ -12,12 +12,12 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 
 public sealed partial class DocumentCatalogTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Late writer: one invisible publication has constant lookup work (#1281)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Late writer: its version is the current one, below that of an open writer (#1281)")]
     [InlineData(32, false)]
     [InlineData(32, true)]
     [InlineData(256, false)]
     [InlineData(256, true)]
-    public async Task FindDocument_LateReadCommittedWriter_ShouldBoundPreSnapshotWork(int versions, bool reopen)
+    public async Task FindDocument_LateReadCommittedWriter_ShouldSeeItsVersion(int versions, bool reopen)
     {
         // Arrange
         await using var fixture = new CatalogHistoryDatabase();
@@ -36,6 +36,7 @@ public sealed partial class DocumentCatalogTests
             await fixture.Catalog.SaveDocumentAsync(new DocumentCatalogEntry(parent, "item", value, 1, 2, 0), writer);
         }
         await fixture.Coordinator.CommitAsync(earlier);
+        if (reopen) { await fixture.ReopenAsync(); }
         var pending = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         {
             var writer = pending;
@@ -44,23 +45,19 @@ public sealed partial class DocumentCatalogTests
         }
         var reader = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
 
-        if (reopen) { fixture.Catalog = DocumentCatalog.Open(fixture.Storage, fixture.Coordinator); }
-
         // Act
-        long before = fixture.Catalog.RecordReadCount;
         var found = fixture.Catalog.FindDocument(parent, "item", reader.Snapshot);
-        long reads = fixture.Catalog.RecordReadCount - before;
-        _output.WriteLine($"{versions} pre-snapshot overwrites: record reads={reads}");
+        var own = fixture.Catalog.FindDocument(parent, "item", pending.Snapshot);
 
         // Assert
         found!.Value.Version.ShouldBe((ulong)versions + 1);
-        reads.ShouldBe(3);
+        own!.Value.Version.ShouldBe((ulong)versions + 2);
         await fixture.Coordinator.RollbackAsync(reader);
         await fixture.Coordinator.RollbackAsync(pending);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Reopen: retained snapshot sees v2 in an all-deleted history (#1281)")]
-    public async Task Open_AllTombstonedHistory_ShouldRetainSnapshotVisibleTerminalVersion()
+    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Reopen: a deleted document is absent and its versions are reclaimed (#1281, #1529)")]
+    public async Task Open_AllTombstonedHistory_ShouldLeaveTheNameAbsentAndReclaimIt()
     {
         // Arrange
         await using var fixture = new CatalogHistoryDatabase();
@@ -76,16 +73,22 @@ public sealed partial class DocumentCatalogTests
         var deleting = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         await fixture.Catalog.DeleteDocumentAsync(parent, "item", deleting);
         await fixture.Coordinator.CommitAsync(deleting);
+        fixture.Coordinator.RunVersionPurgePass(default);
+        expected!.Value.Version.ShouldBe(2UL);
+        fixture.Catalog.FindDocument(parent, "item", reader.Snapshot).ShouldBe(expected);
+        fixture.Catalog.GetDocuments(parent, null, reader.Snapshot).ShouldHaveSingleItem().ShouldBe(expected.Value);
 
-        // Act
-        var reopened = DocumentCatalog.Open(fixture.Storage, fixture.Coordinator);
+        // Act: the reader is gone, and with it the last snapshot that sees the document.
+        await fixture.ReopenAsync();
 
         // Assert
-        expected!.Value.Version.ShouldBe(2UL);
-        reopened.FindDocument(parent, "item", reader.Snapshot).ShouldBe(expected);
-        reopened.GetDocuments(parent, null, reader.Snapshot).ShouldHaveSingleItem().ShouldBe(expected.Value);
-        fixture.Coordinator.RunVersionPurgePass(default);
-        reopened.FindDocument(parent, "item", reader.Snapshot).ShouldBe(expected);
-        await fixture.Coordinator.RollbackAsync(reader);
+        var fresh = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        fixture.Catalog.FindDocument(parent, "item", fresh.Snapshot).ShouldBeNull();
+        fixture.Catalog.GetDocuments(parent, null, fresh.Snapshot).ShouldBeEmpty();
+        fixture.Catalog.CachedVersions.ShouldBeEmpty();
+        ReadStoredVersions(fixture.Storage).Count.ShouldBe(1);
+        await fixture.Coordinator.RollbackAsync(fresh);
+        fixture.Coordinator.RunVersionPurgePass(default).ShouldBe(1);
+        ReadStoredVersions(fixture.Storage).ShouldBeEmpty();
     }
 }

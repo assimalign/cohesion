@@ -58,7 +58,7 @@ public sealed partial class DocumentCatalogTests
                 if (!array) { VerifyPartialChunk(states); }
 
                 // Assert: shared keys remain held until both chunk and extraction release.
-                foreach (string phase in new[] { "names", "documents", "chunk", "keys" })
+                foreach (string phase in new[] { "chunk", "keys" })
                 {
                     long ownedBytes = MeasureOwnedState(states, phase);
                     long before = LiveHeap.Read();
@@ -73,13 +73,13 @@ public sealed partial class DocumentCatalogTests
                 }
                 states.ShouldBeEmpty();
                 GC.KeepAlive(fixture);
-                if (rounds.Count == 4 && rounds.Values.All(samples => samples.Count >= 5)) { break; }
+                if (rounds.Count == 2 && rounds.Values.All(samples => samples.Count >= 5)) { break; }
             }
             foreach (var phase in rounds)
             { _output.WriteLine($"{phase.Key}: population={population}; accepted={phase.Value.Count}/{attempts}; positive samples={string.Join(',', phase.Value.Select(sample => sample.Heap))}"); }
             rounds.Values.ShouldAllBe(samples => samples.Count >= 5);
             var measured = rounds.ToDictionary(pair => pair.Key, pair => pair.Value.OrderBy(sample => sample.Heap).ElementAt(pair.Value.Count / 2));
-            measured.Keys.Order().ShouldBe(new[] { "chunk", "documents", "keys", "names" });
+            measured.Keys.Order().ShouldBe(["chunk", "keys"]);
             foreach (var sample in measured)
             {
                 _output.WriteLine($"{sample.Key}: population={population}; median positive retained live={sample.Value.Heap}; charge={sample.Value.Charge}");
@@ -153,28 +153,18 @@ public sealed partial class DocumentCatalogTests
             return allocatedKeys;
         }
         var source = (Array)states[phase].State;
-        var ids = new List<string>();
         var payloads = new List<byte[]>();
-        if (phase == "documents")
+        var shared = new HashSet<byte[]>(ReferenceEqualityComparer.Instance);
+        foreach (var key in (HashSet<IndexKey>)states["keys"].State) { shared.Add(KeyArray(key)); }
+        foreach (var item in source)
         {
-            foreach (var item in source)
-            { ids.Add(((DocumentCatalogEntry)((ITuple)item)[0]!).Id); }
+            var bytes = KeyArray((IndexKey)((ITuple)item)[1]!);
+            if (shared.Add(bytes)) { payloads.Add(bytes); }
         }
-        else if (phase == "chunk")
-        {
-            var shared = new HashSet<byte[]>(ReferenceEqualityComparer.Instance);
-            foreach (var key in (HashSet<IndexKey>)states["keys"].State) { shared.Add(KeyArray(key)); }
-            foreach (var item in source)
-            {
-                var bytes = KeyArray((IndexKey)((ITuple)item)[1]!);
-                if (shared.Add(bytes)) { payloads.Add(bytes); }
-            }
-        }
-        var pins = new object[ids.Count + payloads.Count];
+        var pins = new object[payloads.Count];
         long before = GC.GetAllocatedBytesForCurrentThread();
         var arrayCopy = source.Clone();
         int at = 0;
-        foreach (string id in ids) { pins[at++] = new string(id.AsSpan()); }
         foreach (var bytes in payloads) { pins[at++] = bytes.Clone(); }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         GC.KeepAlive(arrayCopy);

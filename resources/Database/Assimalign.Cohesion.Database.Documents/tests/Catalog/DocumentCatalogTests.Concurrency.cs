@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -6,9 +8,9 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Documents.Internal;
-using Assimalign.Cohesion.Database.Transactions;
-
+using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 
@@ -80,7 +82,7 @@ public sealed partial class DocumentCatalogTests
         }), CancellationToken.None);
         var purgeTask = DedicatedTestTask.Run(() => Run(() =>
         {
-            Interlocked.Add(ref purged, catalog.RunVersionPurgePass(stop.Token));
+            Interlocked.Add(ref purged, coordinator.RunVersionPurgePass(stop.Token));
             Interlocked.Increment(ref passes);
             return Task.CompletedTask;
         }), CancellationToken.None);
@@ -124,11 +126,45 @@ public sealed partial class DocumentCatalogTests
         (writes - releasedWrites).ShouldBeGreaterThanOrEqualTo(64);
         (reads - releasedReads).ShouldBeGreaterThanOrEqualTo(64);
         (passes - releasedPasses).ShouldBeGreaterThanOrEqualTo(4);
-        catalog.RunVersionPurgePass(default);
+        coordinator.RunVersionPurgePass(default);
+        catalog.CachedVersions.Count().ShouldBe(2);
         var fresh = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        int retained = catalog.CachedReferenceCount;
-        for (int probe = 0; probe < retained; probe++) { catalog.FindDocument(parent, "item", fresh.Snapshot).ShouldNotBeNull(); }
-        catalog.CachedReferenceCount.ShouldBe(2);
+        catalog.FindDocument(parent, "item", fresh.Snapshot).ShouldNotBeNull();
         await coordinator.RollbackAsync(fresh);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - A listing between two documents keeps no other reader or writer waiting (#1529)")]
+    public async Task EnumerateDocuments_HeldBetweenTwoDocuments_ShouldLetOthersGoOn()
+    {
+        // Arrange
+        await using var fixture = await Fixture.Create();
+        var catalog = fixture.Catalog;
+        var parent = fixture.Collection.Id;
+        await fixture.Write("a", "{}");
+        await fixture.Write("b", "{}");
+        var reader = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var expected = catalog.GetDocuments(parent, null, reader.Snapshot);
+        using var listing = catalog.EnumerateDocuments(parent, reader.Snapshot).GetEnumerator();
+        listing.MoveNext().ShouldBeTrue();
+        var listed = new List<DocumentCatalogEntry> { listing.Current.Entry };
+
+        // Act: the others run on a thread of their own, because a lock never stops the thread that holds it.
+        var others = await DedicatedTestTask.Run(async () =>
+        {
+            await fixture.Write("a", "{}");
+            await fixture.Write("c", "{}");
+            var deleting = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+            await catalog.DeleteDocumentAsync(parent, "b", deleting);
+            await fixture.Coordinator.CommitAsync(deleting);
+            fixture.Coordinator.RunVersionPurgePass(default);
+            catalog.FindDocument(parent, "a", Latest())!.Value.Version.ShouldBe(2UL);
+            return catalog.GetDocuments(parent, null, Latest());
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+        while (listing.MoveNext()) { listed.Add(listing.Current.Entry); }
+
+        // Assert
+        others.Select(document => (document.Id, document.Version)).ShouldBe([("a", 2UL), ("c", 1UL)]);
+        listed.ShouldBe(expected);
+        await fixture.Coordinator.RollbackAsync(reader);
     }
 }

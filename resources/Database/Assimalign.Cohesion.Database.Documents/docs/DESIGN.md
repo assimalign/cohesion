@@ -147,16 +147,17 @@ Stream saturation also proves CK04011, CK04010 and complete registration drain.
 ## Anonymous savepoint adapters (#1726, XT-3)
 
 Catalog publication retains earlier same-writer metadata while that writer has markers.
-The record-space undo adapter removes only the exact undone page/slot reference and retires
-an empty directory chain; older collection, document and index generations remain available.
+The record-space adapter tells the catalog each record that an undo changes. The catalog removes
+exactly that version, or takes its deletion back; older collection, document and index generations
+remain available.
 IndexUndo equality/hash use the immutable catalog identity and physical index generation,
 independent of the apply gate. Open chunk streams refuse marker controls with CK04010 and
 refuse a 65,536th registration with CK04011 and release registration once on completion, failure or cancellation. Completed chains undo with
 metadata and postings through ordinary physical operations; no whole-catalog reload occurs.
-Full rollback invokes the same exact-reference unlink as partial undo before writer untracking,
+Full rollback changes the catalog in the same way as partial undo before writer untracking,
 so retained own versions cannot hide a committed predecessor in the live catalog. A later save
-tombstones that predecessor and its unique postings normally. Undo observers reuse the confirmed
-stamp-read buffer, including for chunks, rather than making another copy.
+tombstones that predecessor and its unique postings normally. The adapter reads a catalog record
+once more to name it, and leaves the chunks out by their owner without copying them.
 
 Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
 format changes. Named controls and language/session admission are provided by XT-4. The engine tests
@@ -2339,8 +2340,8 @@ until their snapshots drain.
 
 #### Build and memory
 
-The builder sorts a charged array of catalog name references and reads one visible
-version at a time. It creates detached HNSW and companion roots with negative receipts,
+The builder reads one visible document at a time, in the order of the ids, from the
+catalog's directory. It creates detached HNSW and companion roots with negative receipts,
 uses the shared build loop with chunks of at most 64 references and values, then flips
 both roots positive and publishes one definition in the same durable bracket. Failed
 or cancelled builds leave reclaimable receipts. The graph uses the core defaults
@@ -2418,8 +2419,8 @@ Under exclusive index DDL admission, reserve the generation and validate the enc
 before building. A detached posting manager creates the empty index. The same durable bracket
 writes a negative-root registration for its owner. The owner stays pinned while construction
 is active. Stage visible references and lengths in unsigned reference order and postings
-in bytewise term, unsigned reference order. Charge the statement grant for the name snapshot,
-both sorted inputs, one extraction at a time and 192 KiB of core workspace. The inputs remain in
+in bytewise term, unsigned reference order. Charge the statement grant for both sorted
+inputs, one extraction at a time and 192 KiB of core workspace. The inputs remain in
 memory, with no spill. Exceeding the grant fails with CD05018 and abandons the owner.
 
 Advance `PostingIndex.BulkBuild` under checkpoint admission for each storage transaction
@@ -2989,10 +2990,6 @@ up to about 33 MiB of pool memory once it touched that many pages; an in-memory 
 its data and its journal (up to the checkpoint size, briefly twice that while the buffer doubles
 past it, released by the checkpoint). The reasoning is in `Database.Storage` DESIGN.md
 ("Capacity", "Checkpoint triggers").
-
-If history maintenance fails after a failed purge pass, the purge exception escapes unchanged,
-with the maintenance exception attached as Data["HistoryMaintenanceFailure"]. Busy, cancellation
-and disposal classifications survive cleanup; a maintenance failure alone escapes normally.
 
 Persistent storage refusals (#1277) are reported once through the worker's per-database
 failure path after at least three refused attempts spanning FailureBackoff on the engine clock
@@ -3576,71 +3573,74 @@ The catalog stores immutable definitions and content references.
 
 #### Catalog: Snapshot directory and ownership
 
-Version references follow logical publication predecessors, including a ReadCommitted writer
-that began before the versions it replaced (#1281). Appending a publication and replacing an
-earlier own save take O(1) expected directory work; the balanced writer set is removed. Earlier
-own saves have identical writer/deleter stamps and can never be visible, so only that writer's
-terminal reference is retained. The previous publication remains available for rollback and
-for a reader that cannot see the newest writer. Selection visits publications newer than the
-snapshot and stops at its first visible version. A current reader with one pending newer
-publication reads its committed predecessor directly, independently of pre-snapshot overwrites.
+The catalog keeps every stored version of its records in memory (#1529). There is one
+`RecordDirectory` each for the collections, the documents and the index definitions. The documents
+and the index definitions of a collection lie under its id. Lookups and listings answer from there
+and read no page.
 
-Open rebuilds publication order from predecessor-deleter/successor-writer matches, using writer
-order only to order disconnected components. It establishes the terminal of an all-tombstoned
-chain before taking a terminal shortcut; a retained reader of v2 still sees v2 after v1, v2,
-delete and Open. A unique untombstoned terminal is placed last even when its writer began first.
-Ambiguous or disconnected recovered links use full highest-visible-writer selection where
-predecessor order cannot be proved. No whole-history discard relies on the first physical record.
-Every cached read still verifies owner, allocation, writer stamp and logical identity.
+**One history per name.** A `RecordHistory` links the versions of a name in the order in which they
+were written. A `RecordVersion` holds the place of its record, its writer, its deleter and what the
+record says: for a document the version number and the place, length and checksum of its content. A
+lookup starts at the newest version. The first version whose writer the snapshot sees decides. When
+the snapshot sees its deleter too, the name is absent, and no older version counts. This is the
+rule of one visible version per chain that PostgreSQL's heap-only tuples follow
+(src/backend/access/heap/README.HOT:171-176, 187-192).
 
-References retain writer sequences, never TransactionContext or snapshot objects. Selection
-consults the coordinator's existing open-context and pending-aborted-purge views by sequence;
-deferred undo stays invisible. A missing newest publication restores its predecessor. A known
-committed predecessor's physical reclamation proves older publications are below the safe
-purge horizon too, so selection can stop without walking that obsolete suffix. If no live
-prefix remains, the directory value is detached without visiting its obsolete references.
-These rules assume the engine's single-writer handoff and conflict validation.
+A writer holds the database writer lock from its first change to its end. The versions of one writer
+therefore lie side by side, and a history is in the order of the commits, even when a ReadCommitted
+writer began before the versions it replaces (#1281). When a writer replaces its own version, nobody
+can see the old one, and it leaves the history at once. It stays while the writer has a savepoint,
+because the writer can go back to it.
 
-Each lookup also spends any remainder of its three-read current-reader budget on at most two
-rotating cleanup probes. After every full model worker purge pass, the model-local catalog pass
-takes its monitor outside the coordinator apply gate and checks at most 128 references,
-round-robin across all directory keys. Repeated passes retire idle histories without any lookup
-of their names; the retained cache converges to one reference per surviving writer publication.
-Pinned snapshots necessarily retain their visible history. No approximation of the kernel's
-safe prune bound, new public bridge, or shipped-assembly visibility grant is needed. Lock order
-remains model writer lock, catalog monitor, then storage page latches. Apply and undo never enter
-the catalog monitor. CRC, I/O and live decoding failures propagate during selection and cleanup.
+**The directory follows the storage.** A change enters it at the point where no snapshot can tell
+the difference:
 
-The seeded physical-record oracle covers both isolation levels, saves, deletes, recreation,
-commit, rollback, forced deferred undo, retained/released readers, explicit purge and Open.
-Deterministic work counters cover late ReadCommitted publication in live and rebuilt catalogs;
-idle-name tests assert the 128-read maintenance bound. Visibility and reclamation follow the
-same principles as PostgreSQL's single-visible-version chain rule
-(src/backend/access/heap/README.HOT:171-176, 187-192) and its snapshot horizon
-(src/backend/access/heap/heapam_visibility.c:1102-1110); no PostgreSQL implementation is copied.
+| Change | When the directory changes |
+| --- | --- |
+| Save | After the physical bracket: the previous version gets its deleter, and the new version is added |
+| Delete | After the physical bracket: the version gets its deleter |
+| Undo to a savepoint or of a whole transaction | Before each record: a version leaves, or its deletion is taken back |
+| Purge | Before each record: the version leaves |
+| Open | After recovery: all versions without a deleter are added |
 
-Opening scans only owner-zero metadata pages, building directories keyed by ordinal collection
-name, `(collectionId, documentId)`, and `(collectionId, indexName)`. Directories retain physical
-version references. Every lookup rereads record stamps and identity: rollback, purge, and slot
-reuse cannot silently stale the directory. Each reread is `Storage.TryReadRecord` with owner
-zero, which reports a reclaimed location (a deleted or reverted slot, a metadata page the purge
-freed, a page reallocated to a content chain or as an index node) without reading it; that
-reference, and one whose identity changed, is dropped from the directory. CRC and I/O failures
-propagate. Until #1342 the lookup caught only the slot exceptions, so once the purge freed a
-metadata page every lookup that reached one of its references failed with "Page N is not
-allocated": 250 versions of one document and a purge pass were enough. Reads choose the newest visible writer whose
-deleter is not visible. Enumeration is ordinal name/identity order, independent of insertion,
-page allocation, or B+Tree scan order. The #1287 regression repeats both committed overwrite/purge
-and explicit rollback for 120 rounds, forcing one metadata version per page and asserting each
-reclamation before looking through the same catalog's cached references. Purge is driven directly
-instead of relying on a 100 ms worker schedule.
+A deletion is entered before its transaction can commit. A snapshot that sees the transaction was
+taken later and finds the deletion; for every other snapshot it makes no difference. When the
+bracket of an undo or a purge fails, the directory is ahead of the storage until the retry. No
+snapshot sees that either: what the purge deletes is deleted for all of them, and a transaction
+whose undo has failed stays in flight for all others and runs no statement itself (CK04009). A name
+without versions leaves the directory, and so does a collection without documents.
+`DocumentTransactionRecordSpace` reports each change of an undo and of the purge, so no lookup and
+no worker has to search for versions that are gone.
 
-`SearchIndexAsync` fetches the catalog record behind each visible index entry the same way:
-`TryReadRecord` with owner zero skips an entry whose record was reclaimed beneath it, the
-collection and stamp checks reject a slot that now holds another record, and a page that fails
-its checksum or cannot be read fails the search. Until #1342 the search read the record without
-the reclamation check, so an entry over a deleted slot failed the search with "Cannot read a
-deleted slot", and one over a freed page with "Page N is not allocated", instead of being skipped.
+**Locks.** A lookup takes no lock. It finds the name in a table whose readers never wait and follows
+the links of the history. A change of the directory and a listing's copy of the next 256 names take
+one lock for that step alone. Nothing else is taken under it, and it is never held across a page
+read, the decoding of JSON, a sort or an await. A name that a snapshot sees cannot leave during its
+listing, and a name written after the snapshot is left out.
+
+**Order.** The names under one parent also lie in ordinal order, in blocks of at most 256. A listing
+and a prefix scan therefore need no sort, and a new name moves a part of one block. Ids that grow
+with time fill one block after the other.
+
+**Memory.** The directory grows with the number of documents and not with their size. A document
+with one version takes about 255 bytes, measured with a million documents whose ids have 17
+characters.
+
+**What readers still share.** Two readers of different documents write no common memory in the
+catalog. They still meet at the pin of a content page, at the free-space map's check that the page
+is allocated and, when each read has its own transaction, at the start and the end of that
+transaction in the `TransactionManager`.
+
+**Damage.** Opening decodes every metadata record, a change reads the record it replaces, and an
+undo and the purge decode the record they change. A damaged one fails them and never makes a
+document absent. A lookup does not read the record, and its answer stays right.
+
+`SearchIndexAsync` reads the catalog record behind each visible index entry, because an entry
+holds only the place of its record. `Storage.TryReadRecord` with owner zero skips an entry whose
+record was reclaimed beneath it: a deleted or reverted slot, a metadata page the purge freed, or a
+page that now belongs to a content chain or an index. The collection and stamp checks reject a slot
+that now holds another record, and a page that fails its checksum or cannot be read fails the search
+(#1342).
 
 Collections carry `DatabaseObjectOwner` plus an optional owning schema. `Schema` requires a
 nonempty schema name. The engine creates live-session collections as `Adhoc` and rejects
@@ -3894,15 +3894,14 @@ its first value to its last one. The count stops at as many entries as the list 
 all of it once, because it holds no more entries than the list has values. The complete predicate
 removes the entries between the values.
 
-Index leaf entry references are packed metadata page/slot locations. Leaf entries carry writer
-and deleter stamps through the existing index API. Create snapshots only visible document/reference
-pairs under the catalog monitor. It computes and inserts one document's postings at a time inside
-the physical write bracket, outside that monitor, while the caller holds the database writer lock.
-Build staging is O(documents plus the largest per-document posting set), independent of the total
-expanded posting count; persisted tree pages and the storage/WAL bracket have their own memory
-costs. Only scalar UNIQUE builds retain a collection-wide key set for preflight uniqueness checks.
-Each inserted posting preserves its source document's writer stamp. The new index definition is invisible to snapshots predating its
-creation; those snapshots use scans.
+Index leaf entry references are packed metadata page/slot locations. Leaf entries carry writer and
+deleter stamps through the existing index API. A build walks the visible documents in the catalog's
+directory, which it never locks across a document. It computes one document's postings at a time and
+inserts them inside the physical write bracket, while the caller holds the database writer lock.
+Build staging is O(one chunk plus the largest per-document posting set), independent of the number
+of documents and the total expanded posting count; persisted tree pages and the storage/WAL bracket
+have their own memory costs. Each inserted posting preserves its source document's writer stamp. The
+new index definition is invisible to snapshots predating its creation; those snapshots use scans.
 
 #### Catalog: Retired trees and bounded builds (#1808)
 
@@ -3917,9 +3916,9 @@ from metadata/registration owners 0 and 1. Root-owner disagreement is refused.
 DROP's definition tombstone records the intent to retire an index. Maintenance waits until every
 retained definition version and the owner id are below the coordinator's safe prune bound. The
 registry monitor serializes failure rebuilds and reclamation. The lock order is apply gate,
-registry, catalog monitor. Detaching trees requires one rebuild at the end of the batch, even on
-failure. Open records receipts for allocated owners without a registration or retained definition
-after checking format and liveness.
+registry. The lookup of the retained definitions takes no lock. Detaching trees requires one rebuild
+at the end of the batch, even on failure. Open records receipts for allocated owners without a
+registration or retained definition after checking format and liveness.
 
 Each full maintenance pass starts a round over the trees queued at that point. The first batch runs
 during index pruning. A batch checks at most 64 trees and frees at most 64 pages in total. A live
@@ -3938,9 +3937,14 @@ has no pages left. The commits return without waiting for a flush. After a follo
 worker releases the gate before confirming pending commits at 16 MiB. A crash can lose the last
 commits. Open queues every registered tree that is not live, and maintenance repeats any lost work.
 
-Scalar and array builds use the shared 64-posting loop with a durable root/registration bracket, durable chunks
-and one final definition publication. The logical transaction and writer reservation span all
-chunks. An exact-size array snapshots references to existing catalog names (24 + 8 bytes per name), preserving ordinal validation order. Visible versions resolve briefly under the catalog monitor once per source chunk. The build retains only a bounded chunk and one document's extracted keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys without a collection-wide set. It retains the previous entry reference and resolves the two document IDs only on a collision. Build state shares the configured statement memory budget; direct raw catalogs default to 256 MiB.
+Scalar and array builds use the shared 64-posting loop with a durable root/registration bracket,
+durable chunks and one final definition publication. The logical transaction and writer reservation
+span all chunks. The documents come from the catalog's directory in the order of their ids, and they
+are validated in that order. The build retains only a bounded chunk and one document's extracted
+keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys
+without a collection-wide set. It retains the previous entry reference and resolves the two document
+IDs only on a collision. Build state shares the configured statement memory budget; direct raw
+catalogs default to 256 MiB.
 
 A build that exceeds the retained-memory budget fails with CD05018. Events 15 and 16 identify the
 database and physical object. Event 16 includes the outcome. Event 17 reports committed page counts
@@ -3956,9 +3960,10 @@ entries, and persists any changed root registration (a backstop: a tree's root p
 through splits since #1159, so registrations change only when a tree is created). Deletion
 tombstones metadata and keys in one
 bracket. The surrounding logical transaction also owns all chunk writes/tombstones. The catalog
-publishes its in-memory reference only after the physical bracket succeeds. The shared version
-ledger records record and index mutations, so logical rollback erases the writer's keys and
-restores old tombstones. The caller aborts the logical operation after failure.
+enters the new version and the deleter of the old one in its directory only after the physical
+bracket succeeds. The shared version ledger records record and index mutations, so logical rollback
+erases the writer's keys and restores old tombstones. The caller aborts the logical operation after
+failure.
 
 Equal old/new values still receive distinct document-version references. Logical undo records each
 posting; physical failure rolls the whole bracket back and reattaches roots before logical undo.
@@ -3966,13 +3971,13 @@ Cancellation is checked during element extraction, each cursor move and posting 
 including after the last posting before publication. Extraction errors publish no catalog change.
 The caller continues to abort the logical operation so earlier content brackets are undone.
 Lock/latch order is the database writer lock, coordinator apply gate, B-tree latch, then storage
-page latch. Preparation can take the catalog monitor before storage latches, but never across an
-await or while entering apply/undo. Index cursors release the tree latch before catalog/content
-reads. Non-parallel tests require counted progress through replacement, rollback, pinned reads,
-canceled searches and purge, then more progress after unpinning; the duration is only a minimum
-exercise period and a hang ceiling. Injected failures/cancellation after a counted posting prove
-bracket rollback and subsequent reuse. The catalog test fixture supplies the coordinator's real
-index-pruner callback. Raw-tree reads at a released old snapshot prove physical erasure after
+page latch. The lock of the catalog's directory is a leaf: an undo and the purge take it under the
+apply gate, and nothing is taken under it. Index cursors release the tree latch before
+catalog/content reads. Non-parallel tests require counted progress through replacement, rollback,
+pinned reads, canceled searches and purge, then more progress after unpinning; the duration is only
+a minimum exercise period and a hang ceiling. Injected failures/cancellation after a counted posting
+prove bracket rollback and subsequent reuse. The catalog test fixture supplies the coordinator's
+real index-pruner callback. Raw-tree reads at a released old snapshot prove physical erasure after
 purge, while registered pinned snapshots retain their postings; race counters require actual
 index-pruner passes and reclaimed postings after unpinning.
 
@@ -4441,8 +4446,8 @@ least eight pages. A sampled count proves nothing, so a longer list never joins 
 One id, or none, is used without a probe, because no index reads less. Several ids are used when
 they are not more than the cost of the best index. AND takes the shorter of two lists of ids. A
 value that is no string names no document. A list without a value that can match reads no document
-at all. The catalog looks ids up in portions of 1,024, so that a long list does not hold its
-monitor for the whole read. The statement snapshot keeps all portions in one state.
+at all. The catalog looks up one id after the other and takes no lock for it. The statement snapshot
+keeps all of them in one state.
 
 The values of a subquery are known only while the statement runs. When they could name documents or
 seek an index, the plan leaves the choice open, unless the access chosen without them is known to
@@ -4702,7 +4707,7 @@ the former form without a compatibility reader; see Database.Protocol DESIGN.
 Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition whose receipt was already deleted releases its owner-directory reference on the next pass. The durable apply helper handles root creation, B-tree build chunks and publication. Per-checkpoint journal peaks include final publication metadata and must fit the configured trigger plus the largest measured chunk delta.
 A short snapshot fence advances the coordinator's idle horizon beyond each reserved build owner before allocation. The older logical creator pins that owner for the entire build; after a failed creator ends, committed chunks can retire without waiting for another user transaction. Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
 
-Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for name references, resolved source chunks, posting chunks and extracted-key sets. The packed-undo Release fixture on .NET 11 Arm64 measures PUT/DELETE minima of 23,072/14,016 bytes without an index and 35,936/26,760 bytes with one. Guards allow 128 bytes of runtime headroom and reject an injected 129-byte allocation.
+Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for posting chunks and extracted-key sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,272/7,320 bytes without an index and 22,776/13,784 bytes with one. Guards allow 128 bytes of runtime headroom and reject an injected 129-byte allocation.
 
 For a file with at least 1 GiB of valid allocated pages under an unrelated owner, the minimum of three Release opens on the same ARM64 host was 4.871 s at d33f62363 and 2.732 s with bounded owner-directory discovery. This measures removal of the second page scan, rather than a document/node/value workload.
 
