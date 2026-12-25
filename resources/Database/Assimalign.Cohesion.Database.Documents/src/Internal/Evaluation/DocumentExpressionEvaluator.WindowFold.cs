@@ -79,12 +79,12 @@ internal sealed partial class DocumentExpressionEvaluator
                 _accumulator = _evaluator.CreateAggregate(_function, _name, _memory,
                     distinct && !_nested.SkipWindowCharge(DocumentWindowCharge.Distinct), admit,
                     _name != "ARRAY_AGG" || !_nested.SkipWindowCharge(DocumentWindowCharge.ArrayInput));
-                if (distinct) { _distinct = _evaluator.DistinctValues(_call); }
+                if (distinct) { _distinct = new SortedSet<object?>(_evaluator.ValueOrder()); }
             }
             finally { _state.Adopt(_memory.Bytes - before); }
         }
 
-        internal async ValueTask AddAsync(DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group,
+        internal async ValueTask AddAsync(DocumentEvaluationContext document, DocumentGroup? group,
             DocumentAggregateMemory.Reservation scratch)
         {
             long checkpoint = scratch.Bytes;
@@ -105,7 +105,7 @@ internal sealed partial class DocumentExpressionEvaluator
                 long before = _memory.Bytes;
                 try
                 {
-                    _evaluator.AddAggregate(_function, _name, _accumulator!, _distinct, _arguments,
+                    _evaluator.AddAggregate(_function, _accumulator!, _distinct, _arguments,
                         _distinct is null || !_nested.SkipWindowCharge(DocumentWindowCharge.Distinct) ? _memory : null);
                 }
                 finally { _state.Adopt(_memory.Bytes - before); }
@@ -157,7 +157,7 @@ internal sealed partial class DocumentExpressionEvaluator
     }
 
     internal async ValueTask<object?> ReadWindowInputAsync(OqlExpression expression, DocumentEvaluationContext document,
-        IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested, DocumentAggregateMemory.Reservation scratch)
+        DocumentGroup? group, DocumentNestedExecutionContext nested, DocumentAggregateMemory.Reservation scratch)
     {
         var memory = Memory;
         long before = memory.Bytes - nested.RetainedBytes;

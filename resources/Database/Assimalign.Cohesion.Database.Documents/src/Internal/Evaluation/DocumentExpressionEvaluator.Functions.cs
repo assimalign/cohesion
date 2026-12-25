@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed partial class DocumentExpressionEvaluator
 {
-    private object? Call(OqlCallExpression call, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group)
+    private object? Call(OqlCallExpression call, DocumentEvaluationContext document, DocumentGroup? group)
     {
         // These SQL++ grammar forms retain lazy argument evaluation, like SQL CASE.
         if (call.Name is "COALESCE" or "IFMISSING" or "IFNULL" or "IFMISSINGORNULL")
@@ -23,10 +23,8 @@ internal sealed partial class DocumentExpressionEvaluator
             return null;
         }
         var function = ResolveFunction(call);
-        if (function is DocumentAggregateFunction aggregate)
-        {
-            return Aggregate(call, aggregate, group ?? throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateContextMissing));
-        }
+        // The value of an aggregate comes from the group, before the call is looked at.
+        if (function is DocumentAggregateFunction) { throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateContextMissing); }
         if (DocumentGeoShape.IsFunction(call.Name))
         {
             var stored = Evaluate(call.Arguments[0], document, group);
@@ -114,7 +112,7 @@ internal sealed partial class DocumentExpressionEvaluator
     }
 
     internal object? VectorOperand(OqlExpression operand, DocumentEvaluationContext document,
-        IReadOnlyList<DocumentEvaluationContext>? group)
+        DocumentGroup? group)
         => TryVectorInput(operand, out var value) ? value : Evaluate(operand, document, group);
 
     // Validate array parameters in the float reader. Normalizing the entire

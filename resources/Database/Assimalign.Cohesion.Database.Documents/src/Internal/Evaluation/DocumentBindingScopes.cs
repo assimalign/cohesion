@@ -11,6 +11,9 @@ internal sealed class DocumentBindingScopes
 {
     private readonly Dictionary<(OqlExpression, DocumentBindingScope?), DocumentBindingScope> _scopes = new();
 
+    // What the grouped select that is being planned reads from its groups.
+    internal DocumentGrouping? Grouping { get; set; }
+
     internal void RegisterGroup(OqlSelectExpression query, DocumentBindingScope scope) => _scopes.Add((query, null), scope);
 
     internal DocumentBindingScope? FindGroup(OqlSelectExpression query) => _scopes.GetValueOrDefault((query, null));

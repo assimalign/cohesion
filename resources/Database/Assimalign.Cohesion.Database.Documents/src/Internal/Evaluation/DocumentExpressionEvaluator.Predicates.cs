@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed partial class DocumentExpressionEvaluator
 {
-    private object? In(OqlInExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group)
+    private object? In(OqlInExpression expression, DocumentEvaluationContext document, DocumentGroup? group)
     {
         var operand = Evaluate(expression.Operand, document, group);
         if (_state?.InList(expression) is { } list) { return AnswerIn(expression, operand, list); }
@@ -67,7 +67,7 @@ internal sealed partial class DocumentExpressionEvaluator
         return negated;
     }
 
-    private object? Between(OqlBetweenExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group)
+    private object? Between(OqlBetweenExpression expression, DocumentEvaluationContext document, DocumentGroup? group)
     {
         var operand = Evaluate(expression.Operand, document, group);
         var lower = Evaluate(expression.Lower, document, group);
@@ -90,7 +90,7 @@ internal sealed partial class DocumentExpressionEvaluator
         => expression.Operand is null ? Truth(condition) is true :
             operand is not null and not DocumentMissing && condition is not null and not DocumentMissing && Equal(operand, condition) is true;
 
-    private object? Case(OqlCaseExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group)
+    private object? Case(OqlCaseExpression expression, DocumentEvaluationContext document, DocumentGroup? group)
     {
         var operand = expression.Operand is null ? null : Evaluate(expression.Operand, document, group);
         foreach (var branch in expression.Branches)
@@ -104,7 +104,7 @@ internal sealed partial class DocumentExpressionEvaluator
         return expression.Otherwise is null ? null : Evaluate(expression.Otherwise, document, group);
     }
 
-    private object? Like(OqlLikeExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group)
+    private object? Like(OqlLikeExpression expression, DocumentEvaluationContext document, DocumentGroup? group)
     {
         var operand = Evaluate(expression.Operand, document, group);
         if (!_likePatterns.TryGetValue(expression, out var tokens))

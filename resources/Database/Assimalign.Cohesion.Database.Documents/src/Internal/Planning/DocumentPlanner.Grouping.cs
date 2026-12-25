@@ -1,5 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -8,6 +12,8 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed partial class DocumentPlanner
 {
+    private const int comparedAggregates = 64;
+
     private static DatabaseType GroupProjectionType(OqlExpression expression, OqlSelectExpression query, DocumentFunctionCatalog functions)
     {
         if (expression is OqlPathExpression { Segments.Count: 1 } path)
@@ -27,6 +33,61 @@ internal sealed partial class DocumentPlanner
         // even one additional closure slot would change its pinned allocation measurements.
         var bound = scopes.FindGroup(query);
         return EquivalentExpression(left, right, query, variables, scopes, bound, bound);
+    }
+
+    // An expression that repeats a key shows the value of the key.
+    private static bool IsGroupKey(OqlExpression expression, OqlSelectExpression query, IReadOnlySet<string>? variables,
+        DocumentBindingScopes scopes, DocumentBindingScope? bound)
+    {
+        bool repeats = false;
+        for (int index = 0; index < query.GroupBy.Count; index++)
+        {
+            var key = query.GroupBy[index];
+            if (!EquivalentExpression(key, expression, query, variables, scopes, rightScope: bound)) { continue; }
+            if (HaveSameDigits(key, expression)) { scopes.Grouping!.AddKey(expression, index); return true; }
+            repeats = true;
+        }
+        // It equals the key and prints other digits, so it is computed from the row.
+        if (repeats) { scopes.Grouping!.ReadsRow = true; }
+        return repeats;
+    }
+
+    private static void AddAggregate(OqlCallExpression call, OqlSelectExpression query, IReadOnlySet<string>? variables,
+        DocumentBindingScopes scopes, DocumentFunctionCatalog functions)
+    {
+        var grouping = scopes.Grouping!;
+        if (grouping.TryFind(call, out _)) { return; }
+        if (IsDeterministic(call, functions))
+        {
+            // The limit keeps the planning of a select with very many aggregates linear.
+            int count = Math.Min(grouping.Aggregates.Count, comparedAggregates);
+            for (int index = 0; index < count; index++)
+            {
+                var other = grouping.Aggregates[index];
+                if (EquivalentGroupedExpression(other, call, query, variables, scopes) && HaveSameDigits(other, call))
+                {
+                    grouping.ShareAggregate(call, index);
+                    return;
+                }
+            }
+        }
+        grouping.AddAggregate(call);
+    }
+
+    // Whether two equal expressions also write their numbers alike: 1 equals 1.0, and a product shows the difference.
+    private static bool HaveSameDigits(OqlExpression left, OqlExpression right)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (ReferenceEquals(left, right)) { return true; }
+        if (left is OqlLiteralExpression first && right is OqlLiteralExpression second) { return Digits(first) == Digits(second); }
+        return NestedChildren(left).Zip(NestedChildren(right)).All(pair => HaveSameDigits(pair.First, pair.Second));
+
+        static string? Digits(OqlLiteralExpression literal) => literal.Value switch
+        {
+            JsonElement json => json.GetRawText(),
+            IFormattable number => number.ToString(null, CultureInfo.InvariantCulture),
+            _ => null,
+        };
     }
 
     private static DocumentBindingScope? GroupScope(OqlSelectExpression query, IReadOnlySet<string>? unnestVariables)

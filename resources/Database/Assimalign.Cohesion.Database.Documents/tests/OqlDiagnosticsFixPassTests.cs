@@ -43,8 +43,7 @@ public sealed class OqlDiagnosticsFixPassTests
         var evaluator = new DocumentExpressionEvaluator(null, null);
 
         // Act
-        var failure = Should.Throw<DatabaseException>(() => evaluator.Evaluate(expression, default,
-            scenario == "context" ? null : [default]));
+        var failure = Should.Throw<DatabaseException>(() => evaluator.Evaluate(expression, default));
 
         // Assert
         var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();

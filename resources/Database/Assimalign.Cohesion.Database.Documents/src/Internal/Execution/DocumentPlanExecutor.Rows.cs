@@ -17,7 +17,7 @@ internal static partial class DocumentPlanExecutor
 {
     // Projects a row and charges its values. The values can still borrow from the row's documents.
     private static async ValueTask<object?[]> ProjectAsync(DocumentLogicalPlan logical, DocumentEvaluationContext row,
-        IReadOnlyList<DocumentEvaluationContext>? group, DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested,
+        DocumentGroup? group, DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested,
         DocumentAggregateMemory.Reservation retained)
     {
         var memory = evaluator.Memory;
@@ -42,12 +42,13 @@ internal static partial class DocumentPlanExecutor
         return values;
     }
 
-    private static void OwnValues(DocumentLogicalPlan logical, object?[] values, DocumentEvaluationContext row)
+    private static void OwnValues(DocumentLogicalPlan logical, object?[] values, DocumentEvaluationContext row,
+        DocumentGroup? group = null)
     {
         for (int i = 0; i < values.Length; i++)
         {
             if (values[i] is not JsonElement json) { continue; }
-            values[i] = FillsItsBuffer(logical.Query, logical.Projections[i].Expression, json, row)
+            values[i] = group?.OwnsKey(json) == true || FillsItsBuffer(logical.Query, logical.Projections[i].Expression, json, row)
                 ? json.Clone() : DocumentJsonValue.Own(json);
         }
     }
@@ -153,7 +154,7 @@ internal static partial class DocumentPlanExecutor
     private readonly record struct EvaluatedRow(object?[] Values, ReadOnlyMemory<byte> RawContent, long RetainedBytes = 0);
 
     // A row or a group before its projection.
-    private readonly record struct StagedRow(DocumentEvaluationContext Document, IReadOnlyList<DocumentEvaluationContext>? Group);
+    private readonly record struct StagedRow(DocumentEvaluationContext Document, DocumentGroup? Group);
 
     // A row of an ORDER BY, and what it holds together with its keys. Without its projection it waits
     // for the end and keeps its source.
@@ -250,7 +251,7 @@ internal static partial class DocumentPlanExecutor
         /// </summary>
         public bool KeepsSources => _projectsLast;
 
-        public ValueTask AddAsync(DocumentEvaluationContext row, IReadOnlyList<DocumentEvaluationContext>? group = null)
+        public ValueTask AddAsync(DocumentEvaluationContext row, DocumentGroup? group = null)
         {
             _cancellationToken.ThrowIfCancellationRequested();
             if (_ordered is not null) { return AddOrderedAsync(row, group); }
@@ -290,14 +291,14 @@ internal static partial class DocumentPlanExecutor
 
         public void Dispose() => _retained.Dispose();
 
-        private async ValueTask AddProjectedAsync(DocumentEvaluationContext row, IReadOnlyList<DocumentEvaluationContext>? group)
+        private async ValueTask AddProjectedAsync(DocumentEvaluationContext row, DocumentGroup? group)
         {
             long before = _retained.Bytes;
             var values = await ProjectAsync(_logical, row, group, _evaluator, _nested, _retained).ConfigureAwait(false);
-            if (Own(values, row, before) is { } projected) { _rows.Add(projected); }
+            if (Own(values, row, group, before) is { } projected) { _rows.Add(projected); }
         }
 
-        private async ValueTask AddOrderedAsync(DocumentEvaluationContext row, IReadOnlyList<DocumentEvaluationContext>? group)
+        private async ValueTask AddOrderedAsync(DocumentEvaluationContext row, DocumentGroup? group)
         {
             long before = _retained.Bytes;
             var values = _projectsFirst ? await ProjectAsync(_logical, row, group, _evaluator, _nested, _retained).ConfigureAwait(false) : null;
@@ -307,7 +308,7 @@ internal static partial class DocumentPlanExecutor
             if (!_projectsLast)
             {
                 values ??= await ProjectAsync(_logical, row, group, _evaluator, _nested, _retained).ConfigureAwait(false);
-                projected = Own(values, row, before);
+                projected = Own(values, row, group, before);
                 if (projected is null) { return; }
             }
             var shared = _projectsLast && !_keepsRows ? KeepSource(row) : null;
@@ -344,20 +345,20 @@ internal static partial class DocumentPlanExecutor
         }
 
         // Null when DISTINCT has the same values already.
-        private EvaluatedRow? Own(object?[] values, DocumentEvaluationContext row, long before)
+        private EvaluatedRow? Own(object?[] values, DocumentEvaluationContext row, DocumentGroup? group, long before)
         {
             if (_seen is not null && _seen.Contains(values)) { _retained.Rewind(before); return null; }
 
             // A star keeps the original bytes as well as its JSON cell.
             var rawContent = ReturnsWholeDocument(_logical.Query) ? row.RawContent : default;
             _retained.Charge(rawContent.Length);
-            OwnValues(_logical, values, _sharesDocument ? row : row with { Content = default });
+            OwnValues(_logical, values, _sharesDocument ? row : row with { Content = default }, group);
             _seen?.Add(values);
             return new EvaluatedRow(values, rawContent, _retained.Bytes - before);
         }
 
         // The keys can still borrow from the row, and their memory is given back until the row is kept.
-        private async ValueTask<object?[]> GetKeysAsync(DocumentEvaluationContext row, IReadOnlyList<DocumentEvaluationContext>? group, object?[]? values)
+        private async ValueTask<object?[]> GetKeysAsync(DocumentEvaluationContext row, DocumentGroup? group, object?[]? values)
         {
             var query = _logical.Query;
             var memory = _evaluator.Memory;

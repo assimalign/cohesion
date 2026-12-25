@@ -48,6 +48,16 @@ public sealed class DocumentLargeCollectionTests
     [InlineData("SELECT RAW x.n FROM (SELECT d.n FROM items d) AS x WHERE x.n > 1998", new[] { "1999" })]
     [InlineData("SELECT RAW 1 FROM items d WHERE d.n = -1 UNION ALL SELECT RAW d.n FROM items d WHERE d.n = 3", new[] { "3" })]
     [InlineData("SELECT RAW d.n FROM items d WHERE EXISTS (SELECT RAW 1 FROM items s WHERE s.n = 1999) LIMIT 1", new[] { "0" })]
+    [InlineData("SELECT RAW COUNT(*) FROM items", new[] { "2000" })]
+    [InlineData("SELECT SUM(d.n) AS s, MIN(d.n) AS a, MAX(d.n) AS b, AVG(d.n) AS m, COUNT(DISTINCT d.g) AS c FROM items d", new[] { "1999000 0 1999 999.5 5" })]
+    [InlineData("SELECT d.g AS g, COUNT(*) AS c, SUM(d.n) AS s FROM items d GROUP BY d.g", new[] { "0 400 399000", "1 400 399400", "2 400 399800", "3 400 400200", "4 400 400600" })]
+    [InlineData("SELECT RAW d.g FROM items d GROUP BY d.g HAVING MAX(d.n) > 1997 ORDER BY MIN(d.n) DESC", new[] { "4", "3" })]
+    [InlineData("SELECT RAW COUNT(*) FROM items d UNNEST d.tags AS t WHERE t > 0", new[] { "3999" })]
+    [InlineData("SELECT COUNT(*) AS c, MAX(o.n) AS n FROM items d JOIN items o ON META(o).id = d.next", new[] { "2000 7" })]
+    [InlineData("SELECT RAW x.c FROM (SELECT d.g, COUNT(*) AS c FROM items d GROUP BY d.g) AS x WHERE x.g = 2", new[] { "400" })]
+    [InlineData("SELECT RAW SUM(x.n) FROM (SELECT d.n FROM items d) AS x", new[] { "1999000" })]
+    [InlineData("SELECT RAW d.g FROM items d WHERE d.n IN (SELECT RAW MAX(s.n) FROM items s)", new[] { "4" })]
+    [InlineData("SELECT d.g AS g, SUM(COUNT(*)) OVER (ORDER BY d.g) AS s FROM items d GROUP BY d.g", new[] { "0 400", "1 800", "2 1200", "3 1600", "4 2000" })]
     public async Task Execute_SmallResult_ShouldNotNeedMemoryForTheCollectionAsync(string statement, string[] expected)
     {
         // Arrange
@@ -65,6 +75,10 @@ public sealed class DocumentLargeCollectionTests
     [InlineData("SELECT RAW d.n FROM items d ORDER BY d.n")]
     [InlineData("SELECT DISTINCT RAW d.n FROM items d")]
     [InlineData("SELECT RAW d.n FROM items d ORDER BY d.n LIMIT 1500")]
+    [InlineData("SELECT RAW COUNT(*) FROM items d GROUP BY d.n")]
+    [InlineData("SELECT RAW COUNT(DISTINCT d.n) FROM items d")]
+    [InlineData("SELECT RAW CASE WHEN COUNT(*) > 0 THEN 1 ELSE ARRAY_AGG(d.n) END FROM items d")]
+    [InlineData("SELECT RAW COUNT(*) FROM items d GROUP BY d.g GROUP AS members")]
     public async Task Execute_LargeResult_ShouldBeRefusedAsync(string statement)
     {
         // Arrange
@@ -450,13 +464,13 @@ public sealed class DocumentLargeCollectionTests
         rows.Count.ShouldBeGreaterThan(0);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - Large collection: a row that waits for its group counts the documents that a join found for it")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - Large collection: a row that waits for its window counts the documents that a join found for it")]
     [InlineData("JOIN")]
     [InlineData("NEST")]
-    public async Task Execute_GroupsOfAJoin_ShouldCountTheJoinedDocumentsAsync(string join)
+    public async Task Execute_WindowOverAJoin_ShouldCountTheJoinedDocumentsAsync(string join)
     {
         // Arrange: the documents take 600,000 bytes, and those that the join finds for them as much again.
-        string statement = $"SELECT COUNT(*) AS c FROM items d {join} items o ON META(o).id = META(d).id GROUP BY d.g";
+        string statement = $"SELECT COUNT(*) OVER () AS c FROM items d {join} items o ON META(o).id = META(d).id";
         string text = new('x', 10_000);
         await using var small = await DocumentAccessFixture.CreateAsync(new() { StatementMemoryBudget = 900_000 });
         await small.FillAsync(60, _ => $"{{\"g\":1,\"text\":\"{text}\"}}");
@@ -469,7 +483,7 @@ public sealed class DocumentLargeCollectionTests
 
         // Assert
         refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05018");
-        rows.ShouldBe(["60"]);
+        rows.ShouldBe(Enumerable.Repeat("60", 60));
     }
 
     private static async Task<DocumentAccessFixture> CreateAsync(long memory = budget)

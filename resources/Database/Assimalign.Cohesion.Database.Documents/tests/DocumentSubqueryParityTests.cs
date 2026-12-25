@@ -97,7 +97,7 @@ public sealed class DocumentSubqueryParityTests
         yield return ["SELECT RAW [{d:2},{d:1},{d:3}] FROM items d WHERE d.n = 2", "SELECT RAW (SELECT s.n AS d FROM items s ORDER BY ABS(d.n-s.n),s.n) FROM items d WHERE d.n = 2", 1];
         yield return ["SELECT RAW [{p:1},{p:2},{p:3}] FROM items LIMIT 1", "SELECT RAW (SELECT s.n AS p FROM items s ORDER BY p) FROM items LIMIT 1", 1];
         yield return ["SELECT RAW [{p:-3},{p:-2},{p:-1}] FROM items LIMIT 1", "SELECT RAW (SELECT -s.n AS p FROM items s ORDER BY (SELECT RAW p FROM [1] AS t)) FROM items LIMIT 1", 4];
-        yield return ["SELECT RAW ARRAY [d.n] FOR s IN [0] END FROM items d GROUP BY d.n", "SELECT RAW ARRAY (SELECT RAW d.n FROM [1] AS s) FOR s IN [0] END FROM items d GROUP BY (SELECT RAW d.n FROM [1] AS s)", 6];
+        yield return ["SELECT RAW ARRAY [d.n] FOR s IN [0] END FROM items d GROUP BY d.n", "SELECT RAW ARRAY (SELECT RAW d.n FROM [1] AS s) FOR s IN [0] END FROM items d GROUP BY (SELECT RAW d.n FROM [1] AS s)", 3];
         yield return ["SELECT RAW [META(d).id] FROM items d LIMIT 1", "SELECT RAW (SELECT RAW META(s).id FROM items s ORDER BY META(d).id DESC LIMIT 1) FROM items d LIMIT 1", 1];
         yield return ["SELECT RAW [d.n] FROM items d GROUP BY d.n", "SELECT RAW (SELECT RAW d.n FROM [1] AS s) FROM items d GROUP BY d.n", 3];
         yield return ["SELECT RAW [d.n + 1] FROM items d GROUP BY d.n + 1", "SELECT RAW (SELECT RAW d.n + 1 FROM [1] AS s) FROM items d GROUP BY d.n + 1", 3];

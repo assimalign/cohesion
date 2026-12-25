@@ -167,7 +167,12 @@ internal sealed partial class DocumentPlanner
             // Match complete keys before their components, while retaining every
             // inner binding's identity so shadowed names cannot prove a group key.
             if (query.GroupBy.Any(key => EquivalentExpression(key, expression, query, variables, scopes,
-                rightScope: expression is OqlSubqueryExpression ? nestedOrder ?? local : local))) { return; }
+                rightScope: expression is OqlSubqueryExpression ? nestedOrder ?? local : local)))
+            {
+                // A subquery reads its outer names from a row, so each group keeps one. GROUP AS keeps them all.
+                scopes.Grouping!.ReadsRow = true;
+                return;
+            }
             if (expression is OqlSubqueryExpression subquery) { VisitQuery(subquery.Query, nestedOrder ?? local); return; }
             if (expression is OqlMetaExpression meta)
             {

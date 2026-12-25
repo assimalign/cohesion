@@ -10,13 +10,14 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed partial class DocumentExpressionEvaluator
 {
-    internal async ValueTask<object?> EvaluateAsync(OqlExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+    internal async ValueTask<object?> EvaluateAsync(OqlExpression expression, DocumentEvaluationContext document, DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         _cancellationToken.ThrowIfCancellationRequested();
         try
         {
             nested.ConsumeWork(_cancellationToken);
+            if (group is not null && group.TryRead(expression, out var known)) { return known; }
             return expression switch
             {
                 OqlSubqueryExpression subquery => await nested.EvaluateAsync(subquery, CaptureBindings(document, nested.ProjectionBindings, nested.ProjectionBase), _cancellationToken).ConfigureAwait(false),
@@ -52,7 +53,7 @@ internal sealed partial class DocumentExpressionEvaluator
     }
 
     internal async ValueTask<object?> EvaluateProjectionAsync(OqlExpression expression, DocumentEvaluationContext document,
-        IReadOnlyList<DocumentEvaluationContext>? group, bool bareValue, DocumentNestedExecutionContext nested)
+        DocumentGroup? group, bool bareValue, DocumentNestedExecutionContext nested)
     {
         // Use the same serialized row shape as the synchronous projection path.
         _constructorMaxDepth = bareValue ? 256 : 255;
@@ -70,21 +71,21 @@ internal sealed partial class DocumentExpressionEvaluator
     }
 
     internal async ValueTask<bool> MatchesAsync(OqlExpression? expression, DocumentEvaluationContext document,
-        IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+        DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         long before = Memory.Bytes - nested.RetainedBytes;
         try { return expression is null || Truth(await EvaluateAsync(expression, document, group, nested).ConfigureAwait(false)) is true; }
         finally { Memory.Release(Memory.Bytes - nested.RetainedBytes - before); }
     }
 
-    private async ValueTask<object?> BinaryAsync(OqlBinaryExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+    private async ValueTask<object?> BinaryAsync(OqlBinaryExpression expression, DocumentEvaluationContext document, DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         var left = await EvaluateAsync(expression.Left, document, group, nested).ConfigureAwait(false);
         if (ShortCircuitBinary(expression.Operator, ref left)) { return left is true; }
         return ApplyBinary(expression.Operator, left, await EvaluateAsync(expression.Right, document, group, nested).ConfigureAwait(false));
     }
 
-    private async ValueTask<object?> InAsync(OqlInExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+    private async ValueTask<object?> InAsync(OqlInExpression expression, DocumentEvaluationContext document, DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         var operand = (await EvaluateAsync(expression.Operand, document, group, nested).ConfigureAwait(false));
         if (_state?.InList(expression) is { } known) { return AnswerIn(expression, operand, known); }
@@ -110,7 +111,7 @@ internal sealed partial class DocumentExpressionEvaluator
         return FinishIn(expression.Negated, operand, missing, nullItem, matched);
     }
 
-    private async ValueTask<object?> BetweenAsync(OqlBetweenExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+    private async ValueTask<object?> BetweenAsync(OqlBetweenExpression expression, DocumentEvaluationContext document, DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         var operand = (await EvaluateAsync(expression.Operand, document, group, nested).ConfigureAwait(false));
         var lower = (await EvaluateAsync(expression.Lower, document, group, nested).ConfigureAwait(false));
@@ -118,7 +119,7 @@ internal sealed partial class DocumentExpressionEvaluator
         return ApplyBetween(expression, operand, lower, upper);
     }
 
-    private async ValueTask<object?> CaseAsync(OqlCaseExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+    private async ValueTask<object?> CaseAsync(OqlCaseExpression expression, DocumentEvaluationContext document, DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         var operand = expression.Operand is null ? null : (await EvaluateAsync(expression.Operand, document, group, nested).ConfigureAwait(false));
         foreach (var branch in expression.Branches)
@@ -138,7 +139,7 @@ internal sealed partial class DocumentExpressionEvaluator
         return expression.Otherwise is null ? null : (await EvaluateAsync(expression.Otherwise, document, group, nested).ConfigureAwait(false));
     }
 
-    private async ValueTask<object?> LikeAsync(OqlLikeExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+    private async ValueTask<object?> LikeAsync(OqlLikeExpression expression, DocumentEvaluationContext document, DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         var operand = (await EvaluateAsync(expression.Operand, document, group, nested).ConfigureAwait(false));
         if (!_likePatterns.TryGetValue(expression, out var tokens))
@@ -151,7 +152,7 @@ internal sealed partial class DocumentExpressionEvaluator
     }
 
     private async ValueTask<object?> QuantifyAsync(OqlQuantifiedExpression expression, DocumentEvaluationContext document,
-        IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+        DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         var value = (await EvaluateAsync(expression.Collection, document, group, nested).ConfigureAwait(false));
         if (!TryCollection(value, out var array, out var unknown)) { return unknown; }
@@ -170,7 +171,7 @@ internal sealed partial class DocumentExpressionEvaluator
         return expression.IsEvery;
     }
 
-    private async ValueTask<object?> CallAsync(OqlCallExpression call, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+    private async ValueTask<object?> CallAsync(OqlCallExpression call, DocumentEvaluationContext document, DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         // These SQL++ grammar forms retain lazy argument evaluation, like SQL CASE.
         if (call.Name is "COALESCE" or "IFMISSING" or "IFNULL" or "IFMISSINGORNULL")
@@ -190,10 +191,7 @@ internal sealed partial class DocumentExpressionEvaluator
             return null;
         }
         var function = ResolveFunction(call);
-        if (function is DocumentAggregateFunction aggregate)
-        {
-            return (await AggregateAsync(call, aggregate, group ?? throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateContextMissing), nested).ConfigureAwait(false));
-        }
+        if (function is DocumentAggregateFunction) { throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateContextMissing); }
         if (DocumentGeoShape.IsFunction(call.Name))
         {
             var stored = await EvaluateAsync(call.Arguments[0], document, group, nested).ConfigureAwait(false);
@@ -222,41 +220,8 @@ internal sealed partial class DocumentExpressionEvaluator
             : InvokeScalar((DocumentScalarFunction)function, values);
     }
 
-    private async ValueTask<object?> AggregateAsync(OqlCallExpression call, DocumentAggregateFunction function, IReadOnlyList<DocumentEvaluationContext> group, DocumentNestedExecutionContext nested)
-    {
-
-        string name = function.Name.ToString().ToUpperInvariant();
-        var memory = Memory;
-        bool star = call.Arguments.Count == 1 && call.Arguments[0] is OqlStarExpression;
-        var seen = DistinctValues(call);
-        long before = memory.Bytes - nested.RetainedBytes;
-        object? result;
-        try
-        {
-            var accumulator = CreateAggregate(function, name, memory, seen is not null);
-            foreach (var document in group)
-            {
-                _cancellationToken.ThrowIfCancellationRequested();
-                long inputStart = memory.Bytes - nested.RetainedBytes;
-                object?[] values;
-                try
-                {
-                    values = star ? Array.Empty<object?>() : await EvaluateArgumentsAsync(call.Arguments, document, null, nested).ConfigureAwait(false);
-                    for (int index = 0; index < values.Length; index++)
-                    { if (values[index] is JsonElement json) { values[index] = json.Clone(); } }
-                }
-                finally { memory.Release(memory.Bytes - nested.RetainedBytes - inputStart); }
-                AddAggregate(function, name, accumulator, seen, values, memory);
-            }
-            result = RetainAggregateResult(name, accumulator.Finish().Value, memory);
-        }
-        finally { memory.Release(memory.Bytes - nested.RetainedBytes - before); }
-        // The independent JSON result outlives the input list, until the enclosing
-        // expression transfers its output or discards its scratch values.
-        return RetainAggregateResult(name, result, memory);
-    }
     private async ValueTask<object?[]> EvaluateArgumentsAsync(IReadOnlyList<OqlExpression> expressions,
-        DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+        DocumentEvaluationContext document, DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         var values = new object?[expressions.Count];
         for (int index = 0; index < values.Length; index++)
@@ -265,7 +230,7 @@ internal sealed partial class DocumentExpressionEvaluator
     }
 
     private async ValueTask<object> ConstructAsync(OqlExpression expression, DocumentEvaluationContext document,
-        IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+        DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is OqlArrayExpression array)
@@ -320,7 +285,7 @@ internal sealed partial class DocumentExpressionEvaluator
     }
 
     private async ValueTask<object?> ComprehendAsync(OqlComprehensionExpression expression, DocumentEvaluationContext document,
-        IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
+        DocumentGroup? group, DocumentNestedExecutionContext nested)
     {
         var value = await EvaluateAsync(expression.Collection, document, group, nested).ConfigureAwait(false);
         if (!TryCollection(value, out var array, out var unknown)) { return unknown; }
