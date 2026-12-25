@@ -120,10 +120,10 @@ public sealed class SqlDeferredForeignKeyRowRaceTests
         await writer.CommitAsync(token);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Validation waiting on an old parent version applies isolation and locks its replacement")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Validation waiting on an old parent version accepts and locks its replacement")]
     [InlineData(IsolationLevel.ReadCommitted)]
     [InlineData(IsolationLevel.Snapshot)]
-    public async Task ExecuteAsync_ParentReplacedDuringValidation_ShouldCheckAndProtectTheVisibleVersion(IsolationLevel isolation)
+    public async Task ExecuteAsync_ParentReplacedDuringValidation_ShouldAcceptAndLockTheReplacement(IsolationLevel isolation)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -149,16 +149,8 @@ public sealed class SqlDeferredForeignKeyRowRaceTests
         pending.IsCompleted.ShouldBeFalse();
         await writer.CommitAsync(token);
 
-        // Assert
-        if (isolation == IsolationLevel.Snapshot)
-        {
-            var failure = await SqlConstraintAssertions.ThrowAsync(() => pending);
-            failure.ConstraintName.ShouldBe("fk_target");
-            childTransaction.PendingForeignKeyCount.ShouldBe(1);
-            await childTransaction.RollbackAsync(token);
-            return;
-        }
-
+        // Assert: the snapshot saw a parent with this key, so REPEATABLE READ accepts the
+        // replacement as READ COMMITTED does (#2320).
         await pending;
         childTransaction.PendingForeignKeyCount.ShouldBe(0);
         await using var deleter = await parent.BeginTransactionAsync(isolation, token);

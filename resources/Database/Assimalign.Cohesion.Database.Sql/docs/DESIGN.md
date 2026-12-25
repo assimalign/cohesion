@@ -8796,8 +8796,14 @@ BEGIN-time catalog image serves metadata relations alone. Integrity checks use l
 under lock and check the latest rows.
 
 At a deferred check, READ COMMITTED admits a parent another transaction has since
-inserted. REPEATABLE READ requires the parent version to be visible in the fixed
-snapshot as well as still live. If another transaction committed the parent's deletion,
+inserted. REPEATABLE READ, and a single statement, require a live parent and a parent
+with the key that the fixed snapshot saw (#2320). The check locks the live version.
+When its writer is newer than the snapshot, a second cursor over the same key range
+reads through the snapshot. A committed update of the parent's other columns keeps the
+reference, as PostgreSQL's key-share lock does. A parent another transaction deleted and
+inserted again with the same key also keeps it. PostgreSQL reports 40001 for that case,
+because its locking read meets the deletion. A parent first inserted after the snapshot
+fails. If another transaction committed the parent's deletion,
 both levels report the named foreign-key violation CS03039. PostgreSQL 16.15 reports
 23503 at READ COMMITTED and 40001 at REPEATABLE READ when the locking read encounters
 that deletion. SQL keeps the constraint identity in the commit diagnostic at both
