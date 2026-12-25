@@ -28,8 +28,11 @@ internal sealed partial class QueryTranslator
         "ToDecimal" => "CAST({0} AS DECIMAL)",
         "ToDouble" => "CAST({0} AS DOUBLE PRECISION)",
         "ToSingle" => "CAST({0} AS REAL)",
-        "NameToText" or "NumberToText" => "CAST({0} AS TEXT)",
+        "NameToText" => "CAST({0} AS TEXT)",
+        // The database prints a ulong with a fraction, such as 7.0.
+        "NumberToText" => "CAST(FLOOR({0}) AS TEXT)",
         "In" => "{0} = ANY({1})",
+        "InWithNull" => "ARRAY_POSITION({1}, {0}) IS NOT NULL",
         "Count" => "CARDINALITY({0})",
         "Length" => "LENGTH({0})",
         // The database returns a part of a date as a decimal.
@@ -78,7 +81,8 @@ internal sealed partial class QueryTranslator
     private partial ValueNode FindInList(ValueNode value, object[] list)
     {
         StoredType stored = value.Mapping.Stored;
-        string values = Select.Statement.AddParameter(stored.CreateArray(list));
+        // A CHAR column has no spaces at its end next to a list, and is empty when the character is a space.
+        string values = Select.Statement.AddParameter(stored.CreateArray(stored.Element == typeof(char) && list.Contains(" ") ? [.. list, ""] : list));
         // A column with a fixed length can be equal to several different texts, and a join would repeat its row for each.
         bool isExact = stored.Sent == typeof(string) ? stored.ColumnType is null : stored.Sent != typeof(byte[]);
         return Condition(Format("In", stored.IsName ? $"CAST({value.Text} AS TEXT)" : value.Operand, values)!, value.CanBeNull) with

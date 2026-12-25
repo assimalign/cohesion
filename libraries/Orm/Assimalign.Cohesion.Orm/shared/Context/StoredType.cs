@@ -37,6 +37,11 @@ internal sealed partial class StoredType
     public bool IsArray => Type.IsArray && Type != Element;
 
     /// <summary>
+    /// Gets whether this is a collection with items that can be null.
+    /// </summary>
+    public bool HasOptionalItems => IsArray && (!Element.IsValueType || Type.GetElementType() != Element);
+
+    /// <summary>
     /// Gets the description of one item. Without a collection it is this one.
     /// </summary>
     public partial StoredType Item { get; }

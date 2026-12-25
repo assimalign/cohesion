@@ -136,10 +136,9 @@ internal sealed partial class StoredType
     private Array ReadItems(JsonElement cell)
     {
         Array result = Array.CreateInstanceFromArrayType(Type, cell.GetArrayLength());
-        bool canBeNull = !Element.IsValueType || Type.GetElementType() != Element;
         foreach ((int index, JsonElement item) in cell.EnumerateArray().Index())
         {
-            result.SetValue(item.ValueKind != JsonValueKind.Null ? ReadItem(item) : canBeNull ? null : throw new InvalidCastException(), index);
+            result.SetValue(item.ValueKind != JsonValueKind.Null ? ReadItem(item) : HasOptionalItems ? null : throw new InvalidCastException(), index);
         }
 
         return result;

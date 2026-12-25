@@ -126,11 +126,10 @@ internal sealed partial class StoredType
     {
         Array items = (Array)cell;
         Array result = Array.CreateInstanceFromArrayType(Type, items.Length);
-        bool canBeNull = !Element.IsValueType || Type.GetElementType() != Element;
         for (int i = 0; i < items.Length; i++)
         {
             object? item = items.GetValue(i);
-            if (item is null && !canBeNull)
+            if (item is null && !HasOptionalItems)
             {
                 throw new InvalidCastException();
             }

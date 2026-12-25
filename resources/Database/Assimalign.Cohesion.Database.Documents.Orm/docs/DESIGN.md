@@ -178,7 +178,8 @@ another way:
 - **The parts of a date are calculated from its characters.** `o.PlacedAt.Year == 2026` reads every document, and
   `o.PlacedAt >= start && o.PlacedAt < end` can use an index.
 - **Every number is a decimal.** The sum of several `double` values can differ from the one in C# in the last digit. A
-  `double` that does not fit is refused by the save. The database would round it, and store `1E-30` as `0`.
+  `double` that does not fit is refused by the save. The database would round it, and store `1E-30` as `0`. A `float` is
+  stored with the digits that it prints, so `0.1f` equals the `double` `0.1` in the database, and not in C#.
 - **A number does not become a text.** A reference to a number therefore has no order: the text `10` comes before `9`.
 
 ### Values are read strictly

@@ -26,6 +26,7 @@ internal sealed partial class QueryTranslator
         // It has one kind of number.
         "ToDecimal" or "ToDouble" or "ToSingle" => "{0}",
         "In" => "{0} IN {1}",
+        "InWithNull" => "ANY v IN {1} SATISFIES v IS NOT DISTINCT FROM IFMISSING({0}, NULL) END",
         "Count" => "ARRAY_LENGTH({0})",
         "Length" => "LENGTH({0})",
         // A date is a text such as 2026-03-04T05:06:07.0000000Z, and a time is the end of it.

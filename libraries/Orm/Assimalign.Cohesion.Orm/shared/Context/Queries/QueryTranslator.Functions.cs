@@ -212,7 +212,7 @@ internal sealed partial class QueryTranslator
     private ValueNode Print(Expression expression, Expression whole)
     {
         ValueNode value = TranslateValue(expression);
-        return IsText(value) ? value
+        return IsText(value) ? value with { Mapping = ValueMapping.Text }
             : value.Mapping.ToStored is not null || value.Mapping.Stored.IsArray ? throw NotSupported(whole)
             : value.Mapping.Stored.IsName ? Call("NameToText", whole, ValueMapping.Text, value)
             : value.Mapping.Stored is { IsInteger: true, Element.IsEnum: false } ? Call("NumberToText", whole, ValueMapping.Text, value)
@@ -234,8 +234,14 @@ internal sealed partial class QueryTranslator
             StoredType items = array.Mapping.Stored;
             ValueNode one = TranslateValue(item, new ValueMapping(items.Element, items.Item)).Match(array);
             EnsureSameForm(one, array, whole);
-            return items.IsArray && one.Mapping.ToStored is null
-                ? Condition(Format("In", one.Operand, array.Operand)!, one.CanBeNull || array.CanBeNull) : throw NotSupported(whole);
+            if (!items.IsArray || one.Mapping.ToStored is not null)
+            {
+                throw NotSupported(whole);
+            }
+
+            // C# finds a null in a list. A database compares it with nothing, and a null among the items leaves the result open.
+            return one.CanBeNull && items.HasOptionalItems ? Condition(Format("InWithNull", one.Operand, array.Operand)!, array.CanBeNull)
+                : Condition(Format("In", one.Operand, array.Operand)!, one.CanBeNull || array.CanBeNull || items.HasOptionalItems);
         }
 
         ValueNode value = TranslateValue(item).Match(new ConstantNode(list, source.Type));

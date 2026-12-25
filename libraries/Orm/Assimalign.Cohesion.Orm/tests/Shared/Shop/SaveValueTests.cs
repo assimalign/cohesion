@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
@@ -85,6 +86,43 @@ public abstract class SaveValueTests<TData> : SaveTestBase<TData> where TData : 
         foreach (Expression<Func<SampleEntity, bool>> condition in conditions)
         {
             (await context.Samples.Where(condition).Select(s => s.Id).ToListAsync()).ShouldBe([1], condition.ToString());
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Values: Should compare and convert values of every type as C# does")]
+    public async Task Where_ValuesOfEveryType_FindsWhatCSharpFinds()
+    {
+        char[] letters = [' ', 'x'];
+        await CompareAsync(s => s.SByte < 0, s => s.Byte >= 200, s => s.Int16 > s.SByte, s => s.UInt16 > 1, s => s.Int32 < -1, s => s.UInt32 > int.MaxValue,
+            s => s.Int64 < s.Int32, s => s.UInt64 > long.MaxValue, s => s.Single > 0.05f, s => s.Double <= 0.1, s => s.Decimal > 12.4m, s => s.Guid > Guid.Empty,
+            s => s.Date > new DateOnly(2001, 1, 1), s => s.Time < new TimeOnly(13, 0), s => s.Duration < TimeSpan.Zero, s => s.Moment.Year == 2026,
+            s => s.Instant > new DateTimeOffset(_moment, TimeSpan.FromHours(1)), s => s.Number > CustomerLevel.Basic, s => s.Name == s.Label, s => s.Name != s.MaybeName,
+            s => s.Flags > Permissions.Write, s => s.Maybe > -1, s => s.Maybe == null, s => s.Byte * 2 > s.SByte, s => (long)s.UInt32 > s.Int64,
+            s => s.Char == ' ', s => s.Char > '\t', s => s.Char < 'x', s => letters.Contains(s.Char), s => s.Text.Contains(s.Char), s => s.Text.IndexOf(s.Char) == 1,
+            s => s.Text.StartsWith(s.Char), s => s.Text.Replace(s.Char, '-') == "a-b", s => s.Char + "!" == " !", s => s.Char.ToString() == " ");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Values: Should find an item of a stored list as C# does, also null")]
+    public async Task Where_ItemOfList_FindsWhatCSharpFinds()
+    {
+        string? none = null;
+        await CompareAsync(s => s.Numbers.Contains(3), s => !s.Numbers.Contains(3), s => s.Texts.Contains("a"), s => !s.Texts.Contains("a"), s => s.Texts.Contains(none),
+            s => s.Counts.Contains(1), s => !s.Counts.Contains(100), s => s.Counts.Contains(null), s => s.Counts.Contains(s.UInt64), s => s.Counts.Contains(s.Maybe == null ? (ulong?)null : s.UInt64),
+            s => s.Letters.Contains('b'), s => s.Letters.Contains(' '), s => s.Letters.Contains(s.Char), s => s.Levels.Contains(s.Name), s => s.Levels.Contains(s.Label));
+
+        await using IOrmContext context = Data.CreateSamples();
+        (await context.Samples.OrderBy(s => s.Id).Select(s => s.Counts.Contains(100)).ToListAsync()).ShouldBe([false, false, false, false]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Values: Should refuse to compare a character with a stored number")]
+    public async Task Where_CharacterAndNumber_Refuses()
+    {
+        await using IOrmContext context = Data.CreateSamples();
+        Expression<Func<SampleEntity, bool>>[] conditions = [s => s.Char >= s.Int32, s => s.UInt16 == s.Char, s => s.Numbers.Contains(s.Char)];
+
+        foreach (Expression<Func<SampleEntity, bool>> condition in conditions)
+        {
+            await Should.ThrowAsync<NotSupportedException>(async () => await context.Samples.Where(condition).ToListAsync(), condition.ToString());
         }
     }
 
@@ -195,6 +233,47 @@ public abstract class SaveValueTests<TData> : SaveTestBase<TData> where TData : 
         Flags = (Permissions)255,
         Numbers = [.. Enumerable.Range(0, 500)]
     };
+
+    // A database can drop a space at the end of a text, and with it a whole character.
+    private static SampleEntity CreateSpace(int id) => new()
+    {
+        Id = id,
+        Char = ' ',
+        Text = "a b",
+        UInt64 = 5,
+        Letters = [' ', 'c'],
+        Levels = [CustomerLevel.Basic],
+        Counts = [5, null]
+    };
+
+    private async Task CompareAsync(params Expression<Func<SampleEntity, bool>>[] conditions)
+    {
+        SampleEntity[] samples = [CreateSample(1), CreateSmallest(2), CreateLargest(3), CreateSpace(4)];
+        await using IOrmContext context = Data.CreateSamples();
+        samples.ToList().ForEach(context.Samples.Add);
+        await context.SaveChangesAsync();
+        List<string> differences = [];
+        foreach (Expression<Func<SampleEntity, bool>> condition in conditions)
+        {
+            string expected = string.Join(", ", samples.Where(condition.Compile()).Select(s => s.Id));
+            string found;
+            try
+            {
+                found = string.Join(", ", await context.Samples.Where(condition).OrderBy(s => s.Id).Select(s => s.Id).ToListAsync());
+            }
+            catch (Exception error)
+            {
+                found = error.Message;
+            }
+
+            if (found != expected || expected.Length == 0)
+            {
+                differences.Add($"{condition} finds {found}, and C# finds {expected}: {Data.Statements.LastOrDefault()}");
+            }
+        }
+
+        differences.ShouldBeEmpty();
+    }
 
     private static void Copy<TEntity>(TEntity source, TEntity target) where TEntity : class, IOrmEntity<TEntity>
     {

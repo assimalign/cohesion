@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -28,6 +29,28 @@ public sealed class SqlValueTests : SaveValueTests<SaveFixture>
         await context.SaveChangesAsync();
 
         (await ReadAsync()).Select(s => (s.Single, s.Double)).ShouldBe(numbers);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Values: Should print a whole number without a fraction")]
+    public async Task Where_NumberAsText_FindsWhatCSharpFinds()
+    {
+        (ulong, long)[] numbers = [(7, -7), (ulong.MaxValue, long.MinValue)];
+        await using SampleContext context = Data.CreateSamples();
+        foreach (var (index, (large, small)) in numbers.Index())
+        {
+            SampleEntity sample = CreateSample(index);
+            (sample.UInt64, sample.Int64) = (large, small);
+            context.Samples.Add(sample);
+        }
+
+        await context.SaveChangesAsync();
+
+        foreach (var (index, (large, small)) in numbers.Index())
+        {
+            string first = large.ToString(CultureInfo.InvariantCulture);
+            string second = small.ToString(CultureInfo.InvariantCulture);
+            (await context.Samples.Where(s => s.UInt64.ToString() == first && s.Int64.ToString() == second).Select(s => s.Id).ToListAsync()).ShouldBe([index]);
+        }
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Values: Should refuse to find a value in an array that has it in another form")]

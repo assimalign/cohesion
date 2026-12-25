@@ -525,9 +525,12 @@ internal sealed partial class QueryTranslator
                 with { IsCombination = values.Length > 1 };
     }
 
+    // C# compares enums and characters as numbers, and a database can have a text for them.
     private static void EnsureSameForm(ValueNode a, ValueNode b, Expression whole)
     {
-        if (a.Mapping.Stored.IsName != b.Mapping.Stored.IsName)
+        StoredType first = a.Mapping.Stored;
+        StoredType second = b.Mapping.Stored;
+        if (first.IsName != second.IsName || first.Element == typeof(char) != (second.Element == typeof(char)))
         {
             throw NotSupported(whole);
         }
