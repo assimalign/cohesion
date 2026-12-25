@@ -33,6 +33,7 @@
   <data name="WorkerThrowIfNoPassLockedFailure" xml:space="preserve"><value>A worker reports on a database only from within a pass (RunIterationCore).</value></data>
   <data name="SessionSetNegotiatedVersionFailure" xml:space="preserve"><value>The session's protocol version was already negotiated.</value></data>
   <data name="SetAuthenticatedPrincipalFailure" xml:space="preserve"><value>The session's principal was already authenticated.</value></data>
+  <data name="RoleInsufficient" xml:space="preserve"><value>The request needs the role {0}, and principal '{1}' has the role {2}.</value></data>
   <data name="SessionBeginTransactionAsyncFailure" xml:space="preserve"><value>The session's transaction core returned null.</value></data>
   <data name="DatabaseSessionDisposeAsyncDatabase" xml:space="preserve"><value>The session closed before the transaction ended.</value></data>
   <data name="DatabaseSessionDisposeAsyncAggregate" xml:space="preserve"><value>The session failed to close.</value></data>

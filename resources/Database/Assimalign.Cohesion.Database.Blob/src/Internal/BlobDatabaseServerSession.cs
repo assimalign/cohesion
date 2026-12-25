@@ -353,9 +353,9 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            bool authenticated = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
+            DatabaseIdentity? identity = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
 
-            if (!authenticated)
+            if (identity is null)
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.AuthenticationFailed, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AuthenticationFailed, startup.Principal), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -391,7 +391,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            SetAuthenticatedPrincipal(startup.Principal);
+            SetAuthenticatedPrincipal(startup.Principal, identity, _server.AcceptedRole);
 
             await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiated, startup.Capabilities).Encode(), handshakeSource.Token).ConfigureAwait(false);
             return true;
@@ -497,6 +497,8 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
 
         try
         {
+            // Every request needs the owner: no request says yet which lower role may send it.
+            ThrowIfNotPermitted(DatabaseRole.Owner);
             var session = _databaseSession!;
             switch ((BlobProtocolMessageType)frame.Type)
             {

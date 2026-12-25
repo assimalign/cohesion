@@ -3113,6 +3113,8 @@ opening its engine session. Only an authenticated peer gets `Unavailable` with t
 existing database cannot open. Unknown databases, refused authentication, incompatible shared
 versions and malformed requests receive coded shared Error frames and close. Ping/Pong and
 Terminate use the shared protocol. Requests cannot select another database or model.
+Every request needs the owner's role, an OQL statement and a command alike
+([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
 
 The server uses the session's internal `ExecuteStatementAsync` to parse and then invoke typed
 execution, so the root traces each executed statement once. OQL's SELECT/WHERE/GROUP BY/HAVING/

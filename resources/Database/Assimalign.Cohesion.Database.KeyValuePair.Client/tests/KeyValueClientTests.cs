@@ -277,8 +277,8 @@ public class KeyValueClientTests
 
     private sealed class RejectingAuthenticator : DatabaseAuthenticator
     {
-        protected override ValueTask<bool> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, System.Threading.CancellationToken cancellationToken)
-            => ValueTask.FromResult(false);
+        protected override ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, System.Threading.CancellationToken cancellationToken)
+            => ValueTask.FromResult<DatabaseIdentity?>(null);
     }
 
     // Overrides one hook; the base's empty bodies cover the other two.

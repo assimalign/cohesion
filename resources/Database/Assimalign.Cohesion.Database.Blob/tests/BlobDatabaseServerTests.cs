@@ -871,12 +871,12 @@ public sealed class BlobDatabaseServerTests
         internal string? Principal { get; private set; }
         internal byte[]? Evidence { get; private set; }
         // The base's AuthenticateAsync observes a canceled token before this core runs.
-        protected override ValueTask<bool> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+        protected override ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
         {
             Database = database;
             Principal = principal;
             Evidence = evidence.ToArray();
-            return ValueTask.FromResult(false);
+            return ValueTask.FromResult<DatabaseIdentity?>(null);
         }
     }
 }

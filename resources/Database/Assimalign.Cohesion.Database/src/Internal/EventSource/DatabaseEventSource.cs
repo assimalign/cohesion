@@ -7,6 +7,7 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
@@ -543,12 +544,13 @@ internal sealed class DatabaseEventSource : EventSource
     /// </summary>
     /// <param name="session">The server session.</param>
     /// <param name="principal">The authenticated principal's name.</param>
+    /// <param name="role">The role of the principal in the session's database.</param>
     [NonEvent]
-    public void ServerSessionAuthenticated(DatabaseServerSession session, string principal)
+    public void ServerSessionAuthenticated(DatabaseServerSession session, string principal, DatabaseRole role)
     {
         if (IsEnabled(EventLevel.Informational, EventKeywords.None))
         {
-            ServerSessionAuthenticated(session.Id, Bound(principal, MaxNameLength));
+            ServerSessionAuthenticated(session.Id, Bound(principal, MaxNameLength), role.ToString());
         }
     }
 
@@ -845,9 +847,9 @@ internal sealed class DatabaseEventSource : EventSource
     private void ServerSessionNegotiated(Guid sessionId, string protocolVersion)
         => WriteEvent(21, sessionId, protocolVersion);
 
-    [Event(22, Level = EventLevel.Informational, Message = "Server session {0} authenticated principal '{1}'.")]
-    private void ServerSessionAuthenticated(Guid sessionId, string principal)
-        => WriteEvent(22, sessionId, principal);
+    [Event(22, Level = EventLevel.Informational, Message = "Server session {0} authenticated principal '{1}' with role {2}.")]
+    private void ServerSessionAuthenticated(Guid sessionId, string principal, string role)
+        => WriteEvent(22, sessionId, principal, role);
 
     [Event(23, Level = EventLevel.Verbose, Keywords = Keywords.Sessions, Message = "Session {2} opened on database '{1}' of engine {0}.")]
     private void SessionOpened(string engineName, string database, long sessionNumber)

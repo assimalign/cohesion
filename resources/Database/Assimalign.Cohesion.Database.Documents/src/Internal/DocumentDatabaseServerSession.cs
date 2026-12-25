@@ -358,9 +358,9 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            bool authenticated = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
+            DatabaseIdentity? identity = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
 
-            if (!authenticated)
+            if (identity is null)
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.AuthenticationFailed, string.Format(ErrorMessages.AuthenticationFailed, startup.Principal), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -384,7 +384,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            SetAuthenticatedPrincipal(startup.Principal);
+            SetAuthenticatedPrincipal(startup.Principal, identity, _server.AcceptedRole);
 
             await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiated, startup.Capabilities).Encode(), handshakeSource.Token).ConfigureAwait(false);
             return true;
@@ -473,6 +473,9 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             ? DocumentProtocolExecuteMessage.Decode(frame.Payload.Span) : null;
         try
         {
+            // Every request needs the owner: no statement or command says yet which lower role may
+            // send it.
+            ThrowIfNotPermitted(DatabaseRole.Owner);
             if (execute is not null)
             {
                 var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true, _engine.ParserOptions).Parse(execute.Statement);

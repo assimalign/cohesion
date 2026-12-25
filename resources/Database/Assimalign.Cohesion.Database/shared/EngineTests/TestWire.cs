@@ -25,14 +25,21 @@ internal static partial class TestWire
             .AddServer(options => options.Listener = listener).BuildAsync(token);
         var server = engine.Servers.Single();
         await server.StartAsync(token);
+        await ConnectAsync(listener, "app", channel => test(channel, server.Sessions.Single(), token), token);
+    }
+
+    // Opens a session of the principal "tester" and closes its connection after the test.
+    internal static async Task ConnectAsync(InMemoryConnectionListener listener, string database,
+        Func<ProtocolChannel, Task> test, CancellationToken token)
+    {
         await using var connection = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
         await using var channel = new ProtocolChannel(connection.AsStream(), Family, leaveOpen: true);
-        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, "app", "tester");
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, database, "tester");
         await SendAsync(channel, ProtocolMessageType.Startup, startup.Encode(), token);
         await ReadAsync(channel, ProtocolMessageType.Authenticate, token);
         await SendAsync(channel, ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty, token);
         await ReadAsync(channel, ProtocolMessageType.Ready, token);
-        await test(channel, server.Sessions.Single(), token);
+        await test(channel);
     }
 
     internal static async Task SendAsync(ProtocolChannel channel, ProtocolMessageType type,

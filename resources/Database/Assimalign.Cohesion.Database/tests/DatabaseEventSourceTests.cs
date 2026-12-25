@@ -18,6 +18,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Types;
 
@@ -1271,7 +1272,7 @@ public sealed class DatabaseEventSourceTests
         using var recorder = new DatabaseEventRecorder(EventLevel.Informational);
 
         // Act
-        session.Authenticate(principal);
+        session.Authenticate(principal, new DatabaseIdentity("0b1c"), DatabaseRole.Owner);
 
         // Assert
         var authenticated = recorder.Events.Where(e => e.EventId == 22 && Equals(e.Payload?[0], session.Id)).ShouldHaveSingleItem();
@@ -1279,7 +1280,7 @@ public sealed class DatabaseEventSourceTests
         ((string)authenticated.Payload![1]!).Length.ShouldBe(259);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - DatabaseEventSource: Should report a server session's negotiated version and authenticated principal")]
+    [Fact(DisplayName = "Cohesion Test [Database] - DatabaseEventSource: Should report a server session's negotiated version, principal and role")]
     public void SetNegotiatedVersion_Handshake_ShouldReportVersionAndPrincipal()
     {
         // Arrange
@@ -1288,7 +1289,7 @@ public sealed class DatabaseEventSourceTests
 
         // Act
         session.Negotiate(new ProtocolVersion(1, 2));
-        session.Authenticate("alice");
+        session.Authenticate("alice", new DatabaseIdentity("0b1c"), DatabaseRole.Writer);
 
         // Assert
         recorder.Events.ShouldNotContain(e => e.EventId == 0, "EventSource reported an instrumentation error.");
@@ -1300,8 +1301,8 @@ public sealed class DatabaseEventSourceTests
         events[0].Payload.ShouldBe([session.Id, "1.2"]);
         events[1].EventId.ShouldBe(22);
         events[1].Level.ShouldBe(EventLevel.Informational);
-        events[1].PayloadNames.ShouldBe(["sessionId", "principal"]);
-        events[1].Payload.ShouldBe([session.Id, "alice"]);
+        events[1].PayloadNames.ShouldBe(["sessionId", "principal", "role"]);
+        events[1].Payload.ShouldBe([session.Id, "alice", "Writer"]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - DatabaseEventSource: Should report an engine disposal whose components failed to close")]

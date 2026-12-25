@@ -21,24 +21,43 @@ public class DatabaseAuthenticatorTests
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
         // Act
-        bool authenticated = await DatabaseAuthenticator.AllowAll.AuthenticateAsync("appdb", "svc-user", new byte[] { 1, 2, 3 }, source.Token);
+        var identity = await DatabaseAuthenticator.AllowAll.AuthenticateAsync("appdb", "svc-user", new byte[] { 1, 2, 3 }, source.Token);
 
         // Assert
-        authenticated.ShouldBeTrue();
+        identity.ShouldNotBeNull();
+        identity.Subject.ShouldBe("svc-user");
+        identity.Name.ShouldBe("svc-user");
+        identity.Issuer.ShouldBeNull();
+        identity.Groups.ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Security] - Authenticator: the core receives the caller's arguments and returns the result")]
-    public async Task AuthenticateAsync_ValidArguments_ShouldForwardToTheCore()
+    [Theory(DisplayName = "Cohesion Test [Database.Security] - Authenticator: AllowAll refuses a blank principal")]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task AllowAll_BlankPrincipal_ShouldRefuse(string principal)
+    {
+        // Act
+        var identity = await DatabaseAuthenticator.AllowAll.AuthenticateAsync("appdb", principal, ReadOnlyMemory<byte>.Empty);
+
+        // Assert
+        identity.ShouldBeNull();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Security] - Authenticator: the core receives the caller's arguments and its result is returned")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AuthenticateAsync_ValidArguments_ShouldForwardToTheCore(bool accepted)
     {
         // Arrange
-        var authenticator = new RecordingAuthenticator(result: false);
+        var expected = accepted ? new DatabaseIdentity("svc-user") : null;
+        var authenticator = new RecordingAuthenticator(expected);
         using var source = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
         // Act
-        bool authenticated = await authenticator.AuthenticateAsync("appdb", "svc-user", new byte[] { 7, 8 }, source.Token);
+        var identity = await authenticator.AuthenticateAsync("appdb", "svc-user", new byte[] { 7, 8 }, source.Token);
 
         // Assert
-        authenticated.ShouldBeFalse();
+        identity.ShouldBeSameAs(expected);
         authenticator.Calls.ShouldBe(1);
         authenticator.Database.ShouldBe("appdb");
         authenticator.Principal.ShouldBe("svc-user");
@@ -50,7 +69,7 @@ public class DatabaseAuthenticatorTests
     public async Task AuthenticateAsync_CanceledToken_ShouldThrowWithoutCallingTheCore()
     {
         // Arrange
-        var authenticator = new RecordingAuthenticator(result: true);
+        var authenticator = new RecordingAuthenticator(new DatabaseIdentity("svc-user"));
         using var source = new CancellationTokenSource();
         source.Cancel();
 
@@ -68,7 +87,7 @@ public class DatabaseAuthenticatorTests
     public async Task AuthenticateAsync_NullDatabaseOrPrincipal_ShouldThrowWithoutCallingTheCore(string? database, string? principal, string parameter)
     {
         // Arrange
-        var authenticator = new RecordingAuthenticator(result: true);
+        var authenticator = new RecordingAuthenticator(new DatabaseIdentity("svc-user"));
 
         // Act
         var exception = await Should.ThrowAsync<ArgumentNullException>(async () =>

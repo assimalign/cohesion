@@ -1125,7 +1125,10 @@ A connection must finish startup and authentication within AuthenticationTimeout
 authenticator receives the selected database, claimed principal and opaque evidence. Only after
 successful authentication does the server create an engine session. All request handlers run
 that `BlobDatabaseSession`'s own container operations; request payloads cannot switch databases,
-create/drop them, or address another engine. MaxSessions includes connections awaiting authentication. Over-limit
+create/drop them, or address another engine. Every request needs the owner's role
+([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)),
+and a refused request ends the connection, as every failed request does.
+MaxSessions includes connections awaiting authentication. Over-limit
 connections receive Unavailable without becoming sessions. Rejection work is tracked and drained;
 a blocked rejection write is bounded to five seconds and aborts on hard shutdown.
 

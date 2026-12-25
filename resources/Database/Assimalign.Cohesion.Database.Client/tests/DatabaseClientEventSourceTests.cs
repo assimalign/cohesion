@@ -403,8 +403,8 @@ public sealed class DatabaseClientEventSourceTests
     /// </summary>
     private sealed class RejectingAuthenticator : DatabaseAuthenticator
     {
-        protected override ValueTask<bool> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
-            => ValueTask.FromResult(false);
+        protected override ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+            => ValueTask.FromResult<DatabaseIdentity?>(null);
     }
 
     /// <summary>

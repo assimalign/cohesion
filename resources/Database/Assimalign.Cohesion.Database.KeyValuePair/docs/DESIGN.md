@@ -813,7 +813,9 @@ concrete-types plan's phase 4 (#1260) that lifecycle, the one this server carrie
 itself, is the base's state machine: the server supplies the bind-and-accept start
 core and the drain-and-release stop core, and its sessions are internal sealed
 leaves of `DatabaseServerSession`, which owns their identity, negotiated version and
-authenticated principal. `Sessions` and `Engine` are read on the server itself;
+authenticated principal with its role. Every request needs the owner's role
+([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
+`Sessions` and `Engine` are read on the server itself;
 the hosting layer reads `Engine` too, since phase 6 of the concrete-types plan deleted the
 server's `Context`. A connection's teardown ignores
 the engine session's disposal failure, now one `AggregateException` ("The session

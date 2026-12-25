@@ -8,6 +8,6 @@ namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 
 internal sealed class TerminalRejectingAuthenticator : DatabaseAuthenticator
 {
-    protected override ValueTask<bool> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
-        => ValueTask.FromResult(false);
+    protected override ValueTask<DatabaseIdentity?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+        => ValueTask.FromResult<DatabaseIdentity?>(null);
 }
