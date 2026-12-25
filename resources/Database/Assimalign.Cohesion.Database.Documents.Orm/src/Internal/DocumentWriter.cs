@@ -1,10 +1,10 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Text.Encodings.Web;
 using System.Text.Json;
+
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Orm.Internal;
 
@@ -17,10 +17,7 @@ internal static class DocumentWriter
     private const int maxRows = 1_000;
     private const int maxLength = 4 * 1024 * 1024;
 
-    // The default would write every character outside of ASCII with six others, which only a web page needs.
-    private static readonly JsonWriterOptions _options = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-
-    public static JsonElement ToElement(object? value) => JsonElement.Parse(ToBytes(value).Span);
+    public static JsonElement ToElement(object? value) => JsonElement.Parse(JsonText.Write(value).Span);
 
     /// <summary>
     /// Writes rows as arrays of which each one fits into a request.
@@ -31,7 +28,7 @@ internal static class DocumentWriter
     {
         ArrayBufferWriter<byte> buffer = new();
         int count = 0;
-        foreach (ReadOnlyMemory<byte> row in rows.Select(ToBytes))
+        foreach (ReadOnlyMemory<byte> row in rows.Select(JsonText.Write))
         {
             if (count == maxRows || count > 0 && buffer.WrittenCount + row.Length > maxLength)
             {
@@ -55,56 +52,6 @@ internal static class DocumentWriter
             buffer.ResetWrittenCount();
             count = 0;
             return result;
-        }
-    }
-
-    private static ReadOnlyMemory<byte> ToBytes(object? value)
-    {
-        ArrayBufferWriter<byte> buffer = new();
-        using (Utf8JsonWriter writer = new(buffer, _options))
-        {
-            Write(writer, value);
-        }
-
-        return buffer.WrittenMemory;
-    }
-
-    private static void Write(Utf8JsonWriter writer, object? value)
-    {
-        switch (value)
-        {
-            case null:
-                writer.WriteNullValue();
-                break;
-
-            case string text:
-                writer.WriteStringValue(text);
-                break;
-
-            case bool isTrue:
-                writer.WriteBooleanValue(isTrue);
-                break;
-
-            case object?[] items:
-                writer.WriteStartArray();
-                Array.ForEach(items, item => Write(writer, item));
-                writer.WriteEndArray();
-                break;
-
-            case Dictionary<string, object?> fields:
-                writer.WriteStartObject();
-                foreach ((string name, object? field) in fields)
-                {
-                    writer.WritePropertyName(name);
-                    Write(writer, field);
-                }
-
-                writer.WriteEndObject();
-                break;
-
-            default:
-                writer.WriteNumberValue(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
-                break;
         }
     }
 }

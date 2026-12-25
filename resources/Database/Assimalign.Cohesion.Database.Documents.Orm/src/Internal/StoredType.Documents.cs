@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Linq;
 using System.Text.Json;
 
 using Assimalign.Cohesion.Database.Documents.Orm.Internal;
@@ -19,17 +18,9 @@ internal sealed partial class StoredType
     /// <summary>
     /// Gets whether the document has a text for one item, whose order is the order of the values as well.
     /// </summary>
-    public bool IsText => !IsName && (Key is not null || Type.GetTypeCode(Element) is TypeCode.String or TypeCode.Char or TypeCode.DateTime
-        || Element == typeof(Guid) || Element == typeof(DateTimeOffset) || Element == typeof(DateOnly) || Element == typeof(TimeOnly) || Element == typeof(byte[]));
+    public bool IsText => !IsName && (Key is not null || HasText);
 
     public partial StoredType Item => IsArray ? new StoredType(Element, Element) { Key = Key, IsName = IsName } : this;
-
-    public static partial StoredType? Find(Type type)
-    {
-        Type element = GetElement(type);
-        return Type.GetTypeCode(element) != TypeCode.Object || element == typeof(Guid) || element == typeof(DateTimeOffset) || element == typeof(DateOnly)
-            || element == typeof(TimeOnly) || element == typeof(TimeSpan) || element == typeof(byte[]) ? new StoredType(type, element) : null;
-    }
 
     /// <summary>
     /// Describes a reference, or an array of them.
@@ -43,26 +34,12 @@ internal sealed partial class StoredType
         return new StoredType(type, GetElement(type)) { Key = key, IsName = key.Parts is not [{ IsText: true }] };
     }
 
-    public partial object? ToSent(object? value) => value switch
-    {
-        null => null,
-        Array items when IsArray => items.Cast<object?>().Select(item => item is null ? null : ToItem(item)).ToArray(),
-        _ => ToItem(value)
-    };
-
     /// <summary>
     /// Writes a value as a text, as an id needs it.
     /// </summary>
     /// <param name="value">The stored value.</param>
     /// <returns>The text.</returns>
-    public string ToText(object value) => (Key is null && value is double or float ? value : ToItem(value)) switch
-    {
-        string text => text,
-        bool isTrue => isTrue ? "true" : "false",
-        // It would keep the zeros at the end.
-        decimal number => number.ToString("G29", CultureInfo.InvariantCulture),
-        var number => ((IFormattable)number).ToString(null, CultureInfo.InvariantCulture)
-    };
+    public string ToText(object value) => Key is null ? WriteText(value) : (string)ToItem(value);
 
     /// <summary>
     /// Reads a value from the text that <see cref="ToText"/> has for it.
@@ -71,45 +48,9 @@ internal sealed partial class StoredType
     /// <param name="value">The stored value.</param>
     /// <returns>Whether the text is one for this type.</returns>
     public bool TryReadText(string text, out object? value)
-        => TryConvert(() => Key is not null ? ReadKey(text) : IsText ? ReadText(text) : Element == typeof(bool) ? bool.Parse(text)
-            : Element == typeof(double) ? double.Parse(text, CultureInfo.InvariantCulture)
-            : Element == typeof(float) ? float.Parse(text, CultureInfo.InvariantCulture)
-            : ReadBasic(decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)), out value);
+        => TryConvert(() => Key is null ? ParseText(text) : ReadKey(text), out value);
 
-    /// <summary>
-    /// Reads what a document has for a value.
-    /// </summary>
-    /// <param name="cell">The JSON value.</param>
-    /// <param name="value">The stored value.</param>
-    /// <returns>Whether the stored type can hold the value without loss.</returns>
-    public bool TryRead(JsonElement cell, out object? value) => TryConvert(() => cell.ValueKind switch
-    {
-        JsonValueKind.Null or JsonValueKind.Undefined => null,
-        JsonValueKind.Array when IsArray => ReadItems(cell),
-        _ => IsArray ? throw new InvalidCastException() : ReadItem(cell)
-    }, out value);
-
-    private static Type GetElement(Type type)
-    {
-        Type element = type.IsArray && type != typeof(byte[]) ? type.GetElementType()! : type;
-        return Nullable.GetUnderlyingType(element) ?? element;
-    }
-
-    private static bool TryConvert(Func<object?> read, out object? value)
-    {
-        value = null;
-        try
-        {
-            value = read();
-            return true;
-        }
-        catch (Exception error) when (error is InvalidCastException or InvalidOperationException or OverflowException or ArgumentException or FormatException)
-        {
-            return false;
-        }
-    }
-
-    private object ToItem(object value) => Key is { } key ? key.Write(value is EntityKey other && key.Parts.Count > 1 ? other : new EntityKey(value))
+    private partial object ToItem(object value) => Key is { } key ? key.Write(value is EntityKey other && key.Parts.Count > 1 ? other : new EntityKey(value))
         : value is double or float ? ToDecimal((IFormattable)value) : ToBasic(value);
 
     // A document has only decimal numbers. The database would round this one, and the next load would return another number.
@@ -122,30 +63,8 @@ internal sealed partial class StoredType
             : throw new OverflowException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NumberNotStored, text));
     }
 
-    private Array ReadItems(JsonElement cell)
-    {
-        Array result = Array.CreateInstanceFromArrayType(Type, cell.GetArrayLength());
-        foreach ((int index, JsonElement item) in cell.EnumerateArray().Index())
-        {
-            result.SetValue(item.ValueKind != JsonValueKind.Null ? ReadItem(item) : HasOptionalItems ? null : throw new InvalidCastException(), index);
-        }
-
-        return result;
-    }
-
-    private object ReadItem(JsonElement cell) => cell.ValueKind switch
-    {
-        JsonValueKind.String => Key is null ? ReadText(cell.GetString()!) : ReadKey(cell.GetString()!),
-        JsonValueKind.Number when Key is null => Type.GetTypeCode(Element) switch
-        {
-            // A detour over a decimal could change the last digit.
-            TypeCode.Double => cell.GetDouble(),
-            TypeCode.Single => cell.GetSingle(),
-            _ => ReadBasic(cell.GetDecimal())
-        },
-        JsonValueKind.True or JsonValueKind.False when Key is null && Element == typeof(bool) => cell.GetBoolean(),
-        _ => throw new InvalidCastException()
-    };
+    private partial object ReadItem(JsonElement cell) => Key is null ? ReadScalar(cell)
+        : cell.ValueKind == JsonValueKind.String ? ReadKey(cell.GetString()!) : throw new InvalidCastException();
 
     private object ReadKey(string text) => Key!.Read(text) is not { } key ? throw new FormatException() : key.Parts is [var only] ? only : key;
 }

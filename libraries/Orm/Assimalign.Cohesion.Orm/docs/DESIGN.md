@@ -307,6 +307,8 @@ database compiles these files into its own assembly.
   itself how its text continues after a page.
 - **So are the values that are stored as text.** `shared/Texts` writes a date or a GUID as a text that sorts like the
   value, and binary data as Base64. Graph and Documents link it, because they have no types for these.
+- **So is JSON.** `shared/Json` writes a value as a text, a number, `true` or `false`, or an array of these, and reads it
+  back without loss. Documents links it.
 
 ## The neutral model
 
