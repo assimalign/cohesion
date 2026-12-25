@@ -107,8 +107,6 @@ internal sealed partial class ProductEntity
 
     public double Weight { get; set; }
 
-    public List<string> Labels { get; set; } = [];
-
     public List<TopicEntity>? Topics { get; set; }
 }
 

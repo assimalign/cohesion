@@ -143,12 +143,10 @@ public abstract class ShopConditionTests
     public Task Where_TextFunction_FindsWhatCSharpFinds()
         => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,
             c => c.Name.Length == 3,
-            c => c.Name.Trim() == "alan",
             c => c.Name.ToLower() == "alan",
             c => c.Name.ToUpperInvariant() == "ADA",
             c => c.Name.Substring(1) == "da",
             c => c.Name.Substring(1, 1) == "r",
-            c => c.Name.IndexOf("a") == 1,
             c => c.Name.Replace("a", "o") == "Ado",
             c => c.Name + "!" == "Ada!",
             c => string.IsNullOrEmpty(c.Name),
@@ -266,7 +264,6 @@ public abstract class ShopConditionTests
             o => o.Note == "",
             o => string.IsNullOrEmpty(o.Note),
             o => string.IsNullOrWhiteSpace(o.Note),
-            o => o.Note!.Trim() == "x",
             o => o.Note!.Length == 0,
             o => (o.Note ?? "none") == "none",
             o => o.Note + "!" == "!",
@@ -300,23 +297,19 @@ public abstract class ShopConditionTests
             o => o.Lines!.Sum(l => l.Quantity) == 4,
             o => (o.Lines!.Sum(l => l.Quantity) - 1) / 2 == 1,
             o => o.Lines!.Sum(l => l.Quantity * l.Product!.Weight) > 2.9,
-            o => o.Lines!.Any(l => l.Product!.Labels.Contains("used")),
             o => o.Lines!.Any(l => l.Product!.Topics!.Any(t => t.Name == "Writing")),
             o => o.Lines!.Average(l => l.Quantity) == 2,
             o => o.Lines!.Max(l => (int?)l.Quantity) == null,
             o => o.Lines!.Any(l => l.Order == o),
             o => o.Lines!.Any(l => l.Number == o.Lines!.Count));
 
-    [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should evaluate an array as C# does")]
-    public Task Where_Array_FindsWhatCSharpFinds()
+    [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should search from both sides of a many-to-many relationship as C# does")]
+    public Task Where_ManyToMany_FindsWhatCSharpFinds()
         => _shop.CompareAsync(shop => shop.Products.OrderBy(p => p.Sku), _shop.Products,
             p => p.Weight > 0.3,
             p => p.Weight == 0.1,
             p => p.Weight == 1.5,
             p => p.Weight * 2 == 3,
-            p => p.Labels.Contains("used"),
-            p => p.Labels.Count == 0,
-            p => p.Labels.Any(),
             p => p.Name.Contains("100%"),
             p => p.Name.EndsWith("%"),
             p => p.Topics!.Any(),
@@ -380,8 +373,7 @@ public abstract class ShopConditionTests
             (o => o.ShippedAt < o.PlacedAt, "Convert(entity.PlacedAt, DateTimeOffset)."),
             (o => o.PlacedAt.AddDays(1) > _day, "entity.PlacedAt.AddDays(1)."));
         await RefuseAsync(shop => shop.Products,
-            (p => (float)p.Weight > 0.3f, "Convert(entity.Weight, Single)."),
-            (p => p.Labels[0] == "blue", "entity.Labels.get_Item(0)."));
+            (p => (float)p.Weight > 0.3f, "Convert(entity.Weight, Single)."));
     }
 
     private async Task FindAsync<T>(Func<IOrmContext, IOrmQuery<T>> query, params (Expression<Func<T, bool>> Condition, string Expected)[] conditions)

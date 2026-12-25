@@ -22,29 +22,30 @@ internal sealed partial class QueryPart
     public partial EntityKey? ReadKey(QueryRow row) => row[0].ValueKind != JsonValueKind.String ? null
         : (Link!.IsOnSource ? Link.Target : Link.Source).Id.Read(row[0].GetString()!);
 
-    private partial EntitySource AddRelated(QueryPart parent, EntityLink link)
+    private static partial EntitySource AddRelated(QueryPart parent, EntityLink link)
     {
         parent.Complete();
+        QuerySelect select = new(parent.Select.Statement);
         EntitySource owner = parent.Items.Rows[0].Source;
         if (link is { IsPair: true, IsDeclared: true })
         {
             // An entity comes several times when it is related to several others itself.
             string columns = $"{(parent.Link is { IsPair: true } ? "DISTINCT " : "")}{owner.Id} AS c0, {owner.GetIds(link)} AS c1";
-            string name = Select.AddSource($"({parent.Select.ToText(columns, isOrdered: false)})");
-            return Join($"{name}.c0", Select.AddSource($"{name}.c1", "UNNEST"));
+            string name = select.AddSource($"({parent.Select.ToText(columns, isOrdered: false)})");
+            return Join($"{name}.c0", select.AddSource($"{name}.c1", "UNNEST"));
         }
 
         if (link.IsOnSource || link.IsById)
         {
-            string id = Select.AddSource(parent.Select.GetDistinctList(link.IsOnSource ? owner.GetValue(link.SourceSlots[0]).Text : owner.Id));
+            string id = select.AddSource(parent.Select.GetDistinctList(link.IsOnSource ? owner.GetValue(link.SourceSlots[0]).Text : owner.Id));
             return Join(id, id);
         }
 
-        (EntitySource items, EntitySource source) = EntitySource.Create(Select, link);
+        (EntitySource items, EntitySource source) = EntitySource.Create(select, link);
         SetKey(source.Id);
         if (parent.Select.GetList(owner.Id) is { } list)
         {
-            Select.Restrict(source.Id, list);
+            select.Restrict(source.Id, list);
         }
 
         return items;
@@ -52,13 +53,13 @@ internal sealed partial class QueryPart
         EntitySource Join(string key, string id)
         {
             SetKey(key);
-            return EntitySource.Join(Select, link.Target, id);
+            return EntitySource.Join(select, link.Target, id);
         }
 
         void SetKey(string key)
         {
-            Select.Keys = [key];
-            Select.AddColumn(key);
+            select.Keys = [key];
+            select.AddColumn(key);
         }
     }
 

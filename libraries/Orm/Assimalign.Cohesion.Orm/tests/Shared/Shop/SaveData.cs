@@ -73,7 +73,10 @@ public abstract class SaveData : IAsyncLifetime
         => ReadAsync(CreateShop(), shop => shop.Orders.OrderBy(o => o.Id).Include(o => o.Customer), o => $"{o.Id} {o.Customer?.Name}");
 
     internal Task<string[]> ReadMembersAsync()
-        => ReadAsync(CreateCrews(), crews => crews.Members.OrderBy(m => m.Id).Include(m => m.Mentor), m => $"{m.Name} {m.CrewId} {m.Mentor?.Name}");
+        => ReadAsync(CreateCrews(), crews => crews.Members.OrderBy(m => m.Id).Include(m => m.Crew).Include(m => m.Mentor), m => $"{m.Name} {m.Crew?.Id} {m.Mentor?.Name}");
+
+    internal Task<string[]> ReadBadgesAsync()
+        => ReadAsync(CreateCrews(), crews => crews.Badges.OrderBy(b => b.Code).Include(b => b.Member), b => $"{b.Code} {b.Member?.Name}");
 
     internal Task<string[]> ReadPeopleAsync()
         => ReadAsync(CreatePeople(), context => context.People.OrderBy(p => p.Id), p => $"{p.Id} {p.Name}, {p.City ?? "nowhere"}, {p.PasswordHash}");

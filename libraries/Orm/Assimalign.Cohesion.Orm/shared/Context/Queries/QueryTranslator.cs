@@ -10,7 +10,7 @@ using System.Reflection;
 namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
-/// Turns C# expressions into the conditions and values of one <c>SELECT</c>. Each database adds its words for them.
+/// Turns C# expressions into the conditions and values of one query. Each database adds its words for them.
 /// </summary>
 internal sealed partial class QueryTranslator
 {
@@ -22,7 +22,7 @@ internal sealed partial class QueryTranslator
     public QuerySelect Select { get; }
 
     /// <summary>
-    /// Gets the entities that an expression can use. Each knows how to find the same entity in another <c>SELECT</c>.
+    /// Gets the entities that an expression can use. Each knows how to find the same entity in another query.
     /// </summary>
     public List<(ParameterExpression Item, EntitySource Source, Func<QueryTranslator, EntitySource> Copy)> Rows { get; } = [];
 

@@ -166,8 +166,9 @@ public abstract class SaveNoteTests<TData> : SaveTestBase<TData> where TData : S
     public async Task Update_NewObject_StoresAllValues()
     {
         await using IOrmContext crews = Data.CreateCrews();
-        crews.Members.Update(new MemberEntity { Id = 1, Name = "Anna", CrewId = 2 });
-        crews.Members.Update(new MemberEntity { Id = 2, Name = "Benny", CrewId = 2, Motto = "New" });
+        CrewEntity blue = (await crews.Crews.FindAsync([2]))!;
+        crews.Members.Update(new MemberEntity { Id = 1, Name = "Anna", Crew = blue });
+        crews.Members.Update(new MemberEntity { Id = 2, Name = "Benny", Crew = blue, Motto = "New" });
 
         (await crews.SaveChangesAsync()).ShouldBe(2);
 
@@ -188,19 +189,6 @@ public abstract class SaveNoteTests<TData> : SaveTestBase<TData> where TData : S
 
         (await Data.ReadOrdersAsync()).ShouldBe(["10 Linus", "11 Ada", "12 Grace", "13 "], "a relationship without a value says nothing about the stored one");
         (await SaveData.ReadAsync(Data.CreateShop(), s => s.Orders.Where(o => o.Id < 12).OrderBy(o => o.Id), o => o.Total)).ShouldBe([1.25m, 2.25m]);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should find a change inside a stored list")]
-    public async Task SaveChangesAsync_ChangedItem_StoresTheList()
-    {
-        await using IOrmContext shop = Data.CreateShop();
-        ProductEntity book = (await shop.Products.FindAsync(["BOOK"]))!;
-        book.Labels[1] = "new";
-        book.Labels.Add("thick");
-
-        (await shop.SaveChangesAsync()).ShouldBe(1);
-
-        (await SaveData.ReadAsync(Data.CreateShop(), s => s.Products.Where(p => p.Sku == "BOOK"), p => string.Join("|", p.Labels))).ShouldBe(["paper|new|thick"]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should refuse what the context already knows to be wrong")]

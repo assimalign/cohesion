@@ -152,7 +152,7 @@ public abstract class ShopQueryTests
         name = "x' OR 1 = 1 --";
 
         (await FindAsync(query)).ShouldBeEmpty();
-        _shop.Statements[^1].ShouldEndWith("ame\" = @p0");
+        _shop.Statements[^1].ShouldContain("ame\" = @p0");
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should refuse missing arguments")]

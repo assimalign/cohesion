@@ -71,10 +71,10 @@ internal sealed partial class StoredType
     /// <param name="value">The stored value.</param>
     /// <returns>Whether the text is one for this type.</returns>
     public bool TryReadText(string text, out object? value)
-        => TryConvert(() => Key is not null || IsText ? ReadText(text) : Element == typeof(bool) ? bool.Parse(text)
+        => TryConvert(() => Key is not null ? ReadKey(text) : IsText ? ReadText(text) : Element == typeof(bool) ? bool.Parse(text)
             : Element == typeof(double) ? double.Parse(text, CultureInfo.InvariantCulture)
             : Element == typeof(float) ? float.Parse(text, CultureInfo.InvariantCulture)
-            : ReadNumber(decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)), out value);
+            : ReadBasic(decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)), out value);
 
     /// <summary>
     /// Reads what a document has for a value.
@@ -109,19 +109,8 @@ internal sealed partial class StoredType
         }
     }
 
-    private object ToItem(object value) => Key is { } key ? key.Write(value is EntityKey other && key.Parts.Count > 1 ? other : new EntityKey(value)) : value switch
-    {
-        Enum => Convert.ChangeType(value, Enum.GetUnderlyingType(Element), CultureInfo.InvariantCulture),
-        char or Guid => value.ToString()!,
-        // All texts have the same length and the same time zone, so that their order is the order of the dates.
-        DateTime moment => DateTime.SpecifyKind(moment.Kind == DateTimeKind.Local ? moment.ToUniversalTime() : moment, DateTimeKind.Utc).ToString("O", CultureInfo.InvariantCulture),
-        DateTimeOffset moment => moment.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-        DateOnly or TimeOnly => ((IFormattable)value).ToString("O", CultureInfo.InvariantCulture),
-        TimeSpan span => span.Ticks,
-        byte[] bytes => Convert.ToBase64String(bytes),
-        double or float => ToDecimal((IFormattable)value),
-        _ => value
-    };
+    private object ToItem(object value) => Key is { } key ? key.Write(value is EntityKey other && key.Parts.Count > 1 ? other : new EntityKey(value))
+        : value is double or float ? ToDecimal((IFormattable)value) : ToBasic(value);
 
     // A document has only decimal numbers. The database would round this one, and the next load would return another number.
     private static decimal ToDecimal(IFormattable value)
@@ -146,53 +135,17 @@ internal sealed partial class StoredType
 
     private object ReadItem(JsonElement cell) => cell.ValueKind switch
     {
-        JsonValueKind.String => ReadText(cell.GetString()!),
+        JsonValueKind.String => Key is null ? ReadText(cell.GetString()!) : ReadKey(cell.GetString()!),
         JsonValueKind.Number when Key is null => Type.GetTypeCode(Element) switch
         {
             // A detour over a decimal could change the last digit.
             TypeCode.Double => cell.GetDouble(),
             TypeCode.Single => cell.GetSingle(),
-            _ => ReadNumber(cell.GetDecimal())
+            _ => ReadBasic(cell.GetDecimal())
         },
         JsonValueKind.True or JsonValueKind.False when Key is null && Element == typeof(bool) => cell.GetBoolean(),
         _ => throw new InvalidCastException()
     };
 
-    private object ReadText(string text)
-    {
-        if (Key is not null)
-        {
-            return Key.Read(text) is not { } key ? throw new FormatException() : key.Parts is [var only] ? only : key;
-        }
-
-        return Type.GetTypeCode(Element) switch
-        {
-            _ when Element.IsEnum => throw new InvalidCastException(),
-            TypeCode.String => text,
-            TypeCode.Char => char.Parse(text),
-            TypeCode.DateTime => ReadMoment(text).UtcDateTime,
-            _ when Element == typeof(DateTimeOffset) => ReadMoment(text),
-            _ when Element == typeof(Guid) => Guid.Parse(text),
-            _ when Element == typeof(DateOnly) => DateOnly.Parse(text, CultureInfo.InvariantCulture),
-            _ when Element == typeof(TimeOnly) => TimeOnly.Parse(text, CultureInfo.InvariantCulture),
-            _ when Element == typeof(byte[]) => Convert.FromBase64String(text),
-            _ => throw new InvalidCastException()
-        };
-    }
-
-    private object ReadNumber(decimal number)
-    {
-        if (Element == typeof(decimal))
-        {
-            return number;
-        }
-
-        Type type = Element.IsEnum ? Enum.GetUnderlyingType(Element) : Element == typeof(TimeSpan) ? typeof(long) : Element;
-        // ChangeType would round a fraction.
-        object whole = IsIntegerType(type) && decimal.IsInteger(number) ? Convert.ChangeType(number, type, CultureInfo.InvariantCulture) : throw new InvalidCastException();
-        return Element.IsEnum ? Enum.ToObject(Element, whole) : Element == typeof(TimeSpan) ? new TimeSpan((long)whole) : whole;
-    }
-
-    private static DateTimeOffset ReadMoment(string text)
-        => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+    private object ReadKey(string text) => Key!.Read(text) is not { } key ? throw new FormatException() : key.Parts is [var only] ? only : key;
 }

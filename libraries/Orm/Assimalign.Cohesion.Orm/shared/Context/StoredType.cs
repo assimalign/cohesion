@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Globalization;
 
 // Deviates from the repo RootNamespace rule per design decision: the ORM of each database compiles this file into its own
 // assembly, and the type keeps the namespace of the library that owns it.
@@ -72,6 +73,27 @@ internal sealed partial class StoredType
     /// <returns>Whether they are the same value.</returns>
     public static bool AreEqual(object? left, object? right) => left is byte[] bytes && right is byte[] others
         ? bytes.AsSpan().SequenceEqual(others) : StructuralComparisons.StructuralEqualityComparer.Equals(left, right);
+
+    /// <summary>
+    /// Converts a number to the type of a stored one.
+    /// </summary>
+    /// <param name="cell">The number from the client.</param>
+    /// <param name="type">The type of the stored number.</param>
+    /// <returns>The same number.</returns>
+    /// <exception cref="InvalidCastException">It is not a number, or the type has no such number.</exception>
+    private static object ReadNumber(object cell, Type type)
+    {
+        // ChangeType would also read a number from a text, and round a fraction.
+        if (Type.GetTypeCode(cell.GetType()) is < TypeCode.SByte or > TypeCode.Decimal
+            || Type.GetTypeCode(type) is < TypeCode.SByte or > TypeCode.Decimal)
+        {
+            throw new InvalidCastException();
+        }
+
+        object number = Convert.ChangeType(cell, type, CultureInfo.InvariantCulture);
+        return !IsIntegerType(type) || Convert.ToDecimal(cell, CultureInfo.InvariantCulture) == Convert.ToDecimal(number, CultureInfo.InvariantCulture)
+            ? number : throw new InvalidCastException();
+    }
 
     private static bool IsIntegerType(Type type) => Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.UInt64;
 }

@@ -39,7 +39,6 @@ public abstract class ShopSelectTests
         await CompareOrdersAsync(o => (double)o.Total, o => o.Id * 0.5);
         await CompareOrdersAsync(o => o.ShippedAt);
         await CompareOrdersAsync(o => o.PlacedAt.DayOfWeek);
-        await CompareAsync(shop => shop.Products.OrderBy(p => p.Sku), _shop.Products, p => p.Labels);
         await CompareAsync(shop => shop.Products.OrderBy(p => p.Sku), _shop.Products, p => p.Weight, p => p.Weight * 2, p => p.Weight / 3);
     }
 

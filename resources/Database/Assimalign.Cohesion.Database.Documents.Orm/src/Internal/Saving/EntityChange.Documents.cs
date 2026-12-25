@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 
 // Deviates from the repo RootNamespace rule per design decision: this completes a type of the shared Context module, which
@@ -22,24 +21,6 @@ internal sealed partial class EntityChange
     /// <returns>The keys of the related entities.</returns>
     public static IReadOnlyList<EntityKey> GetKeys(EntityLink link, object? value)
         => value is Array items ? [.. items.OfType<object>().Select(link.Target.ReadReference)] : [];
-
-    /// <summary>
-    /// Gets a value of the document as the client sends it.
-    /// </summary>
-    /// <param name="slot">The index of the value.</param>
-    /// <returns>The value.</returns>
-    /// <exception cref="InvalidOperationException">A document cannot have the value.</exception>
-    public object? GetSent(int slot)
-    {
-        try
-        {
-            return Map.Slots[slot].Mapping.Stored.ToSent(Row[slot]);
-        }
-        catch (OverflowException error)
-        {
-            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ValueNotStored, Map.Slots[slot], error.Message), error);
-        }
-    }
 
     /// <summary>
     /// Gets whether a property tells the keys of a many-to-many relationship.

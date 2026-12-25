@@ -160,18 +160,4 @@ internal sealed partial class StoredType
             _ => ReadNumber(cell, Element)
         };
     }
-
-    private static object ReadNumber(object cell, Type type)
-    {
-        // ChangeType would also read a number from a text, and round a fraction.
-        if (Type.GetTypeCode(cell.GetType()) is < TypeCode.SByte or > TypeCode.Decimal
-            || Type.GetTypeCode(type) is < TypeCode.SByte or > TypeCode.Decimal)
-        {
-            throw new InvalidCastException();
-        }
-
-        object number = Convert.ChangeType(cell, type, CultureInfo.InvariantCulture);
-        return !IsIntegerType(type) || Convert.ToDecimal(cell, CultureInfo.InvariantCulture) == Convert.ToDecimal(number, CultureInfo.InvariantCulture)
-            ? number : throw new InvalidCastException();
-    }
 }

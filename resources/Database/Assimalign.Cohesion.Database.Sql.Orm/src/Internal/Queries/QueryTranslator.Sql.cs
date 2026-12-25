@@ -41,7 +41,8 @@ internal sealed partial class QueryTranslator
         "DayOfWeek" => "CAST(EXTRACT(DOW FROM {0}) AS INTEGER)",
         "DayOfYear" => "CAST(EXTRACT(DOY FROM {0}) AS INTEGER)",
         "Date" => "DATE_TRUNC('day', {0})",
-        "Trim" => "TRIM({0}, {1})",
+        "Concat" => $"CONCAT({JoinOperands(", ", count)})",
+        "Trim" or "IsNullOrWhiteSpace" => "TRIM({0}, {1})",
         "TrimStart" => "LTRIM({0}, {1})",
         "TrimEnd" => "RTRIM({0}, {1})",
         "ToLower" => "LOWER({0})",
@@ -117,6 +118,7 @@ internal sealed partial class QueryTranslator
         }
         else
         {
+            // One SELECT has the results for all entities, because one for each entity would read all items each time.
             (source, groups) = EntitySource.Join(items.Select, link, keys: null);
             keys = [.. link.SourceSlots.Select(collection.Source.GetColumn)];
         }

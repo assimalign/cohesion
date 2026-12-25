@@ -40,7 +40,8 @@ internal sealed partial class QueryTranslator
         // The first of January 1970 was a Thursday.
         "DayOfWeek" => $"(({day} % 7 + 11) % 7)",
         "DayOfYear" => $"({day} - FLOOR(STR_TO_MILLIS(SUBSTR({{0}}, 0, 4) || '-01-01') / 86400000) + 1)",
-        "Trim" => "TRIM({0}, {1})",
+        "Concat" => $"CONCAT({JoinOperands(", ", count)})",
+        "Trim" or "IsNullOrWhiteSpace" => "TRIM({0}, {1})",
         "ToLower" => "LOWER({0})",
         "ToUpper" => "UPPER({0})",
         "Replace" => "REPLACE({0}, {1}, {2})",
@@ -94,6 +95,7 @@ internal sealed partial class QueryTranslator
             }
         }
 
+        // One SELECT has the results for all entities, because one for each entity would read all items each time.
         items.Select.AddColumn(owner.Id);
         items.Select.Groups.Add(owner.Id);
         return [collection.Source.Id];
