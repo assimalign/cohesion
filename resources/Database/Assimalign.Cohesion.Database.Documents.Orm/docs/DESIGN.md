@@ -7,7 +7,7 @@ other by id, and what belongs inside a document stays inside it.
 
 An application should find the same context here as [for
 SQL](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md). The tests of the queries and of the saves are one
-source for both databases. This document says what is different, and why.
+source for every database with a context. This document says what is different, and why.
 
 ## Where it sits
 
@@ -124,8 +124,8 @@ class](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#an-abstract-cla
 factory and no pool](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#no-factory-and-no-pool-of-contexts)
 because `DocumentClient` keeps the connections, and it [remembers what it
 loaded](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#the-context-remembers-what-it-loaded). Most of the
-code behind it is [source that both packages
-compile](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-source-and-not-a-base-class).
+code behind it is [source that the packages
+share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-source-and-not-a-base-class).
 
 ## Queries
 

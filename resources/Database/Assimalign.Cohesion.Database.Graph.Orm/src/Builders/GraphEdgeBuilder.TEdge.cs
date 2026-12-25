@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq.Expressions;
 
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph.Orm;
 

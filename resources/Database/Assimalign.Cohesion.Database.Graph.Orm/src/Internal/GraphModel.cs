@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph.Orm.Internal;
 
-internal sealed record GraphModel(IOrmModel Model, IReadOnlyList<GraphNode> Nodes, IReadOnlyList<GraphEdge> Edges) : IOrmModel
+internal sealed record GraphModel(IOrmModel Model, IReadOnlyList<GraphNode> Nodes, IReadOnlyList<GraphEdge> Edges,
+    IReadOnlyDictionary<Type, EntityMap> Maps) : IOrmModel
 {
     public IReadOnlyList<IOrmType> Types => Model.Types;
 
