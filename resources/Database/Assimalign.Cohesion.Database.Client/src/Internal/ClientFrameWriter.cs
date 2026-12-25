@@ -17,6 +17,10 @@ internal sealed class ClientFrameWriter : ProtocolFrameWriter
 
     internal bool RequiresTransactionStatus { get; private set; }
 
+    // A write or a flush began and did not complete. This tells a failed write from an
+    // IOException of the exchange's own work, such as a caller's source stream.
+    internal bool HasUnfinishedWrite { get; private set; }
+
     internal void BeginExchange() => RequiresTransactionStatus = false;
 
     /// <summary>
@@ -36,7 +40,9 @@ internal sealed class ClientFrameWriter : ProtocolFrameWriter
     {
         try
         {
+            HasUnfinishedWrite = true;
             await _writer.WriteFrameAsync(frame, cancellationToken).ConfigureAwait(false);
+            HasUnfinishedWrite = false;
             // Execute (64) and CopyTo, ExecutePaths or Command (68) end in Ready.
             if ((_executeStatus && (byte)frame.Type == 64) || (_secondaryStatus && (byte)frame.Type == 68))
             {
@@ -53,7 +59,9 @@ internal sealed class ClientFrameWriter : ProtocolFrameWriter
     {
         try
         {
+            HasUnfinishedWrite = true;
             await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            HasUnfinishedWrite = false;
         }
         catch (InvalidOperationException exception)
         {

@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Documents;
@@ -7,6 +9,12 @@ namespace Assimalign.Cohesion.Database.Documents.RecoveryFixture;
 
 internal static class DocumentWriteAllocations
 {
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "TriggerWaitCompleted")]
+    private static extern ref Action<TimeSpan>? AfterWait(DatabaseEngineWorker worker);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IndexMaintenanceSignal")]
+    private static extern ManualResetEventSlim Signal(DocumentDatabaseEngine engine);
+
     internal static void Run(int injectedBytes, bool indexed)
     {
         var options = new DocumentDatabaseEngineOptions
@@ -14,8 +22,25 @@ internal static class DocumentWriteAllocations
         var engine = DocumentDatabaseEngine.Create("write-allocations", options);
         var database = engine.CreateDatabaseAsync("test", CancellationToken.None).GetAwaiter().GetResult();
         var session = database.CreateSessionAsync(CancellationToken.None).GetAwaiter().GetResult();
+        using var release = new ManualResetEventSlim();
+        using var held = new ManualResetEventSlim();
         try
         {
+            // Keep index maintenance off the apply gate throughout the measured window.
+            var worker = engine.Workers.Single(worker => worker.Kind == DatabaseEngineWorkerKind.IndexMaintenance);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            AfterWait(worker) = _ =>
+            {
+                held.Set();
+                release.Wait();
+            };
+            do
+            {
+                // A wait in progress has already captured its observer.
+                Signal(engine).Set();
+            }
+            while (!held.Wait(10, timeout.Token));
+            AfterWait(worker) = null;
             var collection = session.CreateCollectionAsync("items", CancellationToken.None).GetAwaiter().GetResult();
             if (indexed) { session.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: CancellationToken.None).GetAwaiter().GetResult(); }
             byte[] content = "{\"v\":1}"u8.ToArray();
@@ -40,6 +65,11 @@ internal static class DocumentWriteAllocations
             }
             Console.WriteLine($"allocations={put},{delete}; architecture={System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
         }
-        finally { session.DisposeAsync().GetAwaiter().GetResult(); engine.DisposeAsync().GetAwaiter().GetResult(); }
+        finally
+        {
+            release.Set();
+            session.DisposeAsync().GetAwaiter().GetResult();
+            engine.DisposeAsync().GetAwaiter().GetResult();
+        }
     }
 }

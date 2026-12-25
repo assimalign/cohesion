@@ -403,16 +403,19 @@ internal sealed class TransactionEventSource : EventSource
         }
     }
 
-    /// <summary>Writes one completed version-purge pass.</summary>
+    /// <summary>
+    /// Reports one visit of the version-purge worker.
+    /// </summary>
     /// <param name="storage">The database's storage.</param>
     /// <param name="versionsPurged">The versions and index entries the pass reclaimed or undid.</param>
+    /// <param name="versionsWaiting">The deleted versions that still wait to be reclaimed.</param>
     /// <param name="startTimestamp">The <see cref="Stopwatch.GetTimestamp"/> taken when the pass began.</param>
     [NonEvent]
-    public void VersionPurgePass(Storage.Storage storage, long versionsPurged, long startTimestamp)
+    public void VersionPurgePass(Storage.Storage storage, long versionsPurged, long versionsWaiting, long startTimestamp)
     {
         if (IsEnabled(EventLevel.Verbose, Keywords.Purge))
         {
-            VersionPurgePass(storage.Name, versionsPurged, Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
+            VersionPurgePass(storage.Name, versionsPurged, versionsWaiting, Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
         }
     }
 
@@ -510,9 +513,9 @@ internal sealed class TransactionEventSource : EventSource
     private void DeferredCheckpointFailed(string database, string exceptionType, string exceptionMessage)
         => WriteEvent(17, database, exceptionType, exceptionMessage);
 
-    [Event(18, Level = EventLevel.Verbose, Keywords = Keywords.Purge, Message = "Database '{0}' version-purge pass reclaimed or undid {1} versions in {2} ms.")]
-    private void VersionPurgePass(string database, long versionsPurged, double durationMilliseconds)
-        => WriteEvent(18, database, versionsPurged, durationMilliseconds);
+    [Event(18, Level = EventLevel.Verbose, Keywords = Keywords.Purge, Message = "Database '{0}' version purge reclaimed or undid {1} versions in {3} ms. {2} wait.")]
+    private void VersionPurgePass(string database, long versionsPurged, long versionsWaiting, double durationMilliseconds)
+        => WriteEvent(18, database, versionsPurged, versionsWaiting, durationMilliseconds);
 
     [Event(19, Level = EventLevel.Warning, Message = "Transaction {1} of database '{0}' has waited {4} ms for {3} on {2} and is still waiting, blocked by {5}.")]
     private void LockWaitBlocked(string database, long transactionSequence, string resource, string mode, double durationMilliseconds, string blockers)

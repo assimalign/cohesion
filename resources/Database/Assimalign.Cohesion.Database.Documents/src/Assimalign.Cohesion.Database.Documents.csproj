@@ -17,6 +17,7 @@
 		<CohesionSharedSource Include="Assimalign.Cohesion.Core" Module="ComponentIntegration" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Storage" Module="JournalFormat" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Indexing" Module="Build" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Indexing" Module="Maintenance" />
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Storage" />

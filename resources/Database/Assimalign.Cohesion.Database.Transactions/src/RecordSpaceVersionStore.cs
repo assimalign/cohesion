@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -26,12 +27,17 @@ public sealed class RecordSpaceVersionStore : VersionStore
     // A logical transaction can span a streamed object larger than RAM. Physical
     // undo/reclamation must bound the page pre-images a storage bracket retains independently of it.
     private const int mutationBatchSize = 64;
+    private const long pendingCommitByteLimit = 16 * 1024 * 1024;
+
+    // The clean-up keeps the apply gate as long as it waited for it, at most this long.
+    private static readonly long _maximumPruneHold = Stopwatch.Frequency / 10;
     private readonly Storage _storage;
     private readonly TransactionRecordSpace _records;
     private readonly TransactionCheckpointInterlock _applyGate;
     private readonly Dictionary<ulong, UndoLedger> _ledger = new();
     private readonly int _ledgerLimit;
-    private readonly List<PrunableVersion> _prunable = new();
+    private readonly PrunableVersions _prunable = new();
+    private ExceptionDispatchInfo? _unreadable;
     private readonly HashSet<ulong> _pendingAbortedPurges = new();
     private readonly object _sync = new();
     private Dictionary<ulong, UndoScopes>? _undoScopes;
@@ -60,6 +66,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
     // Test-only progress seam after an undo batch mutates records and releases page
     // latches, before its physical commit. No store/model monitor is held here.
     internal Action? UndoBatchApplied { get; set; }
+    internal Action? PruneBatchApplied { get; set; }
 
     // These seams require exclusive admission for this writer; physical undo also holds the
     // apply gate. When both are needed, the gate precedes _sync, and _sync
@@ -430,8 +437,8 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// </para>
     /// <para>
     /// A candidate whose page cannot be read (a failed checksum, a malformed page, an I/O error)
-    /// stays tracked and the pass goes on: the other candidates are reclaimed and their batches
-    /// commit, and the first such failure is rethrown once the pass is done, so the purge worker
+    /// stays tracked and the round goes on. Other candidates are reclaimed and their batches
+    /// commit. The first such failure is rethrown once the round is done, so the purge worker
     /// reports the page and retries it. Without that, one unreadable page would stop
     /// reclamation for the whole record space: the pass would throw at it every time, roll back
     /// the candidates batched with it and never reach the ones after it (#1342).
@@ -439,83 +446,172 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// </remarks>
     protected override async ValueTask<long> PruneCoreAsync(TransactionSequence oldestActive, CancellationToken cancellationToken)
     {
-        List<PrunableVersion> candidates;
+        StartPruneRound();
+        var visit = await PruneRoundAsync(oldestActive, int.MaxValue, cancellationToken).ConfigureAwait(false);
+        visit.Failure?.Throw();
+        return visit.Pruned;
+    }
 
+    /// <summary>
+    /// Gets a value indicating whether the current round has versions it has not looked at.
+    /// </summary>
+    internal bool HasPruneWork => _prunable.HasWork;
+
+    /// <summary>
+    /// Gets the number of committed tombstones that wait for the prune bound or for their turn.
+    /// </summary>
+    internal int PrunableCount
+    {
+        get { lock (_sync) { return _prunable.Count; } }
+    }
+
+    /// <summary>
+    /// Starts a round over every version that waits now. A round that was still open ends.
+    /// </summary>
+    internal void StartPruneRound()
+    {
         lock (_sync)
         {
-            candidates = _prunable.FindAll(version => version.Deleter < oldestActive.Value);
+            _prunable.StartRound();
+            _unreadable = null;
         }
+    }
 
-        if (candidates.Count == 0)
-        {
-            return 0;
-        }
-
+    /// <summary>
+    /// Goes on with the current round: reclaims versions below the bound in short holds of the
+    /// apply gate, and stops after <paramref name="limit"/> versions or when a checkpoint wants the gate.
+    /// </summary>
+    /// <returns>
+    /// The reclaimed count and the failure to report: the one that ended this visit, or the first
+    /// read failure when the round ends. The removals before a failure are committed, so the
+    /// coordinator counts them in its visit event.
+    /// </returns>
+    internal async ValueTask<(long Pruned, ExceptionDispatchInfo? Failure)> PruneRoundAsync(
+        TransactionSequence oldestActive, int limit, CancellationToken cancellationToken)
+    {
         long pruned = 0;
-
-        // The candidates a committed batch reclaimed or found stale. A batch that does not commit
-        // rolls back, so its candidates stay tracked, as the unreadable ones do.
-        var settled = new HashSet<PrunableVersion>(candidates.Count);
-        var batchSettled = new List<PrunableVersion>(Math.Min(mutationBatchSize, candidates.Count));
-        ExceptionDispatchInfo? unreadable = null;
-
-        try { await _applyGate.WaitAsync(cancellationToken, "Prune", waitForAdmission: false).ConfigureAwait(false); }
-        catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested) { return 0; }
-        TransactionCheckpointInterlock.Ownership? ownership = null;
+        int visited = 0;
+        PrunableVersion[]? batch = null;
         try
         {
-            ownership = _applyGate.MarkOwnership();
-            for (int offset = 0; offset < candidates.Count; offset += mutationBatchSize)
+            while (visited < limit)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var bracket = _storage.BeginTransaction("Prune");
-                int end = Math.Min(offset + mutationBatchSize, candidates.Count);
-                long batchPruned = 0;
-                batchSettled.Clear();
-                for (int index = offset; index < end; index++)
+                lock (_sync)
                 {
-                    var candidate = candidates[index];
-                    var (pageId, slotIndex) = _records.UnpackLocation(candidate.Location);
-                    TransactionSequence deleter;
-                    bool held;
-
-                    try
-                    {
-                        held = TryReadStamps(pageId, slotIndex, candidate.OwnerId, out _, out deleter, out _);
-                    }
-                    catch (Exception exception) when (exception is StorageCorruptionException or StorageIOException or IOException)
-                    {
-                        // Only the read failed, so the bracket holds no change for this candidate.
-                        unreadable ??= ExceptionDispatchInfo.Capture(exception);
-                        continue;
-                    }
-
-                    if (held && deleter.Value == candidate.Deleter)
-                    {
-                        _records.Delete(bracket, pageId, slotIndex);
-                        batchPruned++;
-                    }
-
-                    batchSettled.Add(candidate);
+                    if (!_prunable.Seek(oldestActive.Value)) { break; }
                 }
-                bracket.Commit();
-                pruned += batchPruned;
-                settled.UnionWith(batchSettled);
+                batch ??= new PrunableVersion[mutationBatchSize];
+                long asked = Stopwatch.GetTimestamp();
+                bool waited;
+                try
+                {
+                    var admission = _applyGate.WaitAsync(cancellationToken, "Prune", waitForAdmission: false);
+                    waited = !admission.IsCompletedSuccessfully;
+                    await admission.ConfigureAwait(false);
+                }
+                catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    return (pruned, null);
+                }
+
+                // Writers that make the clean-up wait may make as many dead versions meanwhile. A hold
+                // as long as the wait keeps up with them; without other writers it is one batch.
+                long entered = Stopwatch.GetTimestamp();
+                long until = entered + Math.Min(entered - asked, _maximumPruneHold);
+                TransactionCheckpointInterlock.Ownership? ownership = null;
+                try
+                {
+                    ownership = _applyGate.MarkOwnership();
+                    do
+                    {
+                        int count;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        lock (_sync)
+                        {
+                            count = _prunable.Take(oldestActive.Value, batch.AsSpan(0, Math.Min(batch.Length, limit - visited)));
+                        }
+
+                        if (count == 0) { break; }
+                        visited += count;
+                        pruned += PruneBatch(batch.AsSpan(0, count));
+                    }
+                    while (waited && visited < limit && !_applyGate.IsAdmissionPaused && Stopwatch.GetTimestamp() < until);
+                }
+                finally
+                {
+                    try { _applyGate.Release(); }
+                    finally { ownership?.Dispose(); }
+                }
+
+                // Confirm outside the gate so a writer can enter during a flush.
+                _storage.ConfirmPendingCommits(pendingCommitByteLimit);
             }
         }
-        finally
+        catch (Exception exception) when (exception is not (ObjectDisposedException or OperationCanceledException or OutOfMemoryException)
+            && !cancellationToken.IsCancellationRequested)
         {
-            try { _applyGate.Release(); }
-            finally { ownership?.Dispose(); }
-
-            lock (_sync)
-            {
-                _prunable.RemoveAll(settled.Contains);
-            }
+            return (pruned, ExceptionDispatchInfo.Capture(exception));
         }
 
-        unreadable?.Throw();
-        return pruned;
+        return (pruned, _prunable.HasWork ? null : Interlocked.Exchange(ref _unreadable, null));
+    }
+
+    // One bit per candidate in the 64-record bracket. A read failure keeps just
+    // that candidate. A failed write or commit puts the entire bracket back.
+    private int PruneBatch(ReadOnlySpan<PrunableVersion> batch)
+    {
+        int removed = 0;
+        ulong kept = 0;
+        try
+        {
+            using var bracket = _storage.BeginTransaction("Prune");
+            for (int index = 0; index < batch.Length; index++)
+            {
+                var candidate = batch[index];
+                var (pageId, slotIndex) = _records.UnpackLocation(candidate.Location);
+                TransactionSequence deleter;
+                bool held;
+                try
+                {
+                    held = TryReadStamps(pageId, slotIndex, candidate.OwnerId, out _, out deleter, out _);
+                }
+                catch (Exception exception) when (exception is StorageCorruptionException or StorageIOException or IOException)
+                {
+                    // Only the read failed, so the bracket holds no change for this candidate.
+                    _unreadable ??= ExceptionDispatchInfo.Capture(exception);
+                    kept |= 1UL << index;
+                    continue;
+                }
+
+                if (held && deleter.Value == candidate.Deleter)
+                {
+                    _records.Delete(bracket, pageId, slotIndex);
+                    removed++;
+                }
+            }
+            PruneBatchApplied?.Invoke();
+            bracket.Commit(awaitDurability: false);
+        }
+        catch
+        {
+            // The bracket rolled back, so every version still waits.
+            Requeue(batch, ulong.MaxValue);
+            throw;
+        }
+        if (kept != 0) { Requeue(batch, kept); }
+        return removed;
+    }
+
+    private void Requeue(ReadOnlySpan<PrunableVersion> batch, ulong kept)
+    {
+        lock (_sync)
+        {
+            for (int index = 0; index < batch.Length; index++)
+            {
+                if ((kept & (1UL << index)) != 0) { _prunable.Add(batch[index]); }
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -537,10 +633,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
             // committed tombstone the purge has not reclaimed yet. Committed writers alone enter the
             // prunable set (OnCommitted, ScrubRecovered), and a deferred undo's retry re-adds its
             // ledger before it runs again.
-            if (_ledger.Remove(writer.Value, out entries))
-            {
-                _prunable.RemoveAll(version => version.Deleter == writer.Value);
-            }
+            _ledger.Remove(writer.Value, out entries);
         }
 
         if (entries is null || entries.Count == 0)
@@ -606,7 +699,6 @@ public sealed class RecordSpaceVersionStore : VersionStore
     internal long ScrubRecovered(IReadOnlySet<TransactionSequence> aborted, CancellationToken cancellationToken = default)
     {
         var mutations = new Queue<(PageId Page, int Slot, ulong Owner, TransactionSequence Writer, TransactionSequence Deleter)>(mutationBatchSize);
-        var prunable = new List<PrunableVersion>();
         long changed = 0;
 
         void ApplyBatch()
@@ -666,7 +758,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
                     }
                     else if (deleter != TransactionSequence.None)
                     {
-                        prunable.Add(new PrunableVersion(deleter.Value, ownerId, _records.PackLocation(pageId, slot)));
+                        lock (_sync) { _prunable.Add(new PrunableVersion(deleter.Value, ownerId, _records.PackLocation(pageId, slot))); }
                     }
                 }
             }
@@ -676,11 +768,6 @@ public sealed class RecordSpaceVersionStore : VersionStore
         }
 
         if (mutations.Count != 0) { ApplyBatch(); }
-
-        lock (_sync)
-        {
-            _prunable.AddRange(prunable);
-        }
 
         return changed;
     }
@@ -875,8 +962,6 @@ public sealed class RecordSpaceVersionStore : VersionStore
             public DebugView(UndoScopes scopes) { _ = scopes; }
         }
     }
-
-    private readonly record struct PrunableVersion(ulong Deleter, ulong OwnerId, ulong Location);
 
     private sealed class DebugView
     {

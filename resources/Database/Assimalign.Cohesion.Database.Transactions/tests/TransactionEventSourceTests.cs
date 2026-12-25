@@ -67,6 +67,7 @@ public sealed class TransactionEventSourceTests
         // Assert
         manifest.ShouldNotBeNull();
         manifest.ShouldContain("Assimalign.Cohesion.Database.Transactions", Case.Sensitive);
+        manifest.ShouldContain("versionsWaiting", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - TransactionEventSource: Should report begin, commit and rollback once each, and return the transaction gauge")]
@@ -798,10 +799,61 @@ public sealed class TransactionEventSourceTests
         pass.EventId.ShouldBe(18);
         pass.Level.ShouldBe(EventLevel.Verbose);
         Declared(pass.Keywords).ShouldBe(TransactionEventSource.Keywords.Purge);
-        pass.PayloadNames.ShouldBe(["database", "versionsPurged", "durationMilliseconds"]);
-        pass.Payload!.Take(2).ShouldBe([name, purged]);
-        ((double)pass.Payload![2]!).ShouldBeGreaterThanOrEqualTo(0);
+        pass.PayloadNames.ShouldBe(["database", "versionsPurged", "versionsWaiting", "durationMilliseconds"]);
+        pass.Payload!.Take(3).ShouldBe([name, purged, 0L]);
+        ((double)pass.Payload![3]!).ShouldBeGreaterThanOrEqualTo(0);
         purged.ShouldBeGreaterThanOrEqualTo((long)completed.Payload![2]!);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - VersionPurgePass reports what each visit leaves waiting")]
+    public async Task VersionPurgePass_TwoVisits_ShouldReportRemainingBacklogEachTime()
+    {
+        // Arrange
+        string name = UniqueName();
+        using var storage = EventStorage.Create(name);
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records) { VersionVisitLimit = 2 };
+        await CommitTombstonesAsync(storage, coordinator, 3);
+        using var recorder = new TransactionEventRecorder(EventLevel.Verbose);
+
+        // Act
+        coordinator.RunVersionPurgePass(default);
+        coordinator.ContinueVersionPurge();
+
+        // Assert
+        var visits = recorder.For(name).Where(e => e.EventId == 18).ToArray();
+        visits.Length.ShouldBe(2);
+        visits[0].Payload!.Take(3).ShouldBe([name, 2L, 1L]);
+        visits[1].Payload!.Take(3).ShouldBe([name, 1L, 0L]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - VersionPurgePass counts what a visit removed before it failed")]
+    [InlineData(false, 66L)]
+    [InlineData(true, 65L)]
+    public async Task VersionPurgePass_SecondBracketFails_ShouldReportCommittedRemovals(bool continued, long waiting)
+    {
+        // Arrange
+        string name = UniqueName();
+        using var storage = EventStorage.Create(name);
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records) { VersionVisitLimit = 1 };
+        await CommitTombstonesAsync(storage, coordinator, 130);
+        if (continued) { coordinator.RunVersionPurgePass(default); }
+        coordinator.VersionVisitLimit = 130;
+        int brackets = 0;
+        coordinator.VersionStore.PruneBatchApplied = () =>
+        {
+            if (++brackets == 2) { throw new IOException("prune"); }
+        };
+        using var recorder = new TransactionEventRecorder(EventLevel.Verbose);
+
+        // Act
+        Should.Throw<IOException>(() => continued
+            ? coordinator.ContinueVersionPurge()
+            : coordinator.RunVersionPurgePass(default));
+
+        // Assert
+        recorder.ShouldHaveNoInstrumentationError();
+        var visit = recorder.For(name).Where(e => e.EventId == 18).ShouldHaveSingleItem();
+        visit.Payload!.Take(3).ShouldBe([name, 64L, waiting]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - TransactionEventSource: Should report an abort record the journal rejected, once")]
@@ -1203,6 +1255,25 @@ public sealed class TransactionEventSourceTests
             coordinator.VersionStore.RecordCreated(context.Sequence, pageId, slotIndex);
             return 0;
         });
+
+    /// <summary>
+    /// Commits a transaction that deleted <paramref name="count"/> records, so the purge pass can remove them.
+    /// </summary>
+    private static async Task CommitTombstonesAsync(EventStorage storage, TransactionCoordinator coordinator, int count)
+    {
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        await coordinator.ApplyStatementAsync(writer, bracket =>
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var location = storage.Insert(bracket, RecordVersionStamp.WithDeleter(new byte[64], writer.Sequence));
+                coordinator.VersionStore.RecordTombstoned(writer.Sequence, location.PageId, location.SlotIndex);
+            }
+
+            return 0;
+        });
+        await coordinator.CommitAsync(writer);
+    }
 
     /// <summary>Records the events and the counter names the Transactions event source writes.</summary>
     private sealed class TransactionEventRecorder : EventListener

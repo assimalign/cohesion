@@ -49,7 +49,8 @@ public sealed class SqlHashFittingAllocationTests
             // #1660 walks call arguments and binary operands directly. Both configurations
             // save 448, 448 and 496 bytes per statement on the three grouping queries.
             // #1880 defers the correlated projection closure, saving another 40 bytes apiece.
-            long[] originalBytes = [11152000, 10888000, 10472000, 5144000];
+            // #1543 saves the 24-byte closure at transaction end on each of 1,000 executions.
+            long[] originalBytes = [11128000, 10864000, 10448000, 5120000];
             long[] originalPeaks = [1440, 1384, 1384, 448];
             for (int index = 0; index < sql.Length; index++)
             {

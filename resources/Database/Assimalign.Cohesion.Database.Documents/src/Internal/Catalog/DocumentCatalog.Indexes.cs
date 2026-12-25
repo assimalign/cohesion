@@ -33,6 +33,12 @@ internal sealed partial class DocumentCatalog
     private BTreeIndexManager _indexes = null!;
     private PostingIndexManager _postings = null!;
     private HnswIndexManager _graphs = null!;
+
+    /// <summary>
+    /// Gets the index leaves that wait for the index-maintenance worker.
+    /// </summary>
+    internal BTreePruneQueue IndexPruning { get; }
+
     internal Action<ulong>? IndexBuildStarted { get; set; }
     internal Action<ulong, bool>? IndexBuildStopped { get; set; }
     internal Action<ulong, int>? IndexPagesReclaimed { get; set; }
@@ -751,6 +757,7 @@ internal sealed partial class DocumentCatalog
                 Storage = _storage,
                 TransactionSource = ResolveStatementBracket,
                 PruneBound = () => _coordinator.PruneBound,
+                PruneQueue = IndexPruning,
                 ExistingIndexes = registrations
             });
             _postings = PostingIndexManager.Create(_indexes, postings);

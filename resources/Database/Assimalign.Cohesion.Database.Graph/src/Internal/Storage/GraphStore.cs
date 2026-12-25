@@ -37,6 +37,8 @@ internal sealed partial class GraphStore
         _storage = storage;
         _coordinator = coordinator;
         _mutationGateFactory = CreateMutationGate;
+        IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound,
+            (owner, name) => _indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
         using var iterator = storage.GetUnitIterator(2);
         while (iterator.MoveNext())
         {

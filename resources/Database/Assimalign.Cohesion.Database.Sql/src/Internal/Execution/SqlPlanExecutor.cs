@@ -1595,6 +1595,7 @@ internal sealed partial class SqlPlanExecutor
             Storage = _storage,
             ExistingIndexes = [registration with { ObjectId = _indexManager.PageOwner(registration) }],
             TransactionSource = context => SqlDatabase.ResolveStatementBracket(coordinator, context),
+            PruneQueue = _indexManager.PruneQueue,
         });
         manager.TryGetIndex(_indexManager.PageOwner(registration), name, out var index);
         return index!;
@@ -2038,8 +2039,8 @@ internal sealed partial class SqlPlanExecutor
     /// Drops a secondary index under the table's Exclusive lock: the catalog
     /// removes the metadata and registration first (one durable self-commit —
     /// the authoritative drop), then the live tree leaves the manager's
-    /// directory; its pages await vacuum. The exclusive lock excludes writers
-    /// for the whole statement, so no maintenance can race the two steps.
+    /// directory. The reclamation worker frees its pages. The pruning queue
+    /// skips a retiring owner even before the live directory detaches it.
     /// </summary>
     private async Task<DatabaseResult> ExecuteDropIndexAsync(SqlDropIndexPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {

@@ -60,12 +60,13 @@ Deadline-dependent peers and busy test drivers use the linked Storage test helpe
 ## Dead-version maintenance (#1195, #1239)
 
 `BTreeIndexManager.PruneAsync(bound, token)` removes safe committed tombstones in batches of
-at most 64 leaf pages, preserving old snapshots and resuming after cancellation or its budget.
-The owning coordinator calls it under the apply gate. Unique inserts use the optional
-`BTreeIndexManagerOptions.PruneBound` provider to prune their key's history while reusing one
-descent and insertion position through splits. Read cursors stay read-only. Empty-leaf reclamation
-and merges remain deferred. Physical page rollback remains the
-approved #1393 design; [DESIGN.md](DESIGN.md) records the alternatives and measurements.
+at most 64 leaves. It resumes after cancellation or after exhausting its budget.
+The owning coordinator runs this sweep under the apply gate. A `BTreePruneQueue` shared by
+the database's trees also directs the index worker to leaves with many dead entries.
+Both paths unlink empty leaves and free empty ancestors. The root and last leaf stay.
+`BTreeIndexManagerOptions.PruneBound` lets a unique insert prune its key's history and a full
+leaf make room for an insert. Read cursors stay read-only. Physical page rollback follows
+the approved #1393 design. [DESIGN.md](DESIGN.md) records the alternatives and measurements.
 
 ## Bounded range counts (#1522)
 

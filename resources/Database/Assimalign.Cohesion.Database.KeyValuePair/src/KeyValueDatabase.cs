@@ -102,6 +102,10 @@ public sealed class KeyValueDatabase : DatabaseInstance
         _coordinator.DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay;
         _coordinator.OnUndoDeferred = engine.UndoDeferredSignal.Set;
 
+        IndexPruning = BTreePruneQueue.Create(storage, () => _coordinator.PruneBound,
+            (owner, index) => _indexManager!.TryGetIndex(owner, index, out var tree) ? tree : null);
+        IndexPruning.Filled = engine.IndexMaintenanceSignal.Set;
+
         // Attach the replayed primary tree before the scrub purges unproven
         // writers. The manager validates the tree format before recovery writes.
         try
@@ -111,6 +115,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
                 Storage = storage,
                 TransactionSource = ResolveStatementBracket,
                 PruneBound = () => _coordinator.PruneBound,
+                PruneQueue = IndexPruning,
                 LockManager = _coordinator.LockManager,
                 ExistingIndexes = _catalog.GetIndexRegistrations(),
             });
@@ -354,6 +359,11 @@ public sealed class KeyValueDatabase : DatabaseInstance
     /// file set), for the engine's background workers and tests.
     /// </summary>
     internal BTreeIndexManager IndexManager => _indexManager;
+
+    /// <summary>
+    /// Gets the index leaves that wait for the index-maintenance worker.
+    /// </summary>
+    internal BTreePruneQueue IndexPruning { get; }
 
     /// <summary>
     /// Gets the database's transaction coordinator (the MVCC composition sessions

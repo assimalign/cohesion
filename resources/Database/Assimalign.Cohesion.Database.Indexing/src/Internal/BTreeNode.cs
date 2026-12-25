@@ -203,6 +203,68 @@ internal readonly ref struct BTreeNode
         }
     }
 
+    /// <summary>
+    /// Gets the bytes no directory slot of an internal node references any more: what
+    /// <see cref="RemoveChildAt"/> leaves behind until the node is rebuilt.
+    /// </summary>
+    internal int OrphanedInternalBytes
+    {
+        get
+        {
+            int referenced = 0;
+            for (int index = 0; index < EntryCount; index++)
+            {
+                referenced += InternalEntryFootprint(index) - DirectorySlotSize;
+            }
+
+            return _body.Length - DataStart - referenced;
+        }
+    }
+
+    /// <summary>
+    /// Measures the leaf's dead entries: true when they fill a quarter of the page or the
+    /// leaf holds nothing else. <paramref name="newest"/> is the newest deleter among them.
+    /// </summary>
+    internal bool IsMostlyDead(out ulong newest)
+    {
+        newest = 0;
+        int dead = 0;
+        int bytes = 0;
+        int count = EntryCount;
+        for (int index = 0; index < count; index++)
+        {
+            int offset = GetEntryOffset(index);
+            int field = GetLengthField(offset);
+            int end = offset + 2 + (field & keyLengthMask) + 24;
+            ulong deleter = BinaryPrimitives.ReadUInt64LittleEndian(_body[(end - 8)..]);
+            if (deleter == 0) { continue; }
+            if (deleter > newest) { newest = deleter; }
+            dead++;
+            bytes += end - offset + DirectorySlotSize;
+            if ((field & payloadFlag) != 0) { bytes += 2 + BinaryPrimitives.ReadUInt16LittleEndian(_body[end..]); }
+        }
+
+        return dead == count || bytes >= (_body.Length - directoryOffset) / 4;
+    }
+
+    /// <summary>
+    /// Gets the bytes the entries deleted below <paramref name="bound"/> occupy, directory
+    /// slots included.
+    /// </summary>
+    internal int GetPrunableBytes(ulong bound)
+    {
+        int bytes = 0;
+        int count = EntryCount;
+        for (int index = 0; index < count; index++)
+        {
+            ulong deleter = GetDeleter(index);
+            if (deleter == 0 || deleter >= bound) { continue; }
+            bytes += LeafEntrySize(GetKey(index).Length, GetPayload(index).Length) + DirectorySlotSize;
+        }
+
+        return bytes;
+    }
+
     private ushort GetEntryOffset(int index)
     {
         BTreeIndex.EntryAccessed?.Invoke();
@@ -495,11 +557,9 @@ internal readonly ref struct BTreeNode
     }
 
     /// <summary>
-    /// Removes a leaf entry from the sorted directory. The entry's data bytes stay
-    /// orphaned in the body until the node is rebuilt (a split, or the compaction an
-    /// insert performs when only the orphaned bytes stand between it and a split) or
-    /// vacuumed. Undo, pruning and different-length payload replacement use this
-    /// bounded directory edit instead of rewriting the node per removed entry.
+    /// Removes one directory slot. The entry bytes stay in the body until a split
+    /// or an insert repacks the node. Leaf edits and removal of a child use the
+    /// same directory layout.
     /// The directory slot the shift vacates is cleared: it joins the free gap between the
     /// directory and the entry data, which a full page image of the node elides only
     /// while it is zero (Storage DESIGN.md, "Page records").
@@ -512,6 +572,22 @@ internal readonly ref struct BTreeNode
         _body.Slice(start + DirectorySlotSize, DirectorySlotSize * (count - index - 1)).CopyTo(_body[start..]);
         _body.Slice(directoryOffset + DirectorySlotSize * (count - 1), DirectorySlotSize).Clear();
         EntryCount = (ushort)(count - 1);
+    }
+
+    /// <summary>
+    /// Removes the child in <paramref name="slot"/> of an internal node together with the
+    /// separator to its left, so its range falls to the child before it. The leftmost child
+    /// has none: the first separator's child takes its place, and that separator goes.
+    /// </summary>
+    internal void RemoveChildAt(int slot)
+    {
+        if (slot < 0)
+        {
+            LeftmostChild = GetChild(0);
+            slot = 0;
+        }
+
+        RemoveLeafEntry(slot);
     }
 
     private sealed class DebugView

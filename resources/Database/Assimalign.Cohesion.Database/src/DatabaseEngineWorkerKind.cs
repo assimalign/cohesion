@@ -35,8 +35,8 @@ public enum DatabaseEngineWorkerKind : byte
     VersionPurge,
 
     /// <summary>
-    /// Index maintenance: tombstone vacuum and page merges, throttled below
-    /// foreground writes.
+    /// Prunes queued B+Tree leaves and frees empty pages. Failure costs space
+    /// and leaves the database online.
     /// </summary>
     IndexMaintenance,
 

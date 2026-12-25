@@ -57,6 +57,8 @@ using Assimalign.Cohesion.Database.Transactions.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Transactions.TransactionCoordinator.DebugView))]
 public sealed class TransactionCoordinator : IAsyncDisposable
 {
+    private const int versionsPerVisit = 65_536;
+
     private readonly Storage _storage;
     private readonly StorageJournal _journal;
     private readonly TransactionRecordSpace _records;
@@ -1156,10 +1158,11 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// after every deferred writer was attempted and the rest of the pass ran, so a
     /// writer whose undo keeps failing does not stop the reclamation of committed
     /// tombstones below it; the writer waits for the next pass. A writer queued by a
-    /// direct <see cref="VersionStore.PurgeWriterAsync"/> caller is retried the same way,
-    /// and the prune reclaims every tombstone it can read before it throws for one whose
-    /// version page it cannot read (a failed checksum or an I/O error, #1342), which keeps
-    /// that tombstone for the next pass.
+    /// direct <see cref="VersionStore.PurgeWriterAsync"/> caller is retried the same way.
+    /// The first visit considers up to 65,536 eligible versions. While
+    /// <see cref="HasVersionPurgeWork"/> is true, call <see cref="ContinueVersionPurge"/>
+    /// to finish the round. A failed read leaves the tombstone for the next round.
+    /// The last visit reports the first read failure (#1342).
     /// </remarks>
     /// <exception cref="StorageTransactionException">Called inside this coordinator's statement apply.</exception>
     public long RunVersionPurgePass(CancellationToken cancellationToken)
@@ -1208,16 +1211,13 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
 
         var bound = GetSafePruneBound();
-        try
-        {
-            total += _versionStore.PruneAsync(bound, cancellationToken).AsTask().GetAwaiter().GetResult();
-        }
-        catch (Exception exception) when (exception is not (ObjectDisposedException or OperationCanceledException or OutOfMemoryException)
-            && !cancellationToken.IsCancellationRequested)
-        {
-            // A damaged record page must not prevent independent index reclamation.
-            deferredFailure ??= ExceptionDispatchInfo.Capture(exception);
-        }
+        _versionStore.StartPruneRound();
+        var round = _versionStore.PruneRoundAsync(bound, VersionVisitLimit, cancellationToken);
+        var visit = round.IsCompletedSuccessfully ? round.Result : round.AsTask().GetAwaiter().GetResult();
+        total += visit.Pruned;
+
+        // A damaged record page must not prevent independent index reclamation.
+        deferredFailure ??= visit.Failure;
 
         if (_indexPruner is not null)
         {
@@ -1247,11 +1247,42 @@ public sealed class TransactionCoordinator : IAsyncDisposable
 
         if (timed)
         {
-            TransactionEventSource.Log.VersionPurgePass(_storage, total, started);
+            TransactionEventSource.Log.VersionPurgePass(_storage, total, _versionStore.PrunableCount, started);
         }
 
         deferredFailure?.Throw();
         return total;
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the last <see cref="RunVersionPurgePass"/> left old versions
+    /// for <see cref="ContinueVersionPurge"/>.
+    /// </summary>
+    public bool HasVersionPurgeWork => _versionStore.HasPruneWork;
+
+    internal int VersionVisitLimit { get; set; } = versionsPerVisit;
+
+    /// <summary>
+    /// Goes on with the old versions the last <see cref="RunVersionPurgePass"/> left.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels between two holds of the apply gate.</param>
+    /// <returns>The number of versions reclaimed.</returns>
+    /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+    /// <exception cref="StorageTransactionException">Called inside this coordinator's statement apply or a page is busy.</exception>
+    public long ContinueVersionPurge(CancellationToken cancellationToken = default)
+    {
+        ThrowIfInsideApply();
+        bool timed = TransactionEventSource.Log.IsEnabled(EventLevel.Verbose, TransactionEventSource.Keywords.Purge);
+        long started = timed ? Stopwatch.GetTimestamp() : 0;
+        var round = _versionStore.PruneRoundAsync(GetSafePruneBound(), VersionVisitLimit, cancellationToken);
+        var visit = round.IsCompletedSuccessfully ? round.Result : round.AsTask().GetAwaiter().GetResult();
+        if (timed)
+        {
+            TransactionEventSource.Log.VersionPurgePass(_storage, visit.Pruned, _versionStore.PrunableCount, started);
+        }
+
+        visit.Failure?.Throw();
+        return visit.Pruned;
     }
 
     /// <summary>Gets a conservative exclusive bound below which committed tombstones are no longer visible to any live or future snapshot.</summary>

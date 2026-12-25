@@ -79,7 +79,7 @@ configures the sealed `GraphDatabaseEngineBuilder`: its `Options` (copied at bui
 it declares with `AddDatabase`, a
 server from options (`AddServer(options => ...)`), and deferred worker and server factories typed
 over `GraphDatabaseEngine`. The built engine owns their products. Creating the engine starts its
-four built-in maintenance workers; application Start starts the nested servers.
+five built-in maintenance workers. Application Start starts the nested servers.
 
 The engine, database, session, transaction, server and builder are sealed types; the first
 five are leaves of the area root's bases (`DatabaseEngine`, `DatabaseInstance`,
@@ -261,10 +261,10 @@ Deadline-dependent peers and busy test drivers use the linked Storage test helpe
 
 ## Index history reclamation (#1195)
 
-The shared coordinator's purge pass reclaims safe dead B-tree entries in bounded batches;
-unique inserts also prune their key's history while reusing a single descent. Old snapshot
-views remain valid. Empty-leaf reclamation remains deferred, with no format, wire or language
-change. The callback follows the current manager after catalog/store reattachment.
+The version purge worker sweeps indexes in bounded batches. A separate worker visits leaves
+that deletes fill with dead entries. Both respect old snapshots and return empty leaves and
+empty ancestors to Storage. The root and the last leaf stay. A full leaf can make room for
+an insert by removing safe entries. Unique inserts also prune the history of their key.
 
 ## Cached record integrity
 

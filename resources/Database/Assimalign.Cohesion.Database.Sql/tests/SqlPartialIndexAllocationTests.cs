@@ -8,6 +8,7 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -27,6 +28,7 @@ public sealed class SqlPartialIndexAllocationTests
         const int rows = 512;
         await using var engine = SqlDatabaseEngine.Create("partial-bulk-allocation", new() { TempDirectory = SqlAllocationTemp.Directory });
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        using var hold = new SqlIndexMaintenanceHold(engine);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string table in new[] { "plain", "parts" })
         {

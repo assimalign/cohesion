@@ -61,8 +61,8 @@ public sealed class BTreePruneTests
         Count(harness).ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Prune: a pass resumes after its page budget without reclaiming empty leaves (#1195)")]
-    public async Task PruneAsync_MoreLeavesThanBudget_ShouldResumeAndKeepTreeShape()
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Prune: a pass resumes after its page budget and frees empty leaves (#1195)")]
+    public async Task PruneAsync_MoreLeavesThanBudget_ShouldResumeAndKeepLastLeaf()
     {
         // Arrange
         await using var harness = new IndexTestHarness();
@@ -82,7 +82,8 @@ public sealed class BTreePruneTests
         (first + second).ShouldBe(20_000);
         var after = BTreeShape.Read(harness.Storage, root);
         after.LeafCounts.Sum().ShouldBe(0);
-        after.LeafCounts.Count.ShouldBe(before.LeafCounts.Count);
+        after.LeafCounts.Count.ShouldBe(1);
+        after.PageCount.ShouldBe(after.Height);
         after.Height.ShouldBe(before.Height);
         (await harness.IndexManager.PruneAsync(bound)).ShouldBe(0);
     }

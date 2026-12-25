@@ -132,16 +132,27 @@ Blob failures do not certify completion: a transfer can leave unread frames even
 when its error code is `ExecutionFailure`. Wire codes and messages reach callers
 unchanged, independently of the health decision.
 
+Between exchanges the server can end a session after an idle timeout or a graceful stop.
+The pool checks each idle connection it takes off the stack. A closed transport, a canceled
+`ConnectionClosed` token, pending input, EOF or a failed input check means the session has ended.
+The pool closes it and tries the next idle connection or dials. The check sends nothing.
+Rent-time pings remain future work.
+
+A caller holding a lease can still read the server's reason once, even on a closed transport.
+Materialized and streaming requests make the same check before writing. The lease admits one
+operation at a time and releases its lock before I/O. The check leaves both input positions
+unchanged so the frame reader can consume the terminal response. The connector then closes on
+return. Unexpected or malformed frames give `ProtocolViolation`. EOF alone gives `Internal`.
+
 Handshake rejections preserve their wire code in `DatabaseClientException`.
-Idle and graceful-stop terminal errors remain discoverable at next use, including when
-the transport is already closed. Under the lease's single-operation admission, the connector
-checks for buffered input or a closed transport before writing a model request.
-It consumes the terminal response once and discards the connector. Physical IsOpen remains
-false for a closed transport; logical admission permits only this final error read. Streaming
-startup uses the same operation gate and preflight. No I/O runs under the lease lock, and a
-buffer peek preserves consumed and examined positions for the frame reader. Unexpected or
-malformed terminal frames are ProtocolViolation; clean EOF keeps Internal. Rent-time pings
-remain future work.
+A server can send a rejection and close while the client writes a handshake or request frame.
+After a failed write the connector skips partial results to find the terminal `Error` and any
+preceding `Diagnostics`. The whole read has a five-second deadline. Caller cancellation ends it
+sooner. The caller gets the server's code, message and diagnostics in `DatabaseClientException`.
+Without a reason the caller gets `Internal` with the write failure inside. A failure of the
+exchange's own work, such as an `IOException` of an upload's source stream, starts no such read:
+the server is still waiting for the rest of the request. `ConnectionOpenFailed` or
+`ConnectionBroken` reports the resulting code. A transport failure emits no `ExchangeFailed`.
 
 A failed dial is a `DatabaseClientException` too (owner decision 39 of 2026-10-07).
 The internal `DatabaseConnector.OpenAsync` dials through the connection factory and
@@ -171,14 +182,13 @@ pool. The model clients
 translate this exception as they translate a handshake rejection: SQL and Key-Value map
 the code to their `ConnectionFailure` kind, and Graph and Blob keep the code.
 
-A transport that breaks after the dial, during the handshake, reports `Internal`, with
-the transport's exception inside when there is one: a peer that closes the connection
-gives "The server closed the connection during the startup handshake before sending the expected response.",
-and one that resets it gives the
-transport's error. The TCP transport completes the connection's input with the raw
+A transport break during the handshake without a rejection gives `Internal`, with the transport
+exception inside when there is one. A clean EOF while awaiting a frame gives "The server closed
+the connection during the startup handshake before sending the expected response." A reset gives
+the transport's error. The TCP transport completes the connection's input with the raw
 `SocketException` of a reset, and a `SocketException` is not an `IOException`, so the
 handshake and the exchanges translate `IOException`, `SocketException`,
-`ConnectionAbortedException` and `ConnectionResetException` alike; no transport
+`ConnectionAbortedException` and `ConnectionResetException` alike. No transport
 exception leaves `RentAsync` or `ExecuteAsync` raw. Whether a handshake-phase break
 should report `ConnectionFailure` remains an owner question.
 

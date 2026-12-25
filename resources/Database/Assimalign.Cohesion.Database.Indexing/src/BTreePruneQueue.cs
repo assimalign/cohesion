@@ -1,0 +1,231 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Diagnostics.Tracing;
+using System.Threading;
+
+using Assimalign.Cohesion.Database.Indexing.Internal;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
+
+using Separator = Assimalign.Cohesion.Database.Indexing.Internal.BTreeEntryOrder.Separator;
+
+namespace Assimalign.Cohesion.Database.Indexing;
+
+/// <summary>
+/// The leaves of one database's B+Trees that deletes filled with dead entries, so an engine's
+/// index-maintenance worker prunes those leaves instead of walking every tree.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A leaf waits under the owner and name of its index and the position of one of its entries.
+/// Each visit looks the tree up and descends to that position from the root, under the apply
+/// gate, so neither a dropped index nor a page that was freed and used again does any harm.
+/// </para>
+/// <para>
+/// The queue lives in memory and holds at most 4,096 leaves. What it does not hold is found by
+/// the bounded sweep of <see cref="BTreeIndexManager.PruneAsync"/>, and a visit looks at the leaf
+/// to its right, so one leaf leads to the rest of a dead range.
+/// </para>
+/// </remarks>
+[DebuggerDisplay("{Count} leaves waiting")]
+[DebuggerTypeProxy(typeof(DebugView))]
+public sealed class BTreePruneQueue
+{
+    private const int capacity = 4096;
+    private const int leavesPerHold = 16;
+    private const int holdsPerRun = 16;
+    private const long pendingCommitByteLimit = 16 * 1024 * 1024;
+
+    private readonly Storage.Storage _storage;
+    private readonly Func<TransactionSequence> _pruneBound;
+    private readonly Func<ulong, string, BTreeIndex?> _findTree;
+    private readonly object _sync = new();
+    private readonly Queue<Entry> _entries = new();
+    private readonly HashSet<long> _leaves = new();
+
+    /// <summary>
+    /// Creates the queue of one database.
+    /// </summary>
+    /// <param name="storage">The storage whose pages hold the trees.</param>
+    /// <param name="pruneBound">The safe horizon below which no snapshot sees a deleted entry.</param>
+    /// <param name="findTree">Finds a live index by its owner and name; null when it was dropped.</param>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    public static BTreePruneQueue Create(Storage.Storage storage, Func<TransactionSequence> pruneBound,
+        Func<ulong, string, BTreeIndex?> findTree)
+    {
+        ArgumentNullException.ThrowIfNull(storage);
+        ArgumentNullException.ThrowIfNull(pruneBound);
+        ArgumentNullException.ThrowIfNull(findTree);
+
+        return new BTreePruneQueue(storage, pruneBound, findTree);
+    }
+
+    private BTreePruneQueue(Storage.Storage storage, Func<TransactionSequence> pruneBound,
+        Func<ulong, string, BTreeIndex?> findTree)
+    {
+        _storage = storage;
+        _pruneBound = pruneBound;
+        _findTree = findTree;
+    }
+
+    /// <summary>
+    /// Gets or sets what runs when a leaf enters the empty queue. It is called with the leaf's
+    /// tree latched, so it may set a signal and nothing else.
+    /// </summary>
+    public Action? Filled { get; set; }
+
+    /// <summary>
+    /// Gets a value indicating whether a waiting leaf can be pruned now.
+    /// </summary>
+    public bool HasWork
+    {
+        get
+        {
+            if (Count == 0) { return false; }
+
+            // Writers need not commit in sequence order. An older range behind a
+            // pinned leaf can be ready. Never ask the coordinator under the queue lock.
+            ulong bound = _pruneBound().Value;
+            lock (_sync)
+            {
+                foreach (var entry in _entries)
+                {
+                    if (entry.Newest < bound) { return true; }
+                }
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the number of leaves that wait, including those a snapshot still reads.
+    /// </summary>
+    public int Count
+    {
+        get { lock (_sync) { return _entries.Count; } }
+    }
+
+    internal bool Contains(long leafId)
+    {
+        lock (_sync) { return _leaves.Contains(leafId); }
+    }
+
+    internal void Add(ulong ownerId, string name, long leafId, Separator position, ulong newest, bool notify = true)
+    {
+        lock (_sync)
+        {
+            if (_entries.Count == capacity || !_leaves.Add(leafId)) { return; }
+            _entries.Enqueue(new Entry(ownerId, name, leafId, position, newest));
+            if (_entries.Count > 1) { return; }
+        }
+
+        if (notify) { Filled?.Invoke(); }
+    }
+
+    /// <summary>
+    /// Prunes waiting leaves in short holds of the apply gate, and gives the pages of emptied
+    /// leaves back. Stops early when a checkpoint wants the gate or another writer holds a page.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels between leaves.</param>
+    /// <returns>The number of leaves visited.</returns>
+    /// <remarks>
+    /// Commits do not wait for the disk. A crash can lose the last ones, and the leaves then
+    /// hold their dead entries again. A leaf whose visit fails leaves the queue.
+    /// </remarks>
+    /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+    /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
+    public int Run(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // Timed only while a listener takes the event (event-source.md, rule 9).
+        bool timed = IndexEventSource.Log.IsEnabled(EventLevel.Verbose, IndexEventSource.Keywords.Pruning);
+        long started = timed ? Stopwatch.GetTimestamp() : 0;
+        int visited = 0;
+        long removed = 0;
+        int freed = 0;
+        bool busy = false;
+        try
+        {
+            for (int hold = 0; hold < holdsPerRun && !busy && HasWork; hold++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using (TransactionCheckpointInterlock.ForStorage(_storage).Enter("IndexPrune", 0, cancellationToken, waitForAdmission: false))
+                {
+                    var bound = _pruneBound();
+                    for (int leaf = 0; leaf < leavesPerHold && !busy; leaf++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (!TryTake(bound.Value, out var entry)) { break; }
+                        if (_findTree(entry.OwnerId, entry.Name) is not { } tree) { continue; }
+                        try
+                        {
+                            var (entries, pages) = tree.PruneQueued(entry.Position, bound, cancellationToken);
+                            visited++;
+                            removed += entries;
+                            freed += pages;
+                        }
+                        catch (StorageTransactionException exception) when (exception.Code != StorageTransactionErrorCode.ForeignStorage)
+                        {
+                            // Another bracket holds one of the pages, so the leaf waits for another
+                            // turn. It is no news for the worker: calling Filled would spin it.
+                            Return(entry);
+                            busy = true;
+                        }
+                    }
+                }
+
+                _storage.ConfirmPendingCommits(pendingCommitByteLimit);
+            }
+        }
+        catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // A checkpoint wants the gate. The leaves keep their places.
+        }
+
+        if (timed && visited != 0) { IndexEventSource.Log.LeavesPruned(_storage, visited, removed, freed, Count, started); }
+        return visited;
+    }
+
+    private bool TryTake(ulong bound, out Entry entry)
+    {
+        lock (_sync)
+        {
+            int left = _entries.Count;
+            while (left-- > 0)
+            {
+                entry = _entries.Dequeue();
+                if (entry.Newest < bound)
+                {
+                    _leaves.Remove(entry.LeafId);
+                    return true;
+                }
+                _entries.Enqueue(entry);
+            }
+            entry = default;
+            return false;
+        }
+    }
+
+    private void Return(Entry entry)
+    {
+        lock (_sync)
+        {
+            if (_entries.Count < capacity && _leaves.Add(entry.LeafId)) { _entries.Enqueue(entry); }
+        }
+    }
+
+    private readonly record struct Entry(ulong OwnerId, string Name, long LeafId, Separator Position, ulong Newest);
+
+    private sealed class DebugView
+    {
+        private readonly BTreePruneQueue _queue;
+
+        public DebugView(BTreePruneQueue queue)
+        {
+            _queue = queue;
+        }
+
+        public int Count => _queue.Count;
+    }
+}
