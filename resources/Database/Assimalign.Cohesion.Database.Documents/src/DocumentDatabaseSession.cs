@@ -452,7 +452,7 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
                 cancellationToken.ThrowIfCancellationRequested();
                 new DocumentExpressionEvaluator(null, parameters, cancellationToken, operation: operation).ValidateInputs(explain.Statement);
                 var plan = new DocumentPlanner(_database.Catalog, operation.Context.Snapshot, parameters, cancellationToken,
-                    estimateSinglePath: true, functions: _database.Engine.Functions).Plan((OqlExpression)explain.Statement, explain.Text, operation);
+                    estimateSinglePath: true, functions: _database.Engine.Functions, inLists: operation.InLists).Plan((OqlExpression)explain.Statement, explain.Text, operation);
                 return ValueTask.FromResult<DatabaseResult>(DocumentPlanner.Describe(plan, request.Statement.Diagnostics));
             }
             new DocumentExpressionEvaluator(null, parameters, cancellationToken, operation: operation).ValidateInputs(request.Statement.OqlExpression);

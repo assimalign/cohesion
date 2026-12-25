@@ -59,8 +59,8 @@ AffectedCount. DELETE returns pre-images; the other writes return stored post-im
 completion carries both counts without negotiation; projection/serialization/budget failures
 roll back writes before any result rows arrive. UPDATE accepts
 SET and UNSET paths and reports the matched count, with a new version for every match. DELETE
-retains the collection and index definitions; EXPLAIN UPDATE/DELETE includes the chosen scan or
-index seek. UPSERT inserts or wholly replaces using INSERT's KEY/VALUE grammar and reports
+retains the collection and index definitions; EXPLAIN UPDATE/DELETE includes the chosen
+access. UPSERT inserts or wholly replaces using INSERT's KEY/VALUE grammar and reports
 written-document count; EXPLAIN UPSERT describes its VALUES or SELECT source. A path-rule failure preserves its diagnostic and leaves the connection reusable.
 
 `DocumentClientException.Code` describes the wire failure; its locally declared `Diagnostics`

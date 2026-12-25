@@ -19,7 +19,8 @@ internal static partial class DocumentPlanExecutor
     private static async ValueTask<DatabaseResult> ExecuteUpdateAsync(DocumentDatabase database, DocumentOperation operation,
         DocumentUpdatePlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken, DocumentNestedExecutionContext? nested = null)
     {
-        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasSpatialShapes && plan.Access is not DocumentSpatialRangePath ? null : operation, nested: nested);
+        if (plan.Access is DocumentDeferredPath deferred) { plan = await nested!.ChooseAccessAsync(plan, deferred, cancellationToken).ConfigureAwait(false); }
+        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasPreparedInputs && plan.Access is not DocumentSpatialRangePath ? null : operation, nested: nested);
         var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested, evaluator).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
@@ -75,7 +76,8 @@ internal static partial class DocumentPlanExecutor
     private static async ValueTask<DatabaseResult> ExecuteDeleteAsync(DocumentDatabase database, DocumentOperation operation,
         DocumentDeletePlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken, DocumentNestedExecutionContext? nested = null)
     {
-        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasSpatialShapes && plan.Access is not DocumentSpatialRangePath ? null : operation, nested: nested);
+        if (plan.Access is DocumentDeferredPath deferred) { plan = await nested!.ChooseAccessAsync(plan, deferred, cancellationToken).ConfigureAwait(false); }
+        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasPreparedInputs && plan.Access is not DocumentSpatialRangePath ? null : operation, nested: nested);
         var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested, evaluator).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
@@ -154,7 +156,7 @@ internal static partial class DocumentPlanExecutor
         }
         else
         {
-            var evaluator = new DocumentExpressionEvaluator(null, parameters, cancellationToken, writeVerb: verb, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasSpatialShapes ? null : operation, nested: nested);
+            var evaluator = new DocumentExpressionEvaluator(null, parameters, cancellationToken, writeVerb: verb, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasPreparedInputs ? null : operation, nested: nested);
             foreach (var pair in values)
             {
                 cancellationToken.ThrowIfCancellationRequested();

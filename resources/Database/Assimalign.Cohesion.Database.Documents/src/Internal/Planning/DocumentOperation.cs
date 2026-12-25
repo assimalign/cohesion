@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Transactions;
 
+using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
@@ -47,7 +49,10 @@ internal sealed class DocumentOperation
 
     internal DocumentDatabaseSession Session => _session;
 
-    internal bool HasSpatialShapes => _statementMemory?.SpatialShapes is not null;
+    // Evaluators that read prepared inputs need the statement that owns them.
+    internal bool HasPreparedInputs => _statementMemory is { SpatialShapes: not null } or { InLists: not null };
+
+    internal IReadOnlyDictionary<OqlInExpression, DocumentInList?>? InLists => _statementMemory?.InLists;
 
     // Forward the unused statement grant to index maintenance without
     // allocating an evaluator or exposing engine types to the catalog.

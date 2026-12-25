@@ -1143,9 +1143,9 @@ number such as 1 selects every document, while NULL and MISSING select none. Wit
 all documents are deleted and the collection and its index definitions remain.
 
 The public OqlDeleteExpression retains Collection, Alias, Predicate and source spans. The
-engine chooses the existing scan or index seek, reapplies the full predicate to the statement
-snapshot, then deletes the collected identities atomically. META predicates remain residual
-filters with no key lookup in T1. USE KEYS and DELETE LIMIT remain CK00001 at
+engine chooses the access as for SELECT, reapplies the full predicate to the statement
+snapshot, then deletes the collected identities atomically. An equality or an IN on META().id
+names the documents to read. USE KEYS and DELETE LIMIT remain CK00001 at
 their clause token; DELETE's parser refuses LIMIT and OFFSET independently of SELECT's paging support.
 System collections are read-only; Schema-owned stored collections permit content deletion.
 Commands report the deleted-document count, including zero, through the existing completion
@@ -1195,8 +1195,9 @@ existing parser, evaluator and OqlObjectExpression node, retaining these constru
 META is a declared function with its own OqlMetaExpression. It exposes id and the engine's
 monotonic version for stored rows, even when their content has absent members. An optional
 argument must be the source alias. Bare META, other members and virtual system sources fail
-planning. The name meta remains usable as a property or an implicit FROM alias. Metadata
-predicates remain residual filters; a content index on id cannot become a metadata lookup.
+planning. The name meta remains usable as a property or an implicit FROM alias. An equality or an
+IN on META().id lets the engine read the named documents. Other metadata predicates remain
+residual filters, and a content index on a property named id never serves META().id.
 The engine design records atomicity, serialization and duplicate/conflict behavior.
 
 ## Index DDL (#1135)

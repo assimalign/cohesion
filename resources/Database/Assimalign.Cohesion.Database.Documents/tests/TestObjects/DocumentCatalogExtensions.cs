@@ -40,7 +40,7 @@ internal static class DocumentCatalogExtensions
         internal ValueTask<IReadOnlyList<DocumentCatalogEntry>> SearchIndexAsync(Guid collectionId, string indexName,
             object? lower, bool includeLower, object? upper, bool includeUpper, TransactionSnapshot snapshot,
             CancellationToken cancellationToken = default)
-            => catalog.SearchIndexAsync(collectionId, indexName, [], lower, includeLower, upper, includeUpper,
+            => catalog.SearchIndexAsync(collectionId, indexName, [], null, lower, includeLower, upper, includeUpper,
                 snapshot, cancellationToken);
     }
 }

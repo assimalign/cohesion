@@ -80,10 +80,10 @@ public sealed class DocumentDeleteTests
         (await IdsAsync(session)).ShouldContain("object");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - DELETE: META identity remains a residual scan with literals or parameters")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - DELETE: META identity reads only the named document with literals or parameters")]
     [InlineData("'b'")]
     [InlineData("$id")]
-    public async Task Execute_MetaPredicate_ShouldScanAndDeleteOnlyExternalIdentityAsync(string key)
+    public async Task Execute_MetaPredicate_ShouldReadAndDeleteOnlyExternalIdentityAsync(string key)
     {
         // Arrange
         await using var engine = DocumentDatabaseEngine.Create("delete", new());
@@ -96,7 +96,7 @@ public sealed class DocumentDeleteTests
 
         // Act / Assert
         (await DocumentPlanTestHelper.PlanAsync(database, statement, parameters)).ShouldBeOfType<DocumentDeletePlan>()
-            .Access.ShouldBeOfType<DocumentScanPath>();
+            .Access.ShouldBeOfType<DocumentIdentityPath>().Ids.ShouldBe(["b"]);
         (await session.ExecuteAsync(statement, parameters, CancellationToken.None)).AffectedCount.ShouldBe(1);
         (await IdsAsync(session)).ShouldBe(["a", "c", "d", "object"]);
     }

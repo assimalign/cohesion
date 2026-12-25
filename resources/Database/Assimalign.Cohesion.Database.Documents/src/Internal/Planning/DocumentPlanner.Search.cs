@@ -67,7 +67,7 @@ internal sealed partial class DocumentPlanner
             DocumentPlan stored => stored with
             {
                 Access = access,
-                Logical = stored.Access is DocumentOrderingPath { Consumed: not null }
+                Logical = (stored.Access is DocumentDeferredPath deferred ? deferred.Input : stored.Access) is DocumentOrderingPath { Consumed: not null }
                     ? stored.Logical with { CanStopEarly = false } : stored.Logical,
             },
             DocumentUpdatePlan update => update with { Access = access },

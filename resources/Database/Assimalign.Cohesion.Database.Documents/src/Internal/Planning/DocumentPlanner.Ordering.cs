@@ -1,12 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 
 using Assimalign.Cohesion.Database.Documents.Language;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed partial class DocumentPlanner
 {
+    // More documents than this are never sorted in place of an index that supplies the order.
+    private const int sortedDocuments = 512;
+
     private DocumentAccessPath AnalyzeOrdering(DocumentLogicalPlan logical, DocumentAccessPath input,
         IReadOnlyList<DocumentIndexMetadata> indexes, List<(DocumentIndexPath Path, int Prefix, bool Range)> accessCandidates,
         IReadOnlySet<string>? nonSourceNames)
@@ -27,6 +33,8 @@ internal sealed partial class DocumentPlanner
                 path = accessCandidates[j].Path;
                 break;
             }
+            // The values of a list are separate runs of the index. An ordered read keeps the equalities before them.
+            if (path?.List is { } list) { path = new DocumentIndexPath(index, null, null, path.EqualityPrefix!.Take(list.Position).ToArray()); }
             var eligibility = OrderEligibility(logical, index, path, nonSourceNames);
             if (!eligibility.Eligible && candidates is null) { continue; }
             var candidate = new DocumentOrderedIndexCandidate(path ?? new DocumentIndexPath(index, null, null), eligibility);
@@ -37,9 +45,38 @@ internal sealed partial class DocumentPlanner
                 input is DocumentIndexPath selected && selected.Index.ObjectId == index.ObjectId))
             { consumed = candidate; }
         }
+        if (consumed is not null && KeepsDriver(logical, input, consumed.Path)) { consumed = null; }
         return candidates is not null ? new DocumentOrderingPath(input, candidates.AsReadOnly(), consumed) :
             consumed is null ? input : new DocumentOrderingPath(input, [consumed], consumed);
     }
+
+    // An index that only supplies the order is read until the page is full, on average
+    // total / documents entries for each row. A few known documents are read and sorted instead
+    // when that costs less. A range of the ordered key does not change the average, so total leaves it out.
+    private bool KeepsDriver(DocumentLogicalPlan logical, DocumentAccessPath input, DocumentIndexPath ordered)
+    {
+        if (input is DocumentIndexPath driver)
+        {
+            // The same seek supplies the order as well.
+            if (driver.List is null && driver.Index.ObjectId == ordered.Index.ObjectId) { return false; }
+            input = Estimated(driver);
+        }
+        if (Expected(input) is not { } documents || documents > sortedDocuments) { return false; }
+        if (!StopsEarly(logical) || logical.Limit is not { } limit) { return true; }
+        long total = _catalog.DocumentCount;
+        if (ordered.EqualityPrefix is { Count: > 0 } equalities)
+        {
+            var between = ordered is { Lower: null, Upper: null } ? ordered : new DocumentIndexPath(ordered.Index, null, null, equalities);
+            total = Expected(Estimated(between)) ?? total;
+        }
+        return (double)documents * documents <= ((double)logical.Offset + limit) * total;
+    }
+
+    // Type inference observes every match before paging. Only fixed result
+    // types can stop content reads without changing the result header.
+    private static bool StopsEarly(DocumentLogicalPlan logical) => logical.Projections.All(projection =>
+        projection.Type != DatabaseType.Null || projection.Expression is
+            OqlLiteralExpression { Value: null or JsonElement { ValueKind: JsonValueKind.Null } } or OqlMissingExpression);
 
     private DocumentOrderEligibility OrderEligibility(DocumentLogicalPlan logical, DocumentIndexMetadata index, DocumentIndexPath? path,
         IReadOnlySet<string>? nonSourceNames)
@@ -121,10 +158,9 @@ internal sealed partial class DocumentPlanner
             var segment = path.Segments[i];
             if (segment.Name is { } field)
             {
-                // Preserve canonical bracket quoting and the persisted legacy spelling.
                 // Ordinary dotted paths compare directly without rebuilding strings.
                 if (!CanUseDottedSegment(field))
-                { return IndexPath(path, alias) == name || LegacyIndexPath(path, alias) == name; }
+                { return IndexPath(path, alias) == name; }
                 if (i > start)
                 {
                     if (remaining.IsEmpty || remaining[0] != '.') { return false; }

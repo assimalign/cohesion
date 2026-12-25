@@ -794,6 +794,8 @@ CASE execute in projections, filters, grouping and aggregate arguments. IN compa
 items structurally; parentheses always mean a value list, even for one array-valued item.
 The array form `x IN d.tags` also executes; a NULL or non-array right operand gives NULL,
 and a MISSING operand on either side gives MISSING. `NULL IN []` deliberately retains NULL.
+A list that no document changes is read once for the statement and can select an
+[index or the named documents](#lists-and-document-ids-2321-2322).
 LIKE is ordinal and case-sensitive, `%`
 matches any number of Unicode scalars and `_` matches one. Backslash is the default escape;
 `ESCAPE ''` disables it. Invalid evaluated escapes and trailing pattern escapes give CD02013.
@@ -847,15 +849,17 @@ PutAsync(expectedVersion) and UPDATE WHERE META().version = $v provide optimisti
 EXPLAIN UPSERT returns Upsert or UpsertSelect; without RETURNING, completion reports the affected count without rows.
 DocumentUpsertTests, the advertised-clause corpus, wire tests and the recovery fixture cover it.
 
-DELETE FROM collection [AS alias | alias] [WHERE expression] executes through the existing
-scan and equality/range index seeks. The complete predicate selects matching ids from the
-statement snapshot before any deletion; META().id remains a residual filter in T1. Omitting
+DELETE FROM collection [AS alias | alias] [WHERE expression] executes through the access that
+SELECT chooses for the same predicate: a scan, an index seek or the documents that META().id
+names. The complete predicate selects matching ids from the statement snapshot before any
+deletion. Omitting
 WHERE deletes all content while retaining the collection and index definitions. WHERE 1
 matches every document; NULL/MISSING match none. A successful command reports its affected
 count through Complete, with Document frames only when RETURNING is present. Conflicts or cancellation roll back the
 statement; failure inside an explicit transaction aborts the whole transaction. System
 collections remain read-only and Schema-owned collection contents remain mutable.
-EXPLAIN DELETE reports Delete plus CollectionScan or IndexSeek without writing. USE KEYS,
+EXPLAIN DELETE reports Delete plus its access, such as CollectionScan, IndexSeek or KeyLookup,
+without writing. USE KEYS,
 DELETE LIMIT remains CK00001 at its token. RETURNING follows the contract above. DocumentDeleteTests and the
 advertised-clause corpus cover embedded execution; wire and NativeAOT checks cover completion.
 
@@ -1731,6 +1735,28 @@ EXPLAIN exposes the chosen IndexSeek or IndexIntersection and index-entry estima
 incomplete lower bounds and the intersection's minimum-input upper bound. It does not execute
 the data statement; actual_rows remains NULL. No persisted statistics or ANALYZE command is added.
 
+### Lists and document ids (#2321, #2322)
+
+```sql
+SELECT * FROM notes AS n WHERE n.userId IN ('u1', 'u2');
+SELECT * FROM notes AS n WHERE n.userId IN $users;
+SELECT * FROM notes AS n WHERE n.userId IN (SELECT RAW META(u).id FROM users AS u WHERE u.active);
+UPDATE notes AS n SET n.seen = TRUE WHERE META(n).id IN $ids;
+```
+
+With an index on `userId`, the first three statements seek it once for each distinct value. The
+last statement reads the named documents and needs no index, and `META(n).id = $id` does the same
+for one document. The list may hold values and parameters, or be one array or a subquery without
+outer references. The rules for NULL, MISSING, mixed types and `1.0` against `1` stay those of IN
+above, and the full predicate filters what the access finds.
+
+A list that depends on the document, NOT IN, a condition below OR and a list with a function call
+stay filters. So does a list with an array or object on an indexed path. EXPLAIN shows
+`IndexSeek` with the number of values, `KeyLookup` with the number of ids, or `DeferredAccess` when
+a subquery supplies the list, because EXPLAIN runs no subquery. The
+[engine design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#lists-and-document-ids-2321-2322)
+describes the estimates.
+
 One key may instead be `DISTINCT ARRAY v.p FOR v IN arr [WHEN cond] END` (#1530).
 Scalar keys may precede or follow it. The source must be a document path and the mapping a path
 rooted in the variable (or that variable itself). WHEN supports element-path comparisons to
@@ -1747,7 +1773,8 @@ Source, projection and WHEN path segments containing punctuation, keywords, Unic
 are quoted individually, preserving typed catalog definitions as executable DDL.
 
 Top-level conjunctive ANY/SOME predicates match source/projection paths independently of variable
-names. Separate ANY scopes keep separate witnesses. Direct document-path UNNEST (including LEFT
+names. An IN list on the element seeks each of its values. Separate ANY scopes keep separate
+witnesses. Direct document-path UNNEST (including LEFT
 when a mandatory element comparison rejects its synthetic MISSING row) can also use an array
 index. Dependent sources, EVERY, NOT ANY, OR-only element predicates and presence tests alone
 remain scans unless another usable scalar index applies. Every index WHEN condition must be
@@ -1805,7 +1832,9 @@ A shorter ORDER BY than the physical key still requires a complete equal-ORDER-B
 including all trailing physical components, before identity sorting and LIMIT termination.
 Execution consumes a proven scalar index in forward or reverse order and elides the result
 sort. The existing predicate chooser's eligible index wins; otherwise the first eligible index
-in ordinal name order wins. Intersections retain their identity merge and fallback sort.
+in ordinal name order wins. When the predicate names few documents, they are read and sorted
+instead, and EXPLAIN reports few_documents. Intersections retain their identity merge and
+fallback sort.
 The catalog cursor uses the statement snapshot and releases every page/latch before returning
 metadata. It materializes one complete equal-ORDER-BY-prefix bucket, including trailing physical
 components, then emits that bucket in ascending document identity order in either scan direction.

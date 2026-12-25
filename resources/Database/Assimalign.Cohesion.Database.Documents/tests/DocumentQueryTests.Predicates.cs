@@ -248,10 +248,9 @@ public sealed partial class DocumentQueryTests
         rows.Single().GetValue(0).ShouldBe(false);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - Predicates: inclusive BETWEEN seeks and IN/LIKE scans preserve results")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - Predicates: inclusive BETWEEN seeks and LIKE scans preserve results")]
     [InlineData("score BETWEEN 2 AND 3", true)]
     [InlineData("score BETWEEN 3 AND 2", true)]
-    [InlineData("score IN (2, 3)", false)]
     [InlineData("name LIKE '%ta'", false)]
     public async Task Plan_PredicateWithIndex_ShouldMatchScanAsync(string predicate, bool seek)
     {

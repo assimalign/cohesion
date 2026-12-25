@@ -159,7 +159,7 @@ public sealed partial class DocumentCatalogTests
         object[] prefix = position switch { 0 => [], 1 => [7m], _ => [7m, 9m] };
 
         // Act.
-        var matches = await f.Catalog.SearchIndexAsync(f.Collection.Id, "ix", prefix, 2m, true, 4m, false, Latest());
+        var matches = await f.Catalog.SearchIndexAsync(f.Collection.Id, "ix", prefix, null, 2m, true, 4m, false, Latest());
 
         // Assert.
         matches.Select(document => document.Id).ShouldBe(position == 0 ? ["a", "b"] : ["a"]);
