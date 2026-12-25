@@ -54,7 +54,7 @@ internal sealed partial class DocumentCatalog
         }
     }
 
-    private async ValueTask BuildFullTextAsync(DocumentIndexMetadata metadata, string[] names, IndexBuildBudget memory,
+    private async ValueTask BuildFullTextAsync(DocumentIndexMetadata metadata, IndexBuildBudget memory,
         byte[] definition, TransactionContext context, CancellationToken token)
     {
         // Keep unfinished pages outside the live maintenance directory. The negative
@@ -75,18 +75,15 @@ internal sealed partial class DocumentCatalog
 
         // Charge the sorted inputs, including list growth, and the core's slabs,
         // copied input group and rightmost branches. Only one DOM is live at a time.
-        memory.Charge(192 * 1024L + 16L * names.Length);
-        var documents = new List<(ulong Reference, int Length)>(names.Length);
+        int count = _documents.GetNameCount(metadata.CollectionId);
+        memory.Charge(192 * 1024L + 16L * count);
+        var documents = new List<(ulong Reference, int Length)>(count);
         var postings = new List<(IndexKey Term, ulong Reference, ReadOnlyMemory<byte> Payload)>();
-        foreach (string name in names)
+        foreach (var (document, version) in EnumerateDocuments(metadata.CollectionId, context.Snapshot, cancellationToken: token))
         {
-            token.ThrowIfCancellationRequested();
-            Found? visible;
-            lock (_sync) { visible = FindDocumentVersion(metadata.CollectionId, name, context.Snapshot); }
-            if (visible is not { } found) { continue; }
             using var extraction = memory.Reserve();
-            var text = ReadText(found.Record.Document!.Value, metadata, token, extraction.Charge);
-            ulong reference = DocumentStorage.PackLocation(found.Reference.PageId, found.Reference.SlotIndex);
+            var text = ReadText(document, metadata, token, extraction.Charge);
+            ulong reference = version.Location;
             documents.Add((reference, text.Length));
             foreach (var term in text.Terms)
             {
@@ -121,10 +118,7 @@ internal sealed partial class DocumentCatalog
             return ValueTask.FromResult(inserted);
         }, token).ConfigureAwait(false);
         OpenIndexes();
-        lock (_sync)
-        {
-            Add(new CatalogRecord(null, null, metadata), new Reference(location.PageId, location.SlotIndex, context.Sequence));
-        }
+        Publish(new CatalogRecord(null, null, metadata), location, context.Sequence);
         AfterIndexRetirementMutation?.Invoke("build-published");
     }
 }

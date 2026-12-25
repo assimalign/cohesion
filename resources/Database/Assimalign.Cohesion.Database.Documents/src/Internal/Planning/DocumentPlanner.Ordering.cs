@@ -63,7 +63,7 @@ internal sealed partial class DocumentPlanner
         }
         if (Expected(input) is not { } documents || documents > sortedDocuments) { return false; }
         if (!StopsEarly(logical) || logical.Limit is not { } limit) { return true; }
-        long total = _catalog.DocumentCount;
+        long total = _catalog.GetDocumentCount(ordered.Index.CollectionId);
         if (ordered.EqualityPrefix is { Count: > 0 } equalities)
         {
             var between = ordered is { Lower: null, Upper: null } ? ordered : new DocumentIndexPath(ordered.Index, null, null, equalities);

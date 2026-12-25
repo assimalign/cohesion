@@ -178,7 +178,7 @@ public sealed partial class DocumentCatalogTests
         after.Select(document => document.Id).ShouldBe(ids.Skip(99).SkipLast(1));
         after[^1].Version.ShouldBe(2UL);
         elsewhere.ShouldBeEmpty();
-        f.Catalog.DocumentCount.ShouldBeInRange(1100, 1102);
+        f.Catalog.GetDocumentCount(f.Collection.Id).ShouldBe(1101);
         await f.Coordinator.CommitAsync(reader);
     }
 

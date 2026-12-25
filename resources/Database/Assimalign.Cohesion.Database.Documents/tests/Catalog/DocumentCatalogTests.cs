@@ -51,12 +51,10 @@ public sealed partial class DocumentCatalogTests
     }
 
     /// <summary>
-    /// The directory keeps a reference to every version a document had until a lookup finds it
-    /// stale. Once the purge reclaims enough old versions to empty a metadata page, the page is
-    /// freed, and a lookup that reaches one of its references treats it as reclaimed. Before #1342
-    /// the lookup read the freed page and failed with "Page N is not allocated".
+    /// Once the purge has reclaimed enough old versions to empty a metadata page, the page is freed.
+    /// The catalog forgets those versions, and a lookup finds the one that is left.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Reclaimed versions: a lookup skips references into metadata pages the purge freed (#1342)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Reclaimed versions: a lookup finds the latest one after the purge has freed metadata pages (#1342)")]
     public async Task FindDocument_PurgeFreedOldVersionPages_ShouldReturnTheLatestVersion()
     {
         // Arrange: enough versions of one document to fill several metadata pages.
@@ -81,13 +79,13 @@ public sealed partial class DocumentCatalogTests
         await fixture.Coordinator.CommitAsync(reader);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Reclaimed versions: 120 overwrite and rollback rounds skip freed metadata pages (#1287)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Reclaimed versions: 120 overwrite and rollback rounds free their metadata pages (#1287)")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task FindDocument_RepeatedPageReclamation_ShouldKeepCorrectContent(bool rollback)
     {
         // Arrange: each metadata record occupies more than half a page, so every new version
-        // gets another page. Retain the same catalog instance and its cached version references.
+        // gets another page.
         await using var fixture = await Fixture.Create();
         string name = new('d', 6_000);
         await fixture.Write(new string('p', 4_000), "{}");
@@ -111,7 +109,7 @@ public sealed partial class DocumentCatalogTests
             else { before.Count(page => !fixture.Storage.FreeSpaceMap.IsAllocated(page)).ShouldBe(1); }
             freed++;
 
-            // Assert: lookup must cross the stale reference; the live value remains readable.
+            // Assert
             var reader = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
             var document = fixture.Catalog.FindDocument(fixture.Collection.Id, name, reader.Snapshot).ShouldNotBeNull();
             document.Version.ShouldBe(rollback ? 1UL : (ulong)round + 1);
@@ -123,11 +121,11 @@ public sealed partial class DocumentCatalogTests
     }
 
     /// <summary>
-    /// A metadata page that cannot be read is not a reclaimed one: the lookup fails instead of
-    /// reading the document as absent (#1342).
+    /// A metadata page that cannot be read is not a reclaimed one: a change of the document fails
+    /// instead of taking it as absent (#1342).
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Reclaimed versions: a lookup over a malformed metadata page throws instead of reading the document as absent (#1342)")]
-    public async Task FindDocument_LatestVersionSlotMalformed_ShouldThrowStorageCorruption()
+    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Reclaimed versions: a change over a malformed metadata page throws instead of taking the document as absent (#1342)")]
+    public async Task DeleteDocument_LatestVersionSlotMalformed_ShouldThrowStorageCorruption()
     {
         // Arrange: the newest metadata record's slot entry made to address bytes past its page.
         await using var fixture = await Fixture.Create();
@@ -139,20 +137,19 @@ public sealed partial class DocumentCatalogTests
             BinaryPrimitives.WriteUInt16LittleEndian(handle.Page.AsSpan().Slice(Page.Size - ((newest + 1) * 4), 2), Page.Size - 1);
         }
 
-        var reader = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var writer = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
 
         // Act
-        var failure = Should.Throw<StorageCorruptionException>(() => fixture.Catalog.FindDocument(fixture.Collection.Id, "a", reader.Snapshot));
+        var failure = await Should.ThrowAsync<StorageCorruptionException>(() => fixture.Catalog.DeleteDocumentAsync(fixture.Collection.Id, "a", writer).AsTask());
 
         // Assert
         failure.PageId.ShouldBe(page);
-        await fixture.Coordinator.CommitAsync(reader);
+        await fixture.Coordinator.RollbackAsync(writer);
     }
 
     /// <summary>
-    /// An index entry whose document catalog record was reclaimed beneath it is stale, as a
-    /// directory reference is in a lookup. Before the fix the search read the record without the
-    /// reclamation check and failed with "Cannot read a deleted slot".
+    /// An index entry whose document catalog record was reclaimed beneath it is stale, and the search
+    /// leaves it out.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Reclaimed versions: an index search skips an entry whose catalog record was reclaimed beneath it (#1342)")]
     public async Task SearchIndex_CatalogRecordReclaimedBeneathEntry_ShouldSkipTheEntry()

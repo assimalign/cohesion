@@ -15,7 +15,7 @@ internal sealed partial class DocumentCatalog
     internal Action? OrderedIndexEntryRead { get; set; }
 
     // The caller owns the statement snapshot pin. Keys are cursor-owned arrays,
-    // safe to retain after the next move; no monitor or latch survives a yield.
+    // safe to retain after the next move; no lock or latch survives a yield.
     internal async IAsyncEnumerable<(IndexKey Key, DocumentCatalogEntry Document)> ReadIndexInOrderAsync(
         DocumentIndexMetadata definition, IReadOnlyList<object> equalityPrefix,
         object? lower, bool includeLower, object? upper, bool includeUpper, bool reverse,

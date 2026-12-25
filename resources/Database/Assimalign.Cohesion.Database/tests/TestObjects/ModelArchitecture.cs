@@ -124,7 +124,8 @@ internal static class ModelArchitecture
                     if (target is null) { return; }
                     INamedTypeSymbol? owner = target as INamedTypeSymbol ?? target.ContainingType;
                     if (owner is null) { return; }
-                    IAssemblySymbol assembly = owner.ContainingAssembly;
+                    // The missing argument of typeof(Type<>) is a symbol without an assembly.
+                    if (owner.ContainingAssembly is not { } assembly) { return; }
                     if (!SymbolEqualityComparer.Default.Equals(assembly, compilation.Assembly) && !frameworkAssemblies.Contains(assembly.Identity.Name))
                     {
                         outsideUsages?.Add($"{from}: {assembly.Identity.Name}");
@@ -201,15 +202,16 @@ internal static class ModelArchitecture
         // Prove that aliases, inherited/generic types and member calls cannot hide a forbidden edge.
         SyntaxTree[] probes =
         [
-            CSharpSyntaxTree.ParseText("namespace Probe; public class Engine { public static void Run() {} }", path: "/src/Engine.cs"),
-            CSharpSyntaxTree.ParseText("namespace Probe; public class Catalog { } public class BadCatalog : Engine { }", path: "/src/Internal/Catalog/Catalog.cs"),
+            CSharpSyntaxTree.ParseText("namespace Probe; public class Engine { public static void Run() {} } public class Engine<T> { }", path: "/src/Engine.cs"),
+            CSharpSyntaxTree.ParseText("namespace Probe; public class Catalog { public object Open() { return typeof(Engine<>); } } public class BadCatalog : Engine { }", path: "/src/Internal/Catalog/Catalog.cs"),
             CSharpSyntaxTree.ParseText("using Alias = Probe.Catalog; namespace Probe; public class Store { public Alias? Value; public System.Collections.Generic.List<Engine>? Engines; public void Run() { Engine.Run(); } }", path: "/src/Internal/Storage/Store.cs")
         ];
         var probe = CSharpCompilation.Create("ArchitectureProbe", probes, references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         probe.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
         string[] violations = FindViolations(probe, frameworkAssemblies);
-        violations.ShouldContain(value => value.Contains("Catalog references Engine", StringComparison.Ordinal));
+        violations.ShouldContain(value => value.EndsWith("Catalog references Engine type Probe.Engine", StringComparison.Ordinal));
+        violations.ShouldContain(value => value.EndsWith("Catalog references Engine type Probe.Engine<>", StringComparison.Ordinal));
         violations.ShouldContain(value => value.Contains("Storage references Catalog", StringComparison.Ordinal));
         violations.ShouldContain(value => value.Contains("Storage references Engine", StringComparison.Ordinal));
 

@@ -29,12 +29,29 @@ internal sealed class DocumentTransactionRecordSpace : TransactionRecordSpace
     internal void UnregisterWriteStream(TransactionContext context) => EndWriteStream(context);
     protected override void OnUndoScopesChangedCore(TransactionSequence writer, bool active, RecordSpaceVersionStore ledger) => _storage.UndoScopesChanged?.Invoke(writer, active);
     protected override void OnTransactionEndedCore(TransactionContext context) => _storage.UndoScopesChanged?.Invoke(context.Sequence, false);
-    protected override void OnCreatedVersionUndoneCore(PageId page, int slot, ReadOnlyMemory<byte> record) => _storage.CreatedVersionUndone?.Invoke(page, slot, record);
 
     protected override ReadOnlyMemory<byte> ReadCore(PageId pageId, int slotIndex) => _storage.ReadEntry(pageId, slotIndex);
     protected override void UpdateCore(StorageTransaction transaction, PageId pageId, int slotIndex, ReadOnlySpan<byte> record)
-        => _storage.UpdateEntry(transaction, pageId, slotIndex, record);
-    protected override void DeleteCore(StorageTransaction transaction, PageId pageId, int slotIndex) => _storage.DeleteEntry(transaction, pageId, slotIndex);
+    {
+        ReportChange(pageId, slotIndex, deleting: false);
+        _storage.UpdateEntry(transaction, pageId, slotIndex, record);
+    }
+
+    protected override void DeleteCore(StorageTransaction transaction, PageId pageId, int slotIndex)
+    {
+        ReportChange(pageId, slotIndex, deleting: true);
+        _storage.DeleteEntry(transaction, pageId, slotIndex);
+    }
+
+    // The version store changes the chunks of documents as well, which the catalog does not know.
+    private void ReportChange(PageId pageId, int slotIndex, bool deleting)
+    {
+        if (_storage.VersionChanging is { } changing && _storage.TryReadRecord(pageId, slotIndex, 0, out var record))
+        {
+            changing(pageId, slotIndex, record, deleting);
+        }
+    }
+
     protected override ulong PackLocationCore(PageId pageId, int slotIndex) => DocumentStorage.PackLocation(pageId, slotIndex);
     protected override (PageId PageId, int SlotIndex) UnpackLocationCore(ulong location) => DocumentStorage.UnpackLocation(location);
 

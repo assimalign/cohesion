@@ -76,7 +76,7 @@ internal sealed class DocumentVersionPurgeWorker : DatabaseVersionPurgeWorker<Do
     protected override bool IsOpen(DocumentDatabase database) => _engine.IsOpen(database);
     protected override TransactionCoordinator GetCoordinator(DocumentDatabase database) => database.Coordinator;
     protected override void Purge(DocumentDatabase database, CancellationToken cancellationToken)
-        => database.Catalog.RunVersionPurgePass(cancellationToken);
+        => database.Coordinator.RunVersionPurgePass(cancellationToken);
 
     protected override bool ReclaimsDuringPurge => true;
     protected override bool HasReclamation(DocumentDatabase database) => database.Catalog.Retirement.HasWork;

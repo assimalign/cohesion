@@ -7,6 +7,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
@@ -36,21 +37,26 @@ public sealed partial class DocumentCatalogTests
         (await ReadRawKeysAsync(f, metadata, Latest())).Count.ShouldBe(documents * 128);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Build extracts postings outside the catalog monitor (#1530)")]
-    public async Task CreateIndexAsync_PostingExtraction_ShouldReleaseCatalogMonitor()
+    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Build extracts postings while lookups on other threads go on (#1530, #1529)")]
+    public async Task CreateIndexAsync_PostingExtraction_ShouldLetLookupsGoOn()
     {
         // Arrange.
         await using var f = await Fixture.Create();
         await f.Write("a", "{\"items\":[1,2,3]}");
-        int reads = 0, lockedReads = 0;
-        f.Catalog.BeforeIndexKeysRead = held => { reads++; if (held) { lockedReads++; } };
+        int reads = 0, found = 0;
+        f.Catalog.BeforeIndexKeysRead = () =>
+        {
+            reads++;
+            var lookup = DedicatedTestTask.Run(() => f.Catalog.GetDocuments(f.Collection.Id, null, Latest()).Count);
+            if (lookup.Wait(TimeSpan.FromSeconds(30))) { found = lookup.Result; }
+        };
 
         // Act.
         await CreateTypedIndexAsync(f, "ix", [DocumentIndexKey.DistinctArray("items")]);
 
         // Assert.
         reads.ShouldBe(1);
-        lockedReads.ShouldBe(0);
+        found.ShouldBe(1);
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Oversize definitions refuse before extraction or physical writes (#1530)")]
@@ -65,7 +71,7 @@ public sealed partial class DocumentCatalogTests
             ? new[] { DocumentIndexKey.DistinctArray("items", "", DocumentIndexPredicate.Compare("", DocumentIndexComparison.NotEqual, new string('x', 8100))) }
             : Enumerable.Range(0, 32).Select(i => DocumentIndexKey.Scalar(new string('p', 260) + i)).ToArray();
         int reads = 0, applied = 0;
-        f.Catalog.BeforeIndexKeysRead = _ => reads++;
+        f.Catalog.BeforeIndexKeysRead = () => reads++;
         f.Catalog.AfterIndexPostingApplied = _ => applied++;
         var writer = await f.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         byte[] before = f.Data.ToArray();

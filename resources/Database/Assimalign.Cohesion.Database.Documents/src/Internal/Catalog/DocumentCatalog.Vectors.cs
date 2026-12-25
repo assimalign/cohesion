@@ -58,16 +58,15 @@ internal sealed partial class DocumentCatalog
         }
     }
 
-    private IndexChange PrepareVectorChange(DocumentIndexMetadata metadata, Found? previous, DocumentCatalogEntry? document,
-        IndexBuildBudget memory, CancellationToken token)
+    private IndexChange PrepareVectorChange(DocumentIndexMetadata metadata, DocumentCatalogEntry? document, DocumentCatalogEntry? priorDocument,
+        ulong priorLocation, IndexBuildBudget memory, CancellationToken token)
     {
         // Reserve retained inputs and receipts across all indexes before
         // extracting either version. Only one insertion runs at a time.
         memory.Charge(1024L + metadata.Dimension * 8L);
         return new IndexChange(metadata,
-            previous?.Record.Document is { } before ? ReadVector(before, metadata, memory, token) : null,
-            document is { } after ? ReadVector(after, metadata, memory, token) : null,
-            previous is { } prior ? DocumentStorage.PackLocation(prior.Reference.PageId, prior.Reference.SlotIndex) : 0, false);
+            priorDocument is { } before ? ReadVector(before, metadata, memory, token) : null,
+            document is { } after ? ReadVector(after, metadata, memory, token) : null, priorLocation, false);
     }
 
     private async ValueTask ApplyVectorChangeAsync(DocumentIndexMetadata metadata, object value, ulong reference, bool insert,
@@ -98,7 +97,7 @@ internal sealed partial class DocumentCatalog
         }
     }
 
-    private async ValueTask BuildVectorAsync(DocumentIndexMetadata metadata, string[] names, IndexBuildBudget memory,
+    private async ValueTask BuildVectorAsync(DocumentIndexMetadata metadata, IndexBuildBudget memory,
         byte[] definition, TransactionContext context, CancellationToken token)
     {
         // Neither structure enters live maintenance until both roots and
@@ -129,16 +128,11 @@ internal sealed partial class DocumentCatalog
 
         IEnumerable<(ulong Reference, object Value)> Entries()
         {
-            foreach (string name in names)
+            foreach (var (document, version) in EnumerateDocuments(metadata.CollectionId, context.Snapshot, cancellationToken: token))
             {
-                token.ThrowIfCancellationRequested();
                 using var source = memory.Reserve();
-                source.Charge(256L + 2L * name.Length);
-                Found? visible;
-                lock (_sync) { visible = FindDocumentVersion(metadata.CollectionId, name, context.Snapshot); }
-                if (visible is not { } found) { continue; }
-                yield return (DocumentStorage.PackLocation(found.Reference.PageId, found.Reference.SlotIndex),
-                    ReadVector(found.Record.Document!.Value, metadata, memory, token));
+                source.Charge(256L + 2L * document.Name.Length);
+                yield return (version.Location, ReadVector(document, metadata, memory, token));
             }
         }
 
@@ -172,10 +166,7 @@ internal sealed partial class DocumentCatalog
                 return ValueTask.FromResult(inserted);
             }, cancellation).ConfigureAwait(false);
             OpenIndexes();
-            lock (_sync)
-            {
-                Add(new CatalogRecord(null, null, metadata), new Reference(location.PageId, location.SlotIndex, context.Sequence));
-            }
+            Publish(new CatalogRecord(null, null, metadata), location, context.Sequence);
             AfterIndexRetirementMutation?.Invoke("build-published");
         }, token).ConfigureAwait(false);
     }

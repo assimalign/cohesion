@@ -9,16 +9,18 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 
 public sealed partial class DocumentCatalogTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Documents.Catalog] - History: seeded operations match the physical highest-visible-writer oracle (#1281)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Documents.Catalog] - History: seeded operations match the physical highest-visible-writer oracle (#1281, #1529)")]
     [InlineData(17)]
     [InlineData(1281)]
     [InlineData(907)]
+    [InlineData(1529)]
     public async Task FindDocument_SeededWriterHandoff_ShouldMatchPhysicalVisibilityOracle(int seed)
     {
         // Arrange: one model writer holds publication through commit or completed undo.
@@ -26,33 +28,29 @@ public sealed partial class DocumentCatalogTests
         var random = new Random(seed);
         var parent = Guid.NewGuid();
         var readers = new List<TransactionContext>();
+        var savepoints = new List<TransactionSavepoint>();
         TransactionContext? writer = null;
+        TransactionSequence opened = TransactionSequence.None, forgotten = TransactionSequence.None;
         ulong version = 0;
-        int verified = 0;
-        int deferred = 0;
-        int reopened = 0;
+        int verified = 0, deferred = 0, reopened = 0, partial = 0, stopped = 0;
 
         void Verify()
         {
+            var stored = ReadStoredVersions(database.Storage);
             var snapshots = readers.Select(reader => reader.Snapshot).ToList();
-            if (writer is { State: TransactionState.Active }) { snapshots.Add(writer.Snapshot); }
+
+            // A writer whose way back to a savepoint has failed reads nothing until it is repeated.
+            bool returning = writer is not null && TransactionCoordinator.IsPartialUndoPending(writer);
+            if (writer is not null && !returning) { snapshots.Add(writer.Snapshot); }
             foreach (var snapshot in snapshots)
             {
                 var expected = new Dictionary<string, (DocumentCatalogEntry Entry, TransactionSequence Writer)>(StringComparer.Ordinal);
-                using (var iterator = database.Storage.GetUnitIterator(0))
+                foreach (var (_, entry, created, deleted) in stored)
                 {
-                    while (iterator.MoveNext())
+                    if (!snapshot.IsVisible(created) || (deleted != TransactionSequence.None && snapshot.IsVisible(deleted))) { continue; }
+                    if (!expected.TryGetValue(entry.Name, out var prior) || created >= prior.Writer)
                     {
-                        var unit = iterator.Current;
-                        var record = DocumentCatalogCodec.Decode(unit.Data.Span);
-                        var (created, deleted) = RecordVersionStamp.ReadStamps(unit.Data.Span);
-                        if (record.Document is not { } entry || entry.CollectionId != parent
-                            || !snapshot.IsVisible(created)
-                            || (deleted != TransactionSequence.None && snapshot.IsVisible(deleted))) { continue; }
-                        if (!expected.TryGetValue(entry.Name, out var prior) || created >= prior.Writer)
-                        {
-                            expected[entry.Name] = (entry, created);
-                        }
+                        expected[entry.Name] = (entry, created);
                     }
                 }
                 foreach (string name in Enumerable.Range(0, 6).Select(index => $"n{index}").Append("missing"))
@@ -66,6 +64,28 @@ public sealed partial class DocumentCatalogTests
                 database.Catalog.GetDocuments(parent, "n1", snapshot)
                     .ShouldBe(expected.Values.Select(value => value.Entry).Where(entry => entry.Name.StartsWith("n1", StringComparison.Ordinal)));
             }
+
+            // The catalog knows no version that is not stored. It knows every stored version but those that
+            // were deleted when it was opened. It may have forgotten what the own writer has replaced and
+            // what a purge or an undo had reached when it failed.
+            var known = database.Catalog.CachedVersions.ToDictionary(version => (version.Location, version.Writer), version => version.Deleter);
+            var pending = database.Coordinator.VersionStore.PendingAbortedPurges;
+            bool IsUndoing(TransactionSequence sequence) => pending.Contains(sequence.Value) || (returning && sequence == writer!.Sequence);
+            foreach (var (place, entry, created, deleted) in stored)
+            {
+                bool isKnown = known.Remove((DocumentStorage.PackLocation(place.Page, place.Slot), created), out var knownDeleter);
+                string where = $"seed={seed}, verification={verified}, name={entry.Name}, writer={created.Value}, deleter={deleted.Value}";
+                if (deleted != TransactionSequence.None && deleted < opened) { isKnown.ShouldBeFalse(where); }
+                else if ((deleted == TransactionSequence.None || deleted >= forgotten) && deleted != created && !IsUndoing(created))
+                {
+                    isKnown.ShouldBeTrue(where);
+                }
+
+                // It knows who has deleted the version. An undo that failed may have taken a deletion back
+                // in the catalog alone.
+                if (isKnown && !(knownDeleter == TransactionSequence.None && IsUndoing(deleted))) { knownDeleter.ShouldBe(deleted, where); }
+            }
+            known.ShouldBeEmpty($"seed={seed}, verification={verified}");
             verified++;
         }
 
@@ -93,17 +113,25 @@ public sealed partial class DocumentCatalogTests
             if (commit) { await database.Coordinator.CommitAsync(writer!); }
             else { await database.Coordinator.RollbackAsync(writer!); }
             writer = null;
+            savepoints.Clear();
             Verify();
         }
 
-        void Reopen()
+        async Task Reopen()
         {
-            database.Catalog = DocumentCatalog.Open(database.Storage, database.Coordinator);
+            await database.ReopenAsync();
+            writer = null;
+            savepoints.Clear();
+            readers.Clear();
+            var first = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+            opened = first.Sequence;
+            await database.Coordinator.RollbackAsync(first);
+            readers.Add(await database.Coordinator.BeginAsync(IsolationLevel.Snapshot));
             reopened++;
             Verify();
         }
 
-        // Mandatory recovered all-tombstoned case, with a retained reader of v2.
+        // Mandatory: a document is deleted while a reader still sees it, and then the database is opened.
         await Begin();
         await Save("n0");
         await End(true);
@@ -115,7 +143,7 @@ public sealed partial class DocumentCatalogTests
         await Begin();
         await Delete("n0");
         await End(true);
-        Reopen();
+        await Reopen();
 
         // Mandatory late ReadCommitted publication followed by one invisible version.
         await Begin(IsolationLevel.ReadCommitted);
@@ -134,72 +162,78 @@ public sealed partial class DocumentCatalogTests
         await Save("n1");
         readers.Add(await database.Coordinator.BeginAsync(IsolationLevel.Snapshot));
         Verify();
-        Reopen();
         await End(false);
+        await Begin();
+        await Save("n1");
+        await Reopen();
 
         // Mandatory recreate over a physically purged deletion, then rollback.
-        foreach (var reader in readers) { await database.Coordinator.RollbackAsync(reader); }
-        readers.Clear();
+        await Begin();
+        await Save("n0");
+        await End(true);
         await Begin();
         await Delete("n0");
         await End(true);
+        foreach (var reader in readers) { await database.Coordinator.RollbackAsync(reader); }
+        readers.Clear();
         await Begin();
-        int retainedBeforePurge = database.Catalog.CachedReferenceCount;
-        // Leave cached deleted heads in place so Save itself must handle reclamation.
         database.Coordinator.RunVersionPurgePass(default).ShouldBeGreaterThan(0);
-        database.Catalog.CachedReferenceCount.ShouldBe(retainedBeforePurge);
+        database.Catalog.CachedVersions.Count().ShouldBe(1);
         await Save("n0");
         await End(false);
         readers.Add(await database.Coordinator.BeginAsync(IsolationLevel.Snapshot));
         Verify();
 
-        // Act: random histories include deferred undo, physical purge, retained readers,
-        // same-writer saves/deletes/recreates, both isolation levels and repeated Open.
-        for (int step = 0; step < 400; step++)
+        // Act: random histories include savepoints, undo that fails half way, physical purge, retained
+        // readers, same-writer saves/deletes/recreates, both isolation levels and repeated opening.
+        for (int step = 0; step < 1000; step++)
         {
             if (database.Coordinator.VersionStore.PendingAbortedPurges.Count != 0)
             {
-                Reopen();
-                database.Catalog.RunVersionPurgePass(default);
-                Verify();
+                // Until the undo is complete, the writer is in flight for every snapshot.
+                if (random.Next(2) == 0) { await Reopen(); }
+                else
+                {
+                    database.Coordinator.RunVersionPurgePass(default);
+                    Verify();
+                }
                 continue;
             }
             string name = $"n{random.Next(6)}";
-            switch (random.Next(11))
+            switch (random.Next(16))
             {
                 case 0:
                 case 1:
                 case 2:
+                case 3:
                     if (writer is null) { await Begin(random.Next(2) == 0 ? IsolationLevel.Snapshot : IsolationLevel.ReadCommitted); }
                     await Save(name);
                     break;
-                case 3:
+                case 4:
                     if (writer is null) { await Begin(); }
                     await Delete(name);
                     break;
-                case 4:
+                case 5:
                     if (writer is not null) { await End(true); }
                     break;
-                case 5:
+                case 6:
                     if (writer is not null) { await End(false); }
                     break;
-                case 6:
+                case 7:
                     if (writer is null) { await Begin(); }
                     await Save(name);
-                    database.FailUndo = true;
-                    var aborted = writer!.Sequence.Value;
+                    database.ChangesBeforeFailure = random.Next(3);
                     await End(false);
-                    database.Coordinator.VersionStore.PendingAbortedPurges.ShouldContain(aborted);
-                    database.FailUndo = false;
-                    deferred++;
+                    database.ChangesBeforeFailure = null;
+                    deferred += database.Coordinator.VersionStore.PendingAbortedPurges.Count;
                     break;
-                case 7:
+                case 8:
                     if (readers.Count < 12)
                     {
                         readers.Add(await database.Coordinator.BeginAsync(random.Next(3) == 0 ? IsolationLevel.ReadCommitted : IsolationLevel.Snapshot));
                     }
                     break;
-                case 8:
+                case 9:
                     if (readers.Count != 0)
                     {
                         int index = random.Next(readers.Count);
@@ -207,11 +241,43 @@ public sealed partial class DocumentCatalogTests
                         readers.RemoveAt(index);
                     }
                     break;
-                case 9:
-                    database.Catalog.RunVersionPurgePass(default);
-                    break;
                 case 10:
-                    Reopen();
+                    if (random.Next(4) == 0) { database.ChangesBeforeFailure = random.Next(3); }
+                    try { database.Coordinator.RunVersionPurgePass(default); }
+                    catch (IOException)
+                    {
+                        forgotten = database.Coordinator.PruneBound;
+                        stopped++;
+                    }
+                    database.ChangesBeforeFailure = null;
+                    break;
+                case 11:
+                    if (random.Next(4) == 0) { await Reopen(); }
+                    break;
+                case 12:
+                case 13:
+                    if (writer is null) { await Begin(); }
+                    savepoints.Add(await database.Coordinator.CreateSavepointAsync(writer!));
+                    break;
+                case 14:
+                    if (savepoints.Count == 0) { break; }
+                    int target = random.Next(savepoints.Count);
+                    if (random.Next(2) == 0)
+                    {
+                        database.ChangesBeforeFailure = random.Next(3);
+                        try { await database.Coordinator.RollbackToSavepointAsync(writer!, savepoints[target]); }
+                        catch (IOException) { partial++; }
+                        database.ChangesBeforeFailure = null;
+                        Verify();
+                    }
+                    await database.Coordinator.RollbackToSavepointAsync(writer!, savepoints[target]);
+                    savepoints.RemoveRange(target + 1, savepoints.Count - target - 1);
+                    break;
+                case 15:
+                    if (savepoints.Count == 0) { break; }
+                    int released = random.Next(savepoints.Count);
+                    await database.Coordinator.ReleaseSavepointAsync(writer!, savepoints[released]);
+                    savepoints.RemoveRange(released, savepoints.Count - released);
                     break;
             }
             var fresh = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
@@ -221,19 +287,24 @@ public sealed partial class DocumentCatalogTests
             await database.Coordinator.RollbackAsync(fresh);
         }
 
-        // Assert: every operation was checked, including the injected deferred-undo window.
-        verified.ShouldBeGreaterThan(400);
+        // Assert: every operation was checked, also after each kind of failure.
+        _output.WriteLine($"Seed {seed}: {verified} checks, {deferred} deferred undos, {partial} failed ways back to a savepoint, {stopped} failed purges, {reopened} reopens");
+        verified.ShouldBeGreaterThan(1000);
         deferred.ShouldBeGreaterThan(0);
+        partial.ShouldBeGreaterThan(0);
+        stopped.ShouldBeGreaterThan(0);
         reopened.ShouldBeGreaterThan(2);
         if (writer is not null) { await End(false); }
         foreach (var reader in readers) { await database.Coordinator.RollbackAsync(reader); }
-        database.Catalog.RunVersionPurgePass(default);
+        readers.Clear();
+        database.Coordinator.RunVersionPurgePass(default);
         database.Coordinator.VersionStore.PendingAbortedPurges.ShouldBeEmpty();
-        _output.WriteLine($"Seed {seed}: {verified} checks, {deferred} deferred undos, {reopened} reopens");
+        Verify();
+        database.Catalog.CachedVersions.Count().ShouldBe(ReadStoredVersions(database.Storage).Count);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Purge: bounded maintenance retires idle histories without lookups (#1281)")]
-    public async Task RunVersionPurgePass_IdleNames_ShouldRetirePurgedReferencesWithoutReads()
+    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Purge: the catalog forgets each version with its record, without a lookup (#1281, #1529)")]
+    public async Task RunVersionPurgePass_IdleNames_ShouldForgetPurgedVersions()
     {
         // Arrange
         await using var database = new CatalogHistoryDatabase();
@@ -251,20 +322,63 @@ public sealed partial class DocumentCatalogTests
             }
             await database.Coordinator.CommitAsync(writer);
         }
-        database.Catalog.CachedReferenceCount.ShouldBe(names * versions);
-        database.Catalog.RunVersionPurgePass(default).ShouldBe(0);
-        database.Catalog.CachedReferenceCount.ShouldBe(names * versions);
+        database.Catalog.CachedVersions.Count().ShouldBe(names * versions);
+        database.Coordinator.RunVersionPurgePass(default).ShouldBe(0);
+        database.Catalog.CachedVersions.Count().ShouldBe(names * versions);
         await database.Coordinator.RollbackAsync(pinned);
 
-        // Act: no Find or enumeration after releasing the snapshot.
-        for (int pass = 0; pass < 16; pass++)
-        {
-            long before = database.Catalog.RecordReadCount;
-            database.Catalog.RunVersionPurgePass(default);
-            (database.Catalog.RecordReadCount - before).ShouldBeLessThanOrEqualTo(128);
-        }
+        // Act
+        long purged = database.Coordinator.RunVersionPurgePass(default);
 
         // Assert
-        database.Catalog.CachedReferenceCount.ShouldBe(names);
+        purged.ShouldBe(names * (versions - 1));
+        database.Catalog.CachedVersions.Count().ShouldBe(names);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Lookup: the catalog answers from memory and reads no page (#1529)")]
+    public async Task FindDocumentAndGetDocuments_StorageClosed_ShouldAnswerFromMemory()
+    {
+        // Arrange: an old and a new snapshot of a document, and one document that is deleted.
+        await using var database = new CatalogHistoryDatabase();
+        var parent = Guid.NewGuid();
+        var collection = new DocumentCollectionMetadata(parent, "items", DatabaseObjectOwner.Adhoc, null);
+        var first = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        await database.Catalog.SaveCollectionAsync(collection, first);
+        await database.Catalog.SaveDocumentAsync(new DocumentCatalogEntry(parent, "a", 1, 1, 2, 0), first);
+        await database.Catalog.SaveDocumentAsync(new DocumentCatalogEntry(parent, "b", 1, 1, 2, 0), first);
+        await database.Coordinator.CommitAsync(first);
+        var before = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var second = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        await database.Catalog.SaveDocumentAsync(new DocumentCatalogEntry(parent, "a", 2, 3, 4, 5), second);
+        await database.Catalog.DeleteDocumentAsync(parent, "b", second);
+        await database.Coordinator.CommitAsync(second);
+        var after = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var (old, current) = (before.Snapshot, after.Snapshot);
+
+        // Act
+        await database.DisposeAsync();
+
+        // Assert
+        Should.Throw<ObjectDisposedException>(() => ReadStoredVersions(database.Storage));
+        database.Catalog.FindCollection("items", current).ShouldBe(collection);
+        database.Catalog.FindDocument(parent, "a", current).ShouldBe(new DocumentCatalogEntry(parent, "a", 2, 3, 4, 5));
+        database.Catalog.FindDocument(parent, "b", current).ShouldBeNull();
+        database.Catalog.GetDocuments(parent, null, old)
+            .ShouldBe([new DocumentCatalogEntry(parent, "a", 1, 1, 2, 0), new DocumentCatalogEntry(parent, "b", 1, 1, 2, 0)]);
+    }
+
+    // The stored versions of all documents, in the order of their places.
+    private static List<((PageId Page, int Slot) Place, DocumentCatalogEntry Entry, TransactionSequence Writer, TransactionSequence Deleter)>
+        ReadStoredVersions(DocumentStorage storage)
+    {
+        var stored = new List<((PageId, int), DocumentCatalogEntry, TransactionSequence, TransactionSequence)>();
+        using var iterator = storage.GetUnitIterator(0);
+        while (iterator.MoveNext())
+        {
+            var unit = iterator.Current;
+            var (writer, deleter) = RecordVersionStamp.ReadStamps(unit.Data.Span);
+            stored.Add(((unit.PageId, unit.SlotIndex), DocumentCatalogCodec.Decode(unit.Data.Span).Document!.Value, writer, deleter));
+        }
+        return stored;
     }
 }
