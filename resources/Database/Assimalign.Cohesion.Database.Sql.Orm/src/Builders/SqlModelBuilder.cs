@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
-using Assimalign.Cohesion.Orm.Internal;
 using Assimalign.Cohesion.Database.Sql.Orm.Internal;
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Orm;
 
@@ -100,7 +100,7 @@ public sealed class SqlModelBuilder : OrmModelBuilder
 
         AddJoins(model, tables, primary);
         SetPlaces(tables);
-        return new SqlModel(model, tables.AsReadOnly(), SqlEntityMap.Create(tables, _accessors));
+        return new SqlModel(model, tables.AsReadOnly(), EntityMap.Create(model, tables, _accessors));
     }
 
     internal static bool IsManyToMany(IOrmEntityNavigation navigation) => navigation.IsCollection && navigation.Inverse.IsCollection;

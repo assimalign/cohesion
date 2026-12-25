@@ -1,8 +1,8 @@
 using System;
 using System.Globalization;
-using System.Numerics;
 
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Orm;
 
@@ -34,7 +34,7 @@ public sealed class DocumentCollectionBuilder<TEntity> : OrmEntityBuilder<TEntit
     /// Without such a property the database stores the value beside the properties under exactly this name.
     /// </remarks>
     /// <param name="name">The property or stored name of the discriminator.</param>
-    /// <param name="value">A nonempty string, a whole number, a Boolean or an enum value for this class.</param>
+    /// <param name="value">A nonempty string, a whole number of up to 64 bits, a Boolean or an enum value for this class.</param>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentException">The name is empty or white space, or the value is empty or unsupported.</exception>
     /// <exception cref="InvalidOperationException">The class is abstract or the model is already built.</exception>
@@ -47,8 +47,7 @@ public sealed class DocumentCollectionBuilder<TEntity> : OrmEntityBuilder<TEntit
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorOnAbstract, typeof(TEntity).Name));
         }
 
-        if (value is not (string { Length: > 0 } or bool or Enum or byte or sbyte or short or ushort or int or uint
-            or long or ulong or nint or nuint or Int128 or UInt128 or BigInteger))
+        if (value is not (string { Length: > 0 } or bool or Enum or byte or sbyte or short or ushort or int or uint or long or ulong))
         {
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DiscriminatorValueInvalid, typeof(TEntity).Name), nameof(value));
         }

@@ -134,7 +134,7 @@ exception has the answer of the database:
 | `StillReferenced` | Another row refers to a removed entity |
 | `ReferenceNotFound` | An entity refers to a row that does not exist |
 | `ValueMissing` | A value is required and `null` |
-| `Conflict` | Others changed the same rows at every attempt. The save already tried five times |
+| `Conflict` | Others changed the same rows at every attempt. The save already tried ten times |
 | `Unavailable` | The database cannot be reached |
 | `OutcomeUnknown` | The connection broke during the last step, so the changes may or may not be stored |
 | `Unknown` | The database refused for another reason, such as a `CHECK` |

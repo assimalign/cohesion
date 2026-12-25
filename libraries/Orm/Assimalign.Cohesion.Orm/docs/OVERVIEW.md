@@ -11,7 +11,7 @@ The shared base of the Cohesion ORM. It has three parts:
   as an `IOrmModel`: the classes, what they hold and how they relate, without a word about storage. Each
   database derives its own builder and adds its tables, nodes, collections or keys.
 - **The contracts to work with the data.** `IOrmContext` saves everything together, `IOrmEntitySet<T>` is a set
-  of entities, and `IOrmQuery<T>` is a query. So far the package for SQL implements them.
+  of entities, and `IOrmQuery<T>` is a query. So far the packages for SQL and Documents implement them.
 
 An application references the package of its database, such as `Assimalign.Cohesion.Database.Sql.Orm`.
 
@@ -68,8 +68,8 @@ trimmed or compiled ahead of time.
 Stored is every public property that a query can give back, through a setter or through a constructor parameter of its
 name. One that has neither is left out, and so is a field. A property with a setter cannot be left out yet, and the
 attributes of Entity Framework, such as `[Key]`, `[Column]` and `[NotMapped]`, are not read. An enum, a collection and
-every type of .NET is one stored value. SQL refuses a type that it does not have when the model is built, and the other
-databases do not check it yet.
+every type of .NET is one stored value. SQL and Documents refuse a type that they do not have when the model is built,
+and the other databases do not check it yet.
 
 ### Written from a model
 
@@ -214,8 +214,10 @@ has an example.
 ## Reading and saving
 
 An application derives a context from the class of its database, and creates one for each unit of work. SQL has
-[`SqlContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#a-context). The other
-databases have none yet.
+[`SqlContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#a-context), and
+Documents has
+[`DocumentContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/OVERVIEW.md#a-context).
+Graph and Key-Value have none yet.
 
 ```csharp
 // Users and Notifications are sets of the application's own context.

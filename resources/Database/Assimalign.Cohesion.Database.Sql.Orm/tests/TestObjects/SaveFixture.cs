@@ -1,0 +1,46 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Orm.Tests.Shop;
+
+namespace Assimalign.Cohesion.Database.Sql.Orm.Tests;
+
+public sealed class SaveFixture : SaveData
+{
+    internal SqlTestDatabase Database { get; private set; } = null!;
+
+    internal override List<string> Statements => Database.Statements;
+
+    internal override Action<string>? Sending { get => Database.Sending; set => Database.Sending = value; }
+
+    public override async Task InitializeAsync() => Database = await SqlTestDatabase.CreateAsync(ShopContext.Script, ShopContext.Rows, CrewContext.Script, CrewContext.Rows,
+        PersonContext.Script, SampleContext.Script);
+
+    public override async Task DisposeAsync() => await Database.DisposeAsync();
+
+    internal override ShopContext CreateShop() => new(Database.Client);
+
+    internal override CrewContext CreateCrews() => new(Database.Client);
+
+    internal override PersonContext CreatePeople() => new(Database.Client);
+
+    internal override SampleContext CreateSamples() => new(Database.Client);
+
+    internal override async Task<Func<Task>> CompeteAsync()
+    {
+        SqlConnection connection = await Database.Client.ConnectAsync();
+        await connection.ExecuteAsync("BEGIN TRANSACTION");
+        await connection.ExecuteAsync("""UPDATE "Person" SET "Name" = 'Rival' WHERE "Id" = 1""");
+        return async () =>
+        {
+            await connection.ExecuteAsync("COMMIT");
+            await connection.DisposeAsync();
+        };
+    }
+
+    internal override void Break() => Database.Break();
+
+    internal override Task StopAsync() => Database.StopAsync();
+}

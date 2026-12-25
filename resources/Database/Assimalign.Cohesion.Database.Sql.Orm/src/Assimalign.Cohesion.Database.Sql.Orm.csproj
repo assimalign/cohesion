@@ -6,6 +6,9 @@
 		<!-- The ORM family is not released yet. The release inventory guard reads this from the
 		     project file, so it cannot move to Directory.Build.props. -->
 		<IsPackable>false</IsPackable>
+		<!-- Deviates from the repo rule for generated error messages per design decision: the shared Context module
+		     reports errors with the texts of the database that compiles it, so they share its namespace. -->
+		<CohesionErrorMessagesNamespace>Assimalign.Cohesion.Orm.Internal</CohesionErrorMessagesNamespace>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -14,6 +17,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Context" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="References" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Selectors" />
 	</ItemGroup>

@@ -225,10 +225,13 @@ A save returns the number of entities, and afterwards nothing is noted. When it 
 everything stays noted, so it can be called again. When it is cancelled, or the connection breaks at its last step, the
 changes may or may not be stored, because the database can finish without being able to say so.
 
-How a save finds its changes is up to the context of the database. The [context for
-SQL](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#saving) is the first one, and the
-others should behave as it does where their databases can: a relationship can be changed on both sides, and what is
-taken out of a relationship that it needs is not removed silently.
+How a save finds its changes is the same in every context, because they [share the source for
+it](#what-the-contexts-share-is-source-and-not-a-base-class). The design of the [context for
+SQL](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#saving) describes it: a
+relationship can be changed on both sides, and what is taken out of a relationship that it needs is not removed
+silently. The one of the [context for
+Documents](../../../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/DESIGN.md#saving) says what is
+different in a database without foreign keys.
 
 ### Our own LINQ, and not `IQueryable<T>`
 
@@ -258,7 +261,23 @@ taken out of a relationship that it needs is not removed silently.
 two interfaces because a Key-Value database has no query language: it finds an entry by its key or by the
 start of it, and a `Where` on anything else would read every entry. `IOrmContext.Set<T>()` therefore returns the
 smaller one, and the context class of a database with queries returns the larger one from a method of its own, as
-`SqlContext` does.
+`SqlContext` and `DocumentContext` do.
+
+### What the contexts share is source, and not a base class
+
+Every context remembers its entities, compares them with what is stored, and settles a relationship that was changed on
+both sides. None of that depends on the database. It is in `shared/Context` of this project, and the package of each
+database compiles these files into its own assembly.
+
+- **Why not a public `OrmContext` in this package.** Everything behind it would have to be public as well, because
+  another assembly calls it, and no application needs it. An application sees the context class of its database, with the
+  members of `IOrmContext`.
+- **The classes are partial.** `EntityMap` knows the values of an entity, and the part in the package of a database knows
+  their columns or fields. `UnitOfWork` decides when a query or a save may run, and the part in the package sends it. The
+  compiler asks for what a database left out.
+- **The meaning of a condition is shared, and its words are not.** `QueryTranslator` settles what C# means: how `null`
+  compares, where a relationship leads, and what is evaluated before the query is sent. Each database has one table with
+  its text for the operators and members of C#. What has no text there is refused.
 
 ## The neutral model
 
@@ -413,13 +432,16 @@ model to its entity and back. A database with a context has a sample of its own,
    property that is the reference.
 3. Refuse there what the database cannot hold, with a message that says what to do.
 4. Let `ToString()` write one line for each thing the database stores. The tests compare it.
-5. Link `tests/Shared/*.cs` into the tests, so that the same entity classes are mapped to every database.
-   The test project names the generator with `CohesionAnalyzerReference`.
-6. Map the entities of the AOT sample to it as well.
+5. For a context, link `shared/Context` and complete its partial classes in `src/Internal`. The texts of its errors come
+   from the `ErrorMessages.resx` of the package.
+6. Link `tests/Shared/*.cs` into the tests, so that the same entity classes are mapped to every database. For a context,
+   link `tests/Shared/Shop/*.cs` as well, so that the same queries and saves run on every database. The test project names
+   the generator with `CohesionAnalyzerReference`.
+7. Map the entities of the AOT sample to it as well.
 
 ## Not here yet
 
-- **A context for Documents, Graph and Key-Value.** Only SQL reads and saves. The contracts were tried on all four
+- **A context for Graph and Key-Value.** Only SQL and Documents read and save. The contracts were tried on all four
   databases with code that was thrown away (2026-12-22), and what it found for one of them is in the design of its
   package.
 - **More of LINQ:** `Count`, `Any`, `First`, `join` and `group`. The compiler refuses them today, and for some it
@@ -434,5 +456,5 @@ model to its entity and back. A database with a context has a sample of its own,
 - **The same model for several entities.** A model that is listed gives one entity.
 - **The scalar types of a database.** They are read as value objects, so a property of the type `DatabaseVector`,
   `DatabaseGeography` or `DatabaseGeometry` is a build error (`COHORM0004`).
-- **A check of the stored types outside SQL.** `Uri` or a list is one stored value of the neutral model, whether the
-  database has a type for it or not. SQL refuses what it does not have when the model is built.
+- **A check of the stored types for Graph and Key-Value.** `Uri` or a list is one stored value of the neutral model,
+  whether the database has a type for it or not. SQL and Documents refuse what they do not have when the model is built.

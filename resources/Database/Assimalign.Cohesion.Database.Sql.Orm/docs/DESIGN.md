@@ -166,8 +166,9 @@ tables in `ConfigureModel`, and offers its sets as properties. The rest of the a
   them, which a trimmed application cannot do.
 - **The model is built once for each class of context**, when it is first needed. So the declarations cannot depend on
   the object.
-- **The class is not in the base.** A context for documents declares collections and sends other requests. What both
-  would share is internal here, and can become shared source when there is a second context.
+- **The class is not in the base.** A context for documents declares collections and sends other requests. What both do
+  in the same way is [source that each package
+  compiles](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-source-and-not-a-base-class).
 
 ### No factory, and no pool of contexts
 
@@ -287,8 +288,9 @@ entities that need it, so its result depends on earlier queries.
 ### A conflict is tried again
 
 When two transactions want the same rows, the engine refuses one of them. That happens without a mistake: a new
-notification waits for a running change of its user, and fails afterwards. So the save repeats itself up to five times.
-What it writes does not depend on what it reads, so a repeated save stores the same.
+notification waits for a running change of its user, and fails afterwards. So the save repeats itself up to ten times.
+What it writes does not depend on what it reads, so a repeated save stores the same. When eight contexts change the same
+row without a pause, about every fortieth save fails after five attempts. After ten, all 400 succeed.
 
 **The last save wins.** Nothing detects that somebody else changed an entity after it was loaded.
 
@@ -307,15 +309,16 @@ Measured on 2026-12-24 with NativeAOT and the engine in the same process, so wit
 
 | Work | With the client | With a context |
 | --- | --- | --- |
-| Find a row by its key | 0.07 ms | 0.12 ms |
-| Insert a row | 0.06 ms | 0.12 ms |
-| A page of 20 out of 3,000, with three conditions, a join and an order | 8.6 ms | 9.2 ms |
-| Read 1,000 rows | 4.5 ms | 6.0 ms |
-| Read 10,000 rows of three tables | 33 ms in three queries | 96 ms in one |
+| Find a row by its key | 0.12 ms | 0.24 ms |
+| Insert a row | 0.11 ms | 0.21 ms |
+| Find a row, change a column and save | | 0.6 ms |
+| A page of 20 out of 3,000, with three conditions, a join and an order | 9.5 ms | 9.7 ms |
+| Read 1,000 rows | 5.7 ms | 7.9 ms |
+| Read 10,000 rows of three tables | 38 ms in three queries | 134 ms in one |
 
-Translating a query is part of these numbers, and it takes less than 0.1 ms. That is why translated queries are not kept.
+A context adds about 0.15 ms to a small query, and that includes the translation. So translated queries are not kept.
 
-- **A save compares about 300 entities in a millisecond.** With 10,000 loaded entities a single change takes 35 ms, so a
+- **A save compares about 800 entities in a millisecond.** With 10,000 loaded entities a single change takes 12 ms, so a
   long job should create a new context now and then.
 - **The schema should have an index on every foreign key**, and on the second column of a join table. With 20,000 orders,
   a customer with its orders took 1.7 ms instead of 24 ms, and removing a customer 0.5 ms instead of 15 ms.
