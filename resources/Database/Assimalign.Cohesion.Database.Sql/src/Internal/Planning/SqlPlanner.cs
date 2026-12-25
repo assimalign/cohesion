@@ -789,7 +789,7 @@ internal sealed partial class SqlPlanner
         bool columnOnLeft = true, SqlExpressionEvaluator? scope = null)
     {
         var evaluator = scope ?? new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation, functions: _functions, cancellationToken: _cancellationToken);
-        if (evaluator.ReferencesTableColumn(comparand) || RequiresRuntimeEvaluation(comparand, indexBound: true))
+        if (evaluator.ReferencesTableColumn(comparand) || RequiresRuntimeEvaluation(comparand, evaluator, indexBound: true))
         {
             return;
         }
@@ -2181,7 +2181,13 @@ internal sealed partial class SqlPlanner
     /// Finds volatile or unresolved operations outside subqueries. For a seek bound, also
     /// keeps budgeted scalar operators in the residual, even inside an ordinary comparison operand.
     /// </summary>
-    private bool RequiresRuntimeEvaluation(SqlExpression expression, bool indexBound = false)
+    /// <param name="expression">The expression to check.</param>
+    /// <param name="scope">
+    /// The evaluator that binds the expression. A call over a column resolves by the column's type,
+    /// as binding resolved it; without the columns it can fail or resolve to another overload.
+    /// </param>
+    /// <param name="indexBound">Whether the expression is a seek bound.</param>
+    private bool RequiresRuntimeEvaluation(SqlExpression expression, SqlExpressionEvaluator scope, bool indexBound = false)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is SqlNextValueExpression || expression is SqlCastExpression { TargetType: "REGCLASS" }) { return true; }
@@ -2194,7 +2200,7 @@ internal sealed partial class SqlPlanner
         {
             try
             {
-                var function = ScopelessEvaluator.ResolveFunction(call);
+                var function = scope.ResolveFunction(call);
                 if (function is not { Volatility: not SqlFunctionVolatility.Volatile } ||
                     indexBound && function is SqlArrayFunction or SqlExpressionFunction { MayUseArrayOrJsonbOperators: true })
                 {
@@ -2209,7 +2215,7 @@ internal sealed partial class SqlPlanner
 
         foreach (var child in Children(expression))
         {
-            if (RequiresRuntimeEvaluation(child, indexBound))
+            if (RequiresRuntimeEvaluation(child, scope, indexBound))
             {
                 return true;
             }
@@ -2218,7 +2224,7 @@ internal sealed partial class SqlPlanner
         return false;
 
         bool MayBeArrayInput(SqlExpression operand) => MayUseArraySyntax(operand) || operand is SqlParameterExpression &&
-            ScopelessEvaluator.StaticTypeOf(operand) == DatabaseType.Array;
+            scope.StaticTypeOf(operand) == DatabaseType.Array;
     }
 
     /// <summary>Finds conversions even when wrapped in an unsupported DDL default expression.</summary>
