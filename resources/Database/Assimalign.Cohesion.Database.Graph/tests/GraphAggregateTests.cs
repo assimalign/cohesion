@@ -325,6 +325,27 @@ public sealed class GraphAggregateTests
         ((decimal.GetBits(integral)[3] >> 16) & 0xff).ShouldBe(0);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Graph] - Aggregates: a Decimal SUM and AVG take a double or float by its printed digits")]
+    [InlineData(0.1)]
+    [InlineData(0.1f)]
+    public async Task Execute_DecimalWithFloatingInput_ShouldAddPrintedDigitsAsync(object approximate)
+    {
+        // Arrange: 0.1 has 28 decimal places by its binary value, more than a Decimal of 100 holds.
+        await using var engine = GraphDatabaseEngine.Create("approximate-sums", new());
+        var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await Insert(session, [100.5m, approximate]);
+
+        // Act
+        var row = (await Rows(session, "MATCH (a) RETURN sum(a.v), avg(a.v)")).ShouldHaveSingleItem();
+
+        // Assert
+        decimal sum = row[0].ShouldBeOfType<decimal>();
+        sum.ShouldBe(100.6m);
+        ((decimal.GetBits(sum)[3] >> 16) & 0xff).ShouldBe(1);
+        row[1].ShouldBeOfType<decimal>().ShouldBe(50.3m);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph] - Aggregates: invalid numeric operands and overflow use the value-error code")]
     [InlineData("MATCH (a) RETURN sum(a.v)", false)]
     [InlineData("MATCH (a) RETURN avg(a.v)", false)]

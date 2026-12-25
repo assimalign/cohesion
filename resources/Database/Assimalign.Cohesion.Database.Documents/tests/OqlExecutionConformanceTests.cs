@@ -821,7 +821,7 @@ public sealed class OqlExecutionConformanceTests
         foreach (var (id, json) in SeedDocuments()) { oracle.Put(id, json); }
         var match = oracle.Evaluate("alpha").Single();
         const string filter = " WHERE SEARCH(items, 'alpha')";
-        return score ? new("SEARCH_SCORE()", [[(decimal)(float)match.Value]], filter)
+        return score ? new("SEARCH_SCORE()", [[DocumentNumberOracle.Printed((float)match.Value)]], filter)
             : new("META().id", [[match.Key]], filter);
     }
 

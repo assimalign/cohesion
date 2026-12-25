@@ -5594,8 +5594,9 @@ flowchart LR
   existing Sql.Schema/SDK shared renderer, preserving every tick while supplying valid text to
   this same assignment reader. Zone-dependent conversions follow
   the [timestamp normalization rule](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#timestamp-normalization-1110).
-  Canonical output is shared with concatenation. REAL/DOUBLE exact conversions parse shortest
-  round-trip text before Decimal modifiers. NUMERIC-to-REAL parses the exact Decimal text directly
+  Canonical output is shared with concatenation. REAL/DOUBLE to an exact type reads the shortest
+  round-trip text; a declared scale rounds it once ([Declared column bounds](#declared-column-bounds-1418)).
+  NUMERIC-to-REAL parses the exact Decimal text directly
   to Single, avoiding a DOUBLE midpoint and second rounding (PostgreSQL numeric.c:4691-4696).
   Integer targets refuse fractions except JSON numbers, which round ties away from zero
   (#1722); non-finite floats are range failures, CS02002/22003
@@ -5737,8 +5738,10 @@ SQL names and SDK extraction use that rule too. Delimited domain names remain id
 
 `SqlCastConverter.ParseNumericText(text, target)` is the shared text-to-NUMERIC conversion:
 it rounds the digit string to the declared scale before constructing an exact Decimal.
+`SqlCastConverter.ParseApproximate(value, target, isExplicit)` does the same for a REAL or
+DOUBLE, from the digits it prints.
 `SqlCastConverter.ApplyModifiers(value, target, isExplicit)` then applies the shared length,
-precision and scale bounds to values of the storage type. `CoerceForColumn` uses both for plain
+precision and scale bounds to values of the storage type. `CoerceForColumn` uses all three for plain
 columns and domain base types; INSERT VALUES, INSERT ... SELECT, UPDATE, and ADD COLUMN
 validation all reach that path. A DEFAULT converts and bounds once when
 its table version binds, using the same assignment rule for an omitted INSERT value and the
@@ -5747,11 +5750,13 @@ assignment evaluates its domain check after coercion too. Bounds therefore affec
 CHECK, foreign-key and unique-index enforcement sees, before any physical write. The helper
 uses ordinary BCL scalar and span operations, with no reflection or runtime code generation.
 
-The planner's `TryAddPredicate` call is comparison coercion for an access path. If bounding
-changes or rejects the comparand, it leaves the original comparison to residual evaluation
-instead of building a seek that could omit qualifying rows. `JoinProbeValues` preserves
-character probes whole: a longer string can compare equal under the index's collation, as
-`e` plus an ignored combining accent can compare equal to `e`.
+The planner converts the comparand of an index lookup with `CoerceComparand`. It differs from
+`CoerceForColumn` in one point: a comparison takes a REAL or DOUBLE by its exact value, so a
+NUMERIC column gets that value and not the printed digits an assignment stores. If bounding
+changes or rejects the comparand, the planner leaves the original comparison to residual
+evaluation instead of building a seek that could omit qualifying rows. `JoinProbeValues`
+preserves character probes whole: a longer string can compare equal under the index's
+collation, as `e` plus an ignored combining accent can compare equal to `e`.
 
 - **Characters.** A declared length counts Unicode scalar values, so a surrogate pair is one
   character and truncation never splits it. Assignment to `VARCHAR(n)`, `CHAR(n)` or
@@ -5790,6 +5795,18 @@ character probes whole: a longer string can compare equal under the index's coll
   full Decimal representation, including representable 29-digit coefficients. Converter tests
   still cover rounding at the coefficient and scale limits directly, without admitting invalid
   precision-29 declarations into a catalog.
+- **REAL and DOUBLE into NUMERIC/DECIMAL.** The printed digits, the shortest round-trip text, are
+  the value. A declared scale rounds them once, so assignment and CAST agree: `2.675` becomes
+  `2.68` in NUMERIC(10,2). The runtime's own conversion returns the exact binary value since
+  .NET 11, `2.6749999999999998...`, and rounding that gives `2.67`. From `1E-12` on Decimal
+  holds all printed digits and `ApplyModifiers` rounds them. A smaller number would lose digits
+  before that step, so `ParseApproximate` rounds it by the routine for text.
+  Without a declared scale an assignment takes the nearest Decimal, because the rest of a
+  binary subtraction (`5.551115123125783E-17`) should not fail an INSERT. CAST refuses digits
+  that Decimal cannot hold there. Arithmetic and a grouped result of type NUMERIC use the same
+  digits
+  ([Doubles that become decimals](../../Assimalign.Cohesion.Database.Types/docs/DESIGN.md#doubles-that-become-decimals)).
+  A comparison converts nothing: a DOUBLE and a NUMERIC compare by their exact values.
 - **Errors.** `SqlEvaluationException` retains the existing message-prefix convention:
   `CS02012` for character assignment overflow and the existing `CS02002` for numeric
   modifier overflow or an inexact Decimal representation after any target-scale rounding.

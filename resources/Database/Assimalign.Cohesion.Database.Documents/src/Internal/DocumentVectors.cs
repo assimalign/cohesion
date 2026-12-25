@@ -1,6 +1,7 @@
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Types.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
@@ -24,6 +25,6 @@ internal static class DocumentVectors
         var vector = DocumentVectorValue.Read(left, similarity, token);
         if (vector is null || DocumentVectorValue.Read(right, similarity, token, vector.Dimension) is not { } query) { return null; }
         double distance = VectorDistance.Measure(DocumentVectorValue.Metric(similarity), vector, query);
-        return (decimal)(similarity == DocumentSimilarity.L2Squared ? distance * distance : distance);
+        return ApproximateNumber.ToDecimal(similarity == DocumentSimilarity.L2Squared ? distance * distance : distance);
     }
 }

@@ -16,6 +16,33 @@ IDE database tool and any future consumer need both entries below.
 <Import Project="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Types\shared\DatabaseNames\DatabaseNames.targets" />
 ```
 
+## Doubles that become decimals
+
+`shared/Numbers` holds the one rule by which an engine or a client turns a float or double
+into a decimal: the decimal has the digits the number prints, its shortest text that reads
+back as the same number. `0.1` becomes `0.1`, `1d / 3` becomes `0.3333333333333333`.
+These are the digits a developer wrote, a JSON writer stores and a SQL CAST reads.
+
+The runtime's own conversion does not fit. Since .NET 11 `(decimal)value` and
+`Convert.ToDecimal(value)` return the exact binary value, `0.1000000000000000055511151231` for
+`0.1`. Earlier versions kept 15 digits of a double and 7 of a float
+([breaking change](https://learn.microsoft.com/dotnet/core/compatibility/core-libraries/11/decimal-biginteger-floating-point-conversions)).
+With the exact value a stored `0.1` is not found, and a sum ends in digits that nobody wrote.
+
+| Consumer | Conversions |
+|---|---|
+| SQL engine | Arithmetic, assignment and CAST to NUMERIC, a grouped result of type NUMERIC |
+| Documents engine | Parameters, result rows, distances, search scores, `SQRT` and `POWER` |
+| Documents client | Parameters |
+| Graph engine | A Decimal `SUM` or `AVG` that also meets doubles |
+
+- Digits past the 28th decimal place are rounded. A result of zero is a plain `0`.
+- NaN, the infinities and numbers past a decimal's range raise `OverflowException`. Each caller
+  reports it with its own code.
+- A whole double below 2^53 and a whole float below 2^24 print their exact digits, so they
+  convert directly. All other numbers go through their text, which allocates nothing and takes
+  about twice as long as the runtime's own conversion.
+
 ## Spatial values and interchange
 
 `DatabaseGeometry` is one sealed value with a `DatabaseGeometryKind`. It owns

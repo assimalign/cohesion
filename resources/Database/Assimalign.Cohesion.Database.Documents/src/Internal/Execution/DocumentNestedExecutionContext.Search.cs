@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Types.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
@@ -45,7 +46,7 @@ internal sealed partial class DocumentNestedExecutionContext
             { best = Math.Max(best ?? 0, match.Rank); }
         }
         if (call.Name == "SEARCH") { return best.HasValue; }
-        return best.HasValue ? (decimal)best.Value : null;
+        return best.HasValue ? ApproximateNumber.ToDecimal(best.Value) : null;
     }
 
     internal async ValueTask<IReadOnlyList<DocumentCatalogEntry>> SearchAsync(DocumentSearchPath path, Guid collection, CancellationToken token)

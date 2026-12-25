@@ -25,6 +25,9 @@ internal static class SqlStandardCasts
     private static readonly SqlCast[] _casts = Create();
     private static readonly SqlCast[] _elementCasts = CreateElementCasts();
 
+    // A CAST of a text or a DOUBLE to NUMERIC asks for every row whether its cast is built in.
+    private static readonly HashSet<SqlCast> _builtIns = [.. _casts, .. _elementCasts];
+
     /// <summary>Registers the built-in casts through the public registration path.</summary>
     /// <param name="types">The collection.</param>
     internal static void Register(SqlTypeCollection types)
@@ -38,7 +41,7 @@ internal static class SqlStandardCasts
     /// <summary>Whether a cast instance is one of the built-ins.</summary>
     /// <param name="cast">The cast.</param>
     /// <returns><see langword="true"/> for a standard cast.</returns>
-    internal static bool Contains(SqlCast cast) => Array.IndexOf(_casts, cast) >= 0 || Array.IndexOf(_elementCasts, cast) >= 0;
+    internal static bool Contains(SqlCast cast) => _builtIns.Contains(cast);
 
     // REL_16_15 pg_cast.dat has explicit bool/int4 casts and numeric
     // extraction from jsonb only. Keep scalar registry behavior unchanged.

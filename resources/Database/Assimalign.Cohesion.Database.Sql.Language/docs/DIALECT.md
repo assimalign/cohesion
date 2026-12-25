@@ -3823,12 +3823,12 @@ families choose the computation:
 Integer `/` truncates toward zero and `%` takes the dividend's sign
 (`-7 / 2 = -3`, `-7 % 3 = -1`). Narrower integers compute in BIGINT, so
 `2147483647 + 1` is the exact BIGINT `2147483648`, not a fault. `x % -1` is 0
-for every integer, including the BIGINT minimum. Approximate operands enter
-Decimal arithmetic through the runtime floating-point conversion, as before
-(about 7 significant digits for REAL and 15 for DOUBLE). A nonzero REAL or
-DOUBLE smaller in magnitude than Decimal's smallest step (1e-28) converts to 0
-like any other digit the conversion drops, so `@tiny + 1` is `1`. As a divisor
-it has no Decimal quotient and reports `CS02002`, not a division by zero.
+for every integer, including the BIGINT minimum. A REAL or DOUBLE operand enters
+Decimal arithmetic by the digits it prints, its shortest round-trip text, as
+`CAST` reads it: `CAST(0.1 AS DOUBLE PRECISION) + 0.2` is `0.3`. Digits past the
+28th decimal place are rounded. A nonzero value that rounds to 0 there computes
+as 0, so `@tiny + 1` is `1`. As a divisor it has no Decimal quotient and reports
+`CS02002`, not a division by zero.
 
 An arithmetic fault fails the statement. No operator result wraps, saturates, or
 becomes NULL. A sign applied to a value that is not a number is a fault of the
@@ -7076,7 +7076,11 @@ lengths can compare equal under the index's collation.
   value must fit Decimal exactly; rounding to Decimal's capacity first would change
   both answers. This applies equally to quoted literals, string parameters,
   text-source INSERT ... SELECT, UPDATE, CAST, DEFAULT and ADD COLUMN backfill,
-  for plain columns and domain base types.
+  for plain columns and domain base types. A REAL or DOUBLE rounds in the same
+  way from the digits it prints: the DOUBLE `2.675` becomes `2.68` in NUMERIC(10,2),
+  although its binary value lies just below the midpoint. An assignment to bare
+  NUMERIC takes the nearest Decimal of these digits, while an explicit CAST to it
+  refuses digits past the 28th decimal place.
   PostgreSQL rounds before checking precision in `apply_typmod`
   (`src/backend/utils/adt/numeric.c:7693-7750`), with midpoint handling in
   `round_var` at `:11720-11748`. Bare NUMERIC/DECIMAL requires text to fit the existing
@@ -7190,9 +7194,10 @@ supply a floating operand, cast text to REAL or DOUBLE first.
   DOUBLE conversion (PostgreSQL src/backend/utils/adt/numeric.c:4691-4696).
   Float to integer requires a finite whole number in range, without rounding or
   truncation. NaN and either infinity to any integer target fail with CS02002/22003
-  (src/backend/utils/adt/float.c:1267-1270). Float to NUMERIC parses its shortest round-trip text (including an
-  exponent when present) exactly as Decimal before applying declared scale/precision;
-  non-finite values and values Decimal cannot represent fail.
+  (src/backend/utils/adt/float.c:1267-1270). Float to NUMERIC reads its shortest round-trip text (including an
+  exponent when present). A declared scale rounds these digits once, as it rounds text;
+  without one Decimal must hold every digit. Non-finite values and values Decimal cannot
+  represent fail.
 - **Character input:** surrounding whitespace is trimmed for numeric, Boolean,
   temporal, interval, UUID and hexadecimal BYTEA input. Exact numeric text uses
   `[+-]?[0-9]+(\.[0-9]+)?`; grouping, exponent notation, empty and invalid text fail.
@@ -7239,10 +7244,11 @@ supply a floating operand, cast text to REAL or DOUBLE first.
   bound. `DECIMAL(p)` means scale 0; `DECIMAL(p,s)` requires `1 <= p <= 28` and
   `0 <= s <= p`. The value rounds to s fractional digits, with midpoint ties away
   from zero, then must satisfy `abs(value) < 10^(p-s)` or it fails with `CS02002`
-  (22003). Text rounds directly to the target scale before Decimal conversion,
-  avoiding a second rounding caused by Decimal's own precision limit. If the rounded
-  text still cannot fit Decimal exactly, or unscaled text cannot fit it exactly,
-  conversion fails with the same `CS02002` code.
+  (22003). Text and the printed digits of a REAL or DOUBLE round directly to the
+  target scale before Decimal conversion, avoiding a second rounding caused by
+  Decimal's own precision limit. If the rounded text still cannot fit Decimal
+  exactly, or unscaled text cannot fit it exactly, conversion fails with the same
+  `CS02002` code.
   The output does not promise padding to the declared scale.
 - **Strings:** CHAR/CHARACTER and VARCHAR/TEXT permit an optional length
   n from 1 through 10485760; bare CHAR is CHAR(1), while bare VARCHAR/TEXT have no CAST length limit.

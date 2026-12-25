@@ -2354,9 +2354,12 @@ internal sealed partial class SqlPlanExecutor
                 DatabaseType.Int64 => Convert.ToInt64(value, CultureInfo.InvariantCulture),
                 DatabaseType.Float32 => value is string realText ? SqlStandardCasts.ParseReal(realText) : Convert.ToSingle(value, CultureInfo.InvariantCulture),
                 DatabaseType.Float64 => value is string floatText ? SqlStandardCasts.ParseFloat(floatText) : Convert.ToDouble(value, CultureInfo.InvariantCulture),
-                DatabaseType.Decimal => value is string numericText
-                    ? SqlCastConverter.ParseNumericText(numericText, column.Type)
-                    : Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+                DatabaseType.Decimal => value switch
+                {
+                    string text => SqlCastConverter.ParseNumericText(text, column.Type),
+                    float or double => SqlCastConverter.ParseApproximate(value, column.Type, explicitCast),
+                    _ => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+                },
                 DatabaseType.String or DatabaseType.Character or DatabaseType.Json => value as string
                     ?? Convert.ToString(value, CultureInfo.InvariantCulture)!,
                 DatabaseType.JsonBinary when value is string or byte[] or SqlJsonbValue => value,
@@ -2440,6 +2443,28 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    /// <summary>
+    /// Converts a comparand to the storage type of the column whose index a seek would read. A
+    /// comparison takes a REAL or DOUBLE by its exact value, so a NUMERIC column gets that value here
+    /// and not the printed digits an assignment stores. The planner seeks only where the converted
+    /// value still equals the comparand.
+    /// </summary>
+    internal static object? CoerceComparand(object? value, SqlCatalogColumn column)
+    {
+        if (value is float or double && column.Type.Type == DatabaseType.Decimal)
+        {
+            try
+            {
+                value = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+            }
+            catch (OverflowException)
+            {
+                // No NUMERIC holds the value. The conversion below refuses it with its code.
+            }
+        }
+
+        return CoerceForColumn(value, column);
+    }
 
     private sealed class DebugView
     {

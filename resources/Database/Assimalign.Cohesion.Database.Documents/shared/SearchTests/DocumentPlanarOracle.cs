@@ -71,7 +71,7 @@ internal sealed class DocumentPlanarOracle
                 null => true,
                 _ => throw new ArgumentOutOfRangeException(nameof(predicate))
             };
-            if (include) { rows.Add((id, valid ? (decimal)Math.Sqrt(x * x + y * y) : null)); }
+            if (include) { rows.Add((id, valid ? DocumentNumberOracle.Printed(Math.Sqrt(x * x + y * y)) : null)); }
         }
         // OQL's sort is stable over ordinal identity order, even in a NULL tie.
         var sorted = ordered

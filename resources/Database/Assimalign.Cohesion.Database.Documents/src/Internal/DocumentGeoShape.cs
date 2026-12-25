@@ -7,6 +7,7 @@ using System.Threading;
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Types.Internal;
 using Assimalign.Cohesion.Database.Types.Spatial;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
@@ -136,7 +137,7 @@ internal sealed class DocumentGeoShape
         if (stored is null) { return null; }
         return name switch
         {
-            "GEO_DISTANCE" => (decimal?)Measure(stored, token),
+            "GEO_DISTANCE" => Measure(stored, token) is { } metres ? ApproximateNumber.ToDecimal(metres) : null,
             "GEO_WITHIN" => SphericalGeography.Covers(Geography, stored, token),
             "GEO_INTERSECTS" => SphericalGeography.Intersects(stored, Geography, token),
             "GEO_WITHIN_DISTANCE" => SphericalGeography.WithinDistance(stored, Geography, Metres, SphericalGeography.MongoDbRadius, token),

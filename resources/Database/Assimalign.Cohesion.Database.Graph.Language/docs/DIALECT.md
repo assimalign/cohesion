@@ -772,7 +772,8 @@ ORDER BY stage, where they shadow input variables; RETURN expressions retain inp
 NULLs are skipped. COUNT(*) counts rows and COUNT(expr) counts non-null values. Count is
 always Int64, including zero and wire column metadata. SUM returns Int64 for integral
 inputs, Double when any retained input is floating, and Decimal when any is Decimal or
-UInt64 (Decimal takes precedence). Exact Decimal sums retain the largest input scale, with
+UInt64 (Decimal takes precedence). A floating input of a Decimal sum or average counts by the
+digits it prints: `0.1` adds `0.1`. Exact Decimal sums retain the largest input scale, with
 integral inputs at scale zero. Mixed integer/floating sums promote the exact integer total once.
 AVG returns Double for integers/floats and Decimal when
 any retained input is Decimal. Numeric errors use CG02013. MIN/MAX preserve the chosen

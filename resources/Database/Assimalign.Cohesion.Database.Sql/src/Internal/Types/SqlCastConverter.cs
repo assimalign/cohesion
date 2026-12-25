@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Types.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -78,8 +79,8 @@ internal static class SqlCastConverter
             {
                 if (registered is not null)
                 {
-                    // The built-in text conversion needs the destination scale before reducing
-                    // its digits to Decimal. Application casts still own their conversions.
+                    // The built-in text and floating conversions need the destination scale before
+                    // reducing their digits to Decimal. Application casts still own their conversions.
                     converted = cast.Target.Spatial is { } spatial && source is DatabaseType.String or DatabaseType.Binary
                         ? SqlSpatial.Input(value, cast.Target.Storage.Type, spatial)
                         : source is DatabaseType.Json or DatabaseType.JsonBinary
@@ -90,6 +91,9 @@ internal static class SqlCastConverter
                         : (value is string || value is SqlCharacter) && cast.Target.Storage.Type == DatabaseType.Decimal
                         && SqlStandardCasts.Contains(registered)
                         ? ParseNumericText(value is SqlCharacter fixedText ? fixedText.Text : (string)value, cast.Target.Storage)
+                        : value is float or double && cast.Target.Storage.Type == DatabaseType.Decimal
+                        && NumericScale(cast.Target.Storage) is not null && SqlStandardCasts.Contains(registered)
+                        ? ParseApproximate(value, cast.Target.Storage, isExplicit: true)
                         : registered.Apply(value is SqlJsonbValue jsonb ? jsonb.Text : value);
                     if (copySharedBinary) { converted = SqlBinaryValue.CopyShared(converted); }
                 }
@@ -305,6 +309,34 @@ internal static class SqlCastConverter
         {
             throw SqlEvaluationException.NumericValueOutOfRange(exception.Message, exception);
         }
+    }
+
+    /// <summary>
+    /// Converts a REAL or DOUBLE to NUMERIC by the digits it prints, not by its binary value. A
+    /// declared scale rounds these digits once, as it rounds text. Without one a CAST requires them
+    /// to fit Decimal exactly, while an assignment takes the nearest Decimal.
+    /// </summary>
+    /// <param name="value">The REAL or DOUBLE value.</param>
+    /// <param name="target">The target's declared precision and scale.</param>
+    /// <param name="isExplicit">Whether an explicit CAST converts the value.</param>
+    /// <returns>The converted value. <see cref="ApplyModifiers"/> still applies the declared bounds.</returns>
+    /// <exception cref="FormatException">An explicit CAST received NaN or an infinity.</exception>
+    /// <exception cref="OverflowException">Decimal cannot hold the value.</exception>
+    internal static decimal ParseApproximate(object value, DatabaseTypeInfo target, bool isExplicit)
+    {
+        int? scale = NumericScale(target);
+        double number = value is float real ? real : (double)value;
+        bool isFinite = double.IsFinite(number);
+
+        // A DOUBLE prints at most 17 digits, so from 1E-12 on Decimal holds all of them, and the
+        // rounding to the declared scale that follows is the only one. Smaller numbers round here.
+        bool holdsAllDigits = isFinite && (number == 0 || Math.Abs(number) >= 1E-12);
+        if (!holdsAllDigits && (isExplicit || scale is not null && isFinite))
+        {
+            return ParseExactDecimal(SqlCastText.Format(value), allowLiteralSyntax: true, scale);
+        }
+
+        return value is float single ? ApproximateNumber.ToDecimal(single) : ApproximateNumber.ToDecimal(number);
     }
 
     private static int? NumericScale(DatabaseTypeInfo target)

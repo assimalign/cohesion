@@ -827,7 +827,7 @@ internal sealed partial class SqlPlanner
             {
                 value = SqlCharacter.Input(value, DatabaseType.Character);
             }
-            object? storageValue = SqlPlanExecutor.CoerceForColumn(value, table.Columns[ordinal]);
+            object? storageValue = SqlPlanExecutor.CoerceComparand(value, table.Columns[ordinal]);
             if (value is string && storageValue is SqlArray or SqlEnumValue) { value = storageValue; }
             // A rounded bound can exclude qualifying rows before residual evaluation
             // (e.g. an INT key > CAST('1.5' AS DECIMAL) must still include 2).

@@ -2,6 +2,9 @@
 
 The JSON parameter encoder writes a `JsonElement` array as JSON. It checks
 every entry, including unused parameters, before sending the request.
+A `float` or `double` is written with the digits it prints, the number the
+engine reads for the same value in process
+([Request parameters](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#request-parameters-1102)).
 CLR arrays and `DatabaseVector` produce `CD02008`. Other unsupported CLR
 values such as `List<int>` raise `ArgumentException`. The connection stays
 available for the next statement.

@@ -9,6 +9,7 @@ using System.Threading;
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Types.Internal;
 
 using Assimalign.Cohesion.Database.Execution.Internal;
 
@@ -1509,10 +1510,11 @@ internal sealed partial class SqlExpressionEvaluator
 
     /// <summary>
     /// Retains decimal arithmetic conversion independently of value comparison. An
-    /// approximate operand outside Decimal's range, or a NaN or infinity, cannot take
-    /// part in Decimal arithmetic and fails the statement as out of range. A nonzero
-    /// approximate operand below Decimal's smallest step (1e-28) rounds to 0 like any
-    /// other digit the conversion drops; <see cref="Arithmetic"/> rejects it as a divisor.
+    /// approximate operand counts by the digits it prints. One outside Decimal's range,
+    /// or a NaN or infinity, cannot take part in Decimal arithmetic and fails the
+    /// statement as out of range. A nonzero approximate operand below Decimal's smallest
+    /// step (1e-28) rounds to 0 like any other digit the conversion drops;
+    /// <see cref="Arithmetic"/> rejects it as a divisor.
     /// </summary>
     private static decimal ToArithmeticNumber(object value)
     {
@@ -1524,8 +1526,8 @@ internal sealed partial class SqlExpressionEvaluator
                 short v => v,
                 int v => v,
                 long v => v,
-                float v => Convert.ToDecimal(v),
-                double v => Convert.ToDecimal(v),
+                float v => ApproximateNumber.ToDecimal(v),
+                double v => ApproximateNumber.ToDecimal(v),
                 decimal v => v,
                 _ => throw new SqlPlanningException("CS02003", ErrorMessages.ToArithmeticNumberSqlPlanning),
             };

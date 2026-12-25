@@ -71,14 +71,14 @@ internal sealed class DocumentVectorOracle
             }
         }
         double value = Sum(dots);
-        if (metric == "DOT") { return (decimal)-value; }
+        if (metric == "DOT") { return DocumentNumberOracle.Printed(-value); }
         if (metric == "COSINE")
         {
             double scale = Math.Sqrt(Sum(left) * Sum(right));
-            return scale == 0 ? null : (decimal)(1 - Math.Clamp(value / scale, -1, 1));
+            return scale == 0 ? null : DocumentNumberOracle.Printed(1 - Math.Clamp(value / scale, -1, 1));
         }
         double l2 = Math.Sqrt(value);
-        return (decimal)(metric == "L2" ? l2 : l2 * l2);
+        return DocumentNumberOracle.Printed(metric == "L2" ? l2 : l2 * l2);
 
         static double Sum(ReadOnlySpan<double> lanes) => lanes[0] + lanes[1] + lanes[2] + lanes[3];
     }

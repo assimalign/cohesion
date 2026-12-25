@@ -318,6 +318,13 @@ or a projection over an empty collection skips this check. The JSON client
 encodes every entry before sending the request. Shared vectors and SQL
 array or vector function declarations are refused with `CD02008`.
 
+OQL numbers are decimals. A finite `float` or `double` parameter becomes the decimal with
+the digits it prints, the number a JSON writer stores for the same value, so `$n = 0.1` finds
+`{"n": 0.1}` in process and over the wire. The engine, its row writer and the client share
+this conversion, and distances, search scores, `SQRT` and `POWER` use it for their results
+([Doubles that become decimals](../../Assimalign.Cohesion.Database.Types/docs/DESIGN.md#doubles-that-become-decimals)).
+NaN and the infinities are refused with `CD02008`, a value past Decimal's range with `CD02007`.
+
 The session copies the caller map once per execution with Execution's stateless shared
 source, inside the operation bracket so a failure retains the usual transaction-abort
 behavior. It validates every parameter reference before planning/executing data access,
@@ -1555,9 +1562,9 @@ remainders. ROUND/TRUNC support negative scales and bound extreme scales before 
 (PostgreSQL src/backend/utils/adt/numeric.c:1548-1577 also bounds scale). SQRT rejects
 negative arguments with CD02019, following PostgreSQL src/backend/utils/adt/float.c:1492-1495;
 POWER invalid domains use that code too. Overflow retains CD02007 and division by zero CD02006.
-SQRT and fractional POWER preserve the BCL double result through its shortest round-trip
-representation when converting to the decimal scalar domain, avoiding the decimal cast's
-15-significant-digit rounding. Nonfinite or overflowing results retain CD02007.
+SQRT and fractional POWER convert the BCL double result by the digits it prints, as every
+double that becomes a decimal does ([Request parameters](#request-parameters-1102)).
+Nonfinite or overflowing results retain CD02007.
 A function error inside an explicit transaction aborts it through the existing statement bracket.
 REPLACE accepts a fourth integer count: the first n nonoverlapping occurrences, all occurrences
 when omitted or negative, and none for zero (Couchbase stringfun.html#replace). A fractional
